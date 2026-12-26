@@ -40,6 +40,10 @@ Future<void> main(List<String> args) => build(args, (input, output) async {
     final triple = cpu == 'armv7' ? 'armv7a-linux-androideabi' : target;
     final clang = cc.resolve('$triple${code.android.targetNdkApi}-clang${Platform.isWindows ? '.cmd' : ''}');
     env['CARGO_TARGET_${target.toUpperCase().replaceAll('-', '_')}_LINKER'] = clang.toFilePath();
+    // SQLite's C is built with the same.
+    final name = target.replaceAll('-', '_');
+    env['CC_$name'] = clang.toFilePath();
+    env['AR_$name'] = code.cCompiler!.archiver.toFilePath();
     flags.addAll(['-C', 'link-arg=-Wl,-z,max-page-size=16384', '-C', 'link-arg=-Wl,-soname,libuplink_core.so']);
   } else if (os == OS.iOS || os == OS.macOS) {
     final v = os == OS.iOS ? code.iOS.deploymentVersion : code.macOS.deploymentVersion;

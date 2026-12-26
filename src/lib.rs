@@ -6,6 +6,7 @@
 
 pub mod bindings;
 pub mod calls;
+mod chats;
 mod crypto;
 #[allow(unsafe_code)]
 mod door;
@@ -47,4 +48,5 @@ static PARTS: &[&[&[calls::Call]]] = &[
     update::CALLS,
     running::CALLS,
     rail::CALLS,
+    chats::CALLS,
 ];

@@ -2,7 +2,17 @@
 // ignore_for_file: type=lint
 part of '../uplink_core.dart';
 
-const _contract = 0x4470c8d9;
+const _contract = 0xbf76319f;
+
+/// Some of what a browser keeps for the core, sealed by whoever writes it. No bytes: it is to be deleted.
+typedef Block = ({
+  String name,
+  Uint8List? bytes,
+});
+void _putBlock(Out o, Block v) {
+  o.text(v.name);
+  o.maybe(v.bytes, (v) => o.bytes(v));
+}
 
 /// What goes to an inbox.
 typedef Boxed = ({
@@ -13,6 +23,85 @@ typedef Boxed = ({
   Uint8List sealed,
 });
 Boxed _readBoxed(In i) => (once: i.bytes(), sent: i.maybe(() => i.bytes()), sealed: i.bytes());
+
+/// Where a message that came is kept.
+typedef ChatKept = ({
+  int thread,
+  /// When it is kept as written, which is later than it says where it is news to someone who has read further.
+  int at,
+  /// Whether it was not here before.
+  bool added,
+  /// Whether the person is to be told: it is new, and the conversation unread and not muted.
+  bool tell,
+});
+ChatKept _readChatKept(In i) => (thread: i.i64(), at: i.i64(), added: i.flag(), tell: i.flag());
+
+/// A conversation as the list has it.
+typedef ChatLine = ({
+  int id,
+  /// The friend's `@username`.
+  String address,
+  /// Another number whenever something in it changed that its page shows.
+  int rev,
+  int made,
+  /// The last message in it, of a very long one the start.
+  ChatRow? last,
+  bool unread,
+  /// What was written up to then has been read, on this device or another of the account's.
+  int readAt,
+  bool archived,
+  bool pinned,
+  bool muted,
+  String? draft,
+});
+ChatLine _readChatLine(In i) => (id: i.i64(), address: i.text(), rev: i.u32(), made: i.i64(), last: i.maybe(() => _readChatRow(i)), unread: i.flag(), readAt: i.i64(), archived: i.flag(), pinned: i.flag(), muted: i.flag(), draft: i.maybe(() => i.text()));
+
+typedef ChatList = ({
+  /// Another number whenever the list itself changed.
+  int rev,
+  List<ChatLine> chats,
+});
+ChatList _readChatList(In i) => (rev: i.u32(), chats: i.list(() => _readChatLine(i)));
+
+/// What a person can say of a conversation.
+enum ChatMark { pinned, muted, archived }
+
+/// One message, or a line about a call.
+typedef ChatRow = ({
+  int id,
+  String body,
+  /// When it was written, in milliseconds.
+  int at,
+  /// Whether it is the person's own.
+  bool out,
+  ChatState state,
+  /// What a line that is no message is about: `call`.
+  String? notice,
+});
+ChatRow _readChatRow(In i) => (id: i.i64(), body: i.text(), at: i.i64(), out: i.flag(), state: ChatState.values[i.u8()], notice: i.maybe(() => i.text()));
+
+/// The person's word on a conversation.
+typedef ChatSaid = ({
+  /// The mark and the address, as in `pinned:@maya`.
+  String name,
+  /// When it was said; below 0 where it was taken off.
+  int at,
+});
+void _putChatSaid(Out o, ChatSaid v) {
+  o.text(v.name);
+  o.i64(v.at);
+}
+
+/// What has become of a message: the first four of the person's own, `Received` of anyone else's.
+enum ChatState { sending, sent, delivered, failed, received }
+
+/// The friend's messages nobody has read yet.
+typedef ChatUnread = ({
+  int total,
+  /// The newest of them, the oldest first.
+  List<ChatRow> rows,
+});
+ChatUnread _readChatUnread(In i) => (total: i.u32(), rows: i.list(() => _readChatRow(i)));
 
 /// A file's checksum, or as far as it has got.
 typedef Checksum = ({
@@ -128,6 +217,32 @@ typedef Outside = ({
   List<Entry> entries,
 });
 Outside _readOutside(In i) => (once: i.bytes(), postQuantum: i.flag(), entries: i.list(() => _readEntry(i)));
+
+typedef PastChat = ({
+  String address,
+  /// Oldest first.
+  List<PastRow> rows,
+});
+PastChat _readPastChat(In i) => (address: i.text(), rows: i.list(() => _readPastRow(i)));
+
+/// A message as the devices of an account hand it to one another.
+typedef PastRow = ({
+  String body,
+  int at,
+  bool out,
+  /// Its own name; empty where it has none.
+  String mid,
+  /// When the device that hands it over kept it.
+  int kept,
+});
+PastRow _readPastRow(In i) => (body: i.text(), at: i.i64(), out: i.flag(), mid: i.text(), kept: i.i64());
+void _putPastRow(Out o, PastRow v) {
+  o.text(v.body);
+  o.i64(v.at);
+  o.flag(v.out);
+  o.text(v.mid);
+  o.i64(v.kept);
+}
 
 /// A profile picture at its three sizes, each a square JPEG. Empty where none is small enough.
 typedef ProfileSizes = ({
@@ -965,7 +1080,10 @@ int railNewer({required int at, required String order, required int otherAt, req
 /// What can be asked of a core that is running. Each is a turn of its own, in the order they are asked.
 extension Turns on Core {
 /// Begins, from what was kept.
-Future<void> _begin(List<Kept> kept) => _turn(77, (o) => o.list(kept, (v) => _putKept(o, v)), (i) {});
+Future<void> _begin(List<Kept> kept, List<Block> blocks) => _turn(77, (o) {
+      o.list(kept, (v) => _putKept(o, v));
+      o.list(blocks, (v) => _putBlock(o, v));
+    }, (i) {});
 
 /// Nothing but the time.
 Future<void> _wake() => _turn(78, (o) {}, (i) {});
@@ -1041,6 +1159,144 @@ Future<void> railHeard({required int at, required String order, required bool as
 
 /// The rail's order.
 Stream<Rail> rail() => _watch(95, (o) {}, (i) => _readRail(i));
+
+/// Opens the conversations kept in the database at `file`; without one, those in the blocks the core began with,
+/// and what changes is handed over as such. Their numbers start from `base`.
+Future<void> chatsBegin(String? file, int base) => _turn(96, (o) {
+      o.maybe(file, (v) => o.text(v));
+      o.i64(base);
+    }, (i) {});
+
+/// Takes in conversations as they were kept before the core had them, or as an older version has left them since.
+/// Whether they can be read.
+Future<bool> chatsImport(Uint8List text) => _turn(97, (o) => o.bytes(text), (i) => i.flag());
+
+/// All of them in the form they had before, for an older version to find.
+Future<Uint8List> chatsExport() => _turn(98, (o) {}, (i) => i.bytes());
+
+/// Tells who the friends are: the usernames of those who said yes, and all that are in the list for any reason.
+/// Whether two conversations became one, where a friend was known by another name for a while.
+Future<bool> chatsFriends(List<String> yes, List<String> all) => _turn(99, (o) {
+      o.list(yes, (v) => o.text(v));
+      o.list(all, (v) => o.text(v));
+    }, (i) => i.flag());
+
+/// Tells whether the person's notes to themself are kept here.
+Future<void> chatsNotes(bool here) => _turn(100, (o) => o.flag(here), (i) {});
+
+/// Something a friend wrote. `fresh`: it comes from the friend, and is news whatever its time says; else it is
+/// a copy another device of the account passed on. `mid` is its own name, and one that is here is not kept again.
+Future<ChatKept> chatIn({required String address, required String body, required int at, required bool fresh, String? mid}) => _turn(101, (o) {
+      o.text(address);
+      o.text(body);
+      o.i64(at);
+      o.flag(fresh);
+      o.maybe(mid, (v) => o.text(v));
+    }, (i) => _readChatKept(i));
+
+/// Something the person wrote; the row it is. `at`: when, for one written on another device of the account, whose
+/// `state` it then has.
+Future<int> chatOut({required String address, required String body, int? at, String? mid, ChatState? state}) => _turn(102, (o) {
+      o.text(address);
+      o.text(body);
+      o.maybe(at, (v) => o.i64(v));
+      o.maybe(mid, (v) => o.text(v));
+      o.maybe(state, (v) => o.u8(v.index));
+    }, (i) => i.i64());
+
+/// Something the person wrote that no way would take.
+Future<int> chatNotSent(String address, String body) => _turn(103, (o) {
+      o.text(address);
+      o.text(body);
+    }, (i) => i.i64());
+
+/// What became of a message of the person's. That it was sent is news only of one on its way: another device
+/// that passes it back knows no more than that it went.
+Future<void> chatState(int id, ChatState state) => _turn(104, (o) {
+      o.i64(id);
+      o.u8(state.index);
+    }, (i) {});
+
+/// Takes back a message that is still on its way.
+Future<void> chatTakeBack(int id) => _turn(105, (o) => o.i64(id), (i) {});
+
+/// Takes a message away, whatever became of it.
+Future<void> chatDeleteRow(int id) => _turn(106, (o) => o.i64(id), (i) {});
+
+/// A line about a call. One that was missed is unread.
+Future<void> chatCall({required String address, required String body, required int at, required bool out}) => _turn(107, (o) {
+      o.text(address);
+      o.text(body);
+      o.i64(at);
+      o.flag(out);
+    }, (i) {});
+
+/// The conversation with `address`, made where there is none.
+Future<int> chatWith(String address) => _turn(108, (o) => o.text(address), (i) => i.i64());
+
+/// The newest `most` rows, the newest first; all of them where that is 0.
+Future<List<ChatRow>> chatRows(int thread, int most) => _turn(109, (o) {
+      o.i64(thread);
+      o.u32(most);
+    }, (i) => i.list(() => _readChatRow(i)));
+
+/// What the friend wrote that nobody has read yet, and the newest `most` of it.
+Future<ChatUnread> chatUnread(int thread, int most) => _turn(110, (o) {
+      o.i64(thread);
+      o.u32(most);
+    }, (i) => _readChatUnread(i));
+
+/// The conversation in front of the person, what comes into it being read as it comes; none, or another's number.
+Future<void> chatOpen(int thread) => _turn(111, (o) => o.i64(thread), (i) {});
+
+/// The person has read a conversation up to its newest message. The account's other devices are told.
+Future<void> chatRead(int thread) => _turn(112, (o) => o.i64(thread), (i) {});
+
+/// Another device of the account has read a conversation up to `at`. Whether that is news here.
+Future<bool> chatReadUpTo(String address, int at) => _turn(113, (o) {
+      o.text(address);
+      o.i64(at);
+    }, (i) => i.flag());
+
+/// Puts a conversation in the archive, pins it or mutes it, or no longer.
+Future<void> chatMark({required int thread, required ChatMark mark, required bool on}) => _turn(114, (o) {
+      o.i64(thread);
+      o.u8(mark.index);
+      o.flag(on);
+    }, (i) {});
+
+/// Notes how the conversations stood before the person's words on them were kept.
+Future<void> chatsFindMarks() => _turn(115, (o) {}, (i) {});
+
+/// Takes the account's words on the conversations, the newer of each and this device's being what stands.
+Future<void> chatsTakeMarks(List<ChatSaid> said) => _turn(116, (o) => o.list(said, (v) => _putChatSaid(o, v)), (i) {});
+
+/// Keeps what is half written in a conversation; nothing, where it is empty.
+Future<void> chatDraft(int thread, String text) => _turn(117, (o) {
+      o.i64(thread);
+      o.text(text);
+    }, (i) {});
+
+Future<void> chatsDelete(List<int> threads) => _turn(118, (o) => o.i64s(threads), (i) {});
+
+/// What is held here of the conversations with friends, for another device of the account: the newest `most` of
+/// each, of those this device kept at or after `since` and before `before`. All of them where nothing is said.
+Future<List<PastChat>> chatsHistory({int? most, int? since, int? before}) => _turn(119, (o) {
+      o.maybe(most, (v) => o.u32(v));
+      o.maybe(since, (v) => o.i64(v));
+      o.maybe(before, (v) => o.i64(v));
+    }, (i) => i.list(() => _readPastChat(i)));
+
+/// Keeps what another device of the account holds of a conversation, [`HANDED`] rows at most, each in its place
+/// and none twice. `read_at` is how far that device has read it, where it says. How many were new.
+Future<int> chatKeepHistory({required String address, required List<PastRow> rows, int? readAt}) => _turn(120, (o) {
+      o.text(address);
+      o.list(rows, (v) => _putPastRow(o, v));
+      o.maybe(readAt, (v) => o.i64(v));
+    }, (i) => i.u32());
+
+/// Every conversation there is.
+Stream<ChatList> chats() => _watch(121, (o) {}, (i) => _readChatList(i));
 }
 
 /// What a core that is running asks of whoever runs it. What throws an [Exception] could not be done.
@@ -1048,11 +1304,16 @@ abstract interface class Host {
 /// Sends `body`, a JSON object, to the account's own devices as a `kind` of envelope: kept for those that are away,
 /// or for those that are there alone. Whether it went.
 Future<bool> sendMine({required String kind, required String body, required bool keep});
+
+/// The person has read the conversation with `address` up to `at`: for the account's other devices. Whether they are told.
+Future<bool> noteRead(String address, int at);
 }
 
 Future<void> _ask(Host host, int question, In i, Out o) async {
   switch (question) {
     case 0:
       o.flag(await host.sendMine(kind: i.text(), body: i.text(), keep: i.flag()));
+    case 1:
+      o.flag(await host.noteRead(i.text(), i.i64()));
   }
 }

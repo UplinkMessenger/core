@@ -162,7 +162,8 @@ pub fn answer(number: u32, request: &[u8]) -> Vec<u8> {
     QUIET.call_once(|| {
         let usual = std::panic::take_hook();
         std::panic::set_hook(Box::new(move |info| {
-            FAILED_AT.set(info.location().map(|at| format!("{}:{}", at.file(), at.line())));
+            // The same words for it from a core built on Windows.
+            FAILED_AT.set(info.location().map(|at| format!("{}:{}", at.file().replace('\\', "/"), at.line())));
             if cfg!(test) {
                 usual(info);
             }

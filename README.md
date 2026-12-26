@@ -2,7 +2,7 @@
 
 What [Uplink](https://github.com/UplinkMessenger/Uplink) knows and does, in one Rust library, for any screen to sit on. The app's screens are Flutter. A command line, a native app or a widget could use the same core, because nothing in here knows what draws it.
 
-It is being moved out of the app's Dart piece by piece. So far it has the keys and seals, search, history pages, pictures, recordings, file sealing, updates, and the rules for texts from strangers. [The plan](https://github.com/UplinkMessenger/Uplink/blob/claude/rust-core/docs/development/rust-core-plan.md) says what comes next.
+It is being moved out of the app's Dart piece by piece. So far it has the keys and seals, search, conversations with friends, pictures, recordings, file sealing, updates, and the rules for texts from strangers. [The plan](https://github.com/UplinkMessenger/Uplink/blob/claude/rust-core/docs/development/rust-core-plan.md) says what comes next.
 
 ```sh
 make          # writes the Dart side again and runs the tests
@@ -35,14 +35,14 @@ A call can fail in two ways. `CoreRefusal` is the world outside: a full disk, a 
 
 What has to be remembered lives in a [`Core`](src/running.rs), which an app opens with what it kept last time. It has no thread, clock, disk or network of its own. Everything that happens to it is a **turn**, an ordinary function given the core: a tap, a message that came, the time it asked to be woken at. Turns are answered one after another, away from the thread that asked, and each hands over what it changed:
 
-- what is to be **kept**, by name
+- what is to be **kept**, by name. Conversations go to a database of the core's own; a browser, which has none, is handed them in blocks
 - what the **watches** now see. A watch is a function of the core that a screen looks at, sent again only where it comes out different
 - **questions** for the app, such as sending something. The answer is another turn, and none within a minute counts as no
 - when it wants to be **woken**
 
 So the same turns in the same order always end the same way, and a test can play days of them in a moment. A turn that fails takes with it all that core knew. The app opens it again from what was kept, and its watches go on.
 
-The order of the app's rail ([src/rail.rs](src/rail.rs)) is the first thing that lives in one.
+Two things live in one so far: the order of the app's rail ([src/rail.rs](src/rail.rs)), and conversations with friends ([src/chats](src/chats/)).
 
 ### Adding to it
 

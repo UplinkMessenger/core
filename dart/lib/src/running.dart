@@ -7,9 +7,20 @@ part of '../uplink_core.dart';
 class Core {
   /// Begins with what was kept, by name. What is to be kept from now on is given to [keep], and [opened] is run each time
   /// it is opened, to tell it what is not kept.
-  Core(Map<String, String> kept, {required void Function(String name, String value) keep, required Host host, required void Function(Core) opened})
-    : _kept = {...kept},
+  ///
+  /// In a browser, which has no database, the larger things are kept as [blocks]. A changed one is given to [keepBlock], and
+  /// null for one that is to go.
+  Core(
+    Map<String, String> kept, {
+    required void Function(String name, String value) keep,
+    required Host host,
+    required void Function(Core) opened,
+    Map<String, Uint8List> blocks = const {},
+    void Function(String name, Uint8List? bytes)? keepBlock,
+  }) : _kept = {...kept},
       _keep = keep,
+      _blocks = {...blocks},
+      _keepBlock = keepBlock,
       _host = host,
       _onOpened = opened {
     _start();
@@ -17,6 +28,8 @@ class Core {
 
   final Map<String, String> _kept;
   final void Function(String name, String value) _keep;
+  final Map<String, Uint8List> _blocks;
+  final void Function(String name, Uint8List? bytes)? _keepBlock;
   final Host _host;
   final void Function(Core) _onOpened;
 
@@ -34,7 +47,9 @@ class Core {
   void _start() {
     _opened++;
     _open = false;
-    unawaited(_begin([for (final MapEntry(:key, :value) in _kept.entries) (name: key, value: value)]).then((_) => _open = true));
+    final kept = [for (final MapEntry(:key, :value) in _kept.entries) (name: key, value: value)];
+    final blocks = [for (final MapEntry(:key, :value) in _blocks.entries) (name: key, bytes: value)];
+    unawaited(_begin(kept, blocks).then((_) => _open = true));
     _onOpened(this);
     _watches.forEach(_show);
   }
@@ -92,6 +107,10 @@ class Core {
     for (final (name, value) in i.list(() => (i.text(), i.text()))) {
       _kept[name] = value;
       _keep(name, value);
+    }
+    for (final (name, bytes) in i.list(() => (i.text(), i.maybe(i.bytes)))) {
+      bytes == null ? _blocks.remove(name) : _blocks[name] = bytes;
+      _keepBlock?.call(name, bytes);
     }
     final seen = i.list(() => (i.u32(), i.bytes())), asked = i.list(() => (i.u32(), i.u32(), i.bytes()));
     _wakeAt(i.maybe(i.i64));

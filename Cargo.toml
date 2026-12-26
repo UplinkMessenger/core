@@ -41,9 +41,10 @@ sha2 = "=0.11.3"
 sha3 = { version = "=0.12.0", default-features = false }
 zeroize = "=1.9.2"
 
-# A browser gives its random bytes through the door (src/door.rs).
+# A browser gives its random bytes through the door (src/door.rs), and keeps what it is handed (src/chats/shelf.rs).
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 getrandom = "=0.4.4"
+rusqlite = { version = "0.42", default-features = false, features = ["bundled", "cache"] }
 
 [target.'cfg(target_os = "android")'.dependencies]
 jni = { version = "=0.21.1", default-features = false }

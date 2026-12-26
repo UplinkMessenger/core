@@ -6,6 +6,7 @@
 //! A turn that fails takes its core with it, half changed as it may be. Whoever runs it opens another from what was
 //! kept, which has everything but that turn.
 use crate::calls::Outcome;
+use crate::chats::{Block, Chats};
 use crate::rail;
 use crate::wire::{In, Out, Put, Take};
 use crate::{calls, wire};
@@ -33,6 +34,8 @@ wire! {
     /// reads it.
     pub struct Parcel {
         pub kept: Vec<Kept>,
+        /// The same for what is kept in blocks, where there is no database.
+        pub blocks: Vec<Block>,
         pub seen: Vec<Seen>,
         pub asked: Vec<Asked>,
         /// When the next turn is wanted, if nothing happens before.
@@ -43,9 +46,9 @@ wire! {
 calls! {
     turn {
         /// Begins, from what was kept.
-        pub fn _begin(core: &mut Core, kept: Vec<Kept>) {
+        pub fn _begin(core: &mut Core, kept: Vec<Kept>, blocks: Vec<Block>) {
             let kept = kept.into_iter().map(|one| (one.name, one.value)).collect();
-            *core = Core { open: true, now: core.now, kept, ..Core::default() };
+            *core = Core { open: true, now: core.now, kept, blocks, ..Core::default() };
             core.rail = rail::Order::kept(core);
         }
         /// Nothing but the time.
@@ -101,6 +104,8 @@ questions! {
     /// Sends `body`, a JSON object, to the account's own devices as a `kind` of envelope: kept for those that are away,
     /// or for those that are there alone. Whether it went.
     pub fn send_mine(kind: &str, body: &str, keep: bool) -> bool;
+    /// The person has read the conversation with `address` up to `at`: for the account's other devices. Whether they are told.
+    pub fn note_read(address: &str, at: i64) -> bool;
 }
 
 /// One core, with every engine it has as a field.
@@ -111,6 +116,9 @@ pub struct Core {
     /// Whose account is signed in to; empty where that is not known yet.
     pub me: String,
     pub rail: rail::Order,
+    pub chats: Chats,
+    /// What was kept in blocks, for the engine that is to begin with them.
+    pub blocks: Vec<Block>,
     open: bool,
     kept: HashMap<String, String>,
     timers: BTreeMap<&'static str, (i64, Due)>,
@@ -187,6 +195,7 @@ impl Core {
 
     /// What this turn changed. Every watch is worked out again, and sent where it is another than it was.
     fn hand_over(&mut self) -> Parcel {
+        let blocks = self.chats.commit();
         let mut seen = Vec::new();
         let mut watches = std::mem::take(&mut self.watches);
         for watch in &mut watches {
@@ -199,7 +208,7 @@ impl Core {
         }
         self.watches = watches;
         let wake = self.timers.values().map(|(at, _)| *at).chain(self.waiting.values().map(|it| it.until)).min();
-        Parcel { kept: std::mem::take(&mut self.to_keep), seen, asked: std::mem::take(&mut self.to_ask), wake }
+        Parcel { kept: std::mem::take(&mut self.to_keep), blocks, seen, asked: std::mem::take(&mut self.to_ask), wake }
     }
 }
 
@@ -247,12 +256,13 @@ pub mod tests {
         /// Questions not answered yet: the ticket, which it is, and what was given.
         pub asked: Vec<Asked>,
         kept: HashMap<String, String>,
+        blocks: BTreeMap<String, Vec<u8>>,
     }
 
     impl Device {
         pub fn new<'a>(kept: impl IntoIterator<Item = (&'a str, &'a str)>) -> Self {
             let kept = kept.into_iter().map(|(name, value)| (name.to_owned(), value.to_owned())).collect();
-            let mut device = Self { core: Core::default(), now: 0, wake: None, asked: Vec::new(), kept };
+            let mut device = Self { core: Core::default(), now: 0, wake: None, asked: Vec::new(), kept, blocks: BTreeMap::new() };
             device.open_again();
             device
         }
@@ -260,7 +270,8 @@ pub mod tests {
         pub fn open_again(&mut self) {
             self.asked.clear();
             let kept = self.kept.iter().map(|(name, value)| Kept { name: name.clone(), value: value.clone() }).collect();
-            self.turn(|core| _begin(core, kept));
+            let blocks = self.blocks();
+            self.turn(|core| _begin(core, kept, blocks));
         }
 
         pub fn turn<T>(&mut self, what: impl FnOnce(&mut Core) -> T) -> T {
@@ -269,6 +280,12 @@ pub mod tests {
             let said = what(&mut self.core);
             let parcel = self.core.hand_over();
             self.kept.extend(parcel.kept.into_iter().map(|one| (one.name, one.value)));
+            for block in parcel.blocks {
+                match block.bytes {
+                    Some(bytes) => self.blocks.insert(block.name, bytes),
+                    None => self.blocks.remove(&block.name),
+                };
+            }
             self.asked.extend(parcel.asked);
             self.wake = parcel.wake;
             said
@@ -280,6 +297,10 @@ pub mod tests {
 
         pub fn kept(&self, name: &str) -> &str {
             self.kept.get(name).map_or("", String::as_str)
+        }
+
+        pub fn blocks(&self) -> Vec<Block> {
+            self.blocks.iter().map(|(name, bytes)| Block { name: name.clone(), bytes: Some(bytes.clone()) }).collect()
         }
 
         /// Lets time go by, waking the core whenever it wants to be.
@@ -321,7 +342,7 @@ pub mod tests {
 
     fn begin(core: u32) {
         let kept = vec![Kept { name: "rail_order".into(), value: ORDER.into() }];
-        assert_eq!(ask(core, 5, "_begin", |out| kept.put(out)).0, DONE);
+        assert_eq!(ask(core, 5, "_begin", |out| (kept.put(out), Vec::<Block>::new().put(out)).1).0, DONE);
     }
 
     #[test]
@@ -329,7 +350,7 @@ pub mod tests {
         begin(1);
         let (_, said) = ask(1, 6, "rail", |out| 9u32.put(out));
         assert_eq!(seen(&parcel(&said)), [(9, Rail { order: ORDER.into(), shared: ORDER.into(), at: 1 })]);
-        assert_eq!(parcel(&ask(1, 7, "_wake", |_| {}).1), Parcel { kept: vec![], seen: vec![], asked: vec![], wake: None });
+        assert_eq!(parcel(&ask(1, 7, "_wake", |_| {}).1), Parcel { kept: vec![], blocks: vec![], seen: vec![], asked: vec![], wake: None });
 
         let (went, said) = ask(1, 8, "rail_move", |out| (vec!["c:a", "c:b"].put(out), "c:b".put(out), (-1i32).put(out)).2);
         let (moved, parcel) = (r#"["c:b","c:a"]"#, parcel(&said));

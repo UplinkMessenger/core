@@ -1,0 +1,983 @@
+//! Conversations with friends by username, and the person's notes to themself: what comes and what goes, each kept once,
+//! what has been read, and what the account's other devices are handed.
+//!
+//! The same message can come here by several ways and at several times: from the friend, as a copy from another device of
+//! the account, and in the history such a device hands over. Knowing it again is most of what is done here
+//! ([`Chats::held`], [`same_moment`]).
+//!
+//! Who is a friend is told by whoever runs the core, until that is known here too.
+mod carry;
+#[cfg(not(target_family = "wasm"))]
+mod database;
+mod marks;
+mod shelf;
+
+use crate::calls::Refusal;
+use crate::running::{Core, note_read};
+use crate::{calls, wire};
+use marks::{ChatMark, Marks};
+pub use shelf::Block;
+use shelf::{ChatState, Head, Memory, Placed, Row, STEP, Shelf, on_a_calendar};
+use std::collections::HashSet;
+
+wire! {
+    /// A conversation as the list has it.
+    pub struct ChatLine {
+        pub id: i64,
+        /// The friend's `@username`.
+        pub address: String,
+        /// Another number whenever something in it changed that its page shows.
+        pub rev: u32,
+        pub made: i64,
+        /// The last message in it, of a very long one the start.
+        pub last: Option<ChatRow>,
+        pub unread: bool,
+        /// What was written up to then has been read, on this device or another of the account's.
+        pub read_at: i64,
+        pub archived: bool,
+        pub pinned: bool,
+        pub muted: bool,
+        pub draft: Option<String>,
+    }
+    pub struct ChatList {
+        /// Another number whenever the list itself changed.
+        pub rev: u32,
+        pub chats: Vec<ChatLine>,
+    }
+    /// One message, or a line about a call.
+    pub struct ChatRow {
+        pub id: i64,
+        pub body: String,
+        /// When it was written, in milliseconds.
+        pub at: i64,
+        /// Whether it is the person's own.
+        pub out: bool,
+        pub state: ChatState,
+        /// What a line that is no message is about: `call`.
+        pub notice: Option<String>,
+    }
+    /// Where a message that came is kept.
+    pub struct ChatKept {
+        pub thread: i64,
+        /// When it is kept as written, which is later than it says where it is news to someone who has read further.
+        pub at: i64,
+        /// Whether it was not here before.
+        pub added: bool,
+        /// Whether the person is to be told: it is new, and the conversation unread and not muted.
+        pub tell: bool,
+    }
+    /// The friend's messages nobody has read yet.
+    pub struct ChatUnread {
+        pub total: u32,
+        /// The newest of them, the oldest first.
+        pub rows: Vec<ChatRow>,
+    }
+    /// A message as the devices of an account hand it to one another.
+    pub struct PastRow {
+        pub body: String,
+        pub at: i64,
+        pub out: bool,
+        /// Its own name; empty where it has none.
+        pub mid: String,
+        /// When the device that hands it over kept it.
+        pub kept: i64,
+    }
+    pub struct PastChat {
+        pub address: String,
+        /// Oldest first.
+        pub rows: Vec<PastRow>,
+    }
+    /// The person's word on a conversation.
+    pub struct ChatSaid {
+        /// The mark and the address, as in `pinned:@maya`.
+        pub name: String,
+        /// When it was said; below 0 where it was taken off.
+        pub at: i64,
+    }
+}
+
+calls! {
+    turn {
+        /// Opens the conversations kept in the database at `file`; without one, those in the blocks the core began with,
+        /// and what changes is handed over as such. Their numbers start from `base`.
+        pub fn chats_begin(core: &mut Core, file: Option<&str>, base: i64) -> Result<(), Refusal> {
+            let shelf = open(file, &std::mem::take(&mut core.blocks)).map_err(Refusal)?;
+            core.chats = Chats::on(shelf, base, Marks::kept(core.kept(MARKS)));
+            Ok(())
+        }
+        /// Takes in conversations as they were kept before the core had them, or as an older version has left them since.
+        /// Whether they can be read.
+        pub fn chats_import(core: &mut Core, text: &[u8]) -> bool {
+            let now = core.now;
+            carry::All::read(text).is_some_and(|all| {
+                core.chats.import(all, now);
+                true
+            })
+        }
+        /// All of them in the form they had before, for an older version to find.
+        pub fn chats_export(core: &mut Core) -> Vec<u8> {
+            core.chats.export()
+        }
+        /// Tells who the friends are: the usernames of those who said yes, and all that are in the list for any reason.
+        /// Whether two conversations became one, where a friend was known by another name for a while.
+        pub fn chats_friends(core: &mut Core, yes: Vec<&str>, all: Vec<&str>) -> bool {
+            core.chats.friends = yes.iter().map(|name| name.to_lowercase()).collect();
+            core.chats.join(&all, core.now)
+        }
+        /// Tells whether the person's notes to themself are kept here.
+        pub fn chats_notes(core: &mut Core, here: bool) {
+            core.chats.notes = here;
+            if here {
+                core.chats.thread(NOTES, core.now);
+            }
+        }
+        /// Something a friend wrote. `fresh`: it comes from the friend, and is news whatever its time says; else it is
+        /// a copy another device of the account passed on. `mid` is its own name, and one that is here is not kept again.
+        pub fn chat_in(core: &mut Core, address: &str, body: &str, at: i64, fresh: bool, mid: Option<&str>) -> ChatKept {
+            let now = core.now;
+            let chats = &mut core.chats;
+            let t = chats.thread(address, now);
+            let mut row = Row::said(body, at, false, ChatState::Received, mid);
+            if let Some(had) = chats.held(t, &row, now) {
+                return ChatKept { thread: chats.all[t].head.id, at: had.at, added: false, tell: false };
+            }
+            if fresh {
+                row.at = chats.news_at(t, row.at);
+            }
+            let at = row.at;
+            let row = chats.new_row(row, now);
+            chats.insert(t, row);
+            came(core, t, at, false);
+            let head = &core.chats.changed(t).head;
+            ChatKept { thread: head.id, at, added: true, tell: head.unread && !head.muted }
+        }
+        /// Something the person wrote; the row it is. `at`: when, for one written on another device of the account, whose
+        /// `state` it then has.
+        pub fn chat_out(core: &mut Core, address: &str, body: &str, at: Option<i64>, mid: Option<&str>, state: Option<ChatState>) -> i64 {
+            let now = core.now;
+            let chats = &mut core.chats;
+            let t = chats.thread(address, now);
+            let row = Row::said(body, at.unwrap_or(now), true, state.unwrap_or(ChatState::Sending), mid);
+            if let Some(had) = chats.held(t, &row, now) {
+                // Answered all the same: what came before the answer has been read, however it came to be here.
+                if had.out && chats.read_to(t, had.at) {
+                    chats.changed(t);
+                }
+                return had.id;
+            }
+            let row = chats.new_row(row, now);
+            let (id, written) = (row.id, row.at);
+            match at {
+                None => chats.append(t, row),
+                Some(_) => chats.insert(t, row),
+            }
+            chats.all[t].head.draft = None;
+            chats.read_to(t, written);
+            chats.changed(t);
+            id
+        }
+        /// Something the person wrote that no way would take.
+        pub fn chat_not_sent(core: &mut Core, address: &str, body: &str) -> i64 {
+            let now = core.now;
+            let chats = &mut core.chats;
+            let t = chats.thread(address, now);
+            let row = Row { id: chats.next_id(), ..Row::said(body, now, true, ChatState::Failed, None) };
+            chats.append(t, row);
+            chats.changed(t).head.id
+        }
+        /// What became of a message of the person's. That it was sent is news only of one on its way: another device
+        /// that passes it back knows no more than that it went.
+        pub fn chat_state(core: &mut Core, id: i64, state: ChatState) {
+            let now = core.now;
+            let chats = &mut core.chats;
+            let Some(mut at) = chats.shelf.row(id) else { return };
+            if state == ChatState::Sent && at.row.state != ChatState::Sending {
+                return;
+            }
+            let was = at.row.handed();
+            at.row.state = state;
+            // Kept from when it first went: until then it is handed to no other device, and one that caught up
+            // meanwhile would never hear of it.
+            if !was && at.row.handed() {
+                at.row.kept = Some(chats.kept_now(now));
+            }
+            chats.shelf.put(&at);
+            let t = chats.at(at.thread).expect("a row's conversation");
+            chats.changed(t);
+        }
+        /// Takes back a message that is still on its way.
+        pub fn chat_take_back(core: &mut Core, id: i64) {
+            if core.chats.shelf.row(id).is_some_and(|at| at.row.state == ChatState::Sending) {
+                chat_delete_row(core, id);
+            }
+        }
+        /// Takes a message away, whatever became of it.
+        pub fn chat_delete_row(core: &mut Core, id: i64) {
+            let Some(at) = core.chats.shelf.row(id) else { return };
+            core.chats.shelf.drop_row(id);
+            let t = core.chats.at(at.thread).expect("a row's conversation");
+            core.chats.changed(t);
+        }
+        /// A line about a call. One that was missed is unread.
+        pub fn chat_call(core: &mut Core, address: &str, body: &str, at: i64, out: bool) {
+            let now = core.now;
+            let chats = &mut core.chats;
+            let t = chats.thread(address, now);
+            let state = if out { ChatState::Sent } else { ChatState::Received };
+            let mut row = Row { id: chats.next_id(), notice: Some("call".into()), ..Row::said(body, at, out, state, None) };
+            if !out {
+                row.at = chats.news_at(t, row.at);
+            }
+            let at = row.at;
+            chats.append(t, row);
+            if !out {
+                came(core, t, at, false);
+            }
+            core.chats.changed(t);
+        }
+        /// The conversation with `address`, made where there is none.
+        pub fn chat_with(core: &mut Core, address: &str) -> i64 {
+            let t = core.chats.thread(address, core.now);
+            core.chats.all[t].head.id
+        }
+        /// The newest `most` rows, the newest first; all of them where that is 0.
+        pub fn chat_rows(core: &mut Core, thread: i64, most: u32) -> Vec<ChatRow> {
+            let most = if most == 0 { usize::MAX } else { most as usize };
+            core.chats.shelf.before(thread, i64::MAX, most).into_iter().map(|at| shown(at.row)).collect()
+        }
+        /// What the friend wrote that nobody has read yet, and the newest `most` of it.
+        pub fn chat_unread(core: &mut Core, thread: i64, most: u32) -> ChatUnread {
+            let chats = &mut core.chats;
+            let Some(t) = chats.at(thread) else { return ChatUnread { total: 0, rows: Vec::new() } };
+            let mut rows = chats.shelf.written(thread, false, chats.all[t].head.read_at + 1, i64::MAX, usize::MAX);
+            rows.retain(|at| at.row.notice.is_none());
+            rows.sort_unstable_by_key(|at| at.place);
+            let total = rows.len();
+            let rows = rows.drain(total.saturating_sub(most as usize)..).map(|at| shown(at.row)).collect();
+            ChatUnread { total: total as u32, rows }
+        }
+        /// The conversation in front of the person, what comes into it being read as it comes; none, or another's number.
+        pub fn chat_open(core: &mut Core, thread: i64) {
+            core.chats.open = thread;
+        }
+        /// The person has read a conversation up to its newest message. The account's other devices are told.
+        pub fn chat_read(core: &mut Core, thread: i64) {
+            let chats = &mut core.chats;
+            let Some(t) = chats.at(thread) else { return };
+            let newest = chats.newest(t);
+            let moved = chats.read_to(t, newest);
+            if std::mem::take(&mut chats.all[t].head.unread) || moved {
+                let head = chats.changed(t).head.clone();
+                note_read(core, &head.address, head.read_at, |_, _| {});
+            }
+        }
+        /// Another device of the account has read a conversation up to `at`. Whether that is news here.
+        pub fn chat_read_up_to(core: &mut Core, address: &str, at: i64) -> bool {
+            let (now, at) = (core.now, on_a_calendar(at));
+            let chats = &mut core.chats;
+            if !address.starts_with('@') || at <= 0 || (chats.with(address).is_none() && !chats.is_friend(address)) {
+                return false;
+            }
+            let t = chats.thread(address, now);
+            let moved = chats.read_to(t, at);
+            if moved {
+                chats.changed(t);
+            }
+            moved
+        }
+        /// Puts a conversation in the archive, pins it or mutes it, or no longer.
+        pub fn chat_mark(core: &mut Core, thread: i64, mark: ChatMark, on: bool) {
+            let now = core.now;
+            let chats = &mut core.chats;
+            let Some(t) = chats.at(thread) else { return };
+            let from = if mark == ChatMark::Archived { chats.newest_in(t) } else { 0 };
+            let head = &mut chats.all[t].head;
+            *flag(head, mark) = on;
+            chats.marks.say(mark, &head.address, on, now, from);
+            chats.changed(t);
+            keep_marks(core);
+        }
+        /// Notes how the conversations stood before the person's words on them were kept.
+        pub fn chats_find_marks(core: &mut Core) {
+            let chats = &mut core.chats;
+            let mut new = false;
+            for t in 0..chats.all.len() {
+                let head = chats.all[t].head.clone();
+                if !head.address.starts_with('@') {
+                    continue;
+                }
+                // Notes are pinned by the app itself, so only their being unpinned is anybody's word.
+                if head.pinned != (head.address == NOTES) {
+                    new |= chats.marks.found(ChatMark::Pinned, &head.address, head.pinned, 1);
+                }
+                if head.muted {
+                    new |= chats.marks.found(ChatMark::Muted, &head.address, true, 1);
+                }
+                if head.archived {
+                    let at = chats.newest_in(t);
+                    new |= chats.marks.found(ChatMark::Archived, &head.address, true, at);
+                }
+            }
+            if new {
+                keep_marks(core);
+            }
+        }
+        /// Takes the account's words on the conversations, the newer of each and this device's being what stands.
+        pub fn chats_take_marks(core: &mut Core, said: Vec<ChatSaid>) {
+            let chats = &mut core.chats;
+            let fresh: HashSet<_> = said.into_iter().filter(|it| chats.marks.take(&it.name, on_a_calendar(it.at))).map(|it| it.name).collect();
+            if fresh.is_empty() {
+                return;
+            }
+            let mut changed = false;
+            for t in 0..chats.all.len() {
+                let address = &chats.all[t].head.address;
+                if ChatMark::ALL.iter().any(|mark| fresh.contains(&marks::name(*mark, address))) && chats.marked(t) {
+                    chats.set(t);
+                    changed = true;
+                }
+            }
+            chats.rev += u32::from(changed);
+            keep_marks(core);
+        }
+        /// Keeps what is half written in a conversation; nothing, where it is empty.
+        pub fn chat_draft(core: &mut Core, thread: i64, text: &str) {
+            let Some(t) = core.chats.at(thread) else { return };
+            let draft = Some(text.to_owned()).filter(|text| !text.is_empty());
+            if core.chats.all[t].head.draft != draft {
+                core.chats.all[t].head.draft = draft;
+                core.chats.set(t);
+            }
+        }
+        pub fn chats_delete(core: &mut Core, threads: Vec<i64>) {
+            let had = core.chats.all.len();
+            for thread in threads {
+                if let Some(t) = core.chats.at(thread) {
+                    core.chats.remove(t);
+                }
+            }
+            core.chats.rev += u32::from(core.chats.all.len() != had);
+        }
+        /// What is held here of the conversations with friends, for another device of the account: the newest `most` of
+        /// each, of those this device kept at or after `since` and before `before`. All of them where nothing is said.
+        pub fn chats_history(core: &mut Core, most: Option<u32>, since: Option<i64>, before: Option<i64>) -> Vec<PastChat> {
+            core.chats.history(most.map_or(usize::MAX, |most| most as usize), since.unwrap_or(i64::MIN), before.unwrap_or(i64::MAX))
+        }
+        /// Keeps what another device of the account holds of a conversation, [`HANDED`] rows at most, each in its place
+        /// and none twice. `read_at` is how far that device has read it, where it says. How many were new.
+        pub fn chat_keep_history(core: &mut Core, address: &str, rows: Vec<PastRow>, read_at: Option<i64>) -> u32 {
+            let (now, chats, read_at) = (core.now, &mut core.chats, read_at.map(on_a_calendar));
+            if !chats.hands_over(address) {
+                return 0;
+            }
+            if rows.is_empty() {
+                read_at.map(|at| chat_read_up_to(core, address, at));
+                return 0;
+            }
+            let t = chats.thread(address, now);
+            let fresh = chats.not_held(t, &rows[..rows.len().min(HANDED)], now);
+            let marked = read_at.is_some_and(|at| chats.read_to(t, at));
+            let (new, came_in) = (fresh.len() as u32, fresh.iter().filter(|row| !row.out).map(|row| row.at).max());
+            if new > 0 {
+                chats.straighten(t);
+                for row in fresh {
+                    chats.insert(t, row);
+                }
+                if let Some(at) = came_in.filter(|_| read_at.is_some()) {
+                    came(core, t, at, true);
+                }
+            }
+            if new > 0 || marked {
+                core.chats.changed(t);
+            } else {
+                core.chats.set(t);
+            }
+            new
+        }
+    }
+    watch {
+        /// Every conversation there is.
+        pub fn chats(core: &Core) -> ChatList {
+            let line = |it: &Chat| {
+                let head = it.head.clone();
+                ChatLine {
+                    id: head.id,
+                    address: head.address,
+                    rev: it.rev,
+                    made: head.made,
+                    last: it.last.clone(),
+                    unread: head.unread,
+                    read_at: head.read_at,
+                    archived: head.archived,
+                    pinned: head.pinned,
+                    muted: head.muted,
+                    draft: head.draft,
+                }
+            };
+            ChatList { rev: core.chats.rev, chats: core.chats.all.iter().map(line).collect() }
+        }
+    }
+}
+
+/// The address of the person's notes to themself.
+const NOTES: &str = "@:notes";
+/// What the person's words on them are kept under.
+const MARKS: &str = "chat_marks";
+/// The most taken from one handover.
+const HANDED: usize = 300;
+/// How close two that say the same are where they are one message, in milliseconds.
+const NEAR: i64 = 5000;
+/// The same for what a friend wrote, where the later of the two times is one a device of the account made.
+const NEAR_IN: i64 = 10 * 60 * 1000;
+/// How a message ends that was cut to fit its part of a handover.
+const CUT: &str = "… (cut: the whole message is on your other device)";
+/// As much of a message as the list is given.
+const SHOWN: usize = 2000;
+
+/// The conversations of a core that is running.
+#[derive(Default)]
+pub struct Chats {
+    shelf: Desk,
+    all: Vec<Chat>,
+    marks: Marks,
+    /// The usernames of the friends, in small letters.
+    friends: HashSet<String>,
+    notes: bool,
+    open: i64,
+    base: i64,
+    /// The next row's number, and the last time one was kept at.
+    next: i64,
+    last_kept: i64,
+    rev: u32,
+}
+
+/// Where they stand: in memory until they are opened.
+struct Desk(Box<dyn Shelf>);
+
+impl Default for Desk {
+    fn default() -> Self {
+        Self(Box::new(Memory::default()))
+    }
+}
+impl std::ops::Deref for Desk {
+    type Target = Box<dyn Shelf>;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl std::ops::DerefMut for Desk {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+
+/// A conversation, with what of it is held at hand.
+struct Chat {
+    head: Head,
+    last: Option<ChatRow>,
+    rev: u32,
+}
+
+#[cfg(not(target_family = "wasm"))]
+fn open(file: Option<&str>, blocks: &[Block]) -> Result<Desk, String> {
+    match file {
+        Some(file) => Ok(Desk(Box::new(database::Database::open(Some(file.as_ref()))?))),
+        None => in_memory(blocks),
+    }
+}
+#[cfg(target_family = "wasm")]
+fn open(_: Option<&str>, blocks: &[Block]) -> Result<Desk, String> {
+    in_memory(blocks)
+}
+fn in_memory(blocks: &[Block]) -> Result<Desk, String> {
+    Ok(Desk(Box::new(Memory::from(blocks).ok_or("what was kept can't be read")?)))
+}
+
+fn shown(row: Row) -> ChatRow {
+    ChatRow { id: row.id, body: row.body, at: row.at, out: row.out, state: row.state, notice: row.notice }
+}
+
+fn flag(head: &mut Head, mark: ChatMark) -> &mut bool {
+    match mark {
+        ChatMark::Pinned => &mut head.pinned,
+        ChatMark::Muted => &mut head.muted,
+        ChatMark::Archived => &mut head.archived,
+    }
+}
+
+fn keep_marks(core: &mut Core) {
+    core.keep(MARKS, core.chats.marks.to_keep());
+}
+
+/// Something of the friend's written at `at` is in a conversation now: read as it comes where that is in front of the
+/// person, unread where it is newer than what has been read.
+///
+/// News brings an archived conversation back to the list, and so does what was written after it was archived, though
+/// another device read it first: it came back there as it was written. What is `past` was handed over by another
+/// device. Archived over there after it came, it was there to be seen; archived here, where it had not come yet, it
+/// is news, and the other devices are told that the conversation is back.
+fn came(core: &mut Core, t: usize, at: i64, past: bool) {
+    let chats = &mut core.chats;
+    let newest_in = chats.newest_in(t);
+    let head = &mut chats.all[t].head;
+    let archived = chats.marks.of(ChatMark::Archived, &head.address).unwrap_or(0);
+    let news = at > head.read_at;
+    let mut said = false;
+    if past && archived > 0 && at <= archived {
+        if news && head.archived && chats.marks.said_here(ChatMark::Archived, &head.address) {
+            head.archived = false;
+            chats.marks.say(ChatMark::Archived, &head.address, false, core.now, newest_in);
+            said = true;
+        }
+    } else if news || (archived > 0 && at > archived) {
+        head.archived = false;
+    }
+    if head.id == chats.open {
+        if chats.read_to(t, at) {
+            let head = chats.all[t].head.clone();
+            note_read(core, &head.address, head.read_at, |_, _| {});
+        }
+    } else if news {
+        head.unread = true;
+    }
+    if said {
+        keep_marks(core);
+    }
+}
+
+/// Whether two that say the same, written at `a` and at `b`, can be one message where no name tells: near one another.
+///
+/// What a friend wrote can be further apart, where the later time is one a device of the account made: news is kept
+/// just after what had been read, a millisecond after another row, and only on the device it came to first. Without
+/// that sign, two that say "ok" minutes apart are two messages.
+fn same_moment(a: i64, b: i64, out: bool, is_written: impl FnOnce(i64) -> bool) -> bool {
+    let apart = (a - b).abs();
+    apart <= NEAR || (!out && apart <= NEAR_IN && is_written(a.max(b) - 1))
+}
+
+/// Whether `cut`, a message cut short, is as much of `body` as fitted: that is the whole of it, or cut somewhere else.
+fn cut_from(cut: &str, body: &str) -> bool {
+    let (a, b) = (cut.strip_suffix(CUT).unwrap_or(cut), body.strip_suffix(CUT).unwrap_or(body));
+    !a.is_empty() && !b.is_empty() && (b.starts_with(a) || (body.ends_with(CUT) && a.starts_with(b)))
+}
+
+impl Chats {
+    fn on(mut shelf: Desk, base: i64, marks: Marks) -> Self {
+        let mut chats = Self { marks, base, open: -1, ..Self::default() };
+        chats.next = shelf.note("next").unwrap_or(base + 1);
+        chats.last_kept = shelf.note("last kept").unwrap_or(0);
+        chats.all = shelf.heads().into_iter().map(|head| Chat { head, last: None, rev: 0 }).collect();
+        chats.shelf = shelf;
+        for t in 0..chats.all.len() {
+            chats.look_at_last(t);
+        }
+        chats
+    }
+
+    /// Everything this turn changed is kept. What a browser is to write of it.
+    pub fn commit(&mut self) -> Vec<Block> {
+        self.shelf.commit()
+    }
+
+    fn at(&self, thread: i64) -> Option<usize> {
+        self.all.iter().position(|it| it.head.id == thread)
+    }
+    fn with(&self, address: &str) -> Option<usize> {
+        let address = address.to_lowercase();
+        self.all.iter().position(|it| it.head.address.to_lowercase() == address)
+    }
+    fn is_friend(&self, address: &str) -> bool {
+        address.strip_prefix('@').is_some_and(|name| self.friends.contains(&name.to_lowercase()))
+    }
+    /// Whether the account's devices hand one another this conversation: with a friend of the account signed in to now,
+    /// never of one that was signed in to before, and the person's notes.
+    fn hands_over(&self, address: &str) -> bool {
+        self.is_friend(address) || (address == NOTES && self.notes)
+    }
+
+    fn thread(&mut self, address: &str, now: i64) -> usize {
+        if let Some(t) = self.with(address) {
+            return t;
+        }
+        // An odd number made from the address, past any that is taken.
+        let hash = address.to_lowercase().bytes().fold(0x811c_9dc5_u32, |hash, byte| (hash ^ u32::from(byte)).wrapping_mul(0x0100_0193));
+        let mut id = self.base + i64::from(hash & 0x3fff_ffff | 1);
+        while self.at(id).is_some() {
+            id += 2;
+        }
+        let head = Head { id, address: address.into(), made: now, pinned: address == NOTES, ..Head::default() };
+        self.all.push(Chat { head, last: None, rev: 0 });
+        let t = self.all.len() - 1;
+        self.marked(t);
+        self.set(t);
+        t
+    }
+
+    fn remove(&mut self, t: usize) {
+        let chat = self.all.remove(t);
+        self.shelf.drop_head(chat.head.id);
+    }
+
+    /// Keeps what a conversation is beside its rows.
+    fn set(&mut self, t: usize) {
+        self.look_at_last(t);
+        self.shelf.set_head(&self.all[t].head);
+    }
+    fn look_at_last(&mut self, t: usize) {
+        let chat = &mut self.all[t];
+        chat.last = self.shelf.before(chat.head.id, i64::MAX, 1).pop().map(|at| shown(at.row)).map(|mut row| {
+            row.body.truncate(row.body.floor_char_boundary(SHOWN));
+            row
+        });
+    }
+    /// The same, and its page is to be drawn again.
+    fn changed(&mut self, t: usize) -> &Chat {
+        self.set(t);
+        self.all[t].rev += 1;
+        &self.all[t]
+    }
+
+    fn next_id(&mut self) -> i64 {
+        self.next += 1;
+        self.shelf.set_note("next", self.next);
+        self.next - 1
+    }
+    /// When a row is kept: never the same time twice, and never back. So "all that was kept since" cuts between two
+    /// rows wherever it is asked from. When a message was written can't say that: it may be long on its way.
+    fn kept_now(&mut self, now: i64) -> i64 {
+        self.last_kept = now.max(self.last_kept + 1);
+        self.shelf.set_note("last kept", self.last_kept);
+        self.last_kept
+    }
+    /// The row a message becomes that is kept now.
+    fn new_row(&mut self, said: Row, now: i64) -> Row {
+        Row { id: self.next_id(), kept: Some(self.kept_now(now)), ..said }
+    }
+
+    /// Puts a row after all others, whatever its time.
+    fn append(&mut self, t: usize, row: Row) {
+        let thread = self.all[t].head.id;
+        if self.shelf.after(thread, row.at, false).is_some() {
+            self.all[t].head.jumbled = true;
+        }
+        let place = self.shelf.before(thread, i64::MAX, 1).pop().map_or(0, |last| last.place + STEP);
+        self.shelf.put(&Placed { thread, place, row });
+    }
+
+    /// Puts a row before the first that was written after it.
+    fn insert(&mut self, t: usize, row: Row) {
+        let Head { id: thread, jumbled, .. } = self.all[t].head;
+        let Some(next) = self.shelf.after(thread, row.at, jumbled) else { return self.append(t, row) };
+        let room = |chats: &mut Self| chats.shelf.before(thread, next, 1).pop().map_or(STEP, |before| next - before.place);
+        if room(self) < 2 {
+            self.make_room(thread, next);
+        }
+        let place = next - room(self) / 2;
+        self.shelf.put(&Placed { thread, place, row });
+    }
+
+    /// Moves as few of the rows before `next` apart as leaves room between them all, and before it.
+    fn make_room(&mut self, thread: i64, next: i64) {
+        let mut most = 32;
+        loop {
+            let mut rows = self.shelf.before(thread, next, most + 1);
+            let start = if rows.len() > most { rows.pop().map(|at| at.place) } else { None };
+            let parts = rows.len() as i64 + 1;
+            let step = start.map_or(STEP, |start| (next - start) / parts);
+            if step >= STEP / 16 {
+                for (at, n) in rows.iter_mut().zip(1..) {
+                    at.place = next - step * n;
+                    self.shelf.put(at);
+                }
+                return;
+            }
+            most *= 4;
+        }
+    }
+
+    /// All rows of a conversation, in order.
+    fn rows(&mut self, thread: i64) -> Vec<Placed> {
+        let mut rows = self.shelf.before(thread, i64::MAX, usize::MAX);
+        rows.reverse();
+        rows
+    }
+    fn put_in_order(&mut self, rows: Vec<Placed>) {
+        for (n, mut at) in rows.into_iter().enumerate() {
+            let place = n as i64 * STEP;
+            if at.place != place {
+                at.place = place;
+                self.shelf.put(&at);
+            }
+        }
+    }
+    /// Puts all rows in the order they were written in.
+    fn straighten(&mut self, t: usize) {
+        if std::mem::take(&mut self.all[t].head.jumbled) {
+            let mut rows = self.rows(self.all[t].head.id);
+            rows.sort_by_key(|at| at.row.at);
+            self.put_in_order(rows);
+        }
+    }
+
+    fn newest_of(&mut self, t: usize, out: bool) -> Option<i64> {
+        self.shelf.written(self.all[t].head.id, out, i64::MIN, i64::MAX, 1).pop().map(|at| at.row.at)
+    }
+    fn newest_in(&mut self, t: usize) -> i64 {
+        self.newest_of(t, false).unwrap_or(0)
+    }
+    /// When the newest thing in it was written; when it was made, where nothing is.
+    fn newest(&mut self, t: usize) -> i64 {
+        self.newest_of(t, false).max(self.newest_of(t, true)).unwrap_or(self.all[t].head.made)
+    }
+    fn is_written(&mut self, thread: i64, at: i64) -> bool {
+        [false, true].into_iter().any(|out| !self.shelf.written(thread, out, at, at, 1).is_empty())
+    }
+
+    /// Moves how far it has been read forward, never back. Whether it moved.
+    fn read_to(&mut self, t: usize, at: i64) -> bool {
+        if at <= self.all[t].head.read_at {
+            return false;
+        }
+        self.all[t].head.read_at = at;
+        if self.all[t].head.unread && self.newest_in(t) <= at {
+            self.all[t].head.unread = false;
+        }
+        true
+    }
+
+    /// When something that has just come from the friend is kept as written: as they say, or just after what has been
+    /// read where their clock is behind. Else an answer would arrive read, above the message it answers.
+    fn news_at(&self, t: usize, at: i64) -> i64 {
+        at.max(self.all[t].head.read_at + 1)
+    }
+
+    /// The row of a message that is here already: the one kept under its name, whatever it says and whenever. Else the
+    /// nearest that has no name, says the same and was written at the same moment, which takes the name. None is, of a
+    /// message without a name.
+    ///
+    /// One of the person's own that never went is on its way again then, or went from another device.
+    fn held(&mut self, t: usize, said: &Row, now: i64) -> Option<Row> {
+        let (thread, mid) = (self.all[t].head.id, said.mid.as_deref()?);
+        if let Some(had) = self.shelf.named(thread, mid) {
+            return Some(had.row);
+        }
+        let mut near = self.alike(thread, said.at, said.out, |row| row.mid.is_none() && row.body == said.body, |_| false)?;
+        near.row.mid = Some(mid.into());
+        if near.row.state == ChatState::Failed && said.out {
+            near.row.state = said.state;
+            if near.row.handed() {
+                near.row.kept = Some(self.kept_now(now));
+            }
+        }
+        self.shelf.put(&near);
+        self.set(t);
+        Some(near.row)
+    }
+
+    /// The message nearest to `at` that is `like` it and of the same moment. `also` says of a time whether it is another
+    /// row's, beside those that are here.
+    fn alike(&mut self, thread: i64, at: i64, out: bool, like: impl Fn(&Row) -> bool, also: impl Fn(i64) -> bool) -> Option<Placed> {
+        let within = if out { NEAR } else { NEAR_IN };
+        let mut near = self.shelf.written(thread, out, at - within, at + within, usize::MAX);
+        near.retain(|it| it.row.notice.is_none() && like(&it.row));
+        near.sort_unstable_by_key(|it| ((it.row.at - at).abs(), it.place));
+        near.into_iter().find(|it| same_moment(it.row.at, at, out, |time| also(time) || self.is_written(thread, time)))
+    }
+
+    /// Those of `rows` that are not here, as they will be kept. One that is here takes the name it is handed over with,
+    /// and stands for one of them alone: two that say "ok" are two messages.
+    fn not_held(&mut self, t: usize, rows: &[PastRow], now: i64) -> Vec<Row> {
+        let thread = self.all[t].head.id;
+        let state = |out| if out { ChatState::Sent } else { ChatState::Received };
+        let rows: Vec<_> = rows.iter().map(|it| Row::said(&it.body, it.at, it.out, state(it.out), Some(&it.mid))).collect();
+        let times: HashSet<i64> = rows.iter().map(|row| row.at).collect();
+        // What each name stands for by now, whether or not that row keeps it.
+        let mut names = HashSet::new();
+        let mut taken = HashSet::new();
+        let mut fresh = Vec::new();
+        for mut row in rows.into_iter().filter(|row| !row.body.is_empty()) {
+            let mid = row.mid.clone();
+            if let Some(mid) = &mid {
+                if names.contains(mid) {
+                    continue;
+                }
+                if let Some(had) = self.shelf.named(thread, mid) {
+                    taken.insert(had.row.id);
+                    continue;
+                }
+            }
+            let is_cut = row.body.ends_with(CUT);
+            let same = |had: &Row| !taken.contains(&had.id) && had.body == row.body && (mid.is_none() || had.mid.is_none());
+            if let Some(mut near) = self.alike(thread, row.at, row.out, same, |time| times.contains(&time)) {
+                taken.insert(near.row.id);
+                if mid.is_some() && !is_cut {
+                    near.row.mid.clone_from(&mid);
+                    self.shelf.put(&near);
+                }
+                names.extend(mid);
+                continue;
+            }
+            if is_cut {
+                // The message it was cut from is here: this device's own, handed back to it.
+                let whole = |had: &Row| !taken.contains(&had.id) && cut_from(&row.body, &had.body);
+                if let Some(near) = self.alike(thread, row.at, row.out, whole, |time| times.contains(&time)) {
+                    taken.insert(near.row.id);
+                    continue;
+                }
+                // Kept under no name: under its own it would be taken for the whole of it when that comes.
+                row.mid = None;
+            }
+            fresh.push(self.new_row(row, now));
+            names.extend(mid);
+        }
+        fresh
+    }
+
+    /// Puts a conversation as the person said. Whether that changed it. An archive from before the friend last wrote is
+    /// over, and is not put back.
+    fn marked(&mut self, t: usize) -> bool {
+        let newest_in = self.newest_in(t);
+        let head = &mut self.all[t].head;
+        let was = head.clone();
+        for &mark in ChatMark::ALL {
+            match self.marks.of(mark, &head.address) {
+                Some(said) if mark != ChatMark::Archived || said < 0 || newest_in <= said => *flag(head, mark) = said > 0,
+                _ => {}
+            }
+        }
+        *head != was
+    }
+
+    /// Joins the conversation kept under `@name@relay` into `@name`'s, where the friend is known as `name` alone now. A
+    /// friend labelled by their relay for a while wrote into one of that name. Whether any was.
+    fn join(&mut self, all: &[&str], now: i64) -> bool {
+        let known: HashSet<String> = all.iter().map(|name| name.to_lowercase()).collect();
+        let labelled: Vec<_> = self.all.iter().map(|it| (it.head.id, it.head.address.to_lowercase())).collect();
+        let mut joined = false;
+        for (id, address) in labelled {
+            let Some((name, plain)) = address.strip_prefix('@').and_then(|name| Some((name, name.split_once('@')?.0))) else { continue };
+            if plain.is_empty() || known.contains(name) || !known.contains(plain) {
+                continue;
+            }
+            let into = self.thread(&format!("@{plain}"), now);
+            let from = self.at(id).expect("one of the list");
+            let thread = self.all[into].head.id;
+            let mut rows = self.rows(thread);
+            rows.extend(self.rows(id));
+            rows.sort_by_key(|at| at.row.at);
+            for (n, at) in rows.iter_mut().enumerate() {
+                (at.thread, at.place) = (thread, n as i64 * STEP);
+                self.shelf.put(at);
+            }
+            let gone = self.all[from].head.clone();
+            let head = &mut self.all[into].head;
+            head.unread |= gone.unread;
+            head.read_at = head.read_at.max(gone.read_at);
+            head.pinned |= gone.pinned;
+            head.draft = head.draft.take().or(gone.draft);
+            head.jumbled = false;
+            self.changed(into);
+            self.remove(from);
+            joined = true;
+        }
+        self.rev += u32::from(joined);
+        joined
+    }
+
+    fn history(&mut self, most: usize, since: i64, before: i64) -> Vec<PastChat> {
+        let threads: Vec<_> =
+            self.all.iter().map(|it| (it.head.id, it.head.address.clone())).filter(|(_, address)| self.hands_over(address)).collect();
+        let mut past = Vec::new();
+        for (thread, address) in threads {
+            let mut rows = Vec::new();
+            let mut from = i64::MAX;
+            // From the newest back, some at a time.
+            while rows.len() < most {
+                let page = self.shelf.before(thread, from, 256);
+                let Some(last) = page.last() else { break };
+                from = last.place;
+                rows.extend(page.into_iter().map(|at| at.row).filter(|row| row.handed() && (since..before).contains(&row.kept_at())));
+            }
+            rows.truncate(most);
+            rows.reverse();
+            if !rows.is_empty() {
+                let row = |row: Row| PastRow { kept: row.kept_at(), body: row.body, at: row.at, out: row.out, mid: row.mid.unwrap_or_default() };
+                past.push(PastChat { address, rows: rows.into_iter().map(row).collect() });
+            }
+        }
+        past
+    }
+
+    fn import(&mut self, all: carry::All, now: i64) {
+        let first = self.shelf.note("imported").is_none();
+        if !first && all.is_ours() {
+            return;
+        }
+        self.shelf.set_note("imported", now);
+        for mut thread in all.threads {
+            let mut head = thread.head(now);
+            let rows: Vec<Row> = std::mem::take(&mut thread.rows).into_iter().map(Into::into).collect();
+            if first {
+                self.last_kept = rows.iter().filter_map(|row| row.kept).fold(self.last_kept, i64::max);
+                self.next = rows.iter().map(|row| row.id + 1).fold(self.next, i64::max);
+                // Kept by a version from before read marks: one that is read is read up to its newest message.
+                if !head.unread && head.read_at == 0 {
+                    head.read_at = rows.iter().map(|row| row.at).max().unwrap_or(head.made);
+                }
+                head.jumbled = !rows.is_sorted_by_key(|row| row.at);
+                for (n, row) in rows.into_iter().enumerate() {
+                    self.shelf.put(&Placed { thread: head.id, place: n as i64 * STEP, row });
+                }
+                self.all.push(Chat { head, last: None, rev: 0 });
+                self.set(self.all.len() - 1);
+            } else {
+                self.absorb(head, rows, now);
+            }
+        }
+        self.next = self.next.max(all.next.unwrap_or(0));
+        self.shelf.set_note("next", self.next);
+        self.shelf.set_note("last kept", self.last_kept);
+        self.rev += 1;
+    }
+
+    /// Takes in a conversation an older version went on with: what is new in it, what became of what is here, and how the
+    /// person left it.
+    fn absorb(&mut self, head: Head, rows: Vec<Row>, now: i64) {
+        let t = self.thread(&head.address, now);
+        let thread = self.all[t].head.id;
+        for row in rows {
+            let same = |had: &Placed| had.thread == thread && had.row.at == row.at && had.row.body == row.body;
+            let had = match &row.mid {
+                Some(mid) => self.shelf.named(thread, mid),
+                None => None,
+            };
+            match had.or_else(|| self.shelf.row(row.id).filter(same)) {
+                Some(mut had) => {
+                    if (had.row.state, &had.row.mid) != (row.state, &row.mid) {
+                        (had.row.state, had.row.mid) = (row.state, row.mid);
+                        self.shelf.put(&had);
+                    }
+                }
+                None => {
+                    let row = Row { id: self.next_id(), kept: Some(self.kept_now(now)), ..row };
+                    self.insert(t, row);
+                }
+            }
+        }
+        self.read_to(t, head.read_at);
+        let here = &mut self.all[t].head;
+        (here.archived, here.pinned, here.muted, here.draft) = (head.archived, head.pinned, head.muted, head.draft);
+        let is_news = self.newest_in(t) > self.all[t].head.read_at;
+        self.all[t].head.unread = head.unread && is_news;
+        self.changed(t);
+    }
+
+    fn export(&mut self) -> Vec<u8> {
+        let heads: Vec<_> = self.all.iter().map(|it| Head { jumbled: false, ..it.head.clone() }).collect();
+        let threads = heads.iter().map(|head| carry::Thread::of(head, self.rows(head.id).iter().map(|at| (&at.row).into()).collect())).collect();
+        serde_json::to_vec(&carry::All::of(self.next, threads)).expect("what is held can be written")
+    }
+}
+
+#[cfg(test)]
+mod tests;

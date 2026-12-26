@@ -27,3 +27,7 @@ CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
 OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
+
+# SQLite
+
+The database the core keeps conversations in is SQLite, which its authors have put in the public domain. It is built and asked through rusqlite 0.42.0, copyright (c) 2014 The rusqlite developers, under the same MIT licence as above.

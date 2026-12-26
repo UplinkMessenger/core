@@ -18,6 +18,9 @@ class _Seat implements Host {
     sent.add('$kind $keep $body');
     return true;
   }
+
+  @override
+  Future<bool> noteRead(String address, int at) async => true;
 }
 
 const _both = ['c:a', 'c:b'];
