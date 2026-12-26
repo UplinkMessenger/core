@@ -131,26 +131,63 @@ questions! {
     pub fn note_read(address: &str, at: i64);
 }
 
-/// One core, with every engine it has as a field.
-#[derive(Default)]
-pub struct Core {
-    /// When this turn is, in milliseconds since 1970, by the clock of whoever runs the core.
-    pub now: i64,
-    /// Whose account is signed in to; empty where that is not known yet.
-    pub me: String,
-    pub rail: Part<rail::Order>,
-    pub chats: Part<Chats>,
-    /// What was kept in blocks, each engine's until it begins with them.
-    pub blocks: Vec<Block>,
-    open: bool,
-    kept: HashMap<String, String>,
-    timers: BTreeMap<&'static str, (i64, Due)>,
-    questions: u32,
-    waiting: BTreeMap<u32, Waiting>,
-    watches: Vec<Watch>,
-    /// What this turn has for its parcel so far.
-    to_keep: Vec<Kept>,
-    to_ask: Vec<Asked>,
+/// What is asked of an engine at the end of a turn that changed it.
+pub trait Engine {
+    /// Has what changed kept: in the database, or in the blocks it gives.
+    fn commit(&mut self) -> Vec<Block> {
+        Vec::new()
+    }
+    /// Its watches have seen what changed.
+    fn settle(&mut self) {}
+}
+
+macro_rules! engines {
+    ($( $(#[doc = $doc:literal])* $name:ident: $engine:ty, )*) => {
+        /// One core, with every engine it has as a field.
+        #[derive(Default)]
+        pub struct Core {
+            /// When this turn is, in milliseconds since 1970, by the clock of whoever runs the core.
+            pub now: i64,
+            /// Whose account is signed in to; empty where that is not known yet.
+            pub me: String,
+            $( $(#[doc = $doc])* pub $name: Part<$engine>, )*
+            /// What was kept in blocks, each engine's until it begins with them.
+            pub blocks: Vec<Block>,
+            open: bool,
+            kept: HashMap<String, String>,
+            timers: BTreeMap<&'static str, (i64, Due)>,
+            questions: u32,
+            waiting: BTreeMap<u32, Waiting>,
+            watches: Vec<Watch>,
+            /// What this turn has for its parcel so far.
+            to_keep: Vec<Kept>,
+            to_ask: Vec<Asked>,
+        }
+
+        const PARTS: usize = [$(stringify!($name)),*].len();
+
+        impl Core {
+            fn marks(&self) -> [&Mark; PARTS] {
+                [$( &self.$name.mark ),*]
+            }
+            fn commit(&mut self) -> Vec<Block> {
+                let mut blocks = Vec::new();
+                $( if self.$name.mark.changed.get() { blocks.extend(self.$name.commit()); } )*
+                blocks
+            }
+            fn settle(&mut self) {
+                $( if self.$name.mark.changed.get() { self.$name.settle(); } )*
+                self.marks().iter().for_each(|mark| mark.changed.set(false));
+            }
+        }
+    };
+}
+
+engines! {
+    /// The order of the rail.
+    rail: rail::Order,
+    /// Conversations with friends.
+    chats: Chats,
 }
 
 /// One engine of the core. It notes that it was read and that it was changed, so a watch is worked out again only when
@@ -206,8 +243,6 @@ struct Watch {
     read: [bool; PARTS],
 }
 
-const PARTS: usize = 2;
-
 impl Core {
     /// What is kept under a name; empty where nothing is.
     pub fn kept(&self, name: &str) -> &str {
@@ -257,14 +292,10 @@ impl Core {
         }
     }
 
-    fn marks(&self) -> [&Mark; PARTS] {
-        [&self.rail.mark, &self.chats.mark]
-    }
-
     /// What this turn changed. A watch that was worked out from any of it is worked out again, and sent where it is another
     /// than it was.
     fn hand_over(&mut self) -> Parcel {
-        let blocks = if self.chats.mark.changed.get() { self.chats.commit() } else { Vec::new() };
+        let blocks = self.commit();
         let mut seen = Vec::new();
         let mut watches = std::mem::take(&mut self.watches);
         for watch in &mut watches {
@@ -283,10 +314,7 @@ impl Core {
                 seen.push(Seen { watch: watch.id, what: now.0 });
             }
         }
-        if self.chats.mark.changed.get() {
-            self.chats.settle();
-        }
-        self.marks().iter().for_each(|mark| mark.changed.set(false));
+        self.settle();
         self.watches = watches;
         let wake = self.timers.values().map(|(at, _)| *at).chain(self.waiting.values().map(|it| it.until)).min();
         Parcel { kept: std::mem::take(&mut self.to_keep), blocks, seen, asked: std::mem::take(&mut self.to_ask), wake }

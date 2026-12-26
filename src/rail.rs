@@ -7,7 +7,7 @@
 //!
 //! What is on the rail is the face's to say (`present`). A key kept for something not there now, a workspace whose
 //! network is signed out for the moment, keeps its place for when it comes back. Anything new goes to the end.
-use crate::running::{Core, send_mine};
+use crate::running::{Core, Engine, send_mine};
 use crate::text::is_gap;
 use crate::{calls, wire};
 use serde::Serialize;
@@ -213,6 +213,8 @@ pub struct Order {
     speaks: bool,
     failed: u32,
 }
+
+impl Engine for Order {}
 
 /// An order as it was kept or sent; none where it is no list. What is no entry in it is passed over.
 fn read(order: &str) -> Option<Vec<Entry>> {

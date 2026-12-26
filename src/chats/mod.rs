@@ -14,7 +14,7 @@ mod shelf;
 
 use crate::blocks::{Block, take_own};
 use crate::calls::Refusal;
-use crate::running::{Core, note_read};
+use crate::running::{Core, Engine, note_read};
 use crate::{calls, wire};
 #[cfg(not(target_family = "wasm"))]
 pub use database::{FIRST_READ, TABLES};
@@ -621,6 +621,16 @@ fn cut_from(cut: &str, body: &str) -> bool {
     !a.is_empty() && !b.is_empty() && (b.starts_with(a) || (body.ends_with(CUT) && a.starts_with(b)))
 }
 
+impl Engine for Chats {
+    fn commit(&mut self) -> Vec<Block> {
+        self.shelf.0.as_mut().map_or_else(Vec::new, |shelf| shelf.commit())
+    }
+    fn settle(&mut self) {
+        self.gone.clear();
+        self.all.iter_mut().for_each(|it| it.news = false);
+    }
+}
+
 impl Chats {
     fn on(mut shelf: Desk, base: i64, marks: Marks) -> Self {
         let mut chats = Self { marks, base, open: -1, ..Self::default() };
@@ -632,16 +642,6 @@ impl Chats {
             chats.look_at_last(t);
         }
         chats
-    }
-
-    /// Everything this turn changed is kept. What a browser is to write of it.
-    pub fn commit(&mut self) -> Vec<Block> {
-        self.shelf.0.as_mut().map_or_else(Vec::new, |shelf| shelf.commit())
-    }
-    /// And said.
-    pub fn settle(&mut self) {
-        self.gone.clear();
-        self.all.iter_mut().for_each(|it| it.news = false);
     }
 
     fn at(&self, thread: i64) -> Option<usize> {
