@@ -60,10 +60,13 @@ void main() {
     });
   }
 
-  test('a file that is no database is refused, and left as it is', () async {
+  test('a file that is no database is put aside as it is, and one that can not be opened refused', () async {
     final file = File('${folder.path}/chats')..writeAsStringSync('not one' * 999);
     final core = Core({}, keep: (_, _) {}, host: _Seat(), opened: (_) {});
-    await expectLater(core.chatsBegin(file.path, 0), throwsA(isA<CoreRefusal>()));
-    expect(file.readAsStringSync(), 'not one' * 999);
+    expect(await core.chatsBegin(file.path, 0), isFalse);
+    final aside = folder.listSync().whereType<File>().singleWhere((it) => it.path.contains('.unreadable-'));
+    expect(aside.readAsStringSync(), 'not one' * 999);
+    await expectLater(core.chatsBegin(folder.path, 0), throwsA(isA<CoreRefusal>()));
+    await core.end();
   });
 }
