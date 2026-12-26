@@ -153,6 +153,8 @@ mod tests {
         let it = Database::open(Some(&path), 0, false).unwrap();
         assert_eq!(it.find("SELECT value FROM notes", [], |row| row.get::<_, i64>(0)), [1]);
         assert_eq!(it.find("SELECT name FROM spaces", [], |row| row.get::<_, String>(0)), ["1"]);
+        // Windows deletes no open file.
+        drop(it);
         std::fs::remove_file(&path).unwrap();
     }
 }
