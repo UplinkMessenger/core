@@ -12,7 +12,7 @@ use crate::json;
 use crate::json::Json;
 use crate::relays::address::Hosted;
 use crate::relays::link::LinkPhase;
-use crate::running::{Core, circle_ask, circle_hop, relay_use};
+use crate::running::{Core, Next, circle_ask, circle_hop, relay_use};
 use crate::time::SECOND;
 use crate::{calls, wire};
 use std::collections::{HashSet, VecDeque};
@@ -108,9 +108,6 @@ struct Away {
     reach: CirclesReach,
 }
 
-/// Goes on once all of Uplink's relays have answered.
-type Then = Box<dyn FnOnce(&mut Core) + Send>;
-
 #[derive(Default)]
 pub struct Fallback {
     on: Option<OnCircle>,
@@ -118,7 +115,8 @@ pub struct Fallback {
     /// When it looks next, and whether it is at it.
     next: Option<i64>,
     looking: bool,
-    waiting: Option<Then>,
+    /// Goes on once all of Uplink's relays have answered.
+    waiting: Option<Next>,
     down_since: Option<i64>,
     /// The circles whose keeper is not to see this device's address, until Uplink's relays are back.
     declined: HashSet<String>,

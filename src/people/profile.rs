@@ -6,7 +6,7 @@ use super::outside::{FriendNews, Way, friend_did, friend_news, say, sign};
 use super::{Did, FriendVouches, No, People, devices, homes, name_watch};
 use crate::json;
 use crate::json::{Json, Map};
-use crate::running::Core;
+use crate::running::{Core, Next};
 use crate::signed::{Vouch, WalletWord, is_username, newer_wallet, split_username, tidy_username};
 use crate::text::units;
 use crate::time::{HOUR, MINUTE};
@@ -38,8 +38,6 @@ impl Wallet {
         Self { word, told: told.iter().filter_map(Json::str).map(Into::into).collect(), signing: false }
     }
 }
-
-type Next = Box<dyn FnOnce(&mut Core) + Send>;
 
 /// Says something to one friend after another, each once it went to the one before.
 fn to_each(core: &mut Core, mut ids: VecDeque<String>, tell: fn(&mut Core, &str, Next)) {

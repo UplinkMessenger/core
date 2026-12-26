@@ -5,7 +5,7 @@
 //! line by line, only who changed. What is heard of someone counts only as far as a seal or a signature goes.
 mod devices;
 pub mod friend;
-mod homes;
+pub mod homes;
 mod introductions;
 mod list;
 mod name_watch;
@@ -189,7 +189,8 @@ calls! {
     turn {
         /// Begins as the account `me`, with the list of friends as it was kept, and before anything else here is asked.
         pub fn people_begin(core: &mut Core, me: AccountKey, list: &str) {
-            let left = core.people.all.iter().map(|it| it.friend.id.clone()).collect();
+            let left = Vec::from_iter(core.people.all.iter().map(|it| it.friend.id.clone()));
+            left.iter().for_each(|id| crate::net::homes::friend_gone(core, id));
             let own = |name: &str| core.kept(&format!("{name}:{}", me.id));
             *core.people = People {
                 ready: true,
@@ -210,6 +211,7 @@ calls! {
             for friend in friend::read_list(list) {
                 core.people.set(friend);
             }
+            homes::route_all(core);
             moves::tell_soon(core);
         }
         /// Has what waits be said, in a moment and then every few minutes: the app runs with this account from now on.
@@ -241,12 +243,10 @@ calls! {
             devices::part_changed(core, part);
         }
         /// The relay this account is signed in to, whenever something of it changed; with no addresses where there is none.
-        /// Where the routes were begun anew they know nobody's home, and are told of all after it was said there is none.
         pub fn people_relay(core: &mut Core, relay: RelayHere) {
             let people = &mut *core.people;
             let relay = Some(relay).filter(|it| !it.dialled.is_empty());
             let had = std::mem::replace(&mut people.relay, relay);
-            people.homes.mine = people.relay.as_ref().and_then(|it| homes::Mine::read(&it.home));
             people.place_all();
             let Some(relay) = people.relay.as_ref() else { return };
             let another = had.as_ref().is_none_or(|had| had.dialled != relay.dialled);
@@ -328,10 +328,6 @@ calls! {
         /// Tells every friend which wallet is this account's, signed, each of them once.
         pub fn friends_tell_wallet(core: &mut Core, chain: i64, address: &str) {
             profile::say_wallet(core, chain, address);
-        }
-        /// Tells the friends on this relay that the account goes elsewhere, before it does.
-        pub fn friends_tell_leaving(core: &mut Core, number: u32) {
-            homes::tell_before_leaving(core, number);
         }
         /// Joins a list of friends that another device or a copy of the account held, and `gone`, whom it let go of and
         /// when, to the one here. How many friends are new.

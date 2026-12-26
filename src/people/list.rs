@@ -1,10 +1,11 @@
 //! The list of friends: who is in it and who was let go of, what a list from elsewhere brings, and who is someone else
 //! now. A block or a removal wins over any older list.
 use super::friend::{ASKED, BLOCKED, CONTESTED, Friend, INVITED, WAS_MOST, YES};
-use super::outside::{AccountKey, FriendNews, RelayHere, friend_home, friend_news};
+use super::outside::{AccountKey, FriendNews, RelayHere, friend_news};
 use super::requests::Waits;
 use super::{FriendRow, People, WalletSaid, introductions, name_watch, new_devices, numbers, profile, write_numbers};
 use crate::json::Json;
+use crate::net::homes;
 use crate::running::Core;
 use crate::signed::tidy_username;
 use std::collections::HashMap;
@@ -279,15 +280,15 @@ pub fn changed(core: &mut Core) {
 /// Has the routes know where a friend lives.
 pub fn route(core: &mut Core, id: &str) {
     let friend = core.people.get(id).filter(|it| it.is(YES) || it.is(ASKED));
-    if let Some(home) = friend.and_then(|it| it.home.as_ref()).map(Json::to_string) {
-        friend_home(core, id, &home);
+    if let Some(home) = friend.and_then(|it| it.home.clone()) {
+        homes::friend_lives(core, &home);
     }
 }
 
 /// Lets go of all that is held of someone but their place in the list.
 fn forget(core: &mut Core, id: &str) {
     friend_news(core, id, FriendNews::Plays, "");
-    friend_home(core, id, "");
+    homes::friend_gone(core, id);
     profile::forget_vouches(core, id);
     changed(core);
 }

@@ -60,7 +60,6 @@ pub enum Told {
     Given(String, i64),
     Met(u32, RelayMet),
     HomesDone(u32),
-    BeforeLeaving,
     Whois(u32, Whois),
     OwnKept,
     Measure(Vec<String>),
@@ -105,7 +104,6 @@ pub fn told(question: u32, given: &[u8]) -> Told {
         "link_given" => Told::Given(it(f), it(f)),
         "relay_met" => Told::Met(it(f), it(f)),
         "homes_done" => Told::HomesDone(it(f)),
-        "before_leaving" => Told::BeforeLeaving,
         "whois_said" => Told::Whois(it(f), it(f)),
         "own_kept" => Told::OwnKept,
         "relays_measure" => Told::Measure(it(f)),
@@ -338,7 +336,6 @@ impl Phone {
                         Some(bytes(RouteTook { how, why: if how == RouteHow::Failed { "it broke".into() } else { String::new() } }))
                     }
                     Told::Given(_, within) => Some(bytes(*within)),
-                    Told::BeforeLeaving => Some(bytes(true)),
                     Told::OwnKept => Some(bytes(self.has_kept)),
                     Told::MayMove => {
                         let may = self.may.as_ref().map(|it| bytes(it.clone()));

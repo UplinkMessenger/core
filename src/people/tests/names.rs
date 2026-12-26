@@ -335,7 +335,7 @@ fn what_was_found_is_kept_until_it_is_known_whose_it_is() {
     let (keys, kept) = (world.phones[0].keys.clone(), world.phones[0].device.kept("name_watch").to_owned());
     world.phones[0].keys = Keys { id: String::new(), key: String::new(), secret: Vec::new() };
     world.phones[0].restart();
-    let relay = RelayHere { address: HOME.into(), dialled: HOME.into(), up: true, since: NOON, home: String::new() };
+    let relay = RelayHere { address: HOME.into(), dialled: HOME.into(), up: true, since: NOON };
     world.phones[0].turn(|core| people_relay(core, relay));
     world.wait(HOUR);
     assert_eq!(world.phones[0].device.kept("name_watch"), kept);

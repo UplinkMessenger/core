@@ -11,11 +11,12 @@ use super::{fallback, own_number, run, using, visits};
 use crate::crypto::random;
 use crate::json;
 use crate::json::Json;
+use crate::people;
 use crate::relays::address::{canonical, hub_of_host, is_ghost_relay, may_ask};
 use crate::relays::here::RelayInUse;
 use crate::relays::link::{Link, LinkMode, LinkPhase};
 use crate::relays::visit::{Answer, Found, Why};
-use crate::running::{Core, before_leaving, homes_done, link_given, link_sign, whois_said};
+use crate::running::{Core, homes_done, link_given, link_sign, whois_said};
 use crate::signed::{GOOD_FOR, HomeIs, HomeRecord, MOST_HOMES};
 use crate::text::base64;
 use crate::time::{DAY, MINUTE, SECOND};
@@ -97,6 +98,7 @@ calls! {
             let others = Json::read(core.kept(OTHERS)).map(|it| it.members().iter().filter_map(|(at, when)| Some((at.clone(), when.int()?))).collect());
             let (me, key, others) = (me.into(), base64::encode(key), others.unwrap_or_default());
             core.net.homes = Homes { me, key, mine, count, others, pace: pace.unwrap_or(PACE), touched: true, ..Homes::default() };
+            people::homes::route_all(core);
         }
         /// The link to the relay the account uses; none where it lets go of it.
         pub fn homes_at(core: &mut Core, link: Option<u32>) {
@@ -117,37 +119,11 @@ calls! {
             run(core);
         }
         /// The account is about to move to the relay with this address, dialled at `url` with this pass phrase. That relay is
-        /// given the record first, then the one that is left, and then whoever `before_leaving` tells. `homes_done` says
+        /// given the record first, then the one that is left, and then the friends whose relay that is. `homes_done` says
         /// under `number` that the move can be made.
         pub fn homes_move(core: &mut Core, number: u32, address: &str, url: &str, pass: Option<&str>) {
             queue(core, Job::Move(Move { number, address: address.into(), url: url.into(), pass: pass.map(Into::into) }));
             run(core);
-        }
-        /// A record of this account's own that another of its devices told, as JSON.
-        pub fn homes_of_mine(core: &mut Core, said: &str) {
-            let homes = &core.net.homes;
-            if let Some(it) = Json::read(said).and_then(|it| HomeRecord::check(&it, core.now, Some(&homes.me), Some(&homes.key))) {
-                of_mine(core, &it);
-            }
-            run(core);
-        }
-        /// Where friends live, by their records as JSON, each already checked: the relay is given those of friends who live on
-        /// another.
-        pub fn homes_give(core: &mut Core, all: Vec<&str>) {
-            for json in all {
-                let Some(it) = Json::read(json).as_ref().and_then(HomeRecord::read) else { continue };
-                let (id, one) = (it.name, (it.homes, json.to_owned()));
-                give(core, &one);
-                core.net.homes.friends.insert(id, one);
-            }
-            run(core);
-        }
-        /// These are no friends any more.
-        pub fn homes_forget(core: &mut Core, all: Vec<&str>) {
-            for id in all {
-                core.net.homes.friends.remove(id);
-                core.net.homes.said_again.remove(id);
-            }
         }
         /// Who has a username on the relay at `host`: this account's relay is asked, where it talks to others; and that relay
         /// itself where it does not or got no answer, unless `through` says to ask no one else. `whois_said` says it.
@@ -310,6 +286,17 @@ impl Homes {
     /// The highest count that a record of this account's is known to have.
     fn known(&self) -> i64 {
         self.count.max(self.mine.as_ref().map_or(0, |it| it.count.into()))
+    }
+
+    #[cfg(test)]
+    pub fn live(&mut self, record: &str) {
+        self.mine = HomeRecord::read(&Json::read(record).unwrap());
+    }
+
+    /// Where a friend lives, as the relay is told; none where nothing is known of it.
+    #[cfg(test)]
+    pub fn of_friend(&self, id: &str) -> Option<&str> {
+        self.friends.get(id).map(|it| &*it.1)
     }
 
     fn next_count(&self, now: i64) -> u32 {
@@ -509,6 +496,7 @@ fn is_mine(core: &mut Core, record: HomeRecord) {
     core.keep(RECORD, record.to_json().to_string());
     let homes = &mut core.net.homes;
     (homes.mine, homes.unsigned, homes.touched) = (Some(record), false, true);
+    people::homes::tell_soon(core);
 }
 
 /// Keeps a record as this device's, and gives it to the relay.
@@ -581,7 +569,7 @@ fn left(core: &mut Core) {
     let Some(it) = &mut core.net.homes.moving else { return };
     (it.stage, it.until) = (Stage::Telling, until);
     let number = it.number;
-    before_leaving(core, move |core, _| {
+    people::homes::tell_before_leaving(core, move |core| {
         if core.net.homes.moving.as_ref().is_some_and(|it| it.number == number && matches!(it.stage, Stage::Telling)) {
             done(core, number);
             run(core);
@@ -665,6 +653,36 @@ fn own_there(core: &mut Core, said: &Json) {
     } else {
         of_mine(core, &record);
     }
+}
+
+/// Where this account lives, as it signed it itself; none until it has.
+pub fn mine(core: &Core) -> Option<&HomeRecord> {
+    core.net.homes.mine.as_ref()
+}
+
+/// Another device of this account said that it lives there.
+pub fn heard_own(core: &mut Core, record: &Json) {
+    let homes = &core.net.homes;
+    if let Some(it) = HomeRecord::check(record, core.now, Some(&homes.me), Some(&homes.key)) {
+        of_mine(core, &it);
+    }
+    run(core);
+}
+
+/// A friend lives there, by a record that was checked: the relay is given it where that is another.
+pub fn friend_lives(core: &mut Core, record: &Json) {
+    if let Some(it) = HomeRecord::read(record) {
+        let (id, one) = (it.name, (it.homes, record.to_string()));
+        give(core, &one);
+        core.net.homes.friends.insert(id, one);
+        run(core);
+    }
+}
+
+/// This is no friend any more.
+pub fn friend_gone(core: &mut Core, id: &str) {
+    core.net.homes.friends.remove(id);
+    core.net.homes.said_again.remove(id);
 }
 
 fn of_mine(core: &mut Core, record: &HomeRecord) {

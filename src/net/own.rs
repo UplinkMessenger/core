@@ -18,7 +18,7 @@ use crate::packets::envelope::Envelope;
 use crate::packets::packet::MOST;
 use crate::relays::link::{Join, Link, LinkPhase, News};
 use crate::relays::wire::How;
-use crate::running::{Core, net_sent, own_kept};
+use crate::running::{Core, Next, net_sent, own_kept};
 use crate::time::{DAY, HOUR, MINUTE, SECOND};
 use crate::{calls, names, wire};
 use std::collections::{HashMap, VecDeque};
@@ -140,9 +140,6 @@ struct Heard {
     kept_at: i64,
 }
 
-/// What is done once the room is joined, or is not after all.
-type Joined = Box<dyn FnOnce(&mut Core) + Send>;
-
 struct There {
     link: u32,
     key: [u8; 32],
@@ -158,7 +155,8 @@ struct There {
     keeps: VecDeque<String>,
     /// Those being put there to be kept now, and who waits for what becomes of them.
     keeping: HashMap<String, Vec<Then>>,
-    waiting: Vec<(i64, Joined)>,
+    /// What is done once the room is joined, or is not after all.
+    waiting: Vec<(i64, Next)>,
     hello: Hello,
 }
 
@@ -372,7 +370,7 @@ fn changed(core: &mut Core) {
 }
 
 /// Does something once this device is in the room, or it is known that it won't be soon.
-fn when_in(core: &mut Core, then: Joined) {
+fn when_in(core: &mut Core, then: Next) {
     let until = core.now + core.net.own.pace.join;
     let coming = coming(core);
     match &mut core.net.own.there {

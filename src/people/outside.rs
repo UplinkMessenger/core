@@ -3,8 +3,8 @@
 use crate::relays::address::{Hosted, canonical, hub_of_host};
 use crate::relays::choice::{is_home, official};
 pub use crate::running::{
-    friend_did, friend_home, friend_news, friends_here, handing_over, held_name, may_introduce, my_part, my_words_due, name_notice, own_home, say,
-    send_mine, sign, take_my_part, who_is,
+    friend_did, friend_news, friends_here, handing_over, held_name, may_introduce, my_part, my_words_due, name_notice, say, send_mine, sign,
+    take_my_part, who_is,
 };
 use crate::{names, wire};
 
@@ -18,8 +18,6 @@ wire! {
         pub up: bool,
         /// Since when it runs, in milliseconds; 0 where it does not say.
         pub since: i64,
-        /// Where this account lives, as it signed it itself; empty where it has not yet.
-        pub home: String,
     }
     /// An account, and its key in base64.
     pub struct AccountKey {

@@ -218,9 +218,6 @@ questions! {
     pub fn relay_met(link: u32, how: RelayMet);
     /// What was asked for under this number is seen to (`homes_ensure`, `homes_move`).
     pub fn homes_done(number: u32);
-    /// The account moves to another relay, which has its record. The friends that its relay takes something for are told
-    /// now; whether they were.
-    pub fn before_leaving() -> bool;
     /// Who has the username that was asked for (`homes_whois`).
     pub fn whois_said(number: u32, who: Whois);
     /// The account's own room has handed over all it kept for this device. Whether all of it is kept here now.
@@ -270,10 +267,6 @@ questions! {
     pub fn take_my_part(part: &str, at: i64, said: &str);
     /// It is time to look whether the words of the profile are the same in the account's sealed copy.
     pub fn my_words_due();
-    /// Where a friend lives, as they signed it, for the routes to know; empty where that is to be forgotten.
-    pub fn friend_home(id: &str, home: &str);
-    /// Another device of this account signed this as where the account lives.
-    pub fn own_home(record: &str);
     /// Something happened between this account and another: `what` has the payment, or what they play.
     pub fn friend_news(id: &str, news: FriendNews, what: &str);
     /// Something is wrong with this account's username, which the person is to be told.
@@ -446,6 +439,9 @@ impl<T> DerefMut for Part<T> {
 /// What a core does when the time comes, and with the answer to a question: none where it could not be done.
 type Due = fn(&mut Core);
 type Then = Box<dyn FnOnce(&mut Core, Option<&[u8]>) + Send>;
+
+/// What is done once something else is.
+pub type Next = Box<dyn FnOnce(&mut Core) + Send>;
 
 /// A question that was asked, and what its answer is for.
 struct Waiting {

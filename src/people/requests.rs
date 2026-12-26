@@ -7,10 +7,10 @@ use super::{Did, No, homes, name_watch, profile};
 use crate::crypto::name_of;
 use crate::json;
 use crate::json::{Json, Map};
-use crate::net::moves;
+use crate::net::{self, moves};
 use crate::relays::address::{is_relay_host, may_ask};
 use crate::running::Core;
-use crate::signed::{is_username, split_username, tidy_username};
+use crate::signed::{HomeRecord, is_username, split_username, tidy_username};
 use crate::text::base64;
 use crate::time::{DAY, HOUR};
 
@@ -238,8 +238,8 @@ fn ask(core: &mut Core, id: &str, then: impl FnOnce(&mut Core, Went) + Send + 's
     let Some(friend) = core.people.get(id) else { return };
     let mut body = Map(vec![("buddy".into(), "ask".into()), ("k".into(), core.people.me.key.as_str().into())]);
     body.0.extend(profile::said_openly(&core.people).0);
-    if let Some(mine) = &core.people.homes.mine {
-        body.set("h", mine.record.clone());
+    if let Some(mine) = net::homes::mine(core) {
+        body.set("h", mine.to_json());
     }
     if !friend.pay.is_empty() {
         body.set("pay", friend.pay.as_str());
@@ -265,7 +265,7 @@ pub fn ask_again(core: &mut Core, in_turn: bool) {
     if !in_turn {
         return open.iter().for_each(|id| ask(core, id, |_, _| {}));
     }
-    let home = core.people.homes.mine.as_ref().map_or(Json::Null, |mine| mine.record.clone());
+    let home = net::homes::mine(core).map_or(Json::Null, HomeRecord::to_json);
     let says = mark(&json!([profile::said_openly(&core.people), home]).to_string());
     let (due, held): (Vec<_>, Vec<_>) = open.into_iter().partition(|id| is_due(core, id, &says));
     due.iter().for_each(|id| ask_in_turn(core, id, says.clone()));

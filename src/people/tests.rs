@@ -14,6 +14,7 @@ use crate::text::base64;
 use crate::time::{DAY, HOUR};
 use crate::wire::{In, Out, Put, Take};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::sync::{Arc, Mutex};
 
 mod names;
 
@@ -73,7 +74,6 @@ struct Phone {
     did: Vec<Did>,
     news: Vec<(String, FriendNews, String)>,
     notices: Vec<NameChange>,
-    homes: BTreeMap<String, String>,
     parts: BTreeMap<String, String>,
     /// What came for the host: records of its own home.
     heard: Vec<(String, String)>,
@@ -228,7 +228,6 @@ impl World {
             did: Vec::new(),
             news: Vec::new(),
             notices: Vec::new(),
-            homes: BTreeMap::new(),
             parts: BTreeMap::new(),
             heard: Vec::new(),
             said: Vec::new(),
@@ -245,9 +244,12 @@ impl World {
 
     fn at_relay(&mut self, i: usize, address: &str, count: u32) {
         let home = self.phones[i].keys.home(address, count, self.now);
-        let relay = RelayHere { address: address.into(), dialled: address.into(), up: true, since: NOON, home: home.clone() };
-        self.homes.insert(self.id(i), home);
-        self.phones[i].turn(|core| people_relay(core, relay));
+        let relay = RelayHere { address: address.into(), dialled: address.into(), up: true, since: NOON };
+        self.homes.insert(self.id(i), home.clone());
+        self.phones[i].turn(|core| {
+            core.net.homes.live(&home);
+            people_relay(core, relay);
+        });
     }
 
     fn act(&mut self, i: usize, what: impl FnOnce(&mut Core)) -> Option<Did> {
@@ -360,7 +362,6 @@ impl World {
                 let mine = self.phones[i].mine();
                 self.phones[i].turn(|core| people_mine(core, mine));
             }
-            "friend_home" => drop(self.phones[i].homes.insert(text(given).into(), text(given).into())),
             "friend_news" => self.phones[i].news.push((text(given).into(), FriendNews::take(given).unwrap(), text(given).into())),
             "name_notice" => self.phones[i].notices.push(NameChange::take(given).unwrap()),
             "friend_did" => drop((u32::take(given), self.phones[i].did.push(Did::take(given).unwrap()))),
@@ -849,7 +850,7 @@ fn friends_on_two_relays_are_named_by_them_and_told_when_one_moves() {
     assert_eq!(world.phones[0].friends[&bnna.id].username, "bnna@relay.example.org");
     let row = &world.phones[0].rows[&bnna.id];
     assert_eq!((&*row.relay, row.beyond, row.unreached), ("relay.example.org", true, false));
-    assert!(!world.phones[0].homes[&bnna.id].is_empty());
+    assert!(world.phones[0].device.core.net.homes.of_friend(&bnna.id).is_some());
     // Her request names the relay she is on, as it is on another network than his.
     let anna = world.id(0);
     let asking = world.phones[1].friends[&anna].username.clone();
@@ -912,15 +913,20 @@ fn everyone_here_is_told_before_the_account_goes_elsewhere() {
     world.wait(MINUTE);
     world.phones[0].said.clear();
     world.at_relay(0, HOME, 2);
-    let did = world.act(0, |core| friends_tell_leaving(core, 5)).unwrap();
-    assert_eq!((did.no, world.phones[0].said.iter().filter(|it| it.1 == "home").count()), (None, 3));
-    assert_eq!(world.act(0, |core| friends_tell_leaving(core, 6)).unwrap().no, None, "with nobody left to tell it is done at once");
-    // It goes on elsewhere before all were told: whoever waited hears of each.
+    let told = Arc::new(Mutex::new(Vec::new()));
+    let leave = |number| {
+        let told = told.clone();
+        move |core: &mut Core| homes::tell_before_leaving(core, move |_| told.lock().unwrap().push(number))
+    };
+    world.act(0, leave(5));
+    assert_eq!((told.lock().unwrap().len(), world.phones[0].said.iter().filter(|it| it.1 == "home").count()), (1, 3));
+    world.phones[0].turn(leave(6));
+    assert_eq!(*told.lock().unwrap(), [5, 6], "with nobody left to tell it is done at once");
+    // It goes on elsewhere before all were told: who left last hears of each.
     world.at_relay(0, HOME, 3);
-    (7..9).for_each(|number| world.phones[0].turn(|core| friends_tell_leaving(core, number)));
-    let had = world.phones[0].did.len();
+    (7..9).for_each(|number| world.phones[0].turn(leave(number)));
     world.settle();
-    assert_eq!(world.phones[0].did.len() - had, 2);
+    assert_eq!(*told.lock().unwrap(), [5, 6, 8]);
 }
 
 #[test]

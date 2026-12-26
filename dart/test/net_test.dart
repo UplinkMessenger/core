@@ -48,11 +48,17 @@ class _Seat implements Host {
 
   Future<void> hears(Object? words) => core.linkHeard(link: 1, line: lines.last, all: [(words: true, what: utf8.encode(jsonEncode(words)))]);
 
+  /// Whatever was asked until now is done: turns are taken one after another.
+  Future<void> settled() async {
+    await pumpEventQueue();
+    await core.netSave();
+  }
+
   /// The relay lets it in.
   Future<void> signIn() async {
     await core.linkOpened(link: 1, line: lines.last);
     await hears({'hello': 'ab' * 32, 'v2': true});
-    await pumpEventQueue();
+    await settled();
     await hears({'ok': true, 'held': 0, 'shared': ''});
   }
 
@@ -91,7 +97,7 @@ void main() {
     addTearDown(seat.core.end);
     seat.core.links().listen(seen.addAll);
     Map<Object?, Object?> join() => seat.said.whereType<Map<Object?, Object?>>().lastWhere((it) => it.containsKey('join'));
-    await pumpEventQueue();
+    await seat.settled();
     await seat.signIn();
     expect(seen.last.phase, LinkPhase.up);
     expect(join()['after'], 0);
@@ -106,7 +112,7 @@ void main() {
     expect(seat.kept.keys.where((it) => it.startsWith('hub_room_at|')), hasLength(1));
 
     await expectLater(seat.core.debugFail(), throwsA(isA<CoreFault>()));
-    await pumpEventQueue();
+    await seat.settled();
     expect((seat.opened, seat.lines.length, seen.last.phase), (2, 2, LinkPhase.connecting));
     await seat.signIn();
     expect(join()['after'], greaterThan(0));
@@ -126,7 +132,7 @@ void main() {
       answers: null,
       line: 0,
     ));
-    await pumpEventQueue();
+    await seat.settled();
     final packet = seat.said.whereType<Uint8List>().last;
     await seat.hears({'ack': ByteData.sublistView(packet).getUint32(1), 'here': false});
     expect((seat.sent.single.via, seat.sent.single.held), ('hub', true));

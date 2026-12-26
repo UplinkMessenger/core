@@ -2,7 +2,7 @@
 //! circle's when all of Uplink's are away. A test is the relay, and says what one says.
 use super::*;
 use crate::net::fallback::{FallbackNow, circle_hop_holds, fallback, fallback_begin, fallback_said};
-use crate::net::homes::{HomesNow, Whois, WhoisNo, homes, homes_begin, homes_ensure, homes_forget, homes_give, homes_move, homes_whois};
+use crate::net::homes::{HomesNow, Whois, WhoisNo, friend_gone, friend_lives, homes, homes_begin, homes_ensure, homes_move, homes_whois};
 use crate::net::moves::{AllMoved, MoveTook, StartedOver, move_chosen, moved, moves_begin, moves_heard};
 use crate::net::outside::{RelayOfCircle, RelaysOfCircle};
 use crate::net::own::{OwnHow, OwnSend, names_of, own_begin, own_room, own_send};
@@ -184,7 +184,7 @@ fn a_record_that_the_relay_is_too_busy_for_is_given_again() {
 fn the_relay_is_told_where_friends_live_who_are_on_another() {
     let mut phone = Phone::at_home(1, HERE);
     let (near, far) = (record(2, &[HERE], 5, NOW), record(3, &[THERE], 5, NOW));
-    phone.turn(|core| homes_give(core, vec![&near, &far, "no record"]));
+    phone.turn(|core| [&near, &far].into_iter().for_each(|it| friend_lives(core, &Json::read(it).unwrap())));
     let (link, line, _) = phone.is_let_in(None, 0);
     let who = |said: &[Json]| said.iter().map(|it| it.get("rec").unwrap().get_str("a").unwrap().to_owned()).collect::<Vec<_>>();
     let said = phone.records(link);
@@ -208,7 +208,7 @@ fn the_relay_is_told_where_friends_live_who_are_on_another() {
     assert_eq!((keeps_it(&mut phone, 1), keeps_it(&mut phone, 2)), (1, 0));
     phone.wait(MINUTE);
     assert_eq!(keeps_it(&mut phone, 3), 1);
-    phone.turn(|core| homes_forget(core, vec![&him]));
+    phone.turn(|core| friend_gone(core, &him));
     phone.wait(MINUTE);
     assert_eq!(keeps_it(&mut phone, 4), 0);
 }
@@ -236,10 +236,9 @@ fn a_move_is_told_to_the_new_relay_then_to_the_old_and_then_to_friends() {
     assert!(phone.told.contains(&Told::Close(own, there)));
     let said = phone.records(link);
     assert_eq!((said.len(), names(&said[0])), (1, vec![THERE.to_owned()]));
-    assert!(!phone.told.contains(&Told::BeforeLeaving));
+    assert!(!phone.told.contains(&Told::HomesDone(9)));
     phone.hears(link, line, json!({"dir": "home", "a": &*me, "ok": true, "n": NOW / 1000 + 1}));
-    let after: Vec<_> = phone.told().into_iter().filter(|it| matches!(it, Told::BeforeLeaving | Told::HomesDone(_))).collect();
-    assert_eq!(after, [Told::BeforeLeaving, Told::HomesDone(9)]);
+    assert!(phone.told.contains(&Told::HomesDone(9)));
     // Until it is there no record is made that would take the move back.
     phone.turn(|core| homes_ensure(core, 10));
     assert_eq!(phone.records(link).len(), 0);
@@ -271,7 +270,7 @@ fn a_relay_that_is_left_has_its_time_again_after_it_was_busy() {
     phone.wait(3 * SECOND);
     assert_eq!(phone.records(link).len(), 1);
     phone.wait(4 * SECOND - 1);
-    assert!(!phone.told.contains(&Told::BeforeLeaving));
+    assert!(!phone.told.contains(&Told::HomesDone(9)));
     phone.wait(1);
     assert!(phone.told.contains(&Told::HomesDone(9)));
 }
