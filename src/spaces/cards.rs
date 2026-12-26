@@ -1,6 +1,6 @@
 //! Cards an app built with the SDK puts under a message's words: a trade, an order. What holds here holds in the SDK, by
 //! `vectors/embeds_v1.json`.
-use super::{filled, is_word, put, text};
+use super::{filled, is_word, put};
 use crate::json::{Json, Map};
 use crate::text::{is_gap, units};
 
@@ -56,11 +56,11 @@ impl Card {
             (!value.is_empty()).then(|| (short(one, "n", 40), value))
         };
         let it = Self {
-            kind: text(j, "k").filter(|it| is_kind(it)).unwrap_or_else(|| "card".into()),
+            kind: j.get_text("k").filter(|it| is_kind(it)).unwrap_or_else(|| "card".into()),
             title: short(j, "ti", 120),
             words: short(j, "ds", 1000),
             link: link(j),
-            color: text(j, "c").filter(|it| is_color(it)).map(|it| it.to_ascii_lowercase()),
+            color: j.get_text("c").filter(|it| is_color(it)).map(|it| it.to_ascii_lowercase()),
             facts: list("fl").filter_map(fact).take(8).collect(),
             buttons: list("ac").filter_map(Button::read).take(3).collect(),
             footer: short(j, "ft", 120),
@@ -97,7 +97,7 @@ impl Card {
 impl Button {
     fn read(j: &Json) -> Option<Self> {
         let id = |it: &String| is_word(it, 64, |c| c.is_ascii_alphanumeric() || b"_.:-".contains(&c));
-        let it = Self { label: short(j, "l", 40), link: link(j), id: text(j, "id").filter(id) };
+        let it = Self { label: short(j, "l", 40), link: link(j), id: j.get_text("id").filter(id) };
         (!it.label.is_empty() && (it.link.is_some() || it.id.is_some())).then_some(it)
     }
 
@@ -112,11 +112,11 @@ impl Button {
 
 /// A field's text, trimmed, and cut to `most` letters as the SDK counts them.
 fn short(j: &Json, key: &str, most: usize) -> String {
-    text(j, key).map_or_else(String::new, |it| units::trim(&it).chars().take(most).collect())
+    j.get_text(key).map_or_else(String::new, |it| units::trim(&it).chars().take(most).collect())
 }
 
 fn link(j: &Json) -> Option<String> {
-    let it = text(j, "u")?;
+    let it = j.get_text("u")?;
     let it = units::trim(&it);
     let good = it.get(..8).is_some_and(|start| start.eq_ignore_ascii_case("https://"))
         && it.len() > 8

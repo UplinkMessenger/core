@@ -5,6 +5,7 @@
 //! Whose words are taken, and whether their seals hold, is found out before they come here.
 use super::history::MOST;
 use super::shelf::Message;
+use crate::files::is_hex;
 use crate::json;
 use crate::json::{Json, Map};
 use crate::text::units;
@@ -246,18 +247,9 @@ fn is_emoji(text: &str) -> bool {
     !text.is_empty() && text.chars().count() <= 12 && text.chars().all(is_part)
 }
 
-fn is_tip(id: &str) -> bool {
-    id.len() == 32 && id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
-}
-
 /// A map with its keys as they come, each of them another.
 fn map_of(all: Vec<(String, Json)>) -> Json {
     Json::Map(Map(all))
-}
-
-/// The members of a JSON map; none of anything else.
-pub fn members(of: &Json) -> impl Iterator<Item = &(String, Json)> {
-    of.map().into_iter().flat_map(|it| &it.0)
 }
 
 /// A word as [`Word::without_seal`] has it, with the seal that was said beside it.
@@ -269,12 +261,12 @@ fn word_in(said: &Json, seal: Option<&Json>) -> Option<Word> {
 /// The reactions that `said` tells of, as [`Books::reactions_said`] writes them, no more than would be kept.
 pub fn reactions_in(said: &Json, seals: &Json) -> Vec<Reaction> {
     let mut all = Vec::new();
-    for (message, people) in members(said).take(REACTED) {
-        for (person, on) in members(people) {
+    for (message, people) in said.members().iter().take(REACTED) {
+        for (person, on) in people.members() {
             let seals = seals.get(message).and_then(|it| it.get(person));
-            for (emoji, word) in members(on).take(EMOJI) {
+            for (emoji, word) in on.members().iter().take(EMOJI) {
                 if let Some(Word { what, at, seal }) = word_in(word, seals.and_then(|it| it.get(emoji))) {
-                    let on = what.real() == Some(1.0);
+                    let on = what.is_one();
                     all.push(Reaction { message: message.clone(), person: person.clone(), emoji: emoji.clone(), on, at, seal });
                 }
             }
@@ -286,9 +278,9 @@ pub fn reactions_in(said: &Json, seals: &Json) -> Vec<Reaction> {
 /// The same of votes ([`Books::votes_said`]).
 pub fn votes_in(said: &Json, seals: &Json) -> Vec<Vote> {
     let mut all = Vec::new();
-    for (poll, votes) in members(said).take(POLLS) {
+    for (poll, votes) in said.members().iter().take(POLLS) {
         let seals = seals.get(poll);
-        for (voter, word) in members(votes) {
+        for (voter, word) in votes.members() {
             if let Some(Word { what: Json::List(choices), at, seal }) = word_in(word, seals.and_then(|it| it.get(voter))) {
                 let choices = choices.iter().filter_map(Json::int).collect();
                 all.push(Vote { poll: poll.clone(), voter: voter.clone(), choices, at, seal });
@@ -601,7 +593,7 @@ impl Books {
 
     /// Notes a tip that somebody said they made. Whether it is one, and was not here.
     pub fn tip(&mut self, message: &str, tip: &Tip) -> bool {
-        is_tip(&tip.id)
+        is_hex(&tip.id, 32)
             && (1..=1_000_000).contains(&tip.n)
             && self.line(Book::Tips, message, &tip.id).is_none()
             && self.write(Book::Tips, message, &tip.id, json!({"id": tip.id.as_str(), "by": tip.by.as_str(), "n": tip.n}).to_string())
@@ -652,12 +644,11 @@ impl Books {
 }
 
 pub fn deletion_in(it: &Json) -> Option<Deletion> {
-    let text = |name: &str| Some(it.get(name)?.str()?.to_owned());
+    let text = |name| it.get_str(name).map(str::to_owned);
     Some(Deletion { id: text("id")?, by: text("by")?, seal: text("sl"), writer: text("of") })
 }
 pub fn tip_in(it: &Json) -> Option<Tip> {
-    let text = |name: &str| Some(it.get(name)?.str()?.to_owned());
-    Some(Tip { id: text("id")?, by: text("by")?, n: it.get("n")?.int()? })
+    Some(Tip { id: it.get_str("id")?.into(), by: it.get_str("by")?.into(), n: it.get("n")?.int()? })
 }
 
 /// What waits for a moderator, and who let what through.
@@ -691,8 +682,7 @@ impl Books {
     /// Takes a moderator's signed word that lets a message through, as it is said (`m` the message, `by` whom, `e` as
     /// edited when, `h` with which words). Whether it says more than the one held of them on that message.
     pub fn approve(&mut self, it: &Json) -> bool {
-        let text = |name: &str| it.get(name).and_then(Json::str);
-        let (Some(message), Some(by), Some(new)) = (text("m"), text("by"), approved(it)) else { return false };
+        let (Some(message), Some(by), Some(new)) = (it.get_str("m"), it.get_str("by"), approved(it)) else { return false };
         let had = self.line(Book::Approvals, message, by).and_then(|line| Json::read(&line.said));
         if had.as_ref().and_then(approved).is_some_and(|had| had.0 > new.0 || had == new) {
             return false;

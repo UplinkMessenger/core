@@ -1,7 +1,7 @@
 //! Inboxes: the keys each member's device has a circle's new key sealed to. A device makes its own, says it in the
 //! circle's room signed by the person it is of, and makes another each week, so that a copy of the device is closed out.
 use crate::crypto::{kem_fits, name_of, sha256, verify};
-use crate::files::{hex, unhex};
+use crate::files::{hex, is_hex, unhex};
 use crate::json;
 use crate::json::Json;
 use crate::text::base64;
@@ -45,11 +45,10 @@ impl SaidInbox {
 
     /// What `from` said, as far as can be seen without its signatures. An ML-KEM key that is none is left out.
     pub fn read(from: &str, said: &Json) -> Option<Self> {
-        let text = |name: &str| said.get(name).and_then(Json::str);
-        let hex = |name: &str, length| text(name).filter(|it| is_hex(it, length));
+        let hex = |name: &str, length| said.get_str(name).filter(|it| is_hex(it, length));
         let by = unhex(hex("k", 66)?).filter(|by| name_of(by).as_deref() == Some(from))?;
-        let kem = text("q").and_then(base64::decode).filter(|kem| kem_fits(kem)).zip(hex("sq", 128).and_then(unhex));
-        let signature = unhex(text("sig").filter(|it| it.len() == 128)?)?;
+        let kem = said.get_str("q").and_then(base64::decode).filter(|kem| kem_fits(kem)).zip(hex("sq", 128).and_then(unhex));
+        let signature = unhex(said.get_str("sig").filter(|it| it.len() == 128)?)?;
         Some(Self { id: from.into(), device: hex("d", 32)?.into(), by, key: unhex(hex("b", 66)?)?, signature, kem })
     }
 
@@ -166,11 +165,6 @@ impl Inboxes {
         let theirs = self.checked.iter().filter(|(id, _)| may_have(id)).flat_map(|(_, theirs)| theirs);
         theirs.filter(|it| it.id != me || it.device != device).cloned().collect()
     }
-}
-
-/// Whether a text is that many digits in hex, none a capital.
-pub(super) fn is_hex(text: &str, length: usize) -> bool {
-    text.len() == length && text.bytes().all(|it| matches!(it, b'0'..=b'9' | b'a'..=b'f'))
 }
 
 #[cfg(test)]

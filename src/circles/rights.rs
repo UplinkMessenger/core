@@ -143,7 +143,7 @@ pub(super) fn roles(rest: &Map) -> Vec<Role> {
 /// Who has which roles, of those there are.
 pub(super) fn given(rest: &Map, roles: &[Role]) -> BTreeMap<String, Vec<String>> {
     let known = |j: &Json| j.str().filter(|id| roles.iter().any(|role| role.id == *id)).map(str::to_owned);
-    let all = rest.get("ra").and_then(Json::map).into_iter().flat_map(|all| &all.0);
+    let all = rest.get("ra").into_iter().flat_map(Json::members);
     let read = all.map(|(id, roles)| (id.clone(), roles.list().unwrap_or_default().iter().filter_map(known).collect()));
     read.filter(|(_, roles): &(_, Vec<_>)| !roles.is_empty()).collect()
 }
@@ -154,7 +154,7 @@ pub(super) fn exceptions(rest: &Map, roles: &[Role]) -> Exceptions {
         let all = per.0.iter().map(|(id, one)| (id.clone(), Exception::read(one.str().unwrap_or_default())));
         all.filter(|(id, one)| known(id) && *one != Exception::default()).collect()
     };
-    let all = rest.get("po").and_then(Json::map).into_iter().flat_map(|all| &all.0);
+    let all = rest.get("po").into_iter().flat_map(Json::members);
     all.filter_map(|(seed, per)| Some((seed.clone(), of(per.map()?)))).filter(|(_, per)| !per.is_empty()).collect()
 }
 

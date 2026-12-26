@@ -22,7 +22,7 @@ impl All {
             Some(threads) => threads.list()?.iter().filter_map(Thread::read).collect(),
             None => Vec::new(),
         };
-        Some(Self { core: 0, next: whole(&all, "next").unwrap_or(0), threads })
+        Some(Self { core: 0, next: all.get("next").and_then(Json::whole).unwrap_or(0), threads })
     }
     pub fn of(next: i64, threads: Vec<Thread>) -> Self {
         Self { core: 1, next, threads }
@@ -60,15 +60,15 @@ pub struct Thread {
 impl Thread {
     fn read(it: &Json) -> Option<Self> {
         Some(Self {
-            id: whole(it, "id")?,
-            a: text(it, "a")?,
-            m: whole(it, "m"),
+            id: it.get("id")?.whole()?,
+            a: it.get_text("a")?,
+            m: it.get("m").and_then(Json::whole),
             u: flag(it, "u"),
-            ra: whole(it, "ra").map(on_a_calendar),
+            ra: it.get("ra").and_then(Json::whole).map(on_a_calendar),
             ar: flag(it, "ar"),
             p: flag(it, "p"),
             mu: flag(it, "mu"),
-            d: text(it, "d"),
+            d: it.get_text("d"),
             j: false,
             rows: it.get("rows").and_then(Json::list).unwrap_or_default().iter().filter_map(Row::read).collect(),
         })
@@ -126,25 +126,18 @@ pub struct Row {
 impl Row {
     fn read(it: &Json) -> Option<Self> {
         Some(Self {
-            i: whole(it, "i")?,
-            b: text(it, "b")?,
-            t: whole(it, "t")?,
+            i: it.get("i")?.whole()?,
+            b: it.get_text("b")?,
+            t: it.get("t")?.whole()?,
             o: flag(it, "o"),
-            s: text(it, "s").unwrap_or_default(),
-            n: text(it, "n"),
-            m: text(it, "m"),
-            k: whole(it, "k").map(on_a_calendar),
+            s: it.get_text("s").unwrap_or_default(),
+            n: it.get_text("n"),
+            m: it.get_text("m"),
+            k: it.get("k").and_then(Json::whole).map(on_a_calendar),
         })
     }
 }
 
-fn whole(it: &Json, key: &str) -> Option<i64> {
-    let one = it.get(key)?;
-    one.int().or_else(|| one.real().map(|it| it as i64))
-}
-fn text(it: &Json, key: &str) -> Option<String> {
-    Some(it.get(key)?.text()?.into_owned())
-}
 fn flag(it: &Json, key: &str) -> bool {
     it.get(key).and_then(Json::bool).unwrap_or(false)
 }

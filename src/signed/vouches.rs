@@ -1,6 +1,6 @@
 //! Vouches: one account's signed word that another is who they say, or its taking back. The newest word of one about
 //! another stands, and is good for a year.
-use super::{DAY, NAME, Signature, bytes, is_hex, is_one, signed_by, text};
+use super::{DAY, NAME, Signature, bytes, is_hex, signed_by};
 use crate::crypto::sha256;
 use crate::files::hex;
 use crate::json;
@@ -26,9 +26,9 @@ pub struct Vouch {
 impl Vouch {
     /// The word `json` is; whether it is theirs [`Self::is_from`] says. `of` where what brought it says whom it is of.
     pub fn read(json: &Json, of: Option<&str>) -> Option<Self> {
-        let (by, of) = (text(json, "b")?, of.or_else(|| text(json, "f"))?);
+        let (by, of) = (json.get_str("b")?, of.or_else(|| json.get_str("f"))?);
         let at = json.get("t")?.int().filter(|&at| at > 0)?;
-        let word = Self { by: by.into(), of: of.into(), said: !is_one(json, "x"), at, signature: bytes(json, "s")? };
+        let word = Self { by: by.into(), of: of.into(), said: !json.get("x").is_some_and(Json::is_one), at, signature: bytes(json, "s")? };
         (is_hex(by, NAME) && is_hex(of, NAME)).then_some(word)
     }
 
@@ -326,7 +326,7 @@ impl Vouches {
         let Some(list) = said.get("vo").and_then(Json::list) else { return };
         self.tidy(now);
         let mut floors = self.floors.get(friend).cloned().unwrap_or_default();
-        for (by, at) in said.get("vd").and_then(Json::map).map(|all| &all.0[..]).unwrap_or_default().iter().take(MOST_TOLD) {
+        for (by, at) in said.get("vd").into_iter().flat_map(Json::members).take(MOST_TOLD) {
             let Some(at) = at.int().filter(|&at| is_hex(by, NAME) && at <= now.saturating_add(DAY) && lasts(at, now)) else { continue };
             if floors.get(by).is_none_or(|&before| before < at) {
                 floors.set(by.clone(), at);
@@ -354,7 +354,7 @@ impl Vouches {
                 _ => words.set(by, word),
             }
         }
-        words.0.retain(|(_, word)| !word.said || (!is_one(said, "vh") && counts(word)));
+        words.0.retain(|(_, word)| !word.said || (!said.get("vh").is_some_and(Json::is_one) && counts(word)));
         leave_most(&mut words);
         self.carried.set(friend.into(), words);
         self.floors.set(friend.into(), floors);
@@ -412,7 +412,7 @@ impl Vouches {
     /// Whether this device has a word that the other's telling lacks, and so is to answer with its own.
     pub fn knows_more(&self, said: &Json, now: i64) -> bool {
         let theirs = said.list().unwrap_or_default().iter().take(MOST_TOLD);
-        let theirs = Vec::from_iter(theirs.filter_map(|word| Some((text(word, "f")?, word.get("t")?.int()?))));
+        let theirs = Vec::from_iter(theirs.filter_map(|word| Some((word.get_str("f")?, word.get("t")?.int()?))));
         let last = |of: &str| theirs.iter().rfind(|(its, _)| *its == of).map_or(0, |(_, at)| *at);
         self.newest_given(now).iter().any(|word| last(&word.of) < word.at)
     }

@@ -1,8 +1,8 @@
 //! What a circle asks to be in it and to post in it, as its owner signed it, and what is said of that to the contract on
 //! the chain that holds the payments. Nothing here sends anything there: calls are written, and answers read.
-use super::record::{is_hex, signed};
-use crate::crypto::{chain_signer, keccak256, sha256};
-use crate::files::{hex, unhex};
+use super::record::signed;
+use crate::crypto::{chain_signer, checksummed, keccak256, sha256};
+use crate::files::{hex, is_hex, unhex};
 use crate::json;
 use crate::json::Json;
 use crate::text::units;
@@ -38,17 +38,16 @@ pub struct Terms {
 
 impl Terms {
     pub fn read(j: &Json) -> Option<Self> {
-        let text = |key| j.get(key).and_then(Json::str);
-        let price = |key| number(text(key)?).filter(|price| *price <= MOST);
+        let price = |key| number(j.get_str(key)?).filter(|price| *price <= MOST);
         Some(Self {
-            owner: address(text("o")?)?,
-            tag: text("t").filter(|tag| is_word(tag))?.to_lowercase(),
+            owner: address(j.get_str("o")?)?,
+            tag: j.get_str("t").filter(|tag| is_word(tag))?.to_lowercase(),
             chain: j.get("c")?.int()?,
-            contract: address(text("a")?)?,
+            contract: address(j.get_str("a")?)?,
             price: price("p")?,
             days: j.get("d")?.int().filter(|days| (0..=LONGEST).contains(days))?,
             post_price: price("pp")?,
-            signature: text("g").filter(|it| (2..=200).contains(&it.len()) && is_hex(it, it.len())).map(Into::into),
+            signature: j.get_str("g").filter(|it| (2..=200).contains(&it.len()) && is_hex(it, it.len())).map(Into::into),
         })
     }
     pub fn write(&self) -> Json {
@@ -255,16 +254,15 @@ pub struct Receipt {
 
 impl Receipt {
     pub fn read(j: &Json) -> Option<Self> {
-        let text = |key| j.get(key).and_then(Json::str);
-        let signature = unhex(text("s")?.strip_prefix("0x")?)?.try_into().ok().filter(|it: &[u8; 65]| matches!(it[64], 27 | 28))?;
+        let signature = unhex(j.get_str("s")?.strip_prefix("0x")?)?.try_into().ok().filter(|it: &[u8; 65]| matches!(it[64], 27 | 28))?;
         let post = match j.get("p") {
             None | Some(Json::Null) => None,
             Some(post) => Some(bytes(post.str().filter(|post| is_word(post))?)),
         };
         Some(Self {
-            wallet: address(text("w")?)?,
+            wallet: address(j.get_str("w")?)?,
             epoch: j.get("e")?.int().filter(|epoch| *epoch >= 0)?,
-            total: number(text("n")?).filter(|total| *total > 0)?,
+            total: number(j.get_str("n")?).filter(|total| *total > 0)?,
             signature,
             post,
         })
@@ -330,15 +328,10 @@ fn is_word(text: &str) -> bool {
     text.strip_prefix("0x").is_some_and(|it| it.len() == 64 && it.bytes().all(|c| c.is_ascii_hexdigit()))
 }
 
-/// An address with the capitals that say it was not mistyped (EIP-55).
+/// An address with its checksum, however it was written.
 fn address(text: &str) -> Option<String> {
     let it = text.strip_prefix("0x").filter(|it| it.len() == 40 && it.bytes().all(|c| c.is_ascii_hexdigit()))?;
     Some(checksummed(&it.to_lowercase()))
-}
-fn checksummed(small: &str) -> String {
-    let hash = hex(&keccak(small.as_bytes()));
-    let letters = small.chars().zip(hash.bytes()).map(|(c, of)| if of >= b'8' { c.to_ascii_uppercase() } else { c });
-    format!("0x{}", letters.collect::<String>())
 }
 
 /// A whole number that is not under 0, in tens or after `0x` in sixteens, as Dart reads one.

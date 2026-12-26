@@ -17,13 +17,13 @@ mod tests;
 mod vouches;
 mod wallet;
 
-use crate::crypto::{name_of, verify};
+pub use moves::Move;
+
+use crate::crypto::name_of;
 use crate::files::{is_hex, unhex};
 use crate::json::Json;
 use crate::text::base64;
-
-const MINUTE: i64 = 60 * 1000;
-const DAY: i64 = 24 * 60 * MINUTE;
+use crate::time::{DAY, MINUTE};
 
 /// A key, as an account is known by, and what it signs with.
 type Key = [u8; 33];
@@ -43,21 +43,12 @@ fn name_bytes(name: &str) -> Vec<u8> {
 
 /// Whether the account `name`, whose key is `key` in base64, signed `words`.
 fn signed_by(name: &str, key: &str, words: &[u8], signature: &Signature) -> bool {
-    base64::exactly::<33>(key).is_some_and(|key| name_of(&key).as_deref() == Some(name) && verify(&key, words, signature))
-}
-
-fn text<'a>(json: &'a Json, field: &str) -> Option<&'a str> {
-    json.get(field)?.str()
+    base64::decode(key).is_some_and(|key| crate::crypto::signed_by(name, &key, words, signature))
 }
 
 /// A field that is `N` bytes in base64.
 fn bytes<const N: usize>(json: &Json, field: &str) -> Option<[u8; N]> {
-    base64::exactly(text(json, field)?)
-}
-
-/// Whether a field is the number one, as what is signed says its version and what is so.
-fn is_one(json: &Json, field: &str) -> bool {
-    json.get(field).and_then(Json::real) == Some(1.0)
+    base64::exactly(json.get_str(field)?)
 }
 
 /// A time that is signed: no later than any number every reader of it holds exactly.

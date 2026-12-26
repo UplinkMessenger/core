@@ -1,7 +1,8 @@
 //! Polls: a message's words are the question, and everyone who may write there votes. Each device counts the votes it has.
-use super::{is_one, put, start};
+use super::{put, start};
 use crate::json::{Json, Map};
 use crate::text::units;
+use crate::time::HOUR;
 use std::collections::HashMap;
 
 pub const LEAST: usize = 2;
@@ -11,8 +12,8 @@ const ANSWER_MOST: usize = 80;
 pub const QUESTION_MOST: usize = 300;
 /// What a poll that gathers people asks, word for word: an app that knows no gathering shows it as a poll.
 const GATHERING: [&str; 2] = ["Count me in", "Can’t make it"];
-/// How long a gathering is waited for: four hours.
-const WAIT_MOST: i64 = 4 * 60 * 60 * 1000;
+/// How long a gathering is waited for.
+const WAIT_MOST: i64 = 4 * HOUR;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Poll {
@@ -53,7 +54,7 @@ impl Poll {
             Some([needed, until]) => needed.int().zip(until.int()),
             _ => None,
         };
-        Self { options, multi: is_one(j, "m"), gathering, shown }.whole()
+        Self { options, multi: j.get("m").is_some_and(Json::is_one), gathering, shown }.whole()
     }
 
     pub fn write(&self) -> Json {

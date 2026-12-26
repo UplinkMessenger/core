@@ -4,7 +4,7 @@
 //! else. The owner's signature starts an epoch, over all that was signed before; an admin's keeps the epoch and changes only
 //! who is banned. `vectors/web_roster_vectors.json` has some.
 use super::roster::{ADMIN, MEMBER, MODERATOR, Role};
-use super::{holds, is_hex, put, said, text, unhex};
+use super::{holds, is_hex, put, said, unhex};
 use crate::crypto::{name_of, verify};
 use crate::files::hex;
 use crate::json::{Json, Map};
@@ -64,7 +64,7 @@ impl WebRoster {
             json: j.map().filter(|_| mine)?.clone(),
             epoch: count("e", 1)?,
             version: count("v", 0)?,
-            by: text(j, "by")?,
+            by: j.get_text("by")?,
             assigned: named("a")?,
             banned: j.get("b")?.list()?.iter().map(|it| it.str().filter(|it| is_id(it)).map(Into::into)).collect::<Option<_>>()?,
         };
@@ -73,10 +73,10 @@ impl WebRoster {
         let owner_signed = |words: Vec<u8>, signature: &str| unhex(signature).is_some_and(|it| verify(&owner_key, &words, &it));
         let granted = |id: &String| grants.get(id).is_some_and(|it| owner_signed(grant_words(owner, room, id), it));
         let good = !it.banned.contains(&owner_id)
-            && owner_signed(epoch_words(owner, room, it.epoch), &text(j, "es")?)
+            && owner_signed(epoch_words(owner, room, it.epoch), &j.get_text("es")?)
             && it.assigned.iter().all(|(id, role)| role != ADMIN || granted(id))
             && (it.by == owner_id || it.manages(&it.by))
-            && holds(&it.by, &text(j, "k")?, &text(j, "s").filter(|it| is_hex(it, 128))?, &words(&it.json));
+            && holds(&it.by, &j.get_text("k")?, &j.get_text("s").filter(|it| is_hex(it, 128))?, &words(&it.json));
         good.then_some(it)
     }
 

@@ -4,7 +4,7 @@
 //! in which others may seal to it, thirty that a relay may keep what they sealed, and one more. It offers the newest in
 //! every envelope, so no server has to know of it. The private halves are kept in the system's own store and nowhere else.
 use super::sealed::{Ends, Keys, Reader, open, packet_outside};
-use super::{DAY, LATER, Name, SOON, digits, is_one, push, sooner, tag};
+use super::{LATER, Name, SOON, digits, push, sooner, tag};
 use crate::crypto::kem::kem_fits;
 use crate::crypto::p256::{new_secret, public_point};
 use crate::crypto::random;
@@ -12,6 +12,7 @@ use crate::files::{hex, unhex};
 use crate::json;
 use crate::json::{Json, Map};
 use crate::text::base64;
+use crate::time::{DAY, HOUR};
 use std::collections::VecDeque;
 use zeroize::Zeroizing;
 
@@ -24,7 +25,6 @@ const TAIL: &str = "seen_env_tail_fs";
 const OLD: &str = "fs_old";
 const PASSED: &str = "fs_passed";
 
-const HOUR: i64 = DAY / 24;
 /// How often a new one is made, how long others seal to one, and how long its private half is kept.
 const NEW_AFTER: i64 = 6 * HOUR;
 const USED: i64 = 7 * DAY;
@@ -121,7 +121,7 @@ impl Bundle {
             made: it.get("m")?.int()?,
             kem: it.get("q").and_then(Json::str).and_then(base64::decode).filter(|kem| kem_fits(kem)),
             holds: names(holds.iter().take(2 * MOST_DEVICES).filter_map(|name| digits(name.str()?))),
-            wants: is_one(it.get("w")),
+            wants: it.get("w").is_some_and(Json::is_one),
             replaces: it.get("r").and_then(Json::str).and_then(digits).filter(|it| *it != device),
             reads: it.get("v").and_then(Json::int).filter(|it| (1..1000).contains(it)).unwrap_or(0),
         })
@@ -239,8 +239,7 @@ impl Prekeys {
     pub fn read<'a>(device: Name, kept: impl Fn(&str) -> &'a str) -> Self {
         let mut peers = Vec::new();
         for (who, devices) in entries(kept(PEERS)) {
-            let devices = devices.map().map(|it| &it.0[..]).unwrap_or_default();
-            let devices: Vec<_> = devices.iter().filter_map(|(_, it)| Bundle::read(it.map()?)).filter(|it| it.device != device).collect();
+            let devices: Vec<_> = devices.members().iter().filter_map(|(_, it)| Bundle::read(it.map()?)).filter(|it| it.device != device).collect();
             peers.extend(digits(&who).filter(|_| !devices.is_empty()).map(|who| (who, devices)));
         }
         let mut old = Vec::new();

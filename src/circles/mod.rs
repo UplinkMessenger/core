@@ -17,3 +17,6 @@ mod rights;
 #[cfg(test)]
 mod tests;
 mod welcome;
+
+pub use blend::Tag;
+pub use record::HUES;

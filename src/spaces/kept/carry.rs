@@ -1,9 +1,9 @@
 //! The form a room was kept in before it had rows of its own: a file with its messages, a second one with what was said
 //! since that was written, and many choices of the app, each a text of its own. It is taken in whenever another version
 //! of the app has written some of it, and is still written, so that the version before this one finds it where it looks.
-use super::books::{Book, Books, Paper, Rank, deletion_in, members, reactions_in, tip_in, votes_in};
+use super::books::{Book, Books, Paper, Rank, deletion_in, reactions_in, tip_in, votes_in};
 use super::shelf::{Message, Shelves};
-use crate::files::hex;
+use crate::files::{hex, is_hex};
 use crate::json::Json;
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
@@ -29,7 +29,7 @@ pub fn room_of(name: &str) -> Option<&str> {
         Some(rest) => rest.rsplit_once('|')?.1,
         None => name.strip_prefix("hangout_")?.split(['_', ':']).next()?,
     };
-    let is_room = matches!(room.len(), 1..=128) && room.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
+    let is_room = (1..=128).contains(&room.len()) && is_hex(room, room.len());
     let is_part = home(room, name).is_some() || PARTS.into_iter().chain(Paper::ALL.map(Paper::name)).any(|part| choice(room, part) == name);
     (is_room && is_part).then_some(room)
 }
@@ -269,19 +269,19 @@ impl Books {
         let ids = || it.list().into_iter().flatten().filter_map(Json::str);
         match part {
             ":t" => {
-                for (message, tips) in members(it) {
+                for (message, tips) in it.members() {
                     for tip in tips.list().into_iter().flatten().filter_map(tip_in) {
                         self.tip(message, &tip);
                     }
                 }
             }
             ":n" => {
-                for (person, name) in members(it) {
+                for (person, name) in it.members() {
                     self.name(person, name.str().unwrap_or_default());
                 }
             }
             ":cx" => {
-                for (person, worn) in members(it).filter(|it| it.1.map().is_some()) {
+                for (person, worn) in it.members().iter().filter(|it| it.1.map().is_some()) {
                     self.wear(person, &worn.to_string());
                 }
             }

@@ -7,15 +7,16 @@
 //! a list that had them.
 use super::pay::Terms;
 use super::rights::{Exceptions, Role, exceptions, given, roles};
-use crate::crypto::{hmac, name_of, sha256, verify};
-use crate::files::{hex, unhex};
+use crate::crypto::{hmac, is_key, name_of, sha256, verify};
+use crate::files::{hex, is_hex, unhex};
 use crate::json;
 use crate::json::{Json, Map};
 use crate::names;
-use crate::text::{base64, units};
+use crate::text::units;
 use std::cell::{OnceCell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 
+/// The colours a circle or an agent may have.
 pub const HUES: [&str; 12] = ["blue", "purple", "coral", "green", "amber", "indigo", "orange", "cyan", "rose", "mint", "magenta", "slate"];
 
 /// The longest a record may be: its text by letters, and the whole of it by bytes as it is sent.
@@ -237,7 +238,7 @@ impl Record {
         let mut had = BTreeSet::new();
         let spaces = spaces.as_ref().and_then(Json::list).unwrap_or_default().iter();
         it.spaces = spaces.filter_map(Space::read).filter(|space| had.insert(space.seed.clone())).collect();
-        let admins = admins.as_ref().and_then(Json::map).into_iter().flat_map(|all| &all.0);
+        let admins = admins.iter().flat_map(Json::members);
         it.admins = admins.filter_map(|(id, signature)| Some((id.clone(), signature.str()?.to_owned()))).collect();
         it.list_signature = list_signature.and_then(|it| Some(it.str()?.to_owned()));
         it.text = text.into();
@@ -247,8 +248,7 @@ impl Record {
 
     /// As [`Self::read`] reads it, letter for letter what came.
     pub fn write(&self) -> Json {
-        let or_null = |it: &Option<String>| it.as_deref().map_or(Json::Null, Into::into);
-        json!({"b": self.text.as_str(), "by": or_null(&self.by), "k": or_null(&self.key), "s": or_null(&self.signature)})
+        json!({"b": self.text.as_str(), "by": self.by.as_deref(), "k": self.key.as_deref(), "s": self.signature.as_deref()})
     }
 
     /// Whether it can still be sent to the others.
@@ -264,7 +264,7 @@ impl Record {
         self.exceptions = exceptions(&self.rest, &self.roles);
         let banned = self.rest.get("rm").and_then(Json::list).unwrap_or_default().iter().filter_map(Json::str);
         self.banned = banned.filter(|id| *id != self.owner_id).map(Into::into).collect();
-        let kicked = self.rest.get("kk").and_then(Json::map).into_iter().flat_map(|all| &all.0);
+        let kicked = self.rest.get("kk").into_iter().flat_map(Json::members);
         self.kicked = kicked.filter(|(id, _)| *id != self.owner_id).filter_map(|(id, at)| Some((id.clone(), at.int()?))).collect();
         (self.list_holds, self.admin_holds, self.terms) = (OnceCell::new(), RefCell::default(), OnceCell::new());
     }
@@ -330,8 +330,7 @@ impl Record {
     /// Whether it is truly of the circle of `owner`, and signed by someone who may.
     pub fn trusted_for(&self, owner: &str) -> bool {
         let (Some(by), Some(key), Some(signature)) = (&self.by, &self.key, &self.signature) else { return false };
-        let held = || unhex(key).and_then(|key| name_of(&key)).as_ref() == Some(by) && signed(key, &self.words(), signature);
-        !owner.is_empty() && self.owner == owner && held() && self.can_sign(by)
+        !owner.is_empty() && self.owner == owner && signed_by(by, key, &self.words(), signature) && self.can_sign(by)
     }
 
     /// Whether it takes the place of `held` in the circle of `owner`. An admin's never does where the list of admins is
@@ -462,20 +461,8 @@ pub struct Move {
 
 impl Move {
     fn read(j: &Json, now: i64) -> Option<Self> {
-        let text = |key, most| j.get(key)?.str().filter(|it| it.len() <= most);
-        let (from, to, device, at) = (text("o", 32)?, text("n", 32)?, text("d", 32)?, j.get("t")?.int()?);
-        let known = j.get("v")?.int() == Some(1) && is_hex(from, 32) && is_hex(to, 32) && from != to && (device.is_empty() || is_hex(device, 32));
-        // Ten minutes for a clock that is ahead.
-        (known && (0..TOP).contains(&at) && at <= now.saturating_add(600_000)).then_some(())?;
-        let [old, new] = [text("ok", 64)?, text("nk", 64)?].map(base64::exactly::<33>);
-        let [said, agreed] = [text("so", 128)?, text("sn", 128)?].map(base64::exactly::<64>);
-        let (old, new, said, agreed) = (old?, new?, said?, agreed?);
-        (name_of(&old)? == from && name_of(&new)? == to).then_some(())?;
-        let device_length = [device.len() as u8];
-        let parts = [&b"ghost-move v1\n"[..], &unhex(from)?, &old, &unhex(to)?, &new, &at.to_be_bytes(), &device_length, device.as_bytes()];
-        let words = parts.concat();
-        (verify(&old, &words, &said) && verify(&new, &[&words[..], &said].concat(), &agreed)).then_some(())?;
-        Some(Self { from: hex(&old), to: hex(&new), at, device: device.into() })
+        let it = crate::signed::Move::check(j, now, None)?;
+        Some(Self { from: hex(&it.old_key), to: hex(&it.new_key), at: it.at, device: it.device })
     }
 }
 
@@ -502,6 +489,11 @@ pub(super) fn list_words(owner: &str, number: i64, admins: &Json) -> String {
 pub(super) fn signed(key: &str, words: &str, signature: &str) -> bool {
     unhex(key).zip(unhex(signature)).is_some_and(|(key, signature)| verify(&key, words.as_bytes(), &signature))
 }
+/// The same, where `name` is also to be the one that key goes by.
+pub(super) fn signed_by(name: &str, key: &str, words: &str, signature: &str) -> bool {
+    let bytes = unhex(key).zip(unhex(signature));
+    bytes.is_some_and(|(key, signature)| crate::crypto::signed_by(name, &key, words.as_bytes(), &signature))
+}
 
 /// Which small picture a whole one goes with.
 pub fn picture_mark(picture: &str) -> String {
@@ -521,14 +513,6 @@ pub(super) fn known_hue(j: Option<&Json>) -> Option<&str> {
 pub(super) fn words(j: Option<Json>, most: usize) -> Option<String> {
     let text = j?.text()?.into_owned();
     Some(units::cut(units::trim(&text), most).to_owned()).filter(|it| !it.is_empty())
-}
-
-pub(super) fn is_hex(text: &str, length: usize) -> bool {
-    text.len() == length && text.bytes().all(|c| matches!(c, b'0'..=b'9' | b'a'..=b'f'))
-}
-/// Whether it is a public key as records and links write one.
-pub(super) fn is_key(text: &str) -> bool {
-    is_hex(text, 66) && (text.starts_with("02") || text.starts_with("03"))
 }
 
 /// A circle as this device holds it.

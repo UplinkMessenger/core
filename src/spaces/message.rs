@@ -5,7 +5,9 @@ use super::cards::{self, Card};
 use super::file::File;
 use super::polls::{self, Poll};
 use super::seals::{self, Check};
-use super::{bare_name, filled, is_hex, is_one, is_word, put, start, text};
+use super::{bare_name, filled, is_hex, is_word, put, start};
+use crate::circles::{HUES, Tag};
+use crate::crypto::is_key;
 use crate::json::{Json, Map};
 use crate::text::{is_gap, units};
 
@@ -17,8 +19,6 @@ const WORDS_MOST: usize = 4000;
 const BESIDE_MOST: usize = 2000;
 /// The most units of a quote.
 const QUOTE_MOST: usize = 140;
-/// The colours a circle or an agent may have.
-const HUES: [&str; 12] = ["blue", "purple", "coral", "green", "amber", "indigo", "orange", "cyan", "rose", "mint", "magenta", "slate"];
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Message {
@@ -61,15 +61,15 @@ pub struct Message {
 impl Message {
     /// From what `from` said, or is said to have; none for what is no message.
     pub fn read(j: &Json, from: &str) -> Option<Self> {
-        let (id, plain, at) = (text(j, "id")?, text(j, "x")?, j.get("at")?.int()?);
+        let (id, plain, at) = (j.get_text("id")?, j.get_text("x")?, j.get("at")?.int()?);
         let files: Vec<_> = j.get("a").and_then(Json::list).unwrap_or_default().iter().take(FILES_MOST).filter_map(File::read).collect();
-        let sticker = text(j, "st").filter(|it| is_sticker(it));
+        let sticker = j.get_text("st").filter(|it| is_sticker(it));
         // A poll goes alone, and cards with words alone.
         let bare = files.is_empty() && sticker.is_none();
-        let poll = j.get("pl").filter(|_| bare).and_then(|it| Poll::read(it, is_one(j, "pw")));
+        let poll = j.get("pl").filter(|_| bare).and_then(|it| Poll::read(it, j.get("pw").is_some_and(Json::is_one)));
         let cards = j.get("em").filter(|_| bare && poll.is_none()).map_or_else(Vec::new, cards::read);
         let extras = !bare || poll.is_some() || !cards.is_empty();
-        let raw = if extras { text(j, "w").unwrap_or_default() } else { plain };
+        let raw = if extras { j.get_text("w").unwrap_or_default() } else { plain };
         let words = units::trim(&raw);
         if words.is_empty() && (!extras || poll.is_some()) {
             return None;
@@ -83,17 +83,17 @@ impl Message {
         // Counted in the words as they came, and then in the words as they are kept.
         let lead = raw.find(words).map_or(0, |at| units::length(&raw[..at])) as i64;
         let mentions = Mention::read(j.get("mn"), &raw).into_iter().map(|it| Mention { start: it.start - lead, ..it }).collect();
-        let voice = is_one(j, "vo") && files.len() == 1 && sticker.is_none();
-        let seal = |key, most| text(j, key).filter(|it| (1..=most).contains(&units::length(it)));
+        let voice = j.get("vo").is_some_and(Json::is_one) && files.len() == 1 && sticker.is_none();
+        let seal = |key, most| j.get_text(key).filter(|it| (1..=most).contains(&units::length(it)));
         Some(Self {
-            name: text(j, "n").map_or_else(String::new, |it| bare_name(&it)),
+            name: j.get_text("n").map_or_else(String::new, |it| bare_name(&it)),
             mentions: Mention::checked(mentions, &kept),
-            shape: text(j, "wf").filter(|_| voice).and_then(|it| shape(&it)),
+            shape: j.get_text("wf").filter(|_| voice).and_then(|it| shape(&it)),
             voice,
             note: j.get("pn").filter(|_| !extras).and_then(Note::read),
             edited: j.get("ed").and_then(Json::int),
             reply: j.get("rp").and_then(Reply::read),
-            thread: text(j, "th").filter(|it| (1..=64).contains(&units::length(it)) && *it != id),
+            thread: j.get_text("th").filter(|it| (1..=64).contains(&units::length(it)) && *it != id),
             circle: j.get("cb").and_then(Tag::read),
             paid: j
                 .get("pr")
@@ -152,7 +152,7 @@ impl Message {
         out
     }
     pub fn read_stored(j: &Json) -> Option<Self> {
-        Self::read(j, &text(j, "f")?)
+        Self::read(j, &j.get_text("f")?)
     }
 
     /// Whether there is something besides words.
@@ -364,10 +364,10 @@ impl Reply {
 
     fn read(j: &Json) -> Option<Self> {
         Some(Self {
-            text: quote(&text(j, "x")?),
-            id: text(j, "id").filter(|it| (1..=64).contains(&units::length(it)))?,
-            from: text(j, "f").unwrap_or_default(),
-            name: text(j, "n").map_or_else(String::new, |it| bare_name(&it)),
+            text: quote(&j.get_text("x")?),
+            id: j.get_text("id").filter(|it| (1..=64).contains(&units::length(it)))?,
+            from: j.get_text("f").unwrap_or_default(),
+            name: j.get_text("n").map_or_else(String::new, |it| bare_name(&it)),
         })
     }
 
@@ -391,10 +391,9 @@ pub struct Note {
 
 impl Note {
     fn read(j: &Json) -> Option<Self> {
-        let word = |key| text(j, key).filter(|it| is_word(it, 32, |c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'_'));
+        let word = |key| j.get_text(key).filter(|it| is_word(it, 32, |c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'_'));
         let detail = |(key, value): &(String, Json)| Some((key.clone(), start(&value.text()?, 200)));
-        let details = j.get("d").and_then(Json::map).map_or(&[][..], |it| &it.0);
-        let details = details.iter().filter(|(key, _)| is_word(key, 32, |c| c.is_ascii_alphanumeric() || c == b'_'));
+        let details = j.get("d").into_iter().flat_map(Json::members).filter(|(key, _)| is_word(key, 32, |c| c.is_ascii_alphanumeric() || c == b'_'));
         Some(Self { plugin: word("p")?, kind: word("k")?, details: details.filter_map(detail).take(8).collect() })
     }
 
@@ -415,29 +414,6 @@ pub fn recording_line(text: &str) -> Option<&str> {
     words.strip_prefix(' ').filter(says).or(Some(words).filter(says))
 }
 
-/// The circle someone writes from in a blend.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Tag {
-    pub id: String,
-    pub name: String,
-    pub hue: String,
-}
-
-impl Tag {
-    pub fn read(j: &Json) -> Option<Self> {
-        let name = text(j, "n")?;
-        Some(Self {
-            id: text(j, "i").filter(|it| units::length(it) <= 16)?,
-            name: filled(units::trim(&name)).map(|it| start(it, 40))?,
-            hue: text(j, "h").filter(|it| HUES.contains(&&**it)).unwrap_or_else(|| "indigo".into()),
-        })
-    }
-
-    pub fn write(&self) -> Json {
-        crate::json!({"i": &*self.id, "n": &*self.name, "h": &*self.hue})
-    }
-}
-
 fn is_sticker(name: &str) -> bool {
     let is_pack = |it: &str| is_word(it, 24, |c| c.is_ascii_lowercase());
     let is_place = |it: &str| is_word(it, 24, |c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'_');
@@ -454,8 +430,8 @@ fn shape(said: &str) -> Option<String> {
 fn agent(j: &Json) -> Option<Json> {
     let of = j.get("d")?;
     let there = |from: &Json, key: &str| from.get(key).filter(|it| !it.is_null()).cloned();
-    let key = |key| text(of, key).filter(|it| is_hex(it, 66) && matches!(&it[..2], "02" | "03"));
-    let name = |key, most| text(of, key).map(|it| units::trim(&it).to_string()).filter(|it| (1..=most).contains(&units::length(it)));
+    let key = |key| of.get_text(key).filter(|it| is_key(it));
+    let name = |key, most| of.get_text(key).map(|it| units::trim(&it).to_string()).filter(|it| (1..=most).contains(&units::length(it)));
     // What is said and doesn't hold is refused; what isn't said is as usual, and what is as usual isn't said.
     let word = |key, usual: &str, holds: &dyn Fn(&str) -> bool| match there(of, key) {
         Some(it) => it.str().filter(|it| holds(it)).map(|it| (it != usual).then(|| it.to_string())),
@@ -472,12 +448,12 @@ fn agent(j: &Json) -> Option<Json> {
         return None;
     }
     let mut out = Map::default();
-    out.set("aid", text(of, "aid")?);
+    out.set("aid", of.get_text("aid")?);
     out.set("ak", key("ak")?);
     out.set("an", name("an", 40)?);
     put(&mut out, "k", word("k", "custom", &|it| is_word(it, 24, |c| c.is_ascii_lowercase() || c.is_ascii_digit() || b"_-".contains(&c)))?);
     put(&mut out, "h", word("h", "purple", &|it| HUES.contains(&it))?);
-    out.set("pid", text(of, "pid")?);
+    out.set("pid", of.get_text("pid")?);
     out.set("pk", key("pk")?);
     out.set("pn", name("pn", 60)?);
     put(&mut out, "all", everywhere.then_some(true));
@@ -487,7 +463,7 @@ fn agent(j: &Json) -> Option<Json> {
     if let Some(ends) = there(of, "ex") {
         out.set("ex", ends.int()?);
     }
-    out.set("s", text(of, "s").filter(|it| is_hex(it, 128))?);
+    out.set("s", of.get_text("s").filter(|it| is_hex(it, 128))?);
     let mut out = Map(vec![("d".into(), out.into())]);
     if let Some(over) = there(j, "ms") {
         out.set("ms", over.str().filter(|it| is_hex(it, 128))?);

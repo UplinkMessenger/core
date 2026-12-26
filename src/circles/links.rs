@@ -2,25 +2,27 @@
 //! stands after its `#`, which no browser sends to a server, and after an `@` comes the relay it is on where that is not
 //! one of Uplink's own.
 use super::blend::Guest;
-use super::record::{Circle, HUES, Kind, Record, hue_of_seed, is_hex, is_key, known_hue, words};
-use crate::files::{hex, unhex};
+use super::record::{Circle, HUES, Kind, Record, hue_of_seed, known_hue, words};
+use crate::crypto::is_key;
+use crate::files::{hex, is_hex, unhex};
 use crate::json;
 use crate::json::Json;
 use crate::relays::address::is_relay_host;
 use crate::text::{base64, is_gap, units};
+use crate::time::DAY;
 
 const SITE: &str = "https://uplinkmessenger.com";
 /// The site under each name it has had, for links made then.
 const SITES: [&str; 3] = [SITE, "https://satellite.im", "https://gogho.st"];
 
 /// How long an invite to a blend is good that nobody took up: whoever has it could read what is said there.
-pub const INVITE_LASTS: i64 = 7 * 24 * 60 * 60 * 1000;
+pub const INVITE_LASTS: i64 = 7 * DAY;
 
 impl Circle {
     /// `relay`: the host of the relay this app is on, where a link has to name it.
     pub fn link(&self, relay: Option<&str>) -> String {
         let owner = if self.owner.is_empty() { String::new() } else { format!(".{}", self.owner) };
-        marked(format!("{SITE}/join/#c.{}.{}{owner}", self.seed, coded(self.record.name.as_bytes())), relay)
+        marked(format!("{SITE}/join/#c.{}.{}{owner}", self.seed, base64::for_link(self.record.name.as_bytes())), relay)
     }
 
     /// The circle a link, or what stands after its `#`, is of: only its name is known until its record has come.
@@ -30,7 +32,7 @@ impl Circle {
         let (name, owner) = (parts.next().unwrap_or_default(), parts.next());
         (name.bytes().all(is_code) && owner.is_none_or(is_key) && parts.next().is_none()).then_some(())?;
         let owner = owner.unwrap_or_default();
-        let name = decoded(name).and_then(|name| String::from_utf8(name).ok()).unwrap_or_default();
+        let name = base64::from_link(name).and_then(|name| String::from_utf8(name).ok()).unwrap_or_default();
         let name = Some(units::trim(&name)).filter(|name| !name.is_empty()).unwrap_or("Circle");
         Some(Self { seed: seed.into(), owner: owner.into(), record: Record::blank(owner, name, hue_of_seed(seed)), mine: false })
     }
@@ -78,7 +80,7 @@ impl Invite {
         let words = [kind, &self.host_hue, &plain(&self.host_name), &plain(&self.name)].join("\0");
         let ids = [&self.seed, &self.secret, &self.owner].map(|id| unhex(id).unwrap_or_default()).concat();
         let made = ((self.made / 1000) as u32).to_be_bytes();
-        marked(format!("{SITE}/join/#b.{}", coded(&[&[2], &ids[..], &made, words.as_bytes()].concat())), relay)
+        marked(format!("{SITE}/join/#b.{}", base64::for_link(&[&[2], &ids[..], &made, words.as_bytes()].concat())), relay)
     }
 
     /// The invite in a text: its link, alone or among other words, or what stands after its `#`.
@@ -89,7 +91,7 @@ impl Invite {
             let rest = &hash[at + 2..];
             Some(&rest[..rest.bytes().take_while(|c| is_code(*c)).count()]).filter(|code| code.len() >= 40)
         });
-        let bytes = decoded(code?)?;
+        let bytes = base64::from_link(code?)?;
         let named = |word: Option<Json>, or: &str| words(word, 100).unwrap_or_else(|| or.into());
         if bytes.first() == Some(&b'{') {
             // As it was first written.
@@ -215,11 +217,4 @@ fn after_hash(link: &str) -> &str {
 
 fn is_code(c: u8) -> bool {
     c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_')
-}
-/// Base64 as links have it: with `-` and `_`, and no `=`.
-fn coded(bytes: &[u8]) -> String {
-    base64::encode(bytes).trim_end_matches('=').replace('+', "-").replace('/', "_")
-}
-fn decoded(code: &str) -> Option<Vec<u8>> {
-    base64::decode(&format!("{code}{}", "=".repeat((4 - code.len() % 4) % 4)))
 }

@@ -135,15 +135,14 @@ impl Visit {
 
     /// What it says of the name: none for an answer to something else.
     fn found(&self, said: &Json) -> Option<Result<Answer, Why>> {
-        let text = |key| said.get(key).and_then(Json::str);
-        if text("dir") == Some("err") {
-            let asked = text("about") == Some("whois");
-            return asked.then(|| Err(Why::Unknown(text("err").map(|it| units::cut(it, WORDS_MOST).into()))));
+        if said.get_str("dir") == Some("err") {
+            let asked = said.get_str("about") == Some("whois");
+            return asked.then(|| Err(Why::Unknown(said.get_str("err").map(|it| units::cut(it, WORDS_MOST).into()))));
         }
-        if text("dir") != Some("whois") || said.get("at").is_some_and(|at| !at.is_null()) {
+        if said.get_str("dir") != Some("whois") || said.get("at").is_some_and(|at| !at.is_null()) {
             return None;
         }
-        let one = text("id").zip(text("key")).filter(|_| said.get("none") != Some(&Json::Bool(true)));
+        let one = said.get_str("id").zip(said.get_str("key")).filter(|_| said.get("none") != Some(&Json::Bool(true)));
         let Some((id, key)) = one else { return Some(Ok(Answer::Found(None))) };
         if base64::decode(key).and_then(|key| name_of(&key)).as_deref() != Some(id) {
             return Some(Err(Why::Unknown(None)));

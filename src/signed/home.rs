@@ -1,6 +1,6 @@
 //! Where an account can be reached, as it signed it itself: the addresses of its homes, the first the one it is best
 //! asked at. The newest record of an account is believed, for thirty days.
-use super::{DAY, Key, MINUTE, Signature, bytes, is_one, name, name_bytes, text, time};
+use super::{DAY, Key, MINUTE, Signature, bytes, name, name_bytes, time};
 use crate::crypto::verify;
 use crate::json;
 use crate::json::Json;
@@ -36,7 +36,7 @@ impl HomeRecord {
     pub fn check(json: &Json, now: i64, whose: Option<&str>, key: Option<&str>) -> Option<Self> {
         let homes = json.get("h")?.list().filter(|homes| homes.len() <= MOST_HOMES)?;
         let record = Self {
-            name: text(json, "a")?.into(),
+            name: json.get_str("a")?.into(),
             key: bytes(json, "k")?,
             homes: homes.iter().map(|home| home.str().map(Into::into)).collect::<Option<_>>()?,
             count: json.get("n")?.int()?.try_into().ok()?,
@@ -47,7 +47,7 @@ impl HomeRecord {
             && whose.is_none_or(|whose| whose == record.name)
             && key.is_none_or(|key| key == base64::encode(&record.key));
         let good = record.at <= now.saturating_add(AHEAD) && now < record.at + GOOD_FOR;
-        let good = is_one(json, "v") && theirs && good && record.fits();
+        let good = json.get("v").is_some_and(Json::is_one) && theirs && good && record.fits();
         (good && verify(&record.key, &record.words_to_sign(), &record.signature)).then_some(record)
     }
 

@@ -2,18 +2,18 @@
 //! admin grants it for ninety days, renewed before they are over; and either of the two sides can end it. Each of these
 //! is a signed word, kept as it came and said again to whoever comes in later, so everyone comes to the same from
 //! whichever they heard, in any order.
-use super::record::{Circle, Record, admin_words, by_key, is_hex, is_key, list_words, signed};
+use super::record::{Circle, Record, admin_words, by_key, list_words, signed};
 use super::welcome::{News, Note};
-use crate::crypto::{name_of, sha256, verify};
-use crate::files::{hex, unhex};
+use crate::crypto::{is_key, name_of, sha256, signed_by};
+use crate::files::{hex, is_hex, unhex};
 use crate::json::{Json, Map};
 use crate::relays::address::{HOSTED_MOST, Hosted, bare_host};
 use crate::text::{base64, is_gap, units};
+use crate::time::DAY;
 use crate::{json, names};
 use std::cell::OnceCell;
 use std::collections::BTreeMap;
 
-const DAY: i64 = 24 * 60 * 60 * 1000;
 const GRANTED_FOR: i64 = 90 * DAY;
 /// A grant is made again once less of it than this is left, and a keeper's card once it is this old.
 const RENEWED_AT: i64 = 30 * DAY;
@@ -64,21 +64,20 @@ pub struct Word {
 impl Word {
     /// A word said in the room of this name, where it is one and its signature holds.
     fn read(said: &Json, room: &str) -> Option<Self> {
-        let text = |key| said.get(key).and_then(Json::str);
         let number = |key| said.get(key).and_then(Json::int);
-        let kind = match text("t")? {
+        let kind = match said.get_str("t")? {
             "relay-offer" => Kind::Offer,
             "relay-grant" => Kind::Grant,
             "relay-withdraw" => Kind::End,
             _ => return None,
         };
-        let relay = text("relay").filter(|relay| is_hex(relay, 32))?;
-        let address = text("addr").filter(|address| is_address(address, relay));
+        let relay = said.get_str("relay").filter(|relay| is_hex(relay, 32))?;
+        let address = said.get_str("addr").filter(|address| is_address(address, relay));
         let direct = match said.get("direct") {
             None | Some(Json::Null) => None,
             Some(node) => Some(node.str().filter(|node| is_hex(node, 64))?.to_owned()),
         };
-        (number("v") == Some(1) && text("room") == Some(room) && (kind == Kind::End || address.is_some()) && holds(said)).then_some(())?;
+        (number("v") == Some(1) && said.get_str("room") == Some(room) && (kind == Kind::End || address.is_some()) && holds(said)).then_some(())?;
         let limit = |key| number(key).unwrap_or(0).max(0);
         let until = if kind == Kind::Grant { number("until")? } else { 0 };
         Some(Self {
@@ -87,11 +86,11 @@ impl Word {
             address: address.unwrap_or_default().into(),
             direct,
             limits: Limits { disk: limit("disk"), up: limit("up"), down: limit("down") },
-            by: text("by")?.into(),
+            by: said.get_str("by")?.into(),
             at: if kind == Kind::Grant { until.saturating_sub(GRANTED_FOR) } else { number("at")? },
             until,
-            owner: if kind == Kind::Grant { text("owner")?.into() } else { String::new() },
-            roster: text("roster").unwrap_or_default().into(),
+            owner: if kind == Kind::Grant { said.get_str("owner")?.into() } else { String::new() },
+            roster: said.get_str("roster").unwrap_or_default().into(),
             named: OnceCell::new(),
             said: said.clone(),
         })
@@ -332,10 +331,11 @@ fn words(said: &Map) -> String {
 
 /// Whether whoever a word names signed it.
 fn holds(said: &Json) -> bool {
-    let text = |key| said.get(key).and_then(Json::str);
-    let key = text("key").filter(|key| is_key(key)).and_then(unhex);
-    let (Some(said), Some(key), Some(signature)) = (said.map(), key, text("sig").and_then(base64::decode)) else { return false };
-    name_of(&key).as_deref() == text("by") && verify(&key, words(said).as_bytes(), &signature)
+    let holds = || {
+        let (key, signature) = (unhex(said.get_str("key").filter(|key| is_key(key))?)?, base64::decode(said.get_str("sig")?)?);
+        Some(signed_by(said.get_str("by")?, &key, words(said.map()?).as_bytes(), &signature))
+    };
+    holds().unwrap_or(false)
 }
 
 /// The circle's list of admins as its owner signed it, for a relay to see by that whoever granted it may.

@@ -8,7 +8,7 @@ use super::names::{is_username, split_username, tidy_username};
 use super::safety::{Scanned, compare_safety, mark_compared, safety_code, safety_number, was_compared};
 use super::vouches::{Vouch, Vouches};
 use super::wallet::{WalletWord, newer_wallet, read_wallet};
-use super::{DAY, MINUTE, bytes, name, text};
+use super::{DAY, MINUTE, bytes, name};
 use crate::crypto::{public_key, sha256, sign};
 use crate::files::{hex, unhex};
 use crate::json;
@@ -386,8 +386,8 @@ fn the_home_records_the_relay_agrees_on() {
     for one in list("bytes") {
         let homes = one.get("h").unwrap().list().unwrap().iter().map(|home| home.str().unwrap().into()).collect();
         let [count, at] = ["n", "t"].map(|field| one.get(field).unwrap().int().unwrap());
-        let record = HomeRecord { name: text(&one, "a").unwrap().into(), key: [0; 33], homes, count: count as u32, at, signature: [0; 64] };
-        assert_eq!(Some(&*hex(&record.words_to_sign())), text(&one, "hex"));
+        let record = HomeRecord { name: one.get_str("a").unwrap().into(), key: [0; 33], homes, count: count as u32, at, signature: [0; 64] };
+        assert_eq!(Some(&*hex(&record.words_to_sign())), one.get_str("hex"));
     }
     for one in list("good") {
         let json = one.get("rec").unwrap();
@@ -420,10 +420,10 @@ fn the_moves_the_relay_agrees_on() {
     let it = Move::unsigned(
         bytes(fields, "ok").unwrap(),
         bytes(fields, "nk").unwrap(),
-        text(fields, "d").unwrap(),
+        fields.get_str("d").unwrap(),
         fields.get("t").unwrap().int().unwrap(),
     );
-    assert_eq!(Some(&*hex(&it.unwrap().words_to_sign())), text(signed, "hex"));
+    assert_eq!(Some(&*hex(&it.unwrap().words_to_sign())), signed.get_str("hex"));
 }
 
 // --- what each rule is ---------------------------------------------------------------------------------------------------
@@ -668,7 +668,7 @@ fn book_of(one: &Person) -> Vouches {
 /// What a friend is told of vouches: the names under `field`.
 fn told(book: &Vouches, friend: &Person, field: &str) -> Vec<String> {
     match book.to_tell(&friend.name, NOW).get(field) {
-        Some(Json::List(words)) => words.iter().map(|word| text(word, "b").unwrap().into()).collect(),
+        Some(Json::List(words)) => words.iter().map(|word| word.get_str("b").unwrap().into()).collect(),
         Some(Json::Map(names)) => names.0.iter().map(|(name, _)| name.clone()).collect(),
         _ => Vec::new(),
     }

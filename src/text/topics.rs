@@ -1,5 +1,6 @@
 //! Cuts a chat into the sections of its map (lib/topics/chat_topics.dart), and finds those about the same thing. Words
 //! come as numbers: which ones count, what a question is and when a day begins are Dart's to say.
+use crate::time::MINUTE;
 use crate::{calls, wire};
 use std::collections::HashMap;
 
@@ -67,7 +68,6 @@ calls! {
     }
 }
 
-const MINUTE: i64 = 60_000;
 /// A silence that ends a section whatever is said after it, and one that ends a section of some length.
 const LONG_PAUSE: i64 = 20 * MINUTE;
 const PAUSE: i64 = 5 * MINUTE;

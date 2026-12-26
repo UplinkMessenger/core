@@ -1,11 +1,12 @@
 //! What is said in a space's room, a packet at a time: JSON, whose `t` says its kind. Whoever has the space's link can say
 //! anything there, so a packet is read here for its form alone: whether its sender may say it is the roster's, and whether it
 //! is theirs their seal's. One that doesn't hold is passed over, and so is a kind this version doesn't know.
-use super::message::{Mention, Message, Tag};
+use super::message::{Mention, Message};
 use super::polls::{self, Vote};
 use super::roster::{Kind, Notice};
 use super::seals::{self, Check};
-use super::{bare_name, filled, is_hex, put, said, start, text};
+use super::{bare_name, filled, is_hex, put, said, start};
+use crate::circles::Tag;
 use crate::json::{Json, Map};
 use crate::text::units;
 use std::collections::HashSet;
@@ -172,35 +173,35 @@ impl What {
             "typing" => Self::Typing(on("on")),
             "hi" => Self::Hi(Hi::read(j).into()),
             "pic?" => Self::AskPicture,
-            "pic" => Self::Picture(text(j, "p")?, text(j, "pp").filter(|it| !it.is_empty())),
+            "pic" => Self::Picture(j.get_text("p")?, j.get_text("pp").filter(|it| !it.is_empty())),
             "msg" => Self::Message(Message::read(j, from)?.into(), j.get("im").filter(|it| !it.is_null()).cloned()),
             "vote" => {
                 let choices = first("c", polls::MOST)?.filter_map(Json::int).collect();
-                Self::Vote { poll: text(j, "p")?, vote: Vote { choices, at: int("at")? }, seal: seal()? }
+                Self::Vote { poll: j.get_text("p")?, vote: Vote { choices, at: int("at")? }, seal: seal()? }
             }
             "votes" => Self::Votes(part("v"), part("vs")),
-            "react" => Self::React { message: text(j, "id")?, emoji: text(j, "e")?, on: on("on"), at: int("at")?, seal: seal()? },
+            "react" => Self::React { message: j.get_text("id")?, emoji: j.get_text("e")?, on: on("on"), at: int("at")?, seal: seal()? },
             "reacts" => Self::Reacts(part("r"), part("rs")),
             "tip" => Self::Tip {
-                message: text(j, "id")?,
-                tip: text(j, "tip").filter(|it| is_hex(it, 32))?,
+                message: j.get_text("id")?,
+                tip: j.get_text("tip").filter(|it| is_hex(it, 32))?,
                 amount: int("n").filter(|it| (1..=TIP_MOST).contains(it))?,
                 at: int("at"),
             },
             "edit" => {
-                let raw = text(j, "x")?;
+                let raw = j.get_text("x")?;
                 let words = units::trim(&raw).to_string();
                 let mentions = Mention::checked(Mention::read(j.get("mn"), &raw), &words);
-                Self::Edit { id: text(j, "id")?, text: words, mentions, at: int("ed")?, seal: seal()? }
+                Self::Edit { id: j.get_text("id")?, text: words, mentions, at: int("ed")?, seal: seal()? }
             }
-            "del" => Self::Delete { id: text(j, "id")?, seal: seal()? },
+            "del" => Self::Delete { id: j.get_text("id")?, seal: seal()? },
             "dels" => Self::Deletes(first("d", DELETED_MOST)?.filter_map(Deleted::read).collect()),
             "sync?" => Self::Ask(Ask::read(j)),
             "hist" => Self::History(first("m", PAST_MOST)?.filter(|it| it.map().is_some()).cloned().collect()),
             "roster" => Self::Roster(part("r")),
             "about" => Self::Notice(Notice::read(Kind::About, j.get("a")?)?),
             "pin" => Self::Notice(Notice::read(Kind::Pin, j.get("p")?)?),
-            "mute" => Self::Mute { who: text(j, "who")?, on: on("on") },
+            "mute" => Self::Mute { who: j.get_text("who")?, on: on("on") },
             "kick" => Self::Kick,
             "automod" => Self::Automod(part("a")),
             "amok" => Self::Approved(part("a")),
@@ -344,19 +345,19 @@ impl What {
 impl Hi {
     fn read(j: &Json) -> Self {
         let is = |key| j.get(key).and_then(Json::bool) == Some(true);
-        let letters = |key, most| text(j, key).map_or_else(String::new, |it| it.chars().take(most).collect());
+        let letters = |key, most| j.get_text(key).map_or_else(String::new, |it| it.chars().take(most).collect());
         let (in_call, guest) = (is("a"), is("g"));
         let shows = |what| in_call && j.get("pv").and_then(Json::str) == Some(what);
         let there = |key| j.get(key).filter(|it| !it.is_null()).cloned();
         Self {
             name: there("n").map_or_else(String::new, |it| bare_name(&said(&it))),
-            username: text(j, "u"),
+            username: j.get_text("u"),
             // A guest plays nothing to the call.
             music: if in_call && !guest { letters("mp", MUSIC_MOST) } else { String::new() },
             camera: shows("c"),
             screen: shows("s"),
             status: letters("st", STATUS_MOST),
-            picture: text(j, "ph").unwrap_or_default(),
+            picture: j.get_text("ph").unwrap_or_default(),
             asks: is("q"),
             game: there("ga"),
             worn: there("cx"),
@@ -384,7 +385,7 @@ impl Hi {
 
 impl Deleted {
     fn read(j: &Json) -> Option<Self> {
-        Some(Self { id: text(j, "id")?, by: text(j, "by")?, seal: text(j, "sl")? })
+        Some(Self { id: j.get_text("id")?, by: j.get_text("by")?, seal: j.get_text("sl")? })
     }
 
     fn write(&self) -> Json {

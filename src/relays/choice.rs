@@ -5,6 +5,7 @@ use super::address::{bare_host, tidy, written};
 use super::visit::Why;
 use super::wire::{Hello, Place};
 use crate::json::Json;
+use crate::time::MINUTE;
 use std::collections::{HashMap, HashSet};
 
 /// One of Uplink's own relays.
@@ -165,7 +166,7 @@ fn version(text: &str) -> Option<[u64; 3]> {
 const ADDED_MOST: usize = 20;
 /// The first look for a nearer relay after a start, and those that follow; and how old an answer may be to go by.
 const LOOK_FIRST: i64 = 8_000;
-const LOOK_EVERY: i64 = 15 * 60_000;
+const LOOK_EVERY: i64 = 15 * MINUTE;
 const FRESH: i64 = 8_000;
 
 /// Which relays someone is looking at, on the screen.

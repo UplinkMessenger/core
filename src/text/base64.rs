@@ -31,7 +31,15 @@ pub fn decode(text: &str) -> Option<Vec<u8>> {
     rest.is_empty().then_some(out)
 }
 
-/// The same for a text that must be `N` bytes.
+/// As links have it: with `-` and `_`, and no `=`.
+pub fn for_link(bytes: &[u8]) -> String {
+    encode(bytes).trim_end_matches('=').replace('+', "-").replace('/', "_")
+}
+pub fn from_link(code: &str) -> Option<Vec<u8>> {
+    decode(&format!("{code}{}", "=".repeat((4 - code.len() % 4) % 4)))
+}
+
+/// The bytes of a text that must be `N` of them.
 pub fn exactly<const N: usize>(text: &str) -> Option<[u8; N]> {
     decode(text)?.try_into().ok()
 }

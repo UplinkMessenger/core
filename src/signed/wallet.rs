@@ -1,7 +1,7 @@
 //! An account's signed word that a wallet is its own, so that what friends send goes there and nowhere else. The newest
 //! word stands.
-use super::{DAY, Signature, bytes, signed_by, text};
-use crate::crypto::keccak256;
+use super::{DAY, Signature, bytes, signed_by};
+use crate::crypto::checksummed;
 use crate::json;
 use crate::json::Json;
 use crate::text::{base64, units};
@@ -25,7 +25,7 @@ impl WalletWord {
     /// The word `json` is; whose it is [`Self::is_from`] says.
     pub fn read(json: &Json) -> Option<Self> {
         let at = json.get("t")?.int().filter(|&at| at > 0)?;
-        Some(Self { chain: json.get("c")?.int()?, address: read_wallet(text(json, "a")?)?, at, signature: bytes(json, "s")? })
+        Some(Self { chain: json.get("c")?.int()?, address: read_wallet(json.get_str("a")?)?, at, signature: bytes(json, "s")? })
     }
 
     pub fn words_to_sign(&self, name: &str) -> Vec<u8> {
@@ -55,8 +55,6 @@ pub fn read_wallet(typed: &str) -> Option<String> {
     let typed = units::trim(typed);
     let digits = typed.strip_prefix("0x").filter(|digits| digits.len() == 40 && digits.bytes().all(|c| c.is_ascii_hexdigit()))?;
     let small = digits.to_ascii_lowercase();
-    let hash = keccak256(small.as_bytes());
-    let capital = |i: usize| if i.is_multiple_of(2) { hash[i / 2] >> 4 > 7 } else { hash[i / 2] & 15 > 7 };
-    let summed: String = small.chars().enumerate().map(|(i, c)| if capital(i) { c.to_ascii_uppercase() } else { c }).collect();
-    (digits == summed || digits == small || digits == small.to_ascii_uppercase()).then(|| format!("0x{summed}"))
+    let address = checksummed(&small);
+    (typed == address || digits == small || digits == small.to_ascii_uppercase()).then_some(address)
 }

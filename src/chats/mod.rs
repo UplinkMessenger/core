@@ -15,6 +15,7 @@ mod shelf;
 use crate::blocks::{Block, take_own};
 use crate::calls::Refusal;
 use crate::running::{Core, Engine, note_read};
+use crate::time::MINUTE;
 use crate::{calls, wire};
 #[cfg(not(target_family = "wasm"))]
 pub use database::{FIRST_READ, TABLES};
@@ -477,7 +478,7 @@ const HANDED: usize = 300;
 /// How close two that say the same are where they are one message, in milliseconds.
 const NEAR: i64 = 5000;
 /// The same for what a friend wrote, where the later of the two times is one a device of the account made.
-const NEAR_IN: i64 = 10 * 60 * 1000;
+const NEAR_IN: i64 = 10 * MINUTE;
 /// How a message ends that was cut to fit its part of a handover.
 const CUT: &str = "… (cut: the whole message is on your other device)";
 /// As much of a message as the list is given.

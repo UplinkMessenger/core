@@ -1,6 +1,6 @@
 //! What a message says of a file with it: its name, its size, and what it is found and opened by. Any member may have
 //! written it, so a field that can't hold makes it no file at all, as on every other device.
-use super::{filled, is_hex, put, start, text, whole};
+use super::{filled, is_hex, put, start};
 use crate::json::{Json, Map};
 use crate::text::{base64, units};
 
@@ -35,23 +35,23 @@ pub struct File {
 impl File {
     pub fn read(j: &Json) -> Option<Self> {
         // A number where one is said; none at all for anything else that is there.
-        let number = |key, unsaid| j.get(key).filter(|it| !it.is_null()).map_or(Some(unsaid), whole);
-        let name = clean_name(&text(j, "n")?);
+        let number = |key, unsaid| j.get(key).filter(|it| !it.is_null()).map_or(Some(unsaid), Json::whole);
+        let name = clean_name(&j.get_text("n")?);
         number("at", 0)?;
         let sides = [number("w", 0)?, number("ht", 0)?].map(|it| if (0..=16384).contains(&it) { it } else { 0 });
-        let thumb = match text(j, "th") {
+        let thumb = match j.get_text("th") {
             Some(it) => Some(base64::decode(&it)?),
             None => None,
         };
         Some(Self {
-            id: text(j, "id").filter(|it| is_hex(it, 32))?,
-            size: whole(j.get("z")?).filter(|it| (0..=MOST).contains(it))?,
-            mime: text(j, "m").unwrap_or_else(|| mime_of(&name).into()),
-            sha: Some(text(j, "h").unwrap_or_default()).filter(|it| it.is_empty() || is_hex(it, 64))?,
-            key: base64::exactly(&text(j, "k")?)?,
-            prefix: base64::exactly(&text(j, "p")?)?,
+            id: j.get_text("id").filter(|it| is_hex(it, 32))?,
+            size: j.get("z")?.whole().filter(|it| (0..=MOST).contains(it))?,
+            mime: j.get_text("m").unwrap_or_else(|| mime_of(&name).into()),
+            sha: Some(j.get_text("h").unwrap_or_default()).filter(|it| it.is_empty() || is_hex(it, 64))?,
+            key: base64::exactly(&j.get_text("k")?)?,
+            prefix: base64::exactly(&j.get_text("p")?)?,
             chunk: number("c", CHUNK)?.try_into().ok().filter(|it: &u32| it.is_power_of_two() && (4096..=4 << 20).contains(it))?.into(),
-            folder: text(j, "d").and_then(|it| clean_folder(&it)),
+            folder: j.get_text("d").and_then(|it| clean_folder(&it)),
             thumb: thumb.filter(|it| it.len() <= THUMB_MOST),
             width: sides[0],
             height: sides[1],

@@ -1,12 +1,13 @@
 //! A room's messages as a device keeps them: each once, by when it was written, a month of them and never too many.
 use super::books::{Deletion, LONGEST};
 use super::shelf::{Message, Shelves};
+use crate::time::DAY;
 
 /// The most messages kept of a room, and the most a browser keeps. The newest `FEW` stay however old they are, so that a
 /// quiet room still shows what was said last.
 pub const MOST: usize = 5000;
 pub const FEW: usize = 300;
-const MONTH: i64 = 30 * 24 * 60 * 60 * 1000;
+const MONTH: i64 = 30 * DAY;
 
 /// What became of messages that came.
 #[derive(Debug, Default, PartialEq)]

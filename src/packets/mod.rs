@@ -16,6 +16,7 @@ mod tests;
 use crate::crypto::sha256;
 use crate::files::{hex, unhex};
 use crate::json::{Json, Map};
+use crate::time::{DAY, MINUTE};
 use envelope::{ANSWER, ASK, Envelope};
 use packet::{Form, HEAD, Joiner, Packet, wrap};
 use prekeys::{Newer, Opened, Prekeys};
@@ -26,9 +27,6 @@ use std::collections::{HashMap, VecDeque};
 
 /// The name an account or a device goes by, which is written as 32 hex digits.
 pub type Name = [u8; 16];
-
-const MINUTE: i64 = 60 * 1000;
-const DAY: i64 = 24 * 60 * MINUTE;
 
 /// How long after a change it is written, once for all that change meanwhile; and after one that says nothing that lasts.
 const SOON: i64 = 2_000;
@@ -313,7 +311,7 @@ impl Packets {
         if form != Form::Shared || envelope.fs.is_some() || came.small || !of_now || self.prekeys.locked() {
             return false;
         }
-        let says = envelope.kind == ASK && is_one(envelope.body.get("nofs"));
+        let says = envelope.kind == ASK && envelope.body.get("nofs").is_some_and(Json::is_one);
         let device = envelope.says("d").filter(|_| says).and_then(digits);
         self.prekeys.saw_old(now, from, device);
         device.is_none()
@@ -379,10 +377,6 @@ fn tag(bytes: &[u8]) -> u64 {
 fn digits<const N: usize>(text: &str) -> Option<[u8; N]> {
     let bytes: [u8; N] = unhex(text)?.try_into().ok()?;
     (hex(&bytes) == text).then_some(bytes)
-}
-
-fn is_one(it: Option<&Json>) -> bool {
-    it.and_then(Json::real) == Some(1.0)
 }
 
 /// Adds one at the end of a list that lets go of its first where it holds more than `most`.

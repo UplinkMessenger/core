@@ -4,7 +4,7 @@
 //! `vectors/space_seals_vectors.json` has the bytes.
 use super::is_hex;
 use super::message::Mention;
-use crate::crypto::{name_of, sha256, verify};
+use crate::crypto::{is_key, name_of, sha256, verify};
 use crate::files::{hex, unhex};
 use crate::json::{Json, Map};
 use crate::text::base64;
@@ -215,12 +215,12 @@ pub fn sdk_check(text: &str, packet: &Map, room: &str, from: &str) -> Option<Che
     let [kind, signature, key] = ["t", "sg", "k"].map(|name| packet.get(name).and_then(Json::str));
     let (kind, signature, key) = (kind?, signature?, key?);
     let rest = text.strip_prefix(&format!("{{\"t\":\"{kind}\",\"sg\":\"{signature}\","))?;
-    if !is_hex(signature, 128) || !is_hex(key, 66) {
+    if !is_hex(signature, 128) || !is_key(key) {
         return None;
     }
     let by: [u8; 33] = unhex(key)?.try_into().ok()?;
     let message = format!("ghost-hangout signed v1|{room}|{kind}|{{{rest}").into_bytes();
-    (matches!(by[0], 2 | 3) && name_of(&by)? == from).then_some(Check { by, message, signature: unhex(signature)?.try_into().ok()? })
+    (name_of(&by)? == from).then_some(Check { by, message, signature: unhex(signature)?.try_into().ok()? })
 }
 
 /// A hash of words as it is kept, and back.

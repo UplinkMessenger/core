@@ -52,6 +52,14 @@ impl Json {
             _ => None,
         }
     }
+    /// Any number, without what comes after its point.
+    pub fn whole(&self) -> Option<i64> {
+        self.int().or_else(|| self.real().map(|it| it as i64))
+    }
+    /// Whether it is the number one, as what is sent says that something is so.
+    pub fn is_one(&self) -> bool {
+        self.real() == Some(1.0)
+    }
     /// A text, with � for half a letter.
     pub fn text(&self) -> Option<Cow<'_, str>> {
         match self {
@@ -70,9 +78,21 @@ impl Json {
     pub fn map(&self) -> Option<&Map> {
         if let Self::Map(it) = self { Some(it) } else { None }
     }
+    /// What a map holds, each under its name, in order; nothing for anything but a map.
+    pub fn members(&self) -> &[(String, Self)] {
+        self.map().map_or(&[], |it| &it.0)
+    }
     /// What a map holds under `key`; none for anything but a map.
     pub fn get(&self, key: &str) -> Option<&Self> {
         self.map()?.get(key)
+    }
+    /// The text there, if it is one with no half letter in it.
+    pub fn get_str(&self, key: &str) -> Option<&str> {
+        self.get(key)?.str()
+    }
+    /// The text there, with � for half a letter.
+    pub fn get_text(&self, key: &str) -> Option<String> {
+        Some(self.get(key)?.text()?.into_owned())
     }
 
     /// As Dart's `jsonEncode` writes it, letter for letter.
@@ -179,6 +199,12 @@ macro_rules! from {
     )*};
 }
 from!(bool => Self::Bool, i64 => Self::Int, f64 => Self::Real, String => Self::Text, Map => Self::Map, &str => |it: &str| Self::Text(it.into()));
+
+impl<T: Into<Json>> From<Option<T>> for Json {
+    fn from(it: Option<T>) -> Self {
+        it.map_or(Self::Null, Into::into)
+    }
+}
 
 impl<T: Into<Json>> From<Vec<T>> for Json {
     fn from(all: Vec<T>) -> Self {

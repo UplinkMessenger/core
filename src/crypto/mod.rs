@@ -13,7 +13,7 @@ pub use boxes::{BOUND, Inbox as BoxTo, box_for, unbox};
 pub use chain::CALLS as CHAIN;
 #[cfg(test)]
 pub use chain::chain_sign;
-pub use chain::chain_signer;
+pub use chain::{chain_signer, checksummed};
 pub use kem::CALLS as KEM;
 pub use kem::{kem_fits, kem_public};
 pub use p256::CALLS as P256;
@@ -26,6 +26,16 @@ pub use stretch::pbkdf2;
 /// The name an account or a device goes by: the start of its key's hash, 32 hex digits. None for what can be no key of one.
 pub fn name_of(key: &[u8]) -> Option<String> {
     (key.len() == 33).then(|| crate::files::hex(&sha256(key)[..16]))
+}
+
+/// Whether a text is a public key as one is written in hex.
+pub fn is_key(text: &str) -> bool {
+    crate::files::is_hex(text, 66) && (text.starts_with("02") || text.starts_with("03"))
+}
+
+/// Whether `signature` is over `words` by the holder of `key`, and `name` is the one that key goes by.
+pub fn signed_by(name: &str, key: &[u8], words: &[u8], signature: &[u8]) -> bool {
+    name_of(key).as_deref() == Some(name) && verify(key, words, signature)
 }
 
 /// Random bytes that were never anyone else's. A test may say what they are ([`tests::fix`]).

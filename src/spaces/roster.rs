@@ -1,7 +1,7 @@
 //! Who may do what in a space. Its roles, who has which, and who is banned or muted are one document, the roster, numbered
 //! and signed by whoever changed it last: the owner, whose key the space's link names, or an admin whose being one the owner
 //! signed. No server decides: every device goes by the newest roster it finds to be signed so.
-use super::{holds, put, said, text, unhex};
+use super::{holds, put, said, unhex};
 use crate::crypto::{name_of, verify};
 use crate::files::hex;
 use crate::json;
@@ -112,11 +112,11 @@ impl Role {
         let names: Vec<_> = j.get("p")?.list()?.iter().map(said).collect();
         let known = |key: &str| matches!(key, "id" | "n" | "p" | "r" | "c");
         Some(Self {
-            id: text(j, "id")?,
+            id: j.get_text("id")?,
             name: j.get("n").filter(|it| it.text().is_some())?.clone(),
             perms: names.iter().filter_map(|it| Perm::named(it)).collect(),
             rank: j.get("r")?.int()?,
-            color: text(j, "c").filter(|it| super::cards::is_color(it)).map(|it| it.to_ascii_lowercase()),
+            color: j.get_text("c").filter(|it| super::cards::is_color(it)).map(|it| it.to_ascii_lowercase()),
             other: Map(j.map()?.0.iter().filter(|(key, one)| !known(key) && !one.is_null()).cloned().collect()),
             other_perms: names.into_iter().filter(|it| Perm::named(it).is_none()).collect(),
         })
@@ -175,14 +175,14 @@ impl Roster {
         let named = |key| Some(map(key)?.iter().map(|(id, one)| (id.clone(), said(one))).collect());
         let signed = |key| there(key).map_or(Some(None), |it| Some(Some(it.text()?.into_owned())));
         Some(Self {
-            owner: text(j, "o")?,
+            owner: j.get_text("o")?,
             version: j.get("v")?.int()?,
             roles: list("roles")?.iter().filter_map(Role::read).collect(),
             assigned: named("a")?,
             grants: named("g")?,
             banned: names("b")?,
             muted: names("m")?,
-            newcomer: text(j, "n").unwrap_or_else(|| MEMBER.into()),
+            newcomer: j.get_text("n").unwrap_or_else(|| MEMBER.into()),
             by: signed("by")?,
             key: signed("k")?,
             signature: signed("s")?,
@@ -208,7 +208,6 @@ impl Roster {
             all.sort_by(|a, b| units::order(&a.0, &b.0));
             Map(all)
         };
-        let or_null = |it: &Option<String>| it.as_deref().map_or(Json::Null, Into::into);
         let all = [
             ("o", (&*self.owner).into()),
             ("v", self.version.into()),
@@ -218,8 +217,8 @@ impl Roster {
             ("b", names(&self.banned)),
             ("m", names(&self.muted)),
             ("n", (&*self.newcomer).into()),
-            ("by", or_null(&self.by)),
-            ("k", or_null(&self.key)),
+            ("by", self.by.as_deref().into()),
+            ("k", self.key.as_deref().into()),
         ];
         Map(all.map(|(key, one)| (key.into(), one)).into())
     }
@@ -361,7 +360,7 @@ impl Notice {
     /// Not believed yet.
     pub fn read(kind: Kind, j: &Json) -> Option<Self> {
         let words = j.get(kind.names().1).filter(|it| it.text().is_some())?.clone();
-        let it = Self { kind, words, version: j.get("v")?.int()?, by: text(j, "by")?, key: text(j, "k")?, signature: text(j, "s")? };
+        let it = Self { kind, words, version: j.get("v")?.int()?, by: j.get_text("by")?, key: j.get_text("k")?, signature: j.get_text("s")? };
         Some(it).filter(Self::fits)
     }
 

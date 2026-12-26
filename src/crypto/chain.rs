@@ -1,7 +1,8 @@
 //! secp256k1, Ethereum's curve: the key an account's words come to, and what a wallet signs. A public key here is the
 //! whole point, 65 bytes; a signature is r, s and 27 or 28, 65 bytes, over 32 that are already a hash.
-use super::seals::hmac512;
+use super::seals::{hmac512, keccak256};
 use crate::calls;
+use crate::files::hex;
 use k256::ecdsa::{RecoveryId, Signature, SigningKey, VerifyingKey};
 use k256::elliptic_curve::PrimeField;
 use k256::elliptic_curve::sec1::ToSec1Point;
@@ -48,6 +49,13 @@ calls! {
     }
 }
 
+/// An address, given as its 40 hex digits in small letters, with the capitals that say it was not mistyped (EIP-55).
+pub fn checksummed(digits: &str) -> String {
+    let hash = hex(&keccak256(digits.as_bytes()));
+    let letters = digits.chars().zip(hash.bytes()).map(|(c, of)| if of >= b'8' { c.to_ascii_uppercase() } else { c });
+    format!("0x{}", letters.collect::<String>())
+}
+
 fn secret(own: &[u8]) -> Option<SigningKey> {
     SigningKey::from_bytes(own.try_into().ok()?).ok()
 }
@@ -64,7 +72,7 @@ fn whole(key: &VerifyingKey) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::crypto::seals::{keccak256, unhex};
+    use crate::crypto::seals::unhex;
 
     #[test]
     fn the_words_everyone_knows_come_to_the_address_everyone_knows() {

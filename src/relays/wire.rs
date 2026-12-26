@@ -390,7 +390,7 @@ pub enum Word {
 }
 
 fn text(said: &Json, key: &str) -> Option<String> {
-    said.get(key)?.str().map(str::to_owned)
+    said.get_str(key).map(str::to_owned)
 }
 fn is(said: &Json, key: &str) -> bool {
     said.get(key) == Some(&Json::Bool(true))
@@ -400,9 +400,6 @@ fn int(said: &Json, key: &str) -> Option<i64> {
 }
 fn number(said: &Json, key: &str) -> Option<u32> {
     int(said, key)?.try_into().ok()
-}
-fn time(said: &Json, key: &str) -> Option<i64> {
-    Some(said.get(key)?.real()? as i64)
 }
 fn texts(said: &Json, key: &str) -> Vec<String> {
     said.get(key).and_then(Json::list).unwrap_or_default().iter().filter_map(|it| it.str().map(str::to_owned)).collect()
@@ -443,7 +440,7 @@ pub fn read(words: &str, signed_in: bool) -> Option<Word> {
         return in_room(&said).map(|it| Word::Room(room, it));
     }
     if said.get("here").and_then(Json::list).is_some() {
-        let seen = said.get("seen").and_then(Json::map).map(|it| it.0.iter().filter_map(|(id, at)| Some((id.clone(), at.real()? as i64))).collect());
+        let seen = said.get("seen").and_then(Json::map).map(|it| it.0.iter().filter_map(|(id, at)| Some((id.clone(), at.whole()?))).collect());
         let (here, away, busy) = (texts(&said, "here"), texts(&said, "away"), texts(&said, "busy"));
         return Some(Word::Here { here, away, busy, seen: seen.unwrap_or_default() });
     }
@@ -451,10 +448,10 @@ pub fn read(words: &str, signed_in: bool) -> Option<Word> {
         return Some(Word::Came(id));
     }
     if let Some(id) = text(&said, "went") {
-        return Some(Word::Went(id, time(&said, "at")));
+        return Some(Word::Went(id, said.get("at").and_then(Json::whole)));
     }
     if let Some(id) = text(&said, "away") {
-        return Some(Word::Away(id, is(&said, "is"), time(&said, "at")));
+        return Some(Word::Away(id, is(&said, "is"), said.get("at").and_then(Json::whole)));
     }
     text(&said, "busy").map(|id| Word::Busy(id, is(&said, "is")))
 }

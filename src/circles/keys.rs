@@ -8,21 +8,19 @@
 //!
 //! A blend's keys come with its host's own record. All of these are kept in the system's secret store by whoever runs the
 //! core: the text is read from there and handed back whenever it changed.
-use super::inboxes::{Inbox, SaidInbox, is_hex};
+use super::inboxes::{Inbox, SaidInbox};
+use super::record::signed_by;
 use crate::crypto::{BOUND, BoxTo, box_for, hkdf, hmac, kem_public, key_fits, name_of, new_key, public_key, random, seal, unbox, unseal, verify};
-use crate::files::{hex, unhex};
+use crate::files::{hex, is_hex, unhex};
 use crate::json;
 use crate::json::{Json, Map};
 use crate::text::base64;
+use crate::time::{DAY, HOUR, MINUTE};
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 use zeroize::Zeroizing;
 
 type Key = Zeroizing<[u8; 32]>;
-
-const MINUTE: i64 = 60_000;
-const HOUR: i64 = 60 * MINUTE;
-const DAY: i64 = 24 * HOUR;
 
 /// How long after a device learned of a newer key it still takes what comes under those before it: what was on its way.
 const GRACE: i64 = 2 * MINUTE;
@@ -152,7 +150,7 @@ pub struct Epoch {
 
 impl Epoch {
     pub fn read(said: &Json) -> Option<Self> {
-        let text = |name: &str| Some(said.get(name)?.str()?.to_owned());
+        let text = |name| said.get_str(name).map(str::to_owned);
         let int = |name: &str| said.get(name).and_then(Json::int);
         Some(Self {
             seed: text("s")?,
@@ -181,8 +179,7 @@ impl Epoch {
 
     /// Whether whom it names signed it, and is one of `admins`.
     pub fn trusted(&self, admins: &[String]) -> bool {
-        let signed = |key: &Vec<u8>| unhex(&self.signature).is_some_and(|signature| verify(key, self.words().as_bytes(), &signature));
-        admins.contains(&self.by) && unhex(&self.by_key).is_some_and(|key| name_of(&key).as_ref() == Some(&self.by) && signed(&key))
+        admins.contains(&self.by) && signed_by(&self.by, &self.by_key, &self.words(), &self.signature)
     }
 
     /// The start of the commitment, by which a seal says which of two keys of one epoch it was made with.
@@ -668,9 +665,8 @@ impl CircleKeys {
         let about = about(epoch, me, &self.device);
         let mine = |one: &&Json| one.get("i").and_then(Json::str) == Some(me) && one.get("d").and_then(Json::str) == Some(&self.device);
         said.get("x")?.list()?.iter().filter(mine).take(MOST_TRIED).find_map(|one| {
-            let text = |name: &str| one.get(name).and_then(Json::str);
-            let (once, sealed) = (unhex(text("o")?)?, base64::decode(text("s")?)?);
-            let sent = match text("c") {
+            let (once, sealed) = (unhex(one.get_str("o")?)?, base64::decode(one.get_str("s")?)?);
+            let sent = match one.get_str("c") {
                 Some(sent) => Some(base64::decode(sent)?),
                 None => None,
             };
@@ -784,7 +780,7 @@ impl CircleKeys {
 }
 
 fn entries(kept: &Option<Json>) -> impl Iterator<Item = &(String, Json)> {
-    kept.as_ref().and_then(Json::map).into_iter().flat_map(|map| &map.0)
+    kept.iter().flat_map(Json::members)
 }
 
 #[derive(Default)]

@@ -1,5 +1,4 @@
 //! One thing one device says to another. It is the same whichever way it goes, and written as JSON.
-use super::is_one;
 use crate::crypto::random;
 use crate::files::hex;
 use crate::json::{Json, Map};
@@ -44,9 +43,9 @@ impl Envelope {
         let kind = all.get("k")?.str()?.into();
         let at = match all.get("a") {
             None | Some(Json::Null) => 0,
-            Some(at) => at.int().or_else(|| Some(at.real()? as i64))?,
+            Some(at) => at.whole()?,
         };
-        let ack = !is_one(all.get("n"));
+        let ack = !all.get("n").is_some_and(Json::is_one);
         let body = match all.remove("b") {
             None | Some(Json::Null) => Map::default(),
             Some(Json::Map(body)) => body,

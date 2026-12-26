@@ -1,7 +1,7 @@
 //! What a circle says to those who come in, the spaces where only its admins write, the wait between two messages in a
 //! space, and the lines of news each member's own app writes into a space of the circle.
-use super::record::{Kind, Record, Space, derived, is_key};
-use crate::crypto::sha256;
+use super::record::{Kind, Record, Space, derived};
+use crate::crypto::{is_key, sha256};
 use crate::files::{hex, unhex};
 use crate::json::{Json, Map};
 use crate::text::units;
@@ -123,9 +123,8 @@ pub struct Note {
 impl Note {
     pub fn read(j: &Json) -> Option<Self> {
         let news = j.get("k")?.str().and_then(|word| NEWS.iter().position(|one| *one == word))?;
-        let text = |key| Some(j.get(key)?.text()?.into_owned());
-        let (name, more) = (text("n").unwrap_or_default(), text("x").unwrap_or_default());
-        Some(Self { news: News::ALL[news], id: text("i")?, name, more, at: j.get("at")?.int()? })
+        let (name, more) = (j.get_text("n").unwrap_or_default(), j.get_text("x").unwrap_or_default());
+        Some(Self { news: News::ALL[news], id: j.get_text("i")?, name, more, at: j.get("at")?.int()? })
     }
     pub fn write(&self) -> Json {
         let mut all = json!({"k": NEWS[self.news as usize], "i": self.id.as_str(), "n": self.name.as_str(), "at": self.at});

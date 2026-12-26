@@ -9,12 +9,13 @@
 //! What a guest says of itself to the host, that it came in and later that it leaves, is sealed under its secret too
 //! ([`Said`]).
 use super::links::{INVITE_LASTS, Invite};
-use super::record::{Record, Space, admin_words, is_hex, is_key, known_hue, signed, words};
-use crate::crypto::{hkdf, name_of, seal_at, sha256, unseal};
-use crate::files::{hex, unhex};
+use super::record::{Record, Space, admin_words, known_hue, signed, signed_by, words};
+use crate::crypto::{hkdf, is_key, name_of, seal_at, sha256, unseal};
+use crate::files::{hex, is_hex, unhex};
 use crate::json;
 use crate::json::{Json, Map};
 use crate::text::units;
+use crate::time::DAY;
 use std::collections::BTreeMap;
 
 /// The most circles in one blend, the host with them.
@@ -22,7 +23,6 @@ pub const MOST_CIRCLES: usize = 8;
 /// What the host is called in a blend, where a guest has an id.
 pub const HOST: &str = "h";
 const MOST_MODERATORS: usize = 40;
-const DAY: i64 = 24 * 60 * 60 * 1000;
 
 /// A guest circle's id in its blend: the start of its secret's hash.
 pub fn blend_id(secret: &str) -> String {
@@ -271,8 +271,9 @@ pub struct Tag {
 
 impl Tag {
     pub fn read(j: &Json) -> Option<Self> {
-        let id = j.get("i")?.text().filter(|id| units::length(id) <= 16)?.into();
-        Some(Self { id, name: words(j.get("n").cloned(), 40)?, hue: hue(j.get("h")) })
+        let id = j.get_text("i").filter(|id| units::length(id) <= 16)?;
+        let name = units::start(units::trim(&j.get_text("n")?), 40);
+        (!name.is_empty()).then(|| Self { id, name, hue: hue(j.get("h")) })
     }
     pub fn write(&self) -> Json {
         json!({"i": self.id.as_str(), "n": self.name.as_str(), "h": self.hue.as_str()})
@@ -381,7 +382,7 @@ impl Roster {
         let epoch = body.get("e")?.int().filter(|epoch| *epoch > 0)?;
         let places: Vec<_> = body.get("c")?.list()?.iter().take(MOST_CIRCLES).filter_map(Place::read).collect();
         places.first().filter(|host| host.tag.id == HOST)?;
-        let boxes = body.get("x").and_then(Json::map).into_iter().flat_map(|all| &all.0);
+        let boxes = body.get("x").into_iter().flat_map(Json::members);
         Some(Self {
             seed,
             epoch,
@@ -397,10 +398,10 @@ impl Roster {
         })
     }
     pub fn write(&self) -> Json {
-        let or_null = |it: &Option<String>| it.as_deref().map_or(Json::Null, Into::into);
-        let mut all = vec![("b".into(), self.text.as_str().into()), ("by".into(), or_null(&self.by)), ("k".into(), or_null(&self.key))];
+        let mut all =
+            vec![("b".into(), self.text.as_str().into()), ("by".into(), self.by.as_deref().into()), ("k".into(), self.key.as_deref().into())];
         all.extend(self.grant.as_deref().map(|grant| ("g".into(), grant.into())));
-        all.push(("s".into(), or_null(&self.signature)));
+        all.push(("s".into(), self.signature.as_deref().into()));
         Json::Map(Map(all))
     }
 
@@ -447,10 +448,9 @@ fn sealed(key: &[u8], nonce: &[u8; 12], bound: &[u8], clear: &[u8]) -> String {
 
 /// Whether `words` are of someone who may speak for a circle: its owner, or an admin with the owner's word for them.
 fn spoken(key: &str, by: &str, words: &str, signature: &str, owner: &str, grant: Option<&str>) -> bool {
-    let id = |key: &str| unhex(key).and_then(|key| name_of(&key));
+    let is_owner = unhex(owner).and_then(|key| name_of(&key)).as_deref() == Some(by);
     let granted = || grant.is_some_and(|grant| signed(owner, &admin_words(owner, by), grant));
-    let Some(owner_id) = id(owner) else { return false };
-    id(key).as_deref() == Some(by) && (by == owner_id || granted()) && signed(key, words, signature)
+    (is_owner || granted()) && signed_by(by, key, words, signature)
 }
 
 /// What a guest circle tells the host in the blend's room: `hi`, with its name, its colour and its moderators, or `bye`.
@@ -492,11 +492,11 @@ pub fn open_said(guest: &Invited, what: &str, seed: &str, sealed: &str) -> Optio
     ((60..=20_000).contains(&sealed.len()) && is_hex(sealed, sealed.len())).then_some(())?;
     let clear = unseal(&said_key(&guest.secret, seed, what), seed.as_bytes(), &unhex(sealed)?)?;
     let all = Json::read(str::from_utf8(&clear).ok()?)?;
-    let text = |key| all.get(key).and_then(Json::str);
-    let (body, owner) = (all.get("w").filter(|body| body.map().is_some())?, text("o").filter(|owner| is_key(owner))?);
+    let (body, owner) = (all.get("w").filter(|body| body.map().is_some())?, all.get_str("o").filter(|owner| is_key(owner))?);
     (guest.owner.is_empty() || guest.owner == owner).then_some(())?;
     let words = guest_words(what, seed, &guest.id(), body);
-    spoken(text("k")?, text("by")?, &words, text("s")?, owner, text("g")).then(|| Said { body: body.clone(), owner: owner.into() })
+    spoken(all.get_str("k")?, all.get_str("by")?, &words, all.get_str("s")?, owner, all.get_str("g"))
+        .then(|| Said { body: body.clone(), owner: owner.into() })
 }
 
 fn said_key(secret: &str, seed: &str, what: &str) -> Vec<u8> {

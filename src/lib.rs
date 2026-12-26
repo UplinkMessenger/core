@@ -30,6 +30,7 @@ mod signed;
 mod spaces;
 mod strangers;
 mod text;
+mod time;
 pub mod update;
 
 /// Every part's calls. A new part is added here, and nowhere else.

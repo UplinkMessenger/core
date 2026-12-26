@@ -1,6 +1,6 @@
 //! That an account goes on under another key: signed by the old key, and by the new one over what the old one signed. It
 //! never runs out.
-use super::{Key, MINUTE, NAME, Signature, bytes, is_hex, is_one, name, name_bytes, text, time};
+use super::{Key, MINUTE, NAME, Signature, bytes, is_hex, name, name_bytes, time};
 use crate::crypto::verify;
 use crate::json;
 use crate::json::Json;
@@ -33,17 +33,17 @@ impl Move {
     /// The move `json` is, where both keys signed it; from the account `old`, where that is known.
     pub fn check(json: &Json, now: i64, old: Option<&str>) -> Option<Self> {
         let it = Self {
-            old: text(json, "o")?.into(),
+            old: json.get_str("o")?.into(),
             old_key: bytes(json, "ok")?,
-            new: text(json, "n")?.into(),
+            new: json.get_str("n")?.into(),
             new_key: bytes(json, "nk")?,
             at: time(json, "t")?,
-            device: text(json, "d")?.into(),
+            device: json.get_str("d")?.into(),
             old_signature: bytes(json, "so")?,
             new_signature: bytes(json, "sn")?,
         };
         let theirs = name(&it.old_key) == it.old && name(&it.new_key) == it.new && old.is_none_or(|old| old == it.old);
-        let good = is_one(json, "v") && theirs && it.fits() && it.at <= now.saturating_add(AHEAD);
+        let good = json.get("v").is_some_and(Json::is_one) && theirs && it.fits() && it.at <= now.saturating_add(AHEAD);
         let signed =
             || verify(&it.old_key, &it.words_to_sign(), &it.old_signature) && verify(&it.new_key, &it.words_to_countersign(), &it.new_signature);
         (good && signed()).then_some(it)

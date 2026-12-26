@@ -28,7 +28,7 @@ impl FileCard {
     }
 
     pub fn from_json(json: &Json) -> Option<Self> {
-        let (seed, files) = (super::text(json, "s")?, json.get("a")?.list()?);
+        let (seed, files) = (json.get_str("s")?, json.get("a")?.list()?);
         let fits = is_hex(seed, 64) && (1..=MOST).contains(&files.len()) && files.iter().all(|file| file.map().is_some());
         fits.then(|| Self { seed: seed.into(), files: files.to_vec() })
     }
@@ -62,7 +62,7 @@ impl FileCard {
 
 /// What a list shows of a message: a card's line, or the message as it is.
 pub fn preview(body: &str) -> &str {
-    let text = body.trim_start_matches(|c: char| c.is_whitespace() || c == '\u{feff}');
+    let text = units::trim_start(body);
     text.split_once(MARK).filter(|_| text.starts_with("📎 ")).map_or(body, |(line, _)| line)
 }
 
