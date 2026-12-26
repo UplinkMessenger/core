@@ -125,7 +125,7 @@ impl Shelves {
         let messages = messages.unwrap_or_default();
         for it in &messages {
             if self.shelf.message(room, &it.id).is_some_and(|had| is_newer(it, &had)) {
-                self.shelf.put(room, it);
+                self.put(room, it);
             }
         }
         self.add(room, messages, now);

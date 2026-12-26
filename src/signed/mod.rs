@@ -16,7 +16,7 @@ mod tests;
 mod vouches;
 mod wallet;
 
-pub use file_card::{FileCard, size};
+pub use file_card::{FileCard, preview, size};
 pub use home::{GOOD_FOR, HomeRecord, MOST_HOMES};
 pub use moves::Move;
 pub use names::{is_username, split_username, tidy_username};

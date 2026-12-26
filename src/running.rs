@@ -28,6 +28,7 @@ use crate::open_chat::{self, OpenChats};
 use crate::people::outside::{FriendNews, Way, Went, WhoIs};
 use crate::people::{Did, NameChange, People};
 use crate::rail;
+use crate::search::{self, Search, SearchMessage};
 use crate::shared_files::book::{FileAnswer, FileFailure, FileRequest};
 use crate::shared_files::receive::DownloadJob;
 use crate::shared_files::send::{UploadPiece, UploadView};
@@ -444,6 +445,16 @@ questions! {
     pub fn planned_due(message: ScheduledMessage);
     /// A chat that was put away is back, or the message `id` of it with its words. The person is told.
     pub fn snooze_over(chat: &str, id: Option<&str>, title: &str, words: &str);
+
+    /// Someone searches, or a saved search runs. The app tells its places if they are others now (`search_places`), hands over
+    /// the last messages of those chats that the core does not have (`search_hand`), with `anew` all and else what is another than
+    /// it was, and asks again what is asked with its rows as they are now. With `deep` it hands over more of each chat, as it does
+    /// of the one at `scope`, and with `files` the person's own files too. Whether its list of chats is whole.
+    pub fn search_fill(anew: bool, deep: bool, scope: Option<&str>, files: bool) -> bool;
+    /// All messages of a chat that the core does not have. `near`: only those that are on this device already.
+    pub fn search_thread(place: &str, near: bool) -> Vec<SearchMessage>;
+    /// So many reminders have come due.
+    pub fn search_due(count: u32);
 }
 
 /// What is asked of an engine at the end of a turn that changed it.
@@ -533,6 +544,8 @@ engines! {
     open_chats: OpenChats,
     /// Messages that go later, and what is put away until then.
     waits: Later,
+    /// What is found of all of it, and the searches that were saved.
+    search: Search,
 }
 
 /// One engine of the core. It notes that it was read and that it was changed, so a watch is worked out again only when
@@ -657,6 +670,7 @@ impl Core {
             crate::circles::pages::follow(self);
         }
         open_chat::follow(self);
+        search::follow(self);
         let blocks = self.commit();
         let mut seen = Vec::new();
         let mut watches = std::mem::take(&mut self.watches);

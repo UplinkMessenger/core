@@ -34,8 +34,16 @@ pub struct Calendar(pub Vec<Ahead>);
 impl Calendar {
     /// The day a time falls on there, by how many there were since 1970.
     pub fn day(&self, at: i64) -> i64 {
-        let since = self.0.iter().rfind(|it| it.from <= at).or(self.0.first());
-        at.saturating_add(since.map_or(0, |it| it.by)).div_euclid(DAY)
+        at.saturating_add(self.ahead(at)).div_euclid(DAY)
+    }
+    /// When a clock there shows this time of that day, which is so many milliseconds after midnight.
+    pub fn at(&self, day: i64, time: i64) -> i64 {
+        let shown = day * DAY + time;
+        // What the clock is ahead by goes by when that is, which is found from what it is ahead by near it.
+        shown - self.ahead(shown - self.ahead(shown))
+    }
+    fn ahead(&self, at: i64) -> i64 {
+        self.0.iter().rfind(|it| it.from <= at).or(self.0.first()).map_or(0, |it| it.by)
     }
 }
 
@@ -51,6 +59,21 @@ mod tests {
             assert_eq!(calendar.day(at), day);
         }
         assert_eq!([Calendar::default().day(-1), calendar.day(i64::MAX)], [-1, i64::MAX / DAY]);
+        for (at, day) in days.into_iter().filter(|it| it.0 % HOUR == 0) {
+            let begins = calendar.at(day, 0);
+            assert_eq!((calendar.day(begins), calendar.day(begins - 1)), (day, day - 1), "{at}");
+        }
+    }
+
+    #[test]
+    fn nine_is_nine_on_the_clock_also_on_the_day_it_is_put_forward() {
+        // Los Angeles puts it forward at ten by UTC, Sydney at four in the afternoon of the day before.
+        for (hour, by) in [(10, [-8, -7]), (-8, [10, 11])] {
+            let change = 10 * DAY + hour * HOUR;
+            let calendar = Calendar(vec![Ahead { from: 0, by: by[0] * HOUR }, Ahead { from: change, by: by[1] * HOUR }]);
+            assert_eq!([calendar.at(10, 0), calendar.at(10, 9 * HOUR)], [10 * DAY - by[0] * HOUR, 10 * DAY + (9 - by[1]) * HOUR]);
+            assert_eq!(calendar.at(9, 9 * HOUR), 9 * DAY + (9 - by[0]) * HOUR);
+        }
     }
 
     #[test]

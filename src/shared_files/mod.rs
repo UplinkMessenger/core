@@ -24,6 +24,7 @@ mod uploads;
 use crate::crypto::derive;
 use crate::files::hex;
 use crate::spaces::unhex;
+pub use kinds::Kind;
 
 /// How many bytes of a file each sealed chunk of a new one holds, and how many more it has when it is sealed.
 pub const CHUNK: i64 = 256 * 1024;

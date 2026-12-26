@@ -1,9 +1,11 @@
 //! What the app found before it asked the core, given again (vectors/find_v1.json), and the rules that does not show.
 mod index;
 mod people;
+mod running;
 mod saved;
 
 use super::query::{self, FIXED, Field, Filter, Today, Typed, has_operator};
+use super::settings::SearchSetting;
 use super::writing::{Writing, code_at, name_at};
 use super::{emoji, settings};
 use crate::json::Json;
@@ -158,15 +160,15 @@ fn emoji_are_found_as_before() {
 fn settings_are_found_as_before() {
     let recorded = recorded("settings");
     let rows: Vec<_> = of(recorded, "rows").iter().map(|it| (text(&list(it)[0]), text(&list(it)[1]), is(&list(it)[2]))).collect();
-    let all: Vec<_> = rows.iter().map(|it| settings::Setting::new(it.0, it.1, it.2)).collect();
+    let all: Vec<_> = rows.iter().map(|it| SearchSetting { name: it.0, text: it.1, is_named_as_page: it.2 }).collect();
     for it in of(recorded, "found") {
         let [typed, most, found] = list(it) else { unreachable!() };
         let names: Vec<_> = settings::find(&all, text(typed), int(most) as usize).into_iter().map(|at| rows[at].0).collect();
         assert_eq!(names, list(found).iter().map(text).collect::<Vec<_>>(), "{typed}");
     }
     for it in of(recorded, "match") {
-        let found: Vec<_> = (0..rows.len()).filter(|at| settings::answers(text(&list(it)[0]), rows[*at].1)).collect();
-        assert_eq!(found, places(&list(it)[1]), "{it}");
+        let found = settings::search_words(rows.iter().map(|it| it.1).collect(), text(&list(it)[0]));
+        assert_eq!(found.into_iter().map(|at| at as usize).collect::<Vec<_>>(), places(&list(it)[1]), "{it}");
     }
 }
 
@@ -183,6 +185,6 @@ fn nothing_typed_or_written_is_too_odd() {
             let _ = (name_at(&typed, cursor, &[]), code_at(&typed, cursor));
         }
         let _ = (emoji::find(&all, &typed, 5), emoji::offered(&all, &typed, &[&typed], 5), emoji::named(&all, &typed));
-        let _ = settings::find(&[settings::Setting::new(&typed, &typed, false)], &typed, 1);
+        let _ = settings::find(&[SearchSetting { name: &typed, text: &typed, is_named_as_page: false }], &typed, 1);
     }
 }

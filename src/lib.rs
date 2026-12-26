@@ -53,7 +53,11 @@ pub mod update;
 /// Every part's calls. A new part is added here, and nowhere else.
 static PARTS: &[&[&[calls::Call]]] = &[
     search::ROWS,
-    search::KEPT,
+    search::PEOPLE,
+    search::SETTINGS,
+    search::WRITING,
+    search::EMOJI,
+    search::CALLS,
     text::TOPICS,
     text::RECAP,
     strangers::CALLS,

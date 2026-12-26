@@ -473,6 +473,12 @@ pub fn shown(it: &Message) -> RoomMessage {
     }
 }
 
+impl RoomFile {
+    pub fn read(it: &Json) -> Option<Self> {
+        File::read(it).as_ref().map(file_shown)
+    }
+}
+
 fn file_shown(it: &File) -> RoomFile {
     RoomFile {
         id: it.id.clone(),

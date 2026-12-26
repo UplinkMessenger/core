@@ -190,10 +190,10 @@ impl Engine for OpenChats {
 }
 
 /// What a row of the core's own conversations is known by in its chat, as the phone's texts are.
-fn key(id: i64) -> String {
+pub fn key(id: i64) -> String {
     format!("sms:{id}")
 }
-fn row_id(key: &str) -> Option<i64> {
+pub fn row_id(key: &str) -> Option<i64> {
     key.strip_prefix("sms:")?.parse().ok()
 }
 

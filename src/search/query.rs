@@ -1,59 +1,46 @@
 //! What someone typed to search, read into words and filters. A filter is one value of a field, as whatever Maya wrote, or
 //! wrote today.
-use crate::json;
 use crate::text::{base64, fold, is_gap, units};
+use crate::time::{Calendar, HOUR};
+use crate::{json, names, wire};
 use sha2::{Digest, Sha256};
 
-/// What a search can be narrowed by.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Field {
-    From,
-    Place,
-    Tag,
-    Has,
-    When,
-    Network,
-    Status,
+names! {
+    /// What a search can be narrowed by.
+    pub enum SearchField { From, Place, Tag, Has, When, Network, Status }
+    /// What a search finds. Of rows that answer alike, one of an earlier kind comes first.
+    pub enum SearchKind { All, People, Spaces, Messages, Files, Plugins, Actions }
 }
 
-use Field::*;
+wire! {
+    /// One value of a field, and what a person reads for it, and may type.
+    pub struct SearchFilter {
+        pub field: SearchField,
+        pub id: String,
+        pub label: String,
+    }
+}
+
+pub use SearchField as Field;
+use SearchField::*;
 
 impl Field {
-    /// Each, with the name it is kept under and what is typed before a value of it.
-    const ALL: [(Self, &str, &str); 7] = [
-        (From, "from", "from"),
-        (Place, "place", "in"),
-        (Tag, "tag", "tag"),
-        (Has, "has", "has"),
-        (When, "when", "when"),
-        (Network, "network", "on"),
-        (Status, "status", "is"),
-    ];
-
-    pub fn name(self) -> &'static str {
-        Self::ALL[self as usize].1
-    }
-    pub fn named(name: &str) -> Option<Self> {
-        Self::ALL.iter().find(|it| it.1 == name).map(|it| it.0)
-    }
+    /// What is typed before a value of each.
+    const TYPED: [(Self, &str); 7] = [(From, "from"), (Place, "in"), (Tag, "tag"), (Has, "has"), (When, "when"), (Network, "on"), (Status, "is")];
 }
 
-#[derive(Clone, Debug)]
-pub struct Filter {
-    pub field: Field,
-    pub id: String,
-    /// What a person reads for it, and may type.
-    pub label: String,
+/// What one of a few is kept as.
+pub(super) fn name_of(it: impl std::fmt::Debug) -> String {
+    format!("{it:?}").to_lowercase()
 }
 
-/// Two of one value are the same, whatever each is called.
-impl PartialEq for Filter {
-    fn eq(&self, other: &Self) -> bool {
-        (self.field, &self.id) == (other.field, &other.id)
-    }
-}
+pub use SearchFilter as Filter;
 
 impl Filter {
+    /// Whether it is one value with another, whatever each is called.
+    pub fn is(&self, other: &Self) -> bool {
+        (self.field, &self.id) == (other.field, &other.id)
+    }
     pub fn new(field: Field, id: &str, label: &str) -> Self {
         Self { field, id: id.into(), label: label.into() }
     }
@@ -117,7 +104,7 @@ impl Typed {
             let mut same = values.iter().filter(|one| one.field == it.field && (one.id == value || fold(&one.label).eq(value.chars())));
             match (same.next(), same.next()) {
                 (Some(one), None) if !value.is_empty() => {
-                    if !read.filters.contains(one) {
+                    if !read.filters.iter().any(|it| it.is(one)) {
                         read.filters.push(one.clone());
                     }
                     text.push(' ');
@@ -161,7 +148,7 @@ impl<'a> Operator<'a> {
     /// The one that begins at `start` and whose name begins at `name`.
     fn at(typed: &'a str, start: usize, name: usize) -> Option<Self> {
         let rest = &typed[name..];
-        let (field, value) = Field::ALL.iter().find_map(|(field, _, name)| {
+        let (field, value) = Field::TYPED.iter().find_map(|(field, name)| {
             let named = rest.get(..name.len())?.eq_ignore_ascii_case(name);
             Some((*field, rest[name.len()..].strip_prefix(':').filter(|_| named)?))
         })?;
@@ -190,6 +177,23 @@ pub struct Today {
 }
 
 impl Today {
+    pub fn of(calendar: &Calendar, now: i64) -> Self {
+        let today = calendar.day(now);
+        // The first of 1970 was a Thursday.
+        let weekday = (today + 3).rem_euclid(7);
+        let begins = |ago| calendar.at(today - ago, 0);
+        Self {
+            weekday: weekday as u32 + 1,
+            tomorrow: begins(-1),
+            today: begins(0),
+            yesterday: begins(1),
+            monday: begins(weekday),
+            seven: begins(6),
+            thirty: begins(29),
+            nines: std::array::from_fn(|day| calendar.at(today + day as i64, 9 * HOUR)),
+        }
+    }
+
     /// From when to when what a filter finds was written.
     pub fn range(&self, when: &str) -> Option<(i64, i64)> {
         self.ranges().into_iter().find(|it| it.0 == when).map(|it| it.1)

@@ -1,18 +1,39 @@
-//! Where what messages are found by stands: over a database ([`super::database`]), or over memory in a browser, where it is
-//! made again each time the app starts.
+//! Where what messages are found by stands: over a database ([`super::database`]), or over memory, where it is made again
+//! each time the app starts.
 use std::collections::{BTreeMap, HashMap};
 use std::ops::Bound::{Excluded, Unbounded};
+
+/// What has the messages of a chat.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Source {
+    /// Conversations with friends, and the rooms of spaces. What they are found by is kept as they are.
+    Friends = 1,
+    Rooms = 2,
+    /// What the app hands over for as long as someone searches: the last messages of all other chats, and files.
+    Handed = 3,
+    /// All messages of the chats of those that had to be read whole.
+    Threads = 4,
+}
+
+impl Source {
+    /// Whether the core has the messages itself.
+    pub fn is_own(self) -> bool {
+        matches!(self, Self::Friends | Self::Rooms)
+    }
+}
 
 /// A chat whose messages can be found.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Chat {
     pub id: i64,
     /// What has its messages, and what it is called there.
-    pub source: i64,
+    pub source: Source,
     pub name: String,
     pub about: About,
     /// Where its source goes on to read those from before, from the beginning where that is empty. None once all were read.
     pub next: Option<String>,
+    /// What it is told to be for now. Until that is said nothing in it is found.
+    pub here: Option<Here>,
 }
 
 /// What a chat is found by, and what a search is narrowed to it by.
@@ -30,6 +51,28 @@ pub struct About {
     pub read_to: i64,
     /// Whether its messages are told apart by what they say, for want of keys that every source of them has.
     pub by_words: bool,
+}
+
+/// What a chat is besides, while the app shows it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Here {
+    /// What the app calls the place where it is shown.
+    pub place: String,
+    /// What the network is called, and the part of the chat list.
+    pub network: String,
+    pub tag: String,
+    /// The address the person has there, where their messages are under that and not `self`.
+    pub me: String,
+    /// What people are called there now, by their addresses.
+    pub names: HashMap<String, String>,
+    /// The other in a chat of two, who is found by this address whichever a message has.
+    pub other: Option<String>,
+    /// What the space is made from whose files are in it.
+    pub seed: String,
+    /// Whether nothing in it is for a saved search.
+    pub is_apart: bool,
+    /// Whether it is looked through only where a search is narrowed to it.
+    pub is_aside: bool,
 }
 
 /// Someone who wrote in a chat, under a name.
@@ -69,12 +112,13 @@ pub trait Shelf: Send {
     fn people(&mut self, chat: i64) -> Vec<Person>;
     /// The id of someone under a name, given now where they have none.
     fn person(&mut self, chat: i64, who: &str, name: &str) -> i64;
-    fn rename(&mut self, chat: i64, who: &str, name: &str);
 
-    /// Keeps a message, in place of the one with its key.
-    fn put(&mut self, chat: i64, row: &Row);
+    /// Keeps a message, in place of the one with its key. What that was known by it is known by still, where it is `by_key`
+    /// or it says the same.
+    fn put(&mut self, chat: i64, row: &Row, by_key: bool);
+    /// Takes a message out, with its files.
     fn take_out(&mut self, chat: i64, key: &str);
-    fn know(&mut self, chat: i64, key: &str, known: Option<&str>);
+    fn know(&mut self, chat: i64, key: &str, known: &str);
     /// Goes through the messages of a chat whose keys come after one, `most` of them, and shows those whose text and files
     /// `may` be what is looked for. How many it went through, and the key of the last where these are `most`.
     fn each(&mut self, chat: i64, after: &str, most: usize, may: May, see: &mut dyn FnMut(&Row)) -> (usize, String);
@@ -83,9 +127,20 @@ pub trait Shelf: Send {
     fn commit(&mut self);
 }
 
+/// What comes between the key of a message and the name of a file of it, in the key of that file.
+pub const FILE_OF: char = '\n';
+
 #[derive(Default)]
 pub struct Memory {
     chats: HashMap<i64, Held>,
+    /// How many chats had an id before those here.
+    before: i64,
+}
+
+impl Memory {
+    pub fn after(before: i64) -> Self {
+        Self { before, ..Self::default() }
+    }
 }
 
 struct Held {
@@ -108,7 +163,7 @@ impl Shelf for Memory {
         self.chats.values().map(|it| it.chat.clone()).collect()
     }
     fn add(&mut self, chat: &Chat) -> i64 {
-        let id = self.chats.keys().max().unwrap_or(&0) + 1;
+        let id = self.chats.keys().max().unwrap_or(&self.before) + 1;
         let chat = Chat { id, ..chat.clone() };
         self.chats.insert(id, Held { chat, people: Vec::new(), messages: BTreeMap::new() });
         id
@@ -135,22 +190,22 @@ impl Shelf for Memory {
         held.people.push(Person { id, who: who.into(), name: name.into() });
         id
     }
-    fn rename(&mut self, chat: i64, who: &str, name: &str) {
-        let people = self.chats.get_mut(&chat).map(|held| &mut held.people);
-        people.into_iter().flatten().filter(|it| it.who == who).for_each(|it| it.name = name.into());
-    }
 
-    fn put(&mut self, chat: i64, row: &Row) {
+    fn put(&mut self, chat: i64, row: &Row, by_key: bool) {
         let Some(held) = self.chats.get_mut(&chat) else { return };
-        let (said, files, known) = (row.said.into(), row.files.into(), row.known.map(Into::into));
+        let was = held.messages.remove(row.key).filter(|it| by_key || it.said == row.said).and_then(|it| it.known);
+        let (said, files, known) = (row.said.into(), row.files.into(), row.known.map(Into::into).or(was));
         held.messages.insert(row.key.into(), Message { at: row.at, who: row.who, marks: row.marks, said, files, known });
     }
     fn take_out(&mut self, chat: i64, key: &str) {
-        self.chats.get_mut(&chat).and_then(|held| held.messages.remove(key));
+        let Some(held) = self.chats.get_mut(&chat) else { return };
+        let files = format!("{key}{FILE_OF}");
+        let files: Vec<_> = held.messages.range(files.clone()..).map(|it| it.0).take_while(|it| it.starts_with(&files)).cloned().collect();
+        files.iter().map(|it| &**it).chain([key]).for_each(|it| drop(held.messages.remove(it)));
     }
-    fn know(&mut self, chat: i64, key: &str, known: Option<&str>) {
+    fn know(&mut self, chat: i64, key: &str, known: &str) {
         if let Some(message) = self.chats.get_mut(&chat).and_then(|held| held.messages.get_mut(key)) {
-            message.known = known.map(Into::into);
+            message.known = Some(known.into());
         }
     }
     fn each(&mut self, chat: i64, after: &str, most: usize, may: May, see: &mut dyn FnMut(&Row)) -> (usize, String) {

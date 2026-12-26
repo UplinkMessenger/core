@@ -40,3 +40,5 @@ pub mod tool;
 mod turn_tests;
 pub mod turns;
 mod words;
+
+pub use words::may_hold_code;

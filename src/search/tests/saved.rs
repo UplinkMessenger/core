@@ -1,24 +1,15 @@
 use super::*;
-use crate::search::query::id;
+use crate::search::SearchNamed;
+use crate::search::query::{SearchKind, id};
 use crate::search::saved::*;
 
 fn spec(it: &Json) -> Spec {
     let scope = it.get_str("s").map(Into::into);
-    Spec::new(it.get_str("q").unwrap(), filters(it.get("f").unwrap()), it.get_str("k").unwrap(), is(it.get("d").unwrap()), scope)
-}
-fn trigger(name: &str) -> Trigger {
-    match name {
-        "manual" => Trigger::Manual,
-        "arrival" => Trigger::Arrival,
-        _ => Trigger::Weekday,
-    }
+    let kind = SearchKind::named(it.get_str("k").unwrap()).unwrap();
+    Spec::new(it.get_str("q").unwrap(), filters(it.get("f").unwrap()), kind, is(it.get("d").unwrap()), scope)
 }
 fn effect(it: &Json) -> Option<Effect> {
-    it.str().map(|name| match name {
-        "review" => Effect::Review,
-        "remind" => Effect::Remind,
-        _ => Effect::Digest,
-    })
+    it.str().and_then(Effect::named)
 }
 fn targets(it: &Json) -> Vec<Target> {
     list(it).iter().map(|it| Target { id: text(&list(it)[0]).into(), at: int(&list(it)[1]), place: maybe(&list(it)[2]) }).collect()
@@ -34,12 +25,13 @@ fn what_is_saved_changes_and_is_kept_as_before() {
             let nines = list(&day[1]);
             let today = Today { weekday: int(&day[0]) as u32, nines: [int(&nines[0]), int(&nines[1]), 0, 0], ..Today::default() };
             let did = of(step, "do");
-            let search = did.get(1).and_then(Json::int).unwrap_or(0) as usize;
+            let place = did.get(1).and_then(Json::int).unwrap_or(0) as usize;
+            let search = &library.searches.get(place).map_or_else(String::new, |it| it.name.clone());
             let mut said = None;
             match text(&did[0]) {
                 "wait" => {}
-                "save" => assert!(library.save(text(&did[1]), spec(&did[2]))),
-                "set" => library.set(search, trigger(text(&did[2])), effect(&did[3])),
+                "save" => assert_eq!(library.save(text(&did[1]), spec(&did[2])), SearchNamed::Saved),
+                "set" => library.set(search, Trigger::named(text(&did[2])).unwrap(), effect(&did[3])),
                 "since" => library.begin(search, did[2].int()),
                 "tag" => library.tag(text(&did[1]), text(&did[2]), did[3].str()),
                 "drop" => library.drop(text(&did[1]), effect(&did[2]).unwrap()),
@@ -48,8 +40,8 @@ fn what_is_saved_changes_and_is_kept_as_before() {
                 // Before, it was kept once more first, also where nothing ever was.
                 "again" if kept.is_empty() => continue,
                 "again" => library = Library::read(&kept),
-                "run" if is(&did[3]) => said = Some(library.run(search, targets(&did[2]), now, &today)),
-                "run" => said = Some(library.searches[search].effect.map_or(0, |effect| library.apply(effect, &targets(&did[2]), &today))),
+                "run" if is(&did[3]) => said = Some(library.run(search, &targets(&did[2]), now, &today)),
+                "run" => said = Some(library.searches[place].effect.map_or(0, |effect| library.apply(effect, &targets(&did[2]), &today))),
                 other => unreachable!("{other}"),
             }
             assert_eq!(said.map(|it| it as i64), step.get("said").unwrap().int(), "{n} {step}");
@@ -108,8 +100,8 @@ fn target(id: &str, at: i64) -> Target {
 
 fn library(trigger: Trigger, effect: Effect) -> Library {
     let mut library = Library::default();
-    assert!(library.save(" Mine ", Spec::new("plan", vec![], "all", false, None)));
-    library.set(0, trigger, Some(effect));
+    assert_eq!(library.save(" Mine ", Spec::new("plan", vec![], SearchKind::All, false, None)), SearchNamed::Saved);
+    library.set("Mine", trigger, Some(effect));
     library
 }
 
@@ -134,14 +126,14 @@ fn the_place_of_a_message_is_let_go_of_with_it() {
 fn a_search_has_a_name_of_its_own_and_looks_everywhere_to_run_on_its_own() {
     let mut library = library(Trigger::Arrival, Effect::Digest);
     assert_eq!((&*library.searches[0].name, library.searches[0].trigger), ("Mine", Trigger::Arrival));
-    let spec = |is_deep, scope: Option<&str>| Spec::new("", vec![], "all", is_deep, scope.map(Into::into));
-    for name in ["", "  ", "MINE", &"é".repeat(81)] {
-        assert!(!library.save(name, spec(false, None)), "{name}");
-    }
-    assert!(library.save(&"é".repeat(80), spec(true, None)));
-    assert!(library.save("There", spec(false, Some("harbor"))));
-    for search in 0..3 {
-        library.set(search, Trigger::Weekday, None);
+    let spec = |is_deep, scope: Option<&str>| Spec::new("", vec![], SearchKind::All, is_deep, scope.map(Into::into));
+    let longest = &*"é".repeat(80);
+    let names = ["", "  ", "MINE", &"é".repeat(81), longest, "There"];
+    let said = names.map(|name| library.save(name, spec(name == longest, (name == "There").then_some("harbor"))));
+    use SearchNamed::*;
+    assert_eq!(said, [Empty, Empty, Taken, Long, Saved, Saved]);
+    for name in ["There", longest, "Mine", "mine"] {
+        library.set(name, Trigger::Weekday, None);
     }
     assert_eq!(library.searches.iter().map(|it| it.trigger).collect::<Vec<_>>(), [Trigger::Manual, Trigger::Manual, Trigger::Weekday]);
 }
@@ -150,16 +142,16 @@ fn a_search_has_a_name_of_its_own_and_looks_everywhere_to_run_on_its_own() {
 fn a_search_on_its_own_takes_what_is_new_once_and_all_of_it_can_be_taken_back() {
     let mut library = library(Trigger::Arrival, Effect::Digest);
     let found = || vec![target("old", NOW - 1), target("new", NOW + 1)];
-    assert_eq!(library.run(0, found(), NOW, &TODAY), 0);
-    library.begin(0, Some(NOW));
-    assert_eq!(library.run(0, found(), NOW, &TODAY), 1);
+    assert_eq!(library.run("Mine", &found(), NOW, &TODAY), 0);
+    library.begin("Mine", Some(NOW));
+    assert_eq!(library.run("Mine", &found(), NOW, &TODAY), 1);
     assert!(library.has("new") && !library.has("old"));
     library.undo();
     assert!(library.is_empty() && !library.can_undo());
     // It was seen, also by the app that starts later.
-    assert_eq!(library.run(0, found(), NOW, &TODAY), 0);
+    assert_eq!(library.run("Mine", &found(), NOW, &TODAY), 0);
     let mut library = Library::read(&library.changed().unwrap());
-    assert_eq!(library.run(0, found(), NOW, &TODAY), 0);
+    assert_eq!(library.run("Mine", &found(), NOW, &TODAY), 0);
     assert_eq!(library.changed(), None);
     // By hand it takes everything.
     assert_eq!(library.apply(Effect::Digest, &found(), &TODAY), 2);
@@ -170,18 +162,18 @@ fn a_search_on_its_own_takes_what_is_new_once_and_all_of_it_can_be_taken_back() 
 #[test]
 fn a_weekdays_search_runs_once_after_nine() {
     let mut library = library(Trigger::Weekday, Effect::Remind);
-    library.begin(0, Some(NOW - 1000));
+    library.begin("Mine", Some(NOW - 1000));
     assert!(!library.searches[0].is_due(NOW - 61, &TODAY));
     assert!(!library.searches[0].is_due(NOW, &Today { weekday: 6, ..TODAY }));
-    assert_eq!(library.run(0, vec![target("a", 5)], NOW, &TODAY), 1);
-    assert_eq!(library.run(0, vec![target("b", 5)], NOW, &TODAY), 0);
+    assert_eq!(library.run("Mine", &[target("a", 5)], NOW, &TODAY), 1);
+    assert_eq!(library.run("Mine", &[target("b", 5)], NOW, &TODAY), 0);
     // On Monday at nine, and the reminder at nine tomorrow.
     assert_eq!(TODAY.next_weekday(NOW), NOW + 340);
     assert_eq!(library.wake(NOW, &TODAY), Some(NOW + 140));
     assert_eq!((library.ring(NOW + 139), library.ring(NOW + 140), library.ring(NOW + 140)), (0, 1, 0));
     assert_eq!(library.reminders.get("a"), Some(&-(NOW + 140)));
     assert_eq!(library.wake(NOW + 140, &TODAY), Some(NOW + 340));
-    library.begin(0, None);
+    library.begin("Mine", None);
     assert_eq!(library.wake(NOW, &TODAY), None);
 }
 
@@ -201,8 +193,8 @@ fn nothing_kept_is_too_odd() {
             }
         }
         let mut library = Library::read(&kept);
-        library.begin(0, Some(0));
-        library.run(0, vec![target("a", 5)], NOW, &TODAY);
+        library.begin("Mine", Some(0));
+        library.run("Mine", &[target("a", 5)], NOW, &TODAY);
         assert!(library.changed().is_none_or(|it| !Library::read(&it).is_unreadable), "{kept}");
     }
 }

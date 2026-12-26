@@ -1,8 +1,56 @@
 //! Finds emoji, by what they are called and by the codes written for them, as `:joy:`.
 use super::query::{folded, words};
 use crate::text::units;
+use crate::{calls, wire};
 use std::cmp::Reverse;
 use std::collections::HashMap;
+use std::sync::OnceLock;
+
+wire! {
+    /// An emoji as it is shown: the tab it is under, what it is called, and its five skin tones where it has them.
+    pub struct EmojiShown {
+        pub emoji: String,
+        pub group: u32,
+        pub label: String,
+        pub tones: Vec<String>,
+    }
+    /// One that is offered for what is written, with the code of its that fits.
+    pub struct EmojiOffered {
+        pub emoji: String,
+        pub label: String,
+        pub code: String,
+    }
+}
+
+/// The app's list, which it gives once. Each is known by its place in it.
+static ALL: OnceLock<Vec<Emoji>> = OnceLock::new();
+
+fn all() -> &'static [Emoji] {
+    ALL.get().map_or(&[], |all| all)
+}
+
+calls! {
+    now {
+        /// Takes the app's list of emoji, and gives those that are drawn everywhere.
+        pub fn emoji_read(list: &str) -> Vec<EmojiShown> {
+            let shown = |it: &Emoji| EmojiShown { emoji: it.emoji.clone(), group: it.group, label: it.label.clone(), tones: it.tones.clone() };
+            ALL.get_or_init(|| read(list)).iter().map(shown).collect()
+        }
+        /// The places of the `most` that answer best.
+        pub fn emoji_find(typed: &str, most: u32) -> Vec<u32> {
+            find(all(), typed, most as usize).into_iter().map(|at| at as u32).collect()
+        }
+        /// The `most` to offer for the start of a code. Those used `lately` come before others that fit as well.
+        pub fn emoji_offered(written: &str, lately: Vec<&str>, most: u32) -> Vec<EmojiOffered> {
+            let shown = |(at, code): (usize, &str)| EmojiOffered { emoji: all()[at].emoji.clone(), label: all()[at].label.clone(), code: code.into() };
+            offered(all(), written, &lately, most as usize).into_iter().map(shown).collect()
+        }
+        /// The emoji a code is for.
+        pub fn emoji_named(code: &str) -> Option<String> {
+            named(all(), code).map(Into::into)
+        }
+    }
+}
 
 /// An emoji of the app's list. All that finds it is in small letters.
 pub struct Emoji {
@@ -15,6 +63,7 @@ pub struct Emoji {
     parts: Vec<String>,
     tags: Vec<String>,
     codes: Vec<String>,
+    tones: Vec<String>,
 }
 
 /// The newest version of Emoji whose emoji are drawn everywhere.
@@ -24,7 +73,7 @@ const NEWEST: f64 = 15.0;
 /// A line that is not so is passed over.
 pub fn read(list: &str) -> Vec<Emoji> {
     let read = |line: &str| {
-        let [emoji, group, version, label, tags, _, codes] = line.split('\t').collect::<Vec<_>>().get(..7)?.try_into().ok()?;
+        let [emoji, group, version, label, tags, tones, codes] = line.split('\t').collect::<Vec<_>>().get(..7)?.try_into().ok()?;
         let split = |text: &str| text.split(' ').filter(|it| !it.is_empty()).map(folded).collect::<Vec<_>>();
         let is_drawn = !emoji.is_empty() && version.parse().unwrap_or(0.0) <= NEWEST;
         is_drawn.then(|| Emoji {
@@ -35,6 +84,7 @@ pub fn read(list: &str) -> Vec<Emoji> {
             parts: folded(label).split([' ', ':', '-']).map(Into::into).collect(),
             tags: split(tags).iter().map(|tag| tag.replace('_', " ")).collect(),
             codes: split(units::trim(codes)),
+            tones: tones.split(' ').filter(|it| !it.is_empty()).map(Into::into).collect(),
         })
     };
     list.split('\n').filter_map(read).collect()
