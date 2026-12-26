@@ -11,6 +11,7 @@ mod kept;
 mod kinds;
 mod list;
 mod log;
+mod stream;
 mod sync;
 #[cfg(test)]
 mod tests;

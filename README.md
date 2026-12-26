@@ -83,6 +83,8 @@ Eight things live in one so far: the order of the app's rail ([src/rail.rs](src/
 
 The files in [vectors](vectors/) are what other implementations made, for the core to be held to. A comment that names a file under `lib/` means the app's.
 
+The [stream examples](vectors/stream_v1.json) are hand-written for both readers. A requested range includes its last byte. A held interval stops just before its end. The index uses little-endian signed slot numbers.
+
 ## In a browser
 
 A page has to fetch the core before it can ask it anything, so an app does three things:
