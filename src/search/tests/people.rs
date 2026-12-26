@@ -1,20 +1,15 @@
 use super::*;
 use crate::search::people::*;
 
-fn phoned(it: &Json) -> Phoned {
+fn phoned(it: &Json) -> SearchPhoned {
     let it = list(it);
-    Phoned { address: text(&it[0]).into(), name: maybe(&it[1]), photo: maybe(&it[2]), label: maybe(&it[3]), is_friend: is(&it[4]) }
+    SearchPhoned { address: text(&it[0]).into(), name: maybe(&it[1]), photo: maybe(&it[2]), label: maybe(&it[3]), is_friend: is(&it[4]) }
 }
 
-fn contact(it: &Json) -> Contact {
+fn contact(it: &Json) -> SearchContact {
     let it = list(it);
     let (network, id, name) = (text(&it[0]).into(), text(&it[1]).into(), text(&it[2]).into());
-    Contact { network, id, name, number: maybe(&it[3]), handle: maybe(&it[4]), photo: maybe(&it[5]) }
-}
-
-/// The places of some, among all.
-fn among(all: &[Someone], some: &[Someone]) -> Vec<usize> {
-    some.iter().map(|it| all.iter().position(|one| std::ptr::eq(one.name, it.name) && one == it).unwrap()).collect()
+    SearchContact { network, id, name, number: maybe(&it[3]), handle: maybe(&it[4]), photo: maybe(&it[5]) }
 }
 
 #[test]
@@ -24,7 +19,7 @@ fn contacts_are_put_together_and_found_as_before() {
         let contacts: Vec<_> = of(set, "contacts").iter().map(contact).collect();
         let all = gather(&phone, &contacts);
         let is_text = |it: &Someone| it.texted_at().map(Json::from);
-        let reached = |it: &Contact| Json::from(contacts.iter().position(|one| one.id == it.id).unwrap() as i64);
+        let reached = |it: &SearchContact| Json::from(contacts.iter().position(|one| one.id == it.id).unwrap() as i64);
         let written = all.iter().map(|it| {
             let reaches: Vec<_> = is_text(it).into_iter().chain(it.contacts.iter().map(|on| reached(on))).collect();
             let label = it.phoned.and_then(|it| it.label.clone());
@@ -54,12 +49,8 @@ fn contacts_are_put_together_and_found_as_before() {
 
 #[test]
 fn numbers_are_read_as_before() {
-    let recorded = recorded("people");
-    for it in of(recorded, "keys") {
+    for it in of(recorded("people"), "keys") {
         assert_eq!(last_ten(list(it)[0].str().unwrap_or_default()), text(&list(it)[1]), "{it}");
-    }
-    for it in of(recorded, "whole") {
-        assert_eq!(whole_number(text(&list(it)[0])), maybe(&list(it)[1]), "{it}");
     }
 }
 
@@ -67,7 +58,7 @@ fn numbers_are_read_as_before() {
 fn those_who_can_be_mentioned_are_found_as_before() {
     for it in of(recorded("mentions"), "found") {
         let all: Vec<_> = of(it, "people").iter().map(list).collect();
-        let member = |it: &&'static [Json]| Member {
+        let member = |it: &&'static [Json]| SearchMember {
             id: text(&it[0]),
             name: text(&it[1]),
             username: it[2].str().unwrap_or_default(),
@@ -80,13 +71,13 @@ fn those_who_can_be_mentioned_are_found_as_before() {
     }
 }
 
-fn on(network: &str, id: &str, name: &str, number: &str) -> Contact {
+fn on(network: &str, id: &str, name: &str, number: &str) -> SearchContact {
     let number = (!number.is_empty()).then(|| number.into());
-    Contact { network: network.into(), id: id.into(), name: name.into(), number, handle: Some(format!("@{id}")), photo: None }
+    SearchContact { network: network.into(), id: id.into(), name: name.into(), number, handle: Some(format!("@{id}")), photo: None }
 }
 
-fn at(address: &str, name: &str, is_friend: bool) -> Phoned {
-    Phoned { address: address.into(), name: Some(name.into()), is_friend, ..Phoned::default() }
+fn at(address: &str, name: &str, is_friend: bool) -> SearchPhoned {
+    SearchPhoned { address: address.into(), name: Some(name.into()), photo: None, label: None, is_friend }
 }
 
 #[test]

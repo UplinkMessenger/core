@@ -8,7 +8,7 @@ use crate::json::Json;
 use crate::net::homes;
 use crate::running::Core;
 use crate::signed::tidy_username;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 const GONE: &str = "buddies_gone";
 const GONE_MOST: usize = 400;
@@ -147,6 +147,9 @@ impl People {
         shown(all.iter().map(|it| (&*it.username, it.at))).into_iter().map(|i| all[i as usize]).collect()
     }
 
+    pub fn blocked(&self) -> HashSet<String> {
+        self.all.iter().filter(|it| it.friend.is(BLOCKED)).map(|it| it.friend.id.clone()).collect()
+    }
     pub fn friend_ids(&self) -> Vec<String> {
         self.friends().map(|it| it.friend.id.clone()).collect()
     }

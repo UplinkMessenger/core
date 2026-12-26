@@ -1,9 +1,10 @@
 //! What a person has saved of their searches: the searches themselves, which may run on their own, and the tags, reminders
 //! and digest their messages are in. Messages are named here by an id that tells nothing of them ([`super::query::id`]).
-use super::query::{Field, Filter, Today, folded};
-use crate::json;
+use super::SearchNamed;
+use super::query::{Field, Filter, SearchKind, Today, folded, name_of};
 use crate::json::{Json, Map};
 use crate::text::units;
+use crate::{json, names};
 use std::collections::{HashMap, HashSet};
 
 /// A search as it was typed.
@@ -11,8 +12,7 @@ use std::collections::{HashMap, HashSet};
 pub struct Spec {
     pub text: String,
     pub filters: Vec<Filter>,
-    /// What it finds: `all`, `messages`, `files`.
-    pub kind: String,
+    pub kind: SearchKind,
     /// Whether it goes through all that is held of each chat.
     pub is_deep: bool,
     /// The one place it looks in.
@@ -21,8 +21,15 @@ pub struct Spec {
 }
 
 impl Spec {
-    pub fn new(text: &str, filters: Vec<Filter>, kind: &str, is_deep: bool, scope: Option<String>) -> Self {
-        Self { text: text.into(), filters, kind: kind.into(), is_deep, scope, rest: Map::default() }
+    /// Narrows it to one value more.
+    pub fn narrow(&mut self, filter: Filter) {
+        if !self.filters.iter().any(|it| it.is(&filter)) {
+            self.filters.push(filter);
+        }
+    }
+
+    pub fn new(text: &str, filters: Vec<Filter>, kind: SearchKind, is_deep: bool, scope: Option<String>) -> Self {
+        Self { text: text.into(), filters, kind, is_deep, scope, rest: Map::default() }
     }
 
     fn read(it: &Json) -> Option<Self> {
@@ -30,51 +37,41 @@ impl Spec {
             let [field, id, label, ..] = it.list()? else { return None };
             Some(Filter::new(Field::named(field.str()?)?, id.str()?, &label.text()?))
         };
-        let mut filters: Vec<Filter> = Vec::new();
-        for it in it.get("f")?.list()? {
-            let filter = filter(it)?;
-            if !filters.contains(&filter) {
-                filters.push(filter);
-            }
-        }
+        let kind = SearchKind::named(it.get_str("k")?)?;
         let is_deep = it.get("d").is_some_and(|it| it.bool() == Some(true));
         let scope = maybe(it, "s", |it| it.str().map(Into::into))?;
-        Some(Self { text: it.get_text("q")?, filters, kind: it.get_text("k")?, is_deep, scope, rest: rest(it, &["q", "f", "k", "d", "s"]) })
+        let rest = rest(it, &["q", "f", "k", "d", "s"]);
+        let mut read = Self { text: it.get_text("q")?, filters: Vec::new(), kind, is_deep, scope, rest };
+        it.get("f")?.list()?.iter().map(filter).collect::<Option<Vec<_>>>()?.into_iter().for_each(|it| read.narrow(it));
+        Some(read)
     }
 
     fn write(&self) -> Json {
-        let filters: Vec<_> = self.filters.iter().map(|it| json!([it.field.name(), &*it.id, &*it.label])).collect();
-        with_rest(json!({"q": &*self.text, "f": filters, "k": &*self.kind, "d": self.is_deep, "s": self.scope.clone()}), &self.rest)
+        let filters: Vec<_> = self.filters.iter().map(|it| json!([name_of(it.field), &*it.id, &*it.label])).collect();
+        with_rest(json!({"q": &*self.text, "f": filters, "k": name_of(self.kind), "d": self.is_deep, "s": self.scope.clone()}), &self.rest)
     }
 }
 
-/// What a saved search runs on.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Trigger {
-    /// The person's word.
-    Manual,
-    /// Anything new that it finds.
-    Arrival,
-    /// Nine in the morning, Monday to Friday.
-    Weekday,
+names! {
+    /// What a saved search runs on.
+    pub enum SearchTrigger {
+        /// The person's word.
+        Manual,
+        /// Anything new that it finds.
+        Arrival,
+        /// Nine in the morning, Monday to Friday.
+        Weekday,
+    }
+    /// What is done with each message it finds.
+    pub enum SearchEffect {
+        /// It is tagged Review.
+        Review,
+        /// The person is reminded of it at nine the next morning.
+        Remind,
+        Digest,
+    }
 }
-
-/// What is done with each message it finds.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Effect {
-    /// It is tagged Review.
-    Review,
-    /// The person is reminded of it at nine the next morning.
-    Remind,
-    Digest,
-}
-
-const TRIGGERS: [(&str, Trigger); 3] = [("manual", Trigger::Manual), ("arrival", Trigger::Arrival), ("weekday", Trigger::Weekday)];
-const EFFECTS: [(&str, Effect); 3] = [("review", Effect::Review), ("remind", Effect::Remind), ("digest", Effect::Digest)];
-
-fn named<T: Copy>(all: &[(&str, T)], name: &str) -> Option<T> {
-    all.iter().find(|it| it.0 == name).map(|it| it.1)
-}
+pub use {SearchEffect as Effect, SearchTrigger as Trigger};
 
 /// The tag that a search gives what it finds.
 const REVIEW: &str = "Review";
@@ -99,8 +96,8 @@ impl Saved {
         Some(Self {
             name: it.get_text("name")?,
             spec: Spec::read(it.get("spec")?)?,
-            trigger: named(&TRIGGERS, it.get_str("trigger")?)?,
-            effect: maybe(it, "effect", |it| named(&EFFECTS, it.str()?))?,
+            trigger: Trigger::named(it.get_str("trigger")?)?,
+            effect: maybe(it, "effect", |it| Effect::named(it.str()?))?,
             since: whole("since")?,
             last: whole("last")?,
             seen: Ordered::read(it.get("seen")?, Json::int)?,
@@ -109,9 +106,9 @@ impl Saved {
     }
 
     fn write(&self) -> Json {
-        let effect = self.effect.map(|it| EFFECTS[it as usize].0);
+        let effect = self.effect.map(name_of);
         let it = json!({
-            "name": &*self.name, "spec": self.spec.write(), "trigger": TRIGGERS[self.trigger as usize].0, "effect": effect,
+            "name": &*self.name, "spec": self.spec.write(), "trigger": name_of(self.trigger), "effect": effect,
             "since": self.since, "last": self.last, "seen": self.seen.write(|at| (*at).into()),
         });
         with_rest(it, &self.rest)
@@ -216,42 +213,56 @@ impl Library {
         self.tags.all.is_empty() && self.reminders.all.is_empty() && self.digest.all.is_empty()
     }
 
+    pub fn find(&self, name: &str) -> Option<&Saved> {
+        self.searches.iter().find(|it| it.name == name)
+    }
+    fn change(&mut self, name: &str) -> Option<&mut Saved> {
+        let it = self.searches.iter_mut().find(|it| it.name == name);
+        self.is_changed |= it.is_some();
+        it
+    }
+    /// Whether any search runs on its own.
+    pub fn runs(&self) -> bool {
+        self.searches.iter().any(|it| it.since.is_some())
+    }
+
     /// Saves a search, before the others. Its name must be new and no longer than 80 letters.
-    pub fn save(&mut self, name: &str, spec: Spec) -> bool {
+    pub fn save(&mut self, name: &str, spec: Spec) -> SearchNamed {
         let name = units::trim(name);
-        let is_new = !self.searches.iter().any(|it| folded(&it.name) == folded(name));
-        if name.is_empty() || units::length(name) > 80 || !is_new {
-            return false;
+        if name.is_empty() {
+            return SearchNamed::Empty;
+        }
+        if units::length(name) > 80 {
+            return SearchNamed::Long;
+        }
+        if self.searches.iter().any(|it| folded(&it.name) == folded(name)) {
+            return SearchNamed::Taken;
         }
         let (name, rest) = (name.into(), Map::default());
         self.searches
             .insert(0, Saved { name, spec, trigger: Trigger::Manual, effect: None, since: None, last: None, seen: Ordered::default(), rest });
         self.is_changed = true;
-        true
+        SearchNamed::Saved
     }
 
-    pub fn delete(&mut self, search: usize) {
-        if search < self.searches.len() {
-            self.searches.remove(search);
-            self.is_changed = true;
-        }
+    pub fn delete(&mut self, name: &str) {
+        self.is_changed |= self.find(name).is_some();
+        self.searches.retain(|it| it.name != name);
     }
 
     /// Says what a search runs on and what it does, and stops it until it is begun again. One that looks in one place, or
     /// through everything, runs by hand alone.
-    pub fn set(&mut self, search: usize, trigger: Trigger, effect: Option<Effect>) {
-        let Some(it) = self.searches.get_mut(search) else { return };
+    pub fn set(&mut self, name: &str, trigger: Trigger, effect: Option<Effect>) {
+        let Some(it) = self.change(name) else { return };
         let is_wide = it.spec.scope.is_none() && !it.spec.is_deep;
         (it.trigger, it.effect) = (if is_wide { trigger } else { Trigger::Manual }, effect);
         (it.since, it.last, it.seen) = (None, None, Ordered::default());
-        self.is_changed = true;
     }
 
     /// Has a search run on its own from now on, or no more.
-    pub fn begin(&mut self, search: usize, since: Option<i64>) {
-        if let Some(it) = self.searches.get_mut(search) {
+    pub fn begin(&mut self, name: &str, since: Option<i64>) {
+        if let Some(it) = self.change(name) {
             it.since = since;
-            self.is_changed = true;
         }
     }
 
@@ -285,6 +296,19 @@ impl Library {
         self.tags.in_order().flat_map(|(_, labels)| labels).map(|it| &**it).filter(|it| seen.insert(*it)).collect()
     }
 
+    /// The chats that what it knows by their words is in.
+    pub fn places(&self) -> HashSet<&str> {
+        self.places.all.values().map(|it| &*it.1).collect()
+    }
+    /// All that something was done to, by what it is known by.
+    pub fn all(&self, effect: Effect) -> HashSet<String> {
+        match effect {
+            Effect::Review => self.tags.all.keys().cloned().collect(),
+            Effect::Remind => self.reminders.all.keys().cloned().collect(),
+            Effect::Digest => self.digest.all.keys().cloned().collect(),
+        }
+    }
+
     /// Whether anything would be done to a message.
     pub fn is_open_to(&self, id: &str, effect: Effect) -> bool {
         match effect {
@@ -295,7 +319,7 @@ impl Library {
     }
 
     /// Does it to all of these it was not done to before, and says to how many that is.
-    pub fn apply(&mut self, effect: Effect, to: &[Target], today: &Today) -> usize {
+    pub fn apply<'a>(&mut self, effect: Effect, to: impl IntoIterator<Item = &'a Target>, today: &Today) -> usize {
         if self.is_unreadable {
             return 0;
         }
@@ -323,8 +347,9 @@ impl Library {
     }
 
     /// Runs a search on its own over all that it finds, where it is due: what is new since it began, or since it last ran.
-    pub fn run(&mut self, search: usize, found: Vec<Target>, now: i64, today: &Today) -> usize {
-        let Some(it) = self.searches.get_mut(search).filter(|it| it.is_due(now, today)) else { return 0 };
+    pub fn run(&mut self, name: &str, found: &[Target], now: i64, today: &Today) -> usize {
+        let it = self.searches.iter_mut().find(|it| it.name == name);
+        let Some(it) = it.filter(|it| it.is_due(now, today)) else { return 0 };
         let (Some(since), Some(effect)) = (it.since, it.effect) else { return 0 };
         let mut new = Vec::new();
         for one in found {
@@ -337,7 +362,7 @@ impl Library {
             it.last = Some(now);
         }
         self.is_changed |= it.trigger == Trigger::Weekday || !new.is_empty();
-        self.apply(effect, &new, today)
+        self.apply(effect, new, today)
     }
 
     pub fn can_undo(&self) -> bool {
@@ -403,6 +428,9 @@ impl<T> Ordered<T> {
     }
     pub fn has(&self, id: &str) -> bool {
         self.all.contains_key(id)
+    }
+    pub fn len(&self) -> usize {
+        self.all.len()
     }
     pub fn in_order(&self) -> impl Iterator<Item = (&str, &T)> {
         let mut all: Vec<_> = self.all.iter().collect();

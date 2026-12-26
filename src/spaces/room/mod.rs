@@ -29,13 +29,14 @@ use crate::calls::Refusal;
 use crate::circles::{Place, Tag};
 use crate::json::Json;
 use crate::running::{Core, Engine, Kept, room_kept};
+use crate::search;
 use answer::Answer;
 use held::Automod;
 use here::Person;
 use outside::{RoomFacts, RoomPacket, RoomSeat, RoomSpace, RoomWho};
 pub use outside::{RoomKey, RoomSent, RoomWay};
-pub use shown::RoomMessage;
 use shown::{News, RoomOut, RoomPoll, RoomShows, RoomState, RoomTally, RoomVote};
+pub use shown::{RoomFile, RoomMessage};
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::sync::Arc;
 
@@ -57,6 +58,7 @@ calls! {
         pub fn rooms_begin(core: &mut Core, file: Option<&str>) -> Result<(), Refusal> {
             *core.rooms = Rooms::default();
             core.rooms.shelves = Some(open(core, file).map_err(Refusal)?);
+            search::opened(core);
             Ok(())
         }
         /// Tells which ids people had before, each with the one it is now; and what someone is called whose name is unfit to
@@ -444,6 +446,24 @@ impl Engine for Rooms {
     }
     fn settle(&mut self) {
         self.all.values_mut().for_each(|it| it.news = News::default());
+    }
+}
+
+/// What of the spaces' messages can be found by a search.
+impl Rooms {
+    /// The messages this turn put or took out, by room, and whether it let go of all that were there before.
+    pub fn moved(&self) -> (Vec<(String, Vec<String>)>, bool) {
+        let Some((moved, all_went)) = self.shelves.as_ref().map(Shelves::moved) else { return Default::default() };
+        (moved.iter().map(|(room, ids)| (room.clone(), ids.iter().cloned().collect())).collect(), all_went)
+    }
+    pub fn message(&self, room: &str, id: &str) -> Option<RoomMessage> {
+        self.shelves.as_ref()?.message(room, id).as_ref().and_then(read).as_ref().map(shown::shown)
+    }
+    /// The newest `most` before the one of this time and id, the newest first, and where to go on from.
+    pub fn before(&self, room: &str, place: Option<(i64, &str)>, most: usize) -> (Vec<RoomMessage>, Option<(i64, String)>) {
+        let rows = self.shelves.as_ref().map_or_else(Vec::new, |it| it.page(room, place, most));
+        let next = rows.last().filter(|_| rows.len() == most).map(|it| (it.at, it.id.clone()));
+        (rows.iter().filter_map(read).map(|it| shown::shown(&it)).collect(), next)
     }
 }
 

@@ -49,6 +49,9 @@ pub trait Shelf: Send {
 /// What a device keeps of its spaces.
 pub struct Shelves {
     pub(super) shelf: Box<dyn Shelf>,
+    /// The messages this turn put or took out, by room, and whether it let go of all.
+    moved: BTreeMap<String, BTreeSet<String>>,
+    all_went: bool,
     /// The most messages kept of one room.
     pub(super) most: usize,
     /// The books that were asked for, by room.
@@ -60,17 +63,39 @@ pub struct Shelves {
 impl Shelves {
     #[cfg(not(target_family = "wasm"))]
     pub fn in_database(database: crate::database::Database) -> Self {
-        Self { shelf: Box::new(super::database::Shelved(database)), most: super::history::MOST, books: HashMap::new(), counts: HashMap::new() }
+        Self::over(Box::new(super::database::Shelved(database)), super::history::MOST)
     }
     /// From the blocks a browser kept, with at most so many messages of a room; none where one of them makes no sense.
     pub fn in_blocks(blocks: &[Block], most: usize) -> Option<Self> {
-        Some(Self { shelf: Box::new(Memory::from(blocks)?), most, books: HashMap::new(), counts: HashMap::new() })
+        Some(Self::over(Box::new(Memory::from(blocks)?), most))
+    }
+    fn over(shelf: Box<dyn Shelf>, most: usize) -> Self {
+        Self { shelf, moved: BTreeMap::new(), all_went: false, most, books: HashMap::new(), counts: HashMap::new() }
     }
 
     pub fn forget(&mut self) {
         self.books.clear();
         self.counts.clear();
+        self.moved.clear();
+        self.all_went = true;
         self.shelf.forget();
+    }
+    /// The messages this turn put or took out, by room, and whether it let go of all that were there before.
+    pub fn moved(&self) -> (&BTreeMap<String, BTreeSet<String>>, bool) {
+        (&self.moved, self.all_went)
+    }
+
+    /// Keeps a message, in place of the one with its id.
+    pub(super) fn put(&mut self, room: &str, message: &Message) {
+        self.shelf.put(room, message);
+        self.moves(room, &message.id);
+    }
+    pub(super) fn drop_message(&mut self, room: &str, id: &str) {
+        self.shelf.take_out(room, id);
+        self.moves(room, id);
+    }
+    fn moves(&mut self, room: &str, id: &str) {
+        self.moved.entry(room.into()).or_default().insert(id.into());
     }
 
     /// The books of a room that were asked for before ([`Self::books`]).
@@ -95,12 +120,14 @@ impl Shelves {
 
     /// Takes out a message that is there.
     pub(super) fn let_go(&mut self, room: &str, id: &str) {
-        self.shelf.take_out(room, id);
+        self.drop_message(room, id);
         self.counts.entry(room.into()).and_modify(|it| *it -= 1);
     }
 
     /// Everything this turn changed is kept. What a browser is to write of it.
     pub fn commit(&mut self) -> Vec<Block> {
+        self.moved.clear();
+        self.all_went = false;
         self.shelf.commit()
     }
 }

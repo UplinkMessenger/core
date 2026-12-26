@@ -311,7 +311,7 @@ macro_rules! wire {
 macro_rules! names {
     ($( $(#[doc = $doc:literal])* pub enum $name:ident { $( $(#[doc = $about:literal])* $one:ident ),* $(,)? } )*) => {$(
         $(#[doc = $doc])*
-        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
         pub enum $name { $( $(#[doc = $about])* $one ),* }
 
         #[allow(dead_code)]

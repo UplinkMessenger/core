@@ -35,3 +35,5 @@ mod sync_tests;
 mod tests;
 pub mod tool;
 mod words;
+
+pub use words::may_hold_code;

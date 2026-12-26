@@ -1,7 +1,30 @@
 //! What is being written where the cursor is, that someone or an emoji can be offered for: `@may` or `:joy`. Places are
 //! counted in UTF-16 units.
 use crate::text::units;
+use crate::{calls, wire};
 use std::ops::Range;
+
+wire! {
+    /// A mention that was put into the words, from its `@` to its end.
+    pub struct SearchMade {
+        pub from: u32,
+        pub to: u32,
+    }
+}
+
+calls! {
+    now {
+        /// Where the `@` is of a name that is being written at the cursor, outside the mentions already `made`.
+        pub fn search_name_at(words: &str, cursor: u32, made: Vec<SearchMade>) -> Option<u32> {
+            let made: Vec<_> = made.iter().map(|it| it.from as usize..it.to as usize).collect();
+            name_at(words, cursor as usize, &made).map(|it| it.start as u32)
+        }
+        /// Where the `:` is of an emoji's code that is being written at the cursor.
+        pub fn search_code_at(words: &str, cursor: u32) -> Option<u32> {
+            code_at(words, cursor as usize).map(|it| it.start as u32)
+        }
+    }
+}
 
 #[derive(Debug, PartialEq)]
 pub struct Writing<'a> {

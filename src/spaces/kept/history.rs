@@ -26,7 +26,7 @@ impl Shelves {
         let mut new = Vec::new();
         for it in messages {
             if self.shelf.message(room, &it.id).is_none() {
-                self.shelf.put(room, &it);
+                self.put(room, &it);
                 new.push(it.id);
             }
         }
@@ -42,7 +42,7 @@ impl Shelves {
             if left <= self.most && at >= now.saturating_sub(MONTH) {
                 break;
             }
-            self.shelf.take_out(room, &id);
+            self.drop_message(room, &id);
             gone.push(id);
             left -= 1;
         }
@@ -54,7 +54,7 @@ impl Shelves {
     pub fn change(&mut self, room: &str, message: &Message) -> bool {
         let here = self.shelf.message(room, &message.id).is_some();
         if here {
-            self.shelf.put(room, message);
+            self.put(room, message);
         }
         here
     }

@@ -16,15 +16,16 @@ use crate::blocks::{Block, take_own};
 use crate::calls::Refusal;
 use crate::friends::{chats_closed, chats_opened, read_here};
 use crate::running::{Core, Engine};
+use crate::search;
 use crate::spaces::room::Rooms;
 use crate::{calls, wire};
 #[cfg(not(target_family = "wasm"))]
 pub use database::{FIRST_READ, ON_THE_WAY, TABLES};
 use marks::{ChatMark, Marks};
 use sha2::{Digest, Sha256};
-pub use shelf::Placed;
 pub use shelf::{ChatState, on_a_calendar};
-use shelf::{Head, Memory, Row, STEP, Shelf};
+use shelf::{Head, Memory, STEP, Shelf};
+pub use shelf::{Placed, Row};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::ops::{Deref, DerefMut};
 
@@ -138,11 +139,13 @@ calls! {
             let read = chats.catch_up(record, now)?;
             *core.chats = chats;
             chats_opened(core);
+            search::opened(core);
             Ok(read)
         }
         /// Lets go of them and of the file they are in, and so of all else that is in it.
         pub fn chats_end(core: &mut Core) {
             chats_closed(core);
+            search::closed(core);
             *core.chats = Chats::default();
             *core.rooms = Rooms::default();
             core.none_later("assistant/");
@@ -673,6 +676,10 @@ impl Chats {
     pub fn moved(&self, thread: i64) -> bool {
         self.shelf.moved.contains_key(&thread) || self.gone.contains(&thread)
     }
+    /// The conversations of which it did.
+    pub fn moved_threads(&self) -> Vec<i64> {
+        self.shelf.moved.keys().chain(&self.gone).copied().collect()
+    }
     /// The rows it put, and the numbers of those that are no longer in it. Where the conversation itself is gone they were
     /// taken away one by one before.
     pub fn moved_rows(&mut self, thread: i64) -> (Vec<Placed>, Vec<i64>) {
@@ -688,6 +695,13 @@ impl Chats {
     /// The last `most` rows of a conversation before a place, the newest first.
     pub fn before(&mut self, thread: i64, place: i64, most: usize) -> Vec<Placed> {
         self.shelf.before(thread, place, most)
+    }
+    pub fn row(&mut self, id: i64) -> Option<Row> {
+        self.shelf.row(id).map(|at| at.row)
+    }
+    /// When the last of its messages that the person has read was written.
+    pub fn read_at(&self, thread: i64) -> i64 {
+        self.at(thread).map_or(0, |t| self.all[t].head.read_at)
     }
     /// With whom a conversation is.
     pub fn address_of(&self, thread: i64) -> Option<&str> {

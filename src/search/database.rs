@@ -1,6 +1,6 @@
 //! What messages are found by, in the device's database: a row for every chat, for everyone who wrote in it and for every
 //! message.
-use super::shelf::{About, Chat, May, Person, Row, Shelf};
+use super::shelf::{About, Chat, FILE_OF, May, Person, Row, Shelf, Source};
 use crate::database::Database;
 use rusqlite::params;
 
@@ -30,12 +30,13 @@ impl Shelf for Shelved {
         self.0.find("SELECT id, source, name, next, title, place, network, account, tag, read_to, by_words FROM search_chats", [], |row| {
             let (title, place, network, account, tag) = (row.get(4)?, row.get(5)?, row.get(6)?, row.get(7)?, row.get(8)?);
             let about = About { title, place, network, account, tag, read_to: row.get(9)?, by_words: row.get(10)? };
-            Ok(Chat { id: row.get(0)?, source: row.get(1)?, name: row.get(2)?, next: row.get(3)?, about })
+            let source = if row.get::<_, i64>(1)? == Source::Rooms as i64 { Source::Rooms } else { Source::Friends };
+            Ok(Chat { id: row.get(0)?, source, name: row.get(2)?, next: row.get(3)?, about, here: None })
         })
     }
     fn add(&mut self, chat: &Chat) -> i64 {
         let new = "INSERT INTO search_chats (source, name, title, place, network, read_to, by_words) VALUES (?1, ?2, '', '', '', 0, 0)";
-        self.0.change(new, params![chat.source, chat.name]);
+        self.0.change(new, params![chat.source as i64, chat.name]);
         let id = self.0.one("SELECT last_insert_rowid()", [], |row| row.get(0)).expect("it was put now");
         self.change(&Chat { id, ..chat.clone() });
         id
@@ -64,18 +65,20 @@ impl Shelf for Shelved {
             self.0.one("SELECT last_insert_rowid()", [], |row| row.get(0)).expect("they were put now")
         })
     }
-    fn rename(&mut self, chat: i64, who: &str, name: &str) {
-        self.0.change("UPDATE search_people SET name = ?3 WHERE chat = ?1 AND who = ?2", params![chat, who, name]);
-    }
 
-    fn put(&mut self, chat: i64, it: &Row) {
-        let how = "REPLACE INTO search_messages (chat, key, at, who, marks, said, files, known) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)";
-        self.0.change(how, params![chat, it.key, it.at, it.who, it.marks, it.said, it.files, it.known]);
+    fn put(&mut self, chat: i64, it: &Row, by_key: bool) {
+        let how = "INSERT INTO search_messages (chat, key, at, who, marks, said, files, known) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+            ON CONFLICT DO UPDATE SET at = ?3, who = ?4, marks = ?5, said = ?6, files = ?7,
+            known = iif(?8 IS NULL AND (?9 OR said = ?6), known, ?8)";
+        self.0.change(how, params![chat, it.key, it.at, it.who, it.marks, it.said, it.files, it.known, by_key]);
     }
     fn take_out(&mut self, chat: i64, key: &str) {
         self.0.change("DELETE FROM search_messages WHERE chat = ?1 AND key = ?2", params![chat, key]);
+        // Every key that begins with this one and the mark comes before this one and the letter after the mark.
+        let (from, to) = (format!("{key}{FILE_OF}"), format!("{key}\u{b}"));
+        self.0.change("DELETE FROM search_messages WHERE chat = ?1 AND key > ?2 AND key < ?3", params![chat, from, to]);
     }
-    fn know(&mut self, chat: i64, key: &str, known: Option<&str>) {
+    fn know(&mut self, chat: i64, key: &str, known: &str) {
         self.0.change("UPDATE search_messages SET known = ?3 WHERE chat = ?1 AND key = ?2", params![chat, key, known]);
     }
     fn each(&mut self, chat: i64, after: &str, most: usize, may: May, see: &mut dyn FnMut(&Row)) -> (usize, String) {

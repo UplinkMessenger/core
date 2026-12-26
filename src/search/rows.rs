@@ -1,6 +1,8 @@
 //! What it takes for a row to be found, and in what order rows are given.
+use super::SearchKind;
 use crate::{calls, names, wire};
 use memchr::memmem::Finder;
+use std::borrow::Cow;
 use std::cmp::{Ordering, Reverse};
 
 names! {
@@ -53,7 +55,12 @@ calls! {
         pub fn search_rows(rows: Vec<SearchRow>, matching: Matching, query: &str, words: Vec<&str>, limit: u32) -> SearchFound {
             let asked = Asked::new(query, words);
             let hits = rows.iter().enumerate().filter_map(|(place, row)| asked.hit(matching, place, row));
-            best(hits.collect(), matching, limit as usize)
+            let (total, hits) = first(hits.collect(), matching, limit as usize);
+            SearchFound {
+                total: total as u32,
+                places: hits.iter().map(|hit| hit.place).collect(),
+                about: hits.iter().filter(|hit| hit.about).map(|hit| hit.place).collect(),
+            }
         }
     }
 }
@@ -71,7 +78,7 @@ impl<'a> Asked<'a> {
 
     pub fn hit<'r>(&self, matching: Matching, place: usize, row: &SearchRow<'r>) -> Option<Hit<'r>> {
         let (score, about) = self.score(matching, row)?;
-        Some(Hit { place: place as u32, score, about, group: row.group, at: row.at, title: row.title })
+        Some(Hit { place: place as u32, score, about, group: row.group, at: row.at, title: row.title.into() })
     }
 
     /// How well a text has all of it: 4 where it is that and no more, 3 where it begins with it, 2 where it is in it, and 0
@@ -139,16 +146,25 @@ fn place_of(word: &[u8], text: &[u8], about: &[u8]) -> Option<u8> {
 }
 
 /// A row that was found, and all that its place in the list goes by.
+#[derive(Clone)]
 pub(super) struct Hit<'a> {
-    place: u32,
-    score: u8,
-    about: bool,
-    group: i32,
-    at: i64,
-    title: &'a str,
+    pub place: u32,
+    pub score: u8,
+    pub about: bool,
+    pub group: i32,
+    pub at: i64,
+    pub title: Cow<'a, str>,
 }
 
-impl Hit<'_> {
+impl<'a> Hit<'a> {
+    /// What answers in its text, as `score` says how well, at a place after those of all rows.
+    pub fn new(place: u32, score: u8, group: SearchKind, at: i64, title: &'a str) -> Self {
+        Self { place, score, about: false, group: group as i32, at, title: title.into() }
+    }
+    /// The same, to be kept after its row is gone.
+    pub fn own(self) -> Hit<'static> {
+        Hit { title: self.title.into_owned().into(), ..self }
+    }
     fn before(&self, other: &Self, matching: Matching) -> Ordering {
         let order = match matching {
             Matching::Menu => (self.group, self.score).cmp(&(other.group, other.score)),
@@ -162,9 +178,9 @@ impl Hit<'_> {
     }
 }
 
-/// The first `limit` of the hits, which come in the order of their rows.
-pub(super) fn best(mut hits: Vec<Hit>, matching: Matching, limit: usize) -> SearchFound {
-    let total = hits.len() as u32;
+/// How many hits there are, and the first `limit` of them. They come in the order of their rows.
+pub(super) fn first(mut hits: Vec<Hit>, matching: Matching, limit: usize) -> (usize, Vec<Hit>) {
+    let total = hits.len();
     let many = limit > 0 && hits.len() > limit;
     let sorted = match matching {
         Matching::Ranked | Matching::Choices | Matching::Menu => true,
@@ -181,11 +197,7 @@ pub(super) fn best(mut hits: Vec<Hit>, matching: Matching, limit: usize) -> Sear
     if sorted {
         hits.sort_unstable_by(order);
     }
-    SearchFound {
-        total,
-        places: hits.iter().map(|hit| hit.place).collect(),
-        about: hits.iter().filter(|hit| hit.about).map(|hit| hit.place).collect(),
-    }
+    (total, hits)
 }
 
 #[cfg(test)]

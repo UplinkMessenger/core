@@ -1,30 +1,85 @@
 //! Finds people: in the contacts of the phone and of every network, put together so that each is there once, and among
 //! those who can be mentioned in a chat.
 use super::query::{folded, words};
-use crate::text::{is_gap, units};
+use crate::text::units;
+use crate::{calls, wire};
 use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
 
-/// Someone in the phone's contacts, or a friend, whose address may be an `@username`.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct Phoned {
-    pub address: String,
-    pub name: Option<String>,
-    pub photo: Option<String>,
-    /// What the phone calls the number, as Mobile.
-    pub label: Option<String>,
-    pub is_friend: bool,
+wire! {
+    /// Someone in the phone's contacts, or a friend, whose address may be an `@username`.
+    pub struct SearchPhoned {
+        pub address: String,
+        pub name: Option<String>,
+        pub photo: Option<String>,
+        /// What the phone calls the number, as Mobile.
+        pub label: Option<String>,
+        pub is_friend: bool,
+    }
+    /// Someone in the contacts of a network.
+    pub struct SearchContact {
+        pub network: String,
+        pub id: String,
+        pub name: String,
+        pub number: Option<String>,
+        pub handle: Option<String>,
+        pub photo: Option<String>,
+    }
+    /// One person, however many ways there are to write to them.
+    pub struct SearchSomeone {
+        pub name: String,
+        /// What is shown under the name: a number, or an `@username`.
+        pub number: Option<String>,
+        pub photo: Option<String>,
+        pub label: Option<String>,
+        pub is_friend: bool,
+        /// Whether they are in the phone's contacts, and whether a text can go to their number.
+        pub is_phoned: bool,
+        pub is_texted: bool,
+        /// Who they are on the networks, by the places of those contacts.
+        pub contacts: Vec<u32>,
+    }
+    /// Someone who can be mentioned in a chat.
+    pub struct SearchMember<'a> {
+        pub id: &'a str,
+        pub name: &'a str,
+        pub username: &'a str,
+        pub is_here: bool,
+        /// When they last wrote in it, or 0.
+        pub last: i64,
+    }
 }
 
-/// Someone in the contacts of a network.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct Contact {
-    pub network: String,
-    pub id: String,
-    pub name: String,
-    pub number: Option<String>,
-    pub handle: Option<String>,
-    pub photo: Option<String>,
+calls! {
+    now {
+        /// The contacts as their page lists them, each person once and friends first. `friends` are those by username, who
+        /// are added where nobody listed has theirs. `on_phone` are the numbers the phone itself found for what was typed.
+        /// `whom` is `all`, `phone`, `friends` or a network.
+        pub fn search_people(
+            phone: Vec<SearchPhoned>, contacts: Vec<SearchContact>, friends: Vec<SearchPhoned>, whom: &str, typed: &str, on_phone: Vec<&str>,
+        ) -> Vec<SearchSomeone> {
+            let places: HashMap<_, _> = contacts.iter().map(std::ptr::from_ref).zip(0..).collect();
+            let shown = |it: Someone| SearchSomeone {
+                name: it.name.into(),
+                number: it.number.map(Into::into),
+                photo: it.photo.map(Into::into),
+                label: it.phoned.and_then(|it| it.label.clone()),
+                is_friend: it.is_friend,
+                is_phoned: it.phoned.is_some(),
+                is_texted: it.texted_at().is_some(),
+                contacts: it.contacts.iter().map(|on| places[&std::ptr::from_ref(*on)]).collect(),
+            };
+            page(&phone, &contacts, &friends, whom, typed, &on_phone).into_iter().map(shown).collect()
+        }
+        /// What two ways to write a number agree in. Empty for what is no number.
+        pub fn search_number(number: &str) -> String {
+            last_ten(number)
+        }
+        /// The places of the `most` of these who are best offered for what is written after an `@`.
+        pub fn search_members(among: Vec<SearchMember>, written: &str, most: u32) -> Vec<u32> {
+            members(written, &among, most as usize).into_iter().map(|at| at as u32).collect()
+        }
+    }
 }
 
 /// One person, with every way to write to them.
@@ -35,13 +90,13 @@ pub struct Someone<'a> {
     pub number: Option<&'a str>,
     pub photo: Option<&'a str>,
     pub is_friend: bool,
-    pub phoned: Option<&'a Phoned>,
+    pub phoned: Option<&'a SearchPhoned>,
     /// One on a network at most.
-    pub contacts: Vec<&'a Contact>,
+    pub contacts: Vec<&'a SearchContact>,
 }
 
 impl<'a> Someone<'a> {
-    fn of(phoned: Option<&'a Phoned>, contacts: Vec<&'a Contact>) -> Self {
+    fn of(phoned: Option<&'a SearchPhoned>, contacts: Vec<&'a SearchContact>) -> Self {
         let address = phoned.map(|it| &*it.address).filter(|it| !it.is_empty());
         let number = address.or_else(|| contacts.iter().find_map(|on| on.number.as_deref()));
         let photo = phoned.and_then(|it| it.photo.as_deref()).or_else(|| contacts.iter().find_map(|on| on.photo.as_deref()));
@@ -56,7 +111,7 @@ impl<'a> Someone<'a> {
     }
 }
 
-fn name_on_phone(phoned: Option<&Phoned>) -> Option<&str> {
+fn name_on_phone(phoned: Option<&SearchPhoned>) -> Option<&str> {
     phoned.and_then(|it| it.name.as_deref()).map(units::trim).filter(|name| !name.is_empty())
 }
 
@@ -68,13 +123,6 @@ fn digits(text: &str) -> String {
 pub fn last_ten(number: &str) -> String {
     let digits = digits(number);
     if digits.len() < 7 { String::new() } else { digits[digits.len().saturating_sub(10)..].into() }
-}
-
-/// What was typed, where it is one whole international number, which a network can be asked for.
-pub fn whole_number(typed: &str) -> Option<String> {
-    let number: String = units::trim(typed).chars().filter(|&c| !is_gap(c) && !"().-".contains(c)).collect();
-    let digits = number.strip_prefix('+').filter(|it| !it.starts_with('0') && (7..=15).contains(&it.len()))?;
-    digits.bytes().all(|it| it.is_ascii_digit()).then_some(number)
 }
 
 /// A name as two ways to write it agree.
@@ -90,7 +138,7 @@ fn placed(name: &str) -> Vec<u16> {
 /// Everyone in the contacts, once each: those of the phone as they came, then the rest by name. Two contacts are one person
 /// where their numbers agree, or their names, where these are of two words or more and nobody else's. Two on one network
 /// never are, nor two whose numbers differ.
-pub fn gather<'a>(phone: &'a [Phoned], contacts: &'a [Contact]) -> Vec<Someone<'a>> {
+pub fn gather<'a>(phone: &'a [SearchPhoned], contacts: &'a [SearchContact]) -> Vec<Someone<'a>> {
     let mut people: Vec<Someone> = phone.iter().map(|it| Someone::of(Some(it), Vec::new())).collect();
     let mut by_number: HashMap<String, usize> = HashMap::new();
     let mut by_name = Names::default();
@@ -182,7 +230,7 @@ impl Sought {
     }
 
     /// By name, by handle with its `@` or without, or by three digits of a number or more. Nothing typed finds nobody.
-    pub fn finds_contact(&self, it: &Contact) -> bool {
+    pub fn finds_contact(&self, it: &SearchContact) -> bool {
         let handle = self.query.strip_prefix('@').unwrap_or(&self.query);
         !self.query.is_empty()
             && (folded(&it.name).contains(&self.query)
@@ -195,9 +243,14 @@ impl Sought {
     }
 }
 
-/// The contacts as their page lists them. `friends` are those by username, who are added where nobody listed has theirs.
-/// `on_phone` are the numbers the phone itself found for what was typed.
-pub fn page<'a>(phone: &'a [Phoned], contacts: &'a [Contact], friends: &'a [Phoned], whom: &str, typed: &str, on_phone: &[&str]) -> Vec<Someone<'a>> {
+pub fn page<'a>(
+    phone: &'a [SearchPhoned],
+    contacts: &'a [SearchContact],
+    friends: &'a [SearchPhoned],
+    whom: &str,
+    typed: &str,
+    on_phone: &[&str],
+) -> Vec<Someone<'a>> {
     let mut people = gather(phone, contacts);
     let mut listed: HashSet<String> = people.iter().filter_map(|it| it.number).map(folded).collect();
     let more = friends.iter().filter(|it| listed.insert(folded(&it.address)));
@@ -218,22 +271,12 @@ pub fn page<'a>(phone: &'a [Phoned], contacts: &'a [Contact], friends: &'a [Phon
     people
 }
 
-/// Someone who can be mentioned in a chat.
-pub struct Member<'a> {
-    pub id: &'a str,
-    pub name: &'a str,
-    pub username: &'a str,
-    pub is_here: bool,
-    /// When they last wrote in it, or 0.
-    pub last: i64,
-}
-
 /// The places of the `most` that what is written after an `@` finds: those whose name begins with it, then those of whom
 /// another word of the name or the username does, then, from two letters on, those that have it anywhere. Among these those
 /// who are here, then who wrote last, then by name.
-pub fn members(written: &str, among: &[Member], most: usize) -> Vec<usize> {
+pub fn members(written: &str, among: &[SearchMember], most: usize) -> Vec<usize> {
     let query = folded(written);
-    let how = |it: &Member| {
+    let how = |it: &SearchMember| {
         let (name, username) = (folded(it.name), folded(it.username));
         if name.is_empty() {
             None
