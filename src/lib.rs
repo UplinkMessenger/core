@@ -12,6 +12,7 @@ pub mod wire;
 
 mod account;
 mod agents;
+mod assistant;
 mod automod;
 mod blocks;
 mod chats;

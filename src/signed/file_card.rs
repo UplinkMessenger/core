@@ -57,7 +57,7 @@ impl FileCard {
         json!({"s": self.seed.as_str(), "a": files})
     }
 
-    fn line(&self) -> String {
+    pub fn line(&self) -> String {
         match &self.files[..] {
             [file] => {
                 let name = file.get("n").and_then(Json::text).unwrap_or_default();

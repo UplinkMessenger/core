@@ -59,6 +59,7 @@ Three things live in one so far: the order of the app's rail ([src/rail.rs](src/
 | [src/spaces](src/spaces/) | What is said in a space and who may say it, and what a device keeps of it |
 | [src/circles](src/circles/) | A circle's signed record, every change to it, and the keys its members share |
 | [src/linked](src/linked/) | The chats of accounts at other apps: what is held, shown and kept of them, and which of them deserve an alert |
+| [src/assistant](src/assistant/) | The chats with Claude, Codex and a model on the computer: their messages and tasks, what is asked of a model's service, and how a computer works on a task |
 | [src/talk](src/talk/) | Calls: who is in one and connected to whom, what rings, whispers, and the music played to it |
 | [src/shared_files](src/shared_files/) | The files that a space's people share and those an account keeps for itself: their list, files on their way up and down, a folder on a computer kept the same, and what two devices nearby hand each other |
 | [src/recaps](src/recaps/) | What a model on the device is asked about chats and what it said, the topics a person follows, and their day, their week and the widgets made of it |
