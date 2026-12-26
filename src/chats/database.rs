@@ -23,6 +23,12 @@ pub const TABLES: &str = "
     CREATE TABLE notes (name TEXT PRIMARY KEY, value INTEGER NOT NULL) WITHOUT ROWID;
 ";
 
+/// What of friends' messages is on its way, and a way to find what was kept lately.
+pub const ON_THE_WAY: &str = "
+    CREATE TABLE on_the_way (name TEXT PRIMARY KEY, what TEXT NOT NULL) WITHOUT ROWID;
+    CREATE INDEX rows_kept ON rows (ifnull(kept, at));
+";
+
 const ROW: &str = "SELECT id, thread, place, body, at, out, state, notice, mid, kept FROM rows";
 
 /// What is read of them as the app starts.
@@ -128,6 +134,21 @@ impl Shelf for Database {
             self.it.one(how, params![thread, out, at], |row| row.get(0)).flatten()
         };
         [first(false), first(true)].into_iter().flatten().min()
+    }
+
+    fn kept(&mut self, from: i64, before: (i64, i64), most: usize) -> Vec<Placed> {
+        let how = "WHERE ifnull(kept, at) BETWEEN ?1 AND ?2 AND (ifnull(kept, at), id) < (?2, ?3) ORDER BY ifnull(kept, at) DESC, id DESC LIMIT ?4";
+        self.find(how, params![from, before.0, before.1, most as i64])
+    }
+
+    fn on_the_way(&mut self) -> Vec<String> {
+        self.it.find("SELECT what FROM on_the_way", [], |row| row.get(0))
+    }
+    fn set_on_the_way(&mut self, name: &str, what: Option<&str>) {
+        match what {
+            Some(what) => self.change("REPLACE INTO on_the_way VALUES (?1, ?2)", params![name, what]),
+            None => self.change("DELETE FROM on_the_way WHERE name = ?1", [name]),
+        }
     }
 
     fn note(&mut self, name: &str) -> Option<i64> {

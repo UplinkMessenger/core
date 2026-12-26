@@ -102,6 +102,16 @@ pub trait Shelf: Send {
     /// so that all of those are to be looked at.
     fn after(&mut self, thread: i64, at: i64, jumbled: bool) -> Option<i64>;
 
+    /// The last `most` that were kept at or after `from` and before the time and id `before`, the newest kept first.
+    fn kept(&mut self, from: i64, before: (i64, i64), most: usize) -> Vec<Placed>;
+
+    /// What of friends' messages is still on its way, each under its name. Memory keeps none: a browser has it with the
+    /// app's choices alone.
+    fn on_the_way(&mut self) -> Vec<String> {
+        Vec::new()
+    }
+    fn set_on_the_way(&mut self, _name: &str, _what: Option<&str>) {}
+
     /// Something small kept beside them, by name.
     fn note(&mut self, name: &str) -> Option<i64>;
     fn set_note(&mut self, name: &str, value: i64);
@@ -247,6 +257,13 @@ impl Shelf for Memory {
             self.timed.range(later).map(|it| it.3).take(if jumbled { usize::MAX } else { 1 }).min()
         };
         [of(false), of(true)].into_iter().flatten().min()
+    }
+
+    fn kept(&mut self, from: i64, before: (i64, i64), most: usize) -> Vec<Placed> {
+        let kept = |at: &Placed| (at.row.kept_at(), at.row.id);
+        let mut all: Vec<_> = self.rows.values().filter(|at| at.row.kept_at() >= from && kept(at) < before).collect();
+        all.sort_unstable_by_key(|at| std::cmp::Reverse(kept(at)));
+        all.into_iter().take(most).cloned().collect()
     }
 
     fn note(&mut self, name: &str) -> Option<i64> {

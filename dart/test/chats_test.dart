@@ -10,7 +10,7 @@ class _Seat implements Host {
 
   String? file;
   int opened = 0;
-  final kept = {'chat_marks': ''}, blocks = <String, Uint8List>{}, read = <(String, int)>[];
+  final kept = {'chat_marks': ''}, blocks = <String, Uint8List>{};
   late final core = Core(this)
     ..add(
       CorePart(
@@ -27,14 +27,10 @@ class _Seat implements Host {
     );
 
   @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+
+  @override
   Future<bool> sendMine({required String kind, required String body, required bool keep}) async => true;
-
-  @override
-  void noteRead(String address, int at) => read.add((address, at));
-
-  // What the other parts ask is not asked here.
-  @override
-  Object? noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
 void main() {
@@ -62,7 +58,7 @@ void main() {
       expect((await seat.core.chatIn(address: '@maya', body: 'hello 🚀', at: 5, fresh: true, mid: 'a')).added, isFalse);
       await seat.core.chatIn(address: '@maya', body: 'more', at: 9000000000000, fresh: true, mid: 'c');
       await seat.core.chatRead(came.thread);
-      expect(seat.read, [('@maya', 9000000000000)]);
+      expect(seen.last.chats.single.readAt, 9000000000000);
     });
   }
 

@@ -14,14 +14,16 @@ mod shelf;
 
 use crate::blocks::{Block, take_own};
 use crate::calls::Refusal;
-use crate::running::{Core, Engine, note_read};
+use crate::friends::{chats_closed, chats_opened, read_here};
+use crate::running::{Core, Engine};
 use crate::{calls, wire};
 #[cfg(not(target_family = "wasm"))]
-pub use database::{FIRST_READ, TABLES};
+pub use database::{FIRST_READ, ON_THE_WAY, TABLES};
 use marks::{ChatMark, Marks};
 use sha2::{Digest, Sha256};
-use shelf::{ChatState, Head, Memory, Placed, Row, STEP, Shelf, on_a_calendar};
-use std::collections::HashSet;
+pub use shelf::{ChatState, on_a_calendar};
+use shelf::{Head, Memory, Placed, Row, STEP, Shelf};
+use std::collections::{HashMap, HashSet};
 
 wire! {
     /// A conversation as the list has it.
@@ -127,15 +129,17 @@ calls! {
         ) -> Result<bool, Refusal> {
             let now = core.now;
             // Let go of first: a database is open once.
-            *core.chats = Chats::default();
+            chats_end(core);
             let shelf = open(file, old_form, &take_own(&mut core.blocks, shelf::is_own), now, again).map_err(Refusal)?;
             let mut chats = Chats::on(shelf, base, Marks::kept(core.kept(MARKS)));
             let read = chats.catch_up(record, now)?;
             *core.chats = chats;
+            chats_opened(core);
             Ok(read)
         }
         /// Lets go of them, and of the file they are in.
         pub fn chats_end(core: &mut Core) {
+            chats_closed(core);
             *core.chats = Chats::default();
         }
         /// All of them in the form they had before.
@@ -159,7 +163,7 @@ calls! {
         /// Tells whether the person's notes to themself are kept here.
         pub fn chats_notes(core: &mut Core, here: bool) {
             core.chats.notes = here;
-            if here && core.chats.shelf.0.is_some() {
+            if here && core.chats.are_open() {
                 core.chats.thread(NOTES, core.now);
             }
         }
@@ -302,7 +306,7 @@ calls! {
             let moved = chats.read_to(t, newest);
             if std::mem::take(&mut chats.all[t].head.unread) || moved {
                 let head = chats.changed(t).head.clone();
-                note_read(core, &head.address, head.read_at);
+                read_here(core, &head.address, head.read_at);
             }
         }
         /// Another device of the account has read a conversation up to `at`. Whether that is news here.
@@ -404,6 +408,7 @@ calls! {
         /// and none twice. `read_at` is how far that device has read it, where it says. How many were new.
         pub fn chat_keep_history(core: &mut Core, address: &str, rows: Vec<PastRow>, read_at: Option<i64>) -> u32 {
             let (now, chats, read_at) = (core.now, &mut core.chats, read_at.map(on_a_calendar));
+            assert!(chats.shelf.0.is_some(), "{SHUT}");
             if !chats.hands_over(address) {
                 return 0;
             }
@@ -460,7 +465,7 @@ calls! {
 }
 
 /// The address of the person's notes to themself.
-const NOTES: &str = "@:notes";
+pub const NOTES: &str = "@:notes";
 /// What the person's words on them are kept under.
 const MARKS: &str = "chat_marks";
 /// Noted once what was kept before the core had them is here.
@@ -473,13 +478,13 @@ const TAKEN: &str = "taken";
 const FORGET: &str = "forget";
 const SOON: i64 = 1000;
 /// The most taken from one handover.
-const HANDED: usize = 300;
+pub const HANDED: usize = 300;
 /// How close two that say the same are where they are one message, in milliseconds.
 const NEAR: i64 = 5000;
 /// The same for what a friend wrote, where the later of the two times is one a device of the account made.
 const NEAR_IN: i64 = 10 * crate::time::MINUTE;
 /// How a message ends that was cut to fit its part of a handover.
-const CUT: &str = "… (cut: the whole message is on your other device)";
+pub const CUT: &str = "… (cut: the whole message is on your other device)";
 /// As much of a message as the list is given.
 const SHOWN: usize = 2000;
 
@@ -552,6 +557,10 @@ fn shown(row: Row) -> ChatRow {
     ChatRow { id: row.id, body: row.body, at: row.at, out: row.out, state: row.state, notice: row.notice }
 }
 
+fn past(row: Row) -> PastRow {
+    PastRow { kept: row.kept_at(), body: row.body, at: row.at, out: row.out, mid: row.mid.unwrap_or_default() }
+}
+
 fn flag(head: &mut Head, mark: ChatMark) -> &mut bool {
     match mark {
         ChatMark::Pinned => &mut head.pinned,
@@ -595,7 +604,7 @@ fn came(core: &mut Core, t: usize, at: i64, past: bool) {
     if head.id == chats.open {
         if chats.read_to(t, at) {
             let head = chats.all[t].head.clone();
-            note_read(core, &head.address, head.read_at);
+            read_here(core, &head.address, head.read_at);
         }
     } else if news {
         head.unread = true;
@@ -632,6 +641,9 @@ impl Engine for Chats {
 }
 
 impl Chats {
+    pub fn are_open(&self) -> bool {
+        self.shelf.0.is_some()
+    }
     fn on(mut shelf: Desk, base: i64, marks: Marks) -> Self {
         let mut chats = Self { marks, base, open: -1, ..Self::default() };
         chats.next = shelf.note("next").unwrap_or(base + 1);
@@ -951,10 +963,10 @@ impl Chats {
         joined
     }
 
-    fn history(&mut self, most: usize, since: i64, before: i64) -> Vec<PastChat> {
+    pub fn history(&mut self, most: usize, since: i64, before: i64) -> Vec<PastChat> {
         let threads: Vec<_> =
             self.all.iter().map(|it| (it.head.id, it.head.address.clone())).filter(|(_, address)| self.hands_over(address)).collect();
-        let mut past = Vec::new();
+        let mut all = Vec::new();
         for (thread, address) in threads {
             let mut rows = Vec::new();
             let mut from = i64::MAX;
@@ -968,11 +980,51 @@ impl Chats {
             rows.truncate(most);
             rows.reverse();
             if !rows.is_empty() {
-                let row = |row: Row| PastRow { kept: row.kept_at(), body: row.body, at: row.at, out: row.out, mid: row.mid.unwrap_or_default() };
-                past.push(PastChat { address, rows: rows.into_iter().map(row).collect() });
+                all.push(PastChat { address, rows: rows.into_iter().map(past).collect() });
             }
         }
-        past
+        all
+    }
+
+    /// What this device kept at or after `from` and before `before` of the conversations it hands over, each message with
+    /// whose conversation it is in: the last `most`, the newest kept first.
+    pub fn kept_between(&mut self, from: i64, before: i64, most: usize) -> Vec<(String, PastRow)> {
+        let handed: HashMap<_, _> =
+            self.all.iter().filter(|it| self.hands_over(&it.head.address)).map(|it| (it.head.id, it.head.address.clone())).collect();
+        let (mut all, mut before) = (Vec::new(), (before, i64::MIN));
+        while all.len() < most {
+            let page = self.shelf.kept(from, before, 512);
+            let Some(last) = page.last() else { break };
+            before = (last.row.kept_at(), last.row.id);
+            for at in page {
+                if let Some(address) = handed.get(&at.thread).filter(|_| at.row.handed()) {
+                    all.push((address.clone(), past(at.row)));
+                }
+            }
+        }
+        all.truncate(most);
+        all
+    }
+    /// How far each conversation with a friend by username has been read.
+    pub fn read_marks(&self) -> impl Iterator<Item = (&str, i64)> {
+        self.all.iter().map(|it| (it.head.address.as_str(), it.head.read_at)).filter(|(address, at)| address.starts_with('@') && *at > 0)
+    }
+    /// Whether anything newer than has been read is in the conversation with a friend, by its number and that.
+    pub fn stands_unread(&self, address: &str) -> Option<(i64, bool)> {
+        self.with(address).map(|t| (self.all[t].head.id, self.all[t].head.unread))
+    }
+    /// What became of a message.
+    pub fn state_of(&mut self, row: i64) -> Option<ChatState> {
+        self.shelf.row(row).map(|at| at.row.state)
+    }
+    /// What of friends' messages is on its way, which is kept in the same moment as their rows.
+    pub fn on_the_way(&mut self) -> Vec<String> {
+        self.shelf.on_the_way()
+    }
+    pub fn set_on_the_way(&mut self, name: &str, what: Option<&str>) {
+        if let Some(shelf) = &mut self.shelf.0 {
+            shelf.set_on_the_way(name, what);
+        }
     }
 
     /// Takes in what a version from before the core has left: in `record` where that is given, else in its own place.

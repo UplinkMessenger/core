@@ -7,7 +7,10 @@
 //! kept, which has everything but that turn.
 use crate::blocks::Block;
 use crate::calls::Outcome;
-use crate::chats::Chats;
+use crate::chats::{ChatState, Chats};
+use crate::friends::Friends;
+use crate::friends::groups::Groups;
+use crate::friends::outside::{FriendRecords, GroupMember, GroupRecord, NetSent, SpaceRead, Stands};
 use crate::people::outside::{FriendNews, Way, Went, WhoIs};
 use crate::people::{Did, NameChange, People};
 use crate::rail;
@@ -100,6 +103,7 @@ macro_rules! questions {
         $(#[doc = $doc])*
         #[allow(unused_mut)] // where nothing is given
         pub fn $name(core: &mut Core, $($arg: $t,)* then: impl FnOnce(&mut Core, Option<$r>) + Send + 'static) {
+            #[allow(unused_mut)] // where nothing is given
             let mut given = Out::default();
             $( $arg.put(&mut given); )*
             let then: Then = Box::new(|core, said| then(core, said.and_then(|said| Take::take(&mut In::new(said)))));
@@ -110,6 +114,7 @@ macro_rules! questions {
         $(#[doc = $doc])*
         #[allow(unused_mut)] // where nothing is given
         pub fn $name(core: &mut Core, $($arg: $t),*) {
+            #[allow(unused_mut)] // where nothing is given
             let mut given = Out::default();
             $( $arg.put(&mut given); )*
             core.ask(stringify!($name), given.0, None);
@@ -131,8 +136,6 @@ questions! {
     /// Sends `body`, a JSON object, to the account's own devices as a `kind` of envelope: kept for those that are away,
     /// or for those that are there alone. Whether it went.
     pub fn send_mine(kind: &str, body: &str, keep: bool) -> bool;
-    /// The person has read the conversation with `address` up to `at`: for the account's other devices.
-    pub fn note_read(address: &str, at: i64);
 
     /// This account's signature of `words`.
     pub fn sign(words: &[u8]) -> Vec<u8>;
@@ -170,6 +173,69 @@ questions! {
     pub fn name_notice(change: NameChange);
     /// What the person did came out so. `number` is the one it was begun with.
     pub fn friend_did(number: u32, did: Did);
+
+    /// What could not be taken before ([`crate::friends::friends_heard`]) is to be given once more.
+    pub fn friends_hear_again();
+    /// Everyone encryption is on or meant to be on with, and the list of friends by username.
+    pub fn friend_records() -> FriendRecords;
+    /// Keeps where this device stands with someone.
+    pub fn friend_set(address: &str, stands: Stands);
+    /// Sends this phone's key to a number by text, which turns encryption on or asks for it. Whether it went.
+    pub fn friend_offer_keys(address: &str) -> bool;
+    /// Looks whether a relay answers where the app would look for one.
+    pub fn relay_answers() -> bool;
+    /// Sends an envelope, sealed, to an install by the name of its key. `metered`: by a text too, where nothing else is up.
+    pub fn net_send(to: &str, envelope: &[u8], metered: bool) -> NetSent;
+    /// Sends one to someone who is using the app now, and to nobody who is not.
+    pub fn net_send_now(to: &str, envelope: &[u8]);
+    /// Sends one to the account's other devices, sealed. `hub`: by the relay alone, which says which device it is from.
+    /// `room`: by the account's own room too, `kept` for each device or `live` for those that are there. `relay` false: by
+    /// the room and by nothing else.
+    pub fn net_send_own(envelope: &[u8], hub: bool, room: Option<&str>, relay: bool) -> NetSent;
+    /// One text with nothing in it to the number of an install, whose app is closed and has something waiting.
+    pub fn friend_wake(id: &str, address: &str);
+    /// The name on the account's list of the device with this number, where the relay calls that device `hub`.
+    pub fn device_vouch(device: &str, hub: &str) -> Option<String>;
+    /// The numbers of the devices on the account's list; none where this one can't read it.
+    pub fn devices_listed() -> Option<Vec<String>>;
+    /// The account's conversations were handed to its device of that name just now, which the person is to be able to see.
+    pub fn history_sent(name: &str);
+    /// How far the spaces have been read here, and that one was read up to `at` on another device: whether that is news.
+    pub fn spaces_read_marks() -> Vec<SpaceRead>;
+    pub fn space_read(seed: &str, at: i64) -> bool;
+
+    /// What is written to a friend by number is kept with the phone's messages: the row it is, what became of it, and
+    /// that no way would take it.
+    pub fn phone_text_out(address: &str, words: &str, at: i64, id: &str) -> i64;
+    pub fn phone_text_state(row: i64, state: ChatState);
+    pub fn phone_text_drop(row: i64);
+    /// Something a friend by number wrote, kept with the phone's messages once, whatever its time says. Whether it is.
+    pub fn phone_text_in(address: &str, words: &str, at: i64, id: &str, tune: Option<&str>) -> bool;
+
+    /// A friend by username wrote, in the conversation `thread`; and that conversation has been read elsewhere.
+    pub fn friend_notice(thread: i64, words: &str, tune: Option<&str>);
+    pub fn friend_notice_gone(thread: i64);
+    /// Something about being friends is news.
+    pub fn friend_sound();
+    /// A friend is typing or has stopped, and whether they have the conversation open, where they say.
+    pub fn friend_typing(address: &str, id: &str, on: bool, here: Option<bool>, at: i64);
+    /// What a person did is done, by the ticket it was given: whether it went, why not, or which group it made.
+    pub fn friends_did(ticket: u32, went: bool, said: Option<&str>);
+
+    /// The groups the phone keeps.
+    pub fn groups_kept() -> Vec<GroupRecord>;
+    /// A group of the person's making, with them as its admin, and a friend as a member of one.
+    pub fn group_draft(id: &str, name: &str, addresses: Vec<&str>) -> GroupRecord;
+    pub fn group_member(address: &str) -> GroupMember;
+    /// Keeps a group. Its members can be sent to from then on, and are what they are called here in the answer.
+    pub fn group_save(group: GroupRecord) -> GroupRecord;
+    /// What is written in a group is kept with the phone's messages: the person's, with what became of it, a member's, and
+    /// a line about the group itself. What goes is kept once by its name, however often it is asked for.
+    pub fn group_text_out(group: &str, words: &str, id: &str) -> i64;
+    pub fn group_text_state(row: i64, state: ChatState);
+    pub fn group_text_in(group: &str, from: &str, words: &str, at: i64);
+    pub fn group_note(group: &str, words: &str);
+    pub fn group_typing(group: &str, id: &str, on: bool, at: i64);
 }
 
 /// What is asked of an engine at the end of a turn that changed it.
@@ -231,6 +297,10 @@ engines! {
     chats: Chats,
     /// Friends by username.
     people: People,
+    /// Friends, and their messages on their way.
+    friends: Friends,
+    /// Groups of friends.
+    groups: Groups,
 }
 
 /// One engine of the core. It notes that it was read and that it was changed, so a watch is worked out again only when
@@ -467,6 +537,11 @@ pub mod tests {
 
         pub fn kept(&self, name: &str) -> &str {
             self.kept.get(name).map_or("", String::as_str)
+        }
+
+        /// Has it keep something else than it did, as another version of the app would.
+        pub fn know(&mut self, name: &str, value: &str) {
+            self.kept.insert(name.into(), value.into());
         }
 
         pub fn blocks(&self) -> Vec<Block> {

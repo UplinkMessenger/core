@@ -108,6 +108,15 @@ impl Json {
         }
     }
 
+    /// A map with one more in it, where there is one.
+    #[must_use]
+    pub fn and(mut self, key: &str, one: Option<impl Into<Self>>) -> Self {
+        if let (Self::Map(all), Some(one)) = (&mut self, one) {
+            all.set(key, one);
+        }
+        self
+    }
+
     /// As Dart's `jsonEncode` writes it, letter for letter.
     pub fn write(&self, to: &mut String) {
         match self {

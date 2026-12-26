@@ -1,5 +1,7 @@
 use super::*;
 use crate::database::Database;
+use crate::friends::outside::Routes;
+use crate::friends::{friends_begin, friends_forget};
 use crate::running::tests::Device;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -141,6 +143,7 @@ fn replay(run: &Run, n: usize, kept: &Kept) {
             }
         }
         chats_friends(core, vec!["maya", "Sam", "kim@relay.example"], vec!["maya", "Sam", "kim@relay.example", "nobody"]);
+        friends_begin(core, false, Routes::default());
     });
     for (i, one) in run.steps.iter().enumerate() {
         // The clock may go back.
@@ -156,7 +159,7 @@ fn replay(run: &Run, n: usize, kept: &Kept) {
                 it.rev = had.rev;
             }
         }
-        device.asked.clear();
+        device.turn(friends_forget);
         let before: Vec<_> = device.core.chats.all.iter().map(|it| (it.head.address.clone(), it.rev)).collect();
         let rev = device.core.chats.rev;
         let place = format!("run {n}, step {i}: {}", json!(one.op));
@@ -175,8 +178,7 @@ fn replay(run: &Run, n: usize, kept: &Kept) {
             }
         }
         assert_eq!(lines, list(&device.core), "what changed, {place}");
-        let noted: Vec<_> = device.asked.iter().map(|it| told(&it.given)).map(|it| json!([it.0, it.1])).collect();
-        assert_eq!(json!(noted), one.read, "read, {place}");
+        assert_eq!(to_tell(&device), one.read, "read, {place}");
         let chats = &device.core.chats;
         let mut changed: Vec<_> = chats
             .all
@@ -244,10 +246,11 @@ fn replay(run: &Run, n: usize, kept: &Kept) {
     }
 }
 
-fn told(given: &[u8]) -> (String, i64) {
-    use crate::wire::{In, Take};
-    let mut from = In::new(given);
-    (String::take(&mut from).unwrap(), i64::take(&mut from).unwrap())
+/// What was read that the account's other devices are to be told: each `[address, up to]`.
+fn to_tell(device: &Device) -> Value {
+    let kept = device.kept("read_out");
+    let kept: serde_json::Map<_, _> = if kept.is_empty() { Default::default() } else { serde_json::from_str(kept).unwrap() };
+    kept.into_iter().map(|(address, at)| json!([address, at])).collect()
 }
 
 /// A new folder, gone when the test is over.
@@ -515,6 +518,7 @@ fn what_is_handed_over_goes_by_when_it_was_kept() {
 fn the_person_is_told_once_of_what_they_have_not_seen() {
     let mut device = seat();
     device.turn(|core| {
+        friends_begin(core, false, Routes::default());
         let thread = chat_with(core, "@maya");
         let tell = |core: &mut Core, at: i64, mid: &str| chat_in(core, "@maya", "hello", at, false, Some(mid)).tell;
         assert_eq!([tell(core, 5000, "a"), tell(core, 5000, "a")], [true, false]);
@@ -527,7 +531,7 @@ fn the_person_is_told_once_of_what_they_have_not_seen() {
         assert!(!tell(core, 7000, "d"));
         assert!(core.chats.all[0].head.unread);
     });
-    assert_eq!(device.asked.iter().map(|it| told(&it.given)).collect::<Vec<_>>(), [("@maya".into(), 6000)]);
+    assert_eq!(to_tell(&device), json!([["@maya", 6000]]));
 }
 
 #[test]

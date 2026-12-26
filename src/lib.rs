@@ -21,6 +21,7 @@ mod crypto;
 #[cfg(not(target_family = "wasm"))]
 mod database;
 mod files;
+mod friends;
 mod json;
 mod linked;
 mod list;
@@ -71,6 +72,8 @@ static PARTS: &[&[&[calls::Call]]] = &[
     running::CALLS,
     rail::CALLS,
     chats::CALLS,
+    friends::CALLS,
+    friends::groups::CALLS,
     people::CALLS,
     signed::CALLS,
 ];

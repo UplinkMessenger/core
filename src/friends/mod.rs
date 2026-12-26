@@ -1,0 +1,384 @@
+//! Friends' messages on their way: who is a friend, what goes to them until they have it and what comes from them, and
+//! bringing the account's own devices level with one another. The conversations themselves are the chats' ([`crate::chats`]),
+//! and what a turn does to both is kept together.
+//!
+//! Who someone is, is told by the record that names the key they seal with, and by nothing else: never by an address a
+//! route has for them, which may be what the admin of some group wrote.
+mod answers;
+mod copies;
+pub mod groups;
+mod history;
+mod marks;
+pub mod outside;
+mod since;
+mod standing;
+#[cfg(test)]
+mod tests;
+mod texts;
+
+use crate::chats::NOTES;
+use crate::packets::envelope::Envelope;
+use crate::running::{Core, Engine, friend_typing, friends_did, friends_hear_again, net_send_now};
+use crate::text::units;
+use crate::time::MINUTE;
+use crate::wire;
+use crate::{calls, json};
+pub use marks::read_here;
+use outside::{Routes, Stands, envelope, is_true};
+
+wire! {
+    pub struct FriendNow {
+        /// As the record has it, a number or `@username`.
+        pub address: String,
+        pub stands: Stands,
+        /// The installs that are theirs, by the names of their keys, the one they are written to first.
+        pub installs: Vec<String>,
+    }
+    pub struct FriendsNow {
+        /// Whether these are all, and not only those who changed.
+        pub whole: bool,
+        /// Whether friends can be offered: a relay has answered this device, now or before.
+        pub offered: bool,
+        pub people: Vec<FriendNow>,
+        /// The addresses there is no record for any more.
+        pub gone: Vec<String>,
+    }
+}
+
+calls! {
+    turn {
+        /// Begins with what was kept: the texts, copies and read marks that nobody said they have, and the askings of the
+        /// account's other devices that are open. What is of the conversations waits until those are open. `phone`: this device
+        /// keeps the records for numbers and acts on them. Any other goes by usernames alone.
+        pub fn friends_begin(core: &mut Core, phone: bool, routes: Routes) {
+            let early = std::mem::take(&mut core.friends.marks);
+            friends_end(core);
+            *core.friends = Friends { begun: true, phone, was_on: routes.relay.clone(), routes, marks: early, ..Friends::default() };
+            texts::load(core);
+            standing::load(core);
+            chats_opened(core);
+        }
+        pub fn friends_end(core: &mut Core) {
+            texts::end(core);
+            *core.friends = Friends::default();
+            [CHANGED, READ, WATCH, STORE, HAND_ON, SINCE, ANSWERS].iter().for_each(|timer| core.not_later(timer));
+        }
+        /// The account is signed out of: what is left of its copies, its marks and its catching up is nobody's.
+        pub fn friends_forget(core: &mut Core) {
+            let begun = core.friends.begun;
+            let (phone, routes) = (core.friends.phone, Routes { device: None, ..core.friends.routes.clone() });
+            friends_end(core);
+            for name in OF_THE_ACCOUNT {
+                core.keep(name, String::new());
+            }
+            if begun {
+                friends_begin(core, phone, routes);
+            }
+        }
+        /// Something about the routes or the people changed, and the routes are as they say now.
+        pub fn friends_routes(core: &mut Core, routes: Routes) {
+            if core.friends.begun {
+                core.friends.routes = routes;
+                core.later(CHANGED, SETTLES, |core| standing::refresh(core, true));
+            }
+            groups::routes_changed(core);
+        }
+        /// An envelope came, sealed, from the install named `from`. `mine`: that is this account, on its device the relay calls
+        /// `device`. `via`: the route it came by. False where it can't be taken yet, as it is not known who is whose friend or
+        /// there is nowhere to keep it: it is to be given once more when [`friends_hear_again`] says so.
+        pub fn friends_heard(core: &mut Core, from: &str, mine: bool, device: Option<&str>, via: Option<&str>, envelope: &[u8]) -> bool {
+            let Some(mut envelope) = Envelope::read(envelope) else { return true };
+            envelope.at = crate::chats::on_a_calendar(envelope.at);
+            let friends = &*core.friends;
+            let ready = match envelope.kind.as_str() {
+                // Only the phone has groups.
+                "group" => !friends.phone || core.groups.are_read(),
+                "friend" | "typing" => true,
+                // What a friend by number writes is the phone's to keep.
+                _ => friends.open || friends.people.address_of(from).is_some_and(|it| !it.starts_with('@')),
+            };
+            if !friends.people.known || !ready {
+                return false;
+            }
+            let came = Came { device: device.unwrap_or_default(), via: via.unwrap_or_default(), envelope: &envelope };
+            if envelope.kind == "group" {
+                groups::heard(core, from, &envelope);
+            } else if !(mine && heard_own(core, &came)) {
+                standing::heard(core, from, envelope);
+            }
+            true
+        }
+        /// The app something was sent to says that it has it, however late.
+        pub fn friends_acked(core: &mut Core, id: &str) {
+            texts::came(core, id);
+            copies::came(core, id);
+            marks::came(core, id);
+            since::came(core, id);
+            watch(core);
+        }
+        /// What went to an install and is still waiting for its answer, as it went. It said that it never came.
+        pub fn friends_held_for(core: &mut Core, to: &str, id: &str) -> Option<Vec<u8>> {
+            texts::held_for(core, to, id)
+        }
+        /// Looks whether a relay answers, where that is not known. The person sees something that friends could be offered in.
+        pub fn friends_look(core: &mut Core) {
+            standing::look(core);
+        }
+
+        /// Asks someone to be friends. Where no key of theirs is here this phone's goes first, and the asking waits for
+        /// theirs. [`friends_did`] says when it is done, as for all that has a ticket.
+        pub fn contact_add(core: &mut Core, ticket: u32, address: &str) {
+            standing::add(core, ticket, address);
+        }
+        pub fn contact_accept(core: &mut Core, address: &str) {
+            standing::accept(core, address);
+        }
+        pub fn contact_decline(core: &mut Core, address: &str) {
+            standing::set(core, address, Stands::Nothing);
+            standing::say(core, address, "no", false);
+        }
+        /// Stops being friends, or takes the asking back.
+        pub fn contact_remove(core: &mut Core, address: &str) {
+            standing::set(core, address, Stands::Nothing);
+            standing::say(core, address, "end", false);
+        }
+        /// Sends words to a friend, or keeps them with the person's notes. It did not go where this is no friend, where no route
+        /// is up that costs nothing, or where every route refused it, one of them maybe saying why. `tune`: the person's own.
+        pub fn friend_send(core: &mut Core, ticket: u32, address: &str, words: &str, tune: Option<&str>) {
+            if address == NOTES && core.friends.open {
+                texts::note(core, words);
+                return friends_did(core, ticket, true, None);
+            }
+            texts::send(core, ticket, address, words, tune);
+        }
+        /// Tells a friend who is using the app now that the person is typing to them, or has stopped; and whether they have the
+        /// conversation open, where that is to be said.
+        pub fn friend_types(core: &mut Core, address: &str, on: bool, here: Option<bool>) {
+            let Some(id) = core.friends.to_reach(address) else { return };
+            let said = Envelope { ack: false, ..envelope(core, "typing", json!({"on": on}).and("here", here)) };
+            net_send_now(core, &id, &said.write());
+        }
+        /// The person has read a conversation up to `at`, or a space, which is `s:` and its seed.
+        pub fn friends_read(core: &mut Core, key: &str, at: i64) {
+            marks::read_here(core, key, at);
+        }
+        /// Friends were taken in from the account's kept copy. What they said was passed over while they were nobody here, so
+        /// all of it is asked for again.
+        pub fn friends_catch_up_again(core: &mut Core) {
+            since::from_the_start(core);
+        }
+        /// This device has just become one of an account's: it asks for all that the others hold.
+        pub fn friends_now_of_account(core: &mut Core) {
+            since::from_the_start(core);
+            history::ask(core);
+        }
+    }
+    feed {
+        /// Where everyone stands, once the records have been read, and again each time they are.
+        pub fn friends(core: &Core, first: bool) -> Option<FriendsNow> {
+            core.friends.people.news(first, core.friends.offered())
+        }
+    }
+}
+
+const SECOND: i64 = 1000;
+
+// The times it asks to be woken at.
+const CHANGED: &str = "friends changed";
+const READ: &str = "friends read";
+const WATCH: &str = "friends watch";
+const STORE: &str = "friends store";
+const HAND_ON: &str = "friends hand on";
+const SINCE: &str = "friends since";
+const ANSWERS: &str = "friends answers";
+
+/// Many changes at once are one.
+const SETTLES: i64 = 120;
+/// How often what waits for an answer is looked at.
+const LOOKS: i64 = 10 * SECOND;
+
+/// What is kept of the account, and not of this device.
+const OF_THE_ACCOUNT: &[&str] = &[
+    "history_n",
+    "history_done",
+    "history_tries",
+    "history_last",
+    "history_answered",
+    "history_note",
+    "history_empty",
+    "history_partial",
+    "since_last",
+    "since_by",
+    "since_asks",
+    "since_done",
+    "since_reset",
+    "since_again",
+    "copies_out",
+    "read_out",
+];
+
+#[derive(Default)]
+pub struct Friends {
+    begun: bool,
+    /// Whether the conversations are open, and what was on its way to and from them has been read.
+    open: bool,
+    phone: bool,
+    routes: Routes,
+    /// The relay at the last change of the routes, and whether they have been down or on another since this device asked the
+    /// others what it missed.
+    was_on: String,
+    away: bool,
+    /// When what waits for an answer was last looked at.
+    looked: i64,
+    people: standing::People,
+    texts: texts::Texts,
+    copies: copies::Copies,
+    marks: marks::Marks,
+    history: history::History,
+    since: since::Since,
+    answers: answers::Answers,
+}
+
+impl Engine for Friends {
+    fn settle(&mut self) {
+        let offered = self.offered();
+        self.people.settle(offered);
+    }
+}
+
+impl Friends {
+    fn offered(&self) -> bool {
+        self.routes.up || self.people.answered
+    }
+    /// The install a friend is written to, where that can go now.
+    fn to_reach(&self, address: &str) -> Option<String> {
+        self.people.friend(address).filter(|_| self.routes.up)
+    }
+    /// This device's number on the account's list, while a route is up that the others can be asked by.
+    fn asks_as(&self) -> Option<String> {
+        self.routes.device.clone().filter(|_| self.open && self.routes.up)
+    }
+}
+
+/// The conversations were opened: with what was on its way to and from them, messages go and come from now on.
+pub fn chats_opened(core: &mut Core) {
+    if !core.friends.begun || !core.chats.are_open() {
+        return;
+    }
+    core.friends.open = true;
+    texts::opened(core);
+    marks::load(core);
+    copies::load(core);
+    since::load(core);
+    if core.friends.people.known {
+        friends_hear_again(core);
+        all_that_waits(core);
+    }
+}
+
+/// They are open no more. Friends by number are written to and heard all the same.
+pub fn chats_closed(core: &mut Core) {
+    if std::mem::take(&mut core.friends.open) {
+        texts::closed(core);
+        let friends = &mut *core.friends;
+        (friends.copies, friends.marks, friends.history, friends.since, friends.answers) = Default::default();
+        [READ, HAND_ON, SINCE, ANSWERS].iter().for_each(|timer| core.not_later(timer));
+    }
+}
+
+/// An envelope of one of the account's own devices, and which the relay says it is.
+struct Came<'a> {
+    device: &'a str,
+    via: &'a str,
+    envelope: &'a Envelope,
+}
+
+/// Whether it is of a kind the account's devices say to one another.
+fn heard_own(core: &mut Core, came: &Came) -> bool {
+    match came.envelope.kind.as_str() {
+        copies::COPY => copies::take(core, came.envelope),
+        marks::MARKS => marks::take(core, came.envelope),
+        history::ASK => answers::history_asked(core, came),
+        history::PAST => history::take(core, came),
+        history::GOT => answers::history_had(core, came),
+        since::ASK => answers::since_asked(core, came, false),
+        since::MORE => answers::since_asked(core, came, true),
+        since::END => since::take_end(core, came),
+        // One of them is here. What this device asked goes to it again, where only the relay has it: that one may never look.
+        "mine-here" => {
+            since::ask_again(core, false, true);
+            history::ask_again(core);
+        }
+        _ => return false,
+    }
+    true
+}
+
+/// The records were read again after something changed: what waits goes now, and what is due is asked.
+fn all_that_waits(core: &mut Core) {
+    let friends = &mut *core.friends;
+    friends.away |= !friends.routes.up || friends.routes.relay != friends.was_on;
+    friends.was_on.clone_from(&friends.routes.relay);
+    texts::resend(core, true);
+    if core.friends.routes.up && core.friends.open {
+        marks::send(core);
+    }
+    copies::look(core, true);
+    history::ask(core);
+    since::ask(core, false, false);
+    own_again(core, true);
+    watch(core);
+}
+
+/// What this device sent the account's others goes to them again where none has said it has it: what is due, or `all`.
+fn own_again(core: &mut Core, all: bool) {
+    if !core.friends.routes.up {
+        return;
+    }
+    if !all && core.friends.copies.waits() {
+        copies::look(core, false);
+    }
+    marks::send_again(core, all);
+    since::go_on(core, all);
+}
+
+/// Sets when something that waits for an answer is next looked at. Nothing is while no route is up.
+fn watch(core: &mut Core) {
+    let friends = &*core.friends;
+    let due = [friends.texts.due(), friends.copies.due(), friends.marks.due(), friends.since.due()].into_iter().flatten().min();
+    // A clock that was put back doesn't hold it up.
+    let next = friends.looked.min(core.now) + LOOKS;
+    let at = due.filter(|_| friends.routes.up).map(|due| due.max(next));
+    at_time(core, WATCH, at, |core| {
+        core.friends.looked = core.now;
+        texts::resend(core, false);
+        own_again(core, false);
+        watch(core);
+    });
+}
+
+/// Has `then` done at the time `at`, or not at all where there is none.
+fn at_time(core: &mut Core, name: &'static str, at: Option<i64>, then: fn(&mut Core)) {
+    match at {
+        Some(at) => core.later(name, at - core.now, then),
+        None => core.not_later(name),
+    }
+}
+
+/// How long something waits for its answer before it goes again: twenty seconds, then twice as long each time, five minutes
+/// at most.
+fn resend_after(tries: i64) -> i64 {
+    ((20 * SECOND) << (tries - 1).clamp(0, 10)).min(5 * MINUTE)
+}
+
+/// A friend said something else than words.
+fn heard_typing(core: &mut Core, address: &str, id: &str, envelope: &Envelope) {
+    let body = &envelope.body;
+    let here = body.get("here").and_then(crate::json::Json::bool);
+    friend_typing(core, address, id, is_true(body.get("on")), here, envelope.at);
+}
+
+/// A name some other device gave, where it is one: never a long text.
+fn is_name(name: &str) -> bool {
+    !name.is_empty() && units::length(name) <= 64
+}

@@ -45,6 +45,10 @@ class Core {
   Stopwatch? _sinceFailed;
   Timer? _again;
 
+  /// What the last turn that took the core with it failed of. Any other fault only follows from it.
+  CoreFault? _undoing;
+  bool _follows(Object fault) => fault is CoreFault && !identical(fault, _undoing);
+
   Timer? _timer;
   int? _wakes;
 
@@ -67,8 +71,9 @@ class Core {
       }, read, (i) {
         if (opened == _opened) _take(i);
       });
-    } on CoreFault {
+    } on CoreFault catch (fault) {
       if (opened == _opened && _again == null) {
+        _undoing = fault;
         const moment = Duration(seconds: 1);
         if (_sinceFailed case final since? when since.elapsed < moment) {
           _again = Timer(moment, _start);
@@ -93,7 +98,7 @@ class Core {
         _show(id, _watches[id] = (number: number, write: write, show: (i) => to.add(read(i)), fail: to.addError));
       }
       ..onCancel = () {
-        if (_watches.remove(id) != null) unawaited(_unwatch(id));
+        if (_watches.remove(id) != null) unawaited(_unwatch(id).catchError(_failed, test: _follows));
       };
     return to.stream;
   }
@@ -104,6 +109,8 @@ class Core {
         o.u32(id);
         watch.write(o);
       }, (_) {}).catchError((Object fault) {
+        // It is shown by the core that is opened next.
+        if (_follows(fault)) return;
         if (_watches.remove(id) != null) watch.fail(fault);
       }),
     );
@@ -157,7 +164,7 @@ class Core {
     _timer = _after(Duration(milliseconds: max(0, time - _now)), () {
       _wakes = null;
       _due = time;
-      unawaited(_wake());
+      unawaited(_wake().catchError(_failed, test: _follows));
     });
   }
 
@@ -169,7 +176,7 @@ class Core {
     } on Exception {
       done = false;
     }
-    if (ticket != 0 && opened == _opened) await _said(ticket, done ? said.written : null);
+    if (ticket != 0 && opened == _opened) await _said(ticket, done ? said.written : null).catchError(_failed, test: _follows);
   }
 }
 
