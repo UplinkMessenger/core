@@ -18,7 +18,7 @@ const LETTERS: &str = "csriwvfaxd";
 /// What a space's exceptions call everyone.
 pub const EVERYONE: &str = "@";
 
-pub(super) const MOST_ROLES: usize = 30;
+pub(crate) const MOST_ROLES: usize = 30;
 
 /// Some of the rights.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -59,7 +59,7 @@ impl Rights {
     pub fn signs(self) -> bool {
         self != self.but(Self::SIGNING)
     }
-    fn only(self, other: Self) -> Self {
+    pub(crate) fn only(self, other: Self) -> Self {
         Self(self.0 & other.0)
     }
 
@@ -70,7 +70,7 @@ impl Rights {
     pub fn read(letters: &str) -> Self {
         Self(LETTERS.chars().enumerate().filter(|&(_, letter)| letters.contains(letter)).fold(0, |all, (i, _)| all | 1 << i))
     }
-    pub(super) fn list(self) -> Json {
+    pub(crate) fn list(self) -> Json {
         self.letters().chars().map(|letter| letter.to_string()).collect::<Vec<_>>().into()
     }
     fn read_list(list: &[Json]) -> Self {
@@ -92,7 +92,7 @@ impl Exception {
         let deny = Rights::read(deny);
         Self { allow: Rights::read(allow).but(deny), deny }
     }
-    pub(super) fn write(self) -> String {
+    pub(crate) fn write(self) -> String {
         format!("{}/{}", self.allow.letters(), self.deny.letters())
     }
     /// What it says of one right: allowed, refused, or nothing.

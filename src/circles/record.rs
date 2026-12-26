@@ -20,10 +20,10 @@ use std::collections::{BTreeMap, BTreeSet};
 pub const HUES: [&str; 12] = ["blue", "purple", "coral", "green", "amber", "indigo", "orange", "cyan", "rose", "mint", "magenta", "slate"];
 
 /// The longest a record may be: its text by letters, and the whole of it by bytes as it is sent.
-const LONGEST: usize = 60_000;
+pub(crate) const LONGEST: usize = 60_000;
 pub const LONGEST_PICTURE: usize = 24_000;
 pub const LONGEST_BANNER: usize = 26_000;
-pub(super) const MOST_GROUPINGS: usize = 50;
+pub(crate) const MOST_GROUPINGS: usize = 50;
 const MOST_MOVES: usize = 8;
 
 /// No record or list is numbered this high, for a browser counts no further.
@@ -250,6 +250,16 @@ impl Record {
     /// Whether it can still be sent to the others.
     pub fn fits(&self) -> bool {
         json!({"t": "circle", "m": self.write()}).to_string().len() <= LONGEST
+    }
+
+    /// The bytes a first page takes before the owner and the signature are known.
+    pub(crate) fn first_page_bytes(name: &str, rest: Map, spaces: Vec<Space>) -> usize {
+        let mut draft = Self::of("0".repeat(66), rest);
+        draft.version = 1;
+        draft.name = name.into();
+        draft.spaces = spaces;
+        draft.write_text();
+        draft.text.len()
     }
 
     /// Reads who is what out of [`Self::rest`], again after any of it was changed.

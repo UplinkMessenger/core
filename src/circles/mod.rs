@@ -38,6 +38,7 @@ pub use engine::{Circles, Moved};
 pub use people::circles_moved;
 pub use record::{HUES, Record, Space, SpaceKind, SpaceWriters, owner_move_words};
 pub use rights::CircleRight;
+pub(crate) use rights::{EVERYONE, Exception, MOST_ROLES, Rights, Role};
 pub use room::was_words;
 pub use shown::CircleDid;
 pub use turns::CALLS;

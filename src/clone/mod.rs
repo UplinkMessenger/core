@@ -1,4 +1,8 @@
-//! A Discord server as channels to choose from, in the order Discord shows them.
+//! A Discord server as channels to choose from, then as a circle and a report of what had no place.
+#![allow(dead_code)] // until the app asks it
+mod plan;
+mod roles;
+
 use crate::circles::SpaceKind;
 use crate::json::Json;
 use crate::text::units;

@@ -17,7 +17,6 @@ mod automod;
 mod blocks;
 mod chats;
 mod circles;
-#[cfg(test)]
 mod clone;
 mod crypto;
 #[cfg(not(target_family = "wasm"))]

@@ -54,6 +54,7 @@ Eight things live in one so far: the order of the app's rail ([src/rail.rs](src/
 | [src/signed](src/signed/) | What an account signs for others to believe: where it lives, that it moved, whom it vouches for |
 | [src/people](src/people/) | Friends by username: who asked whom, what they say of themselves, who is vouched for and introduced, and whether each username still leads to them |
 | [src/chats](src/chats/) | Conversations with friends |
+| [src/clone](src/clone/) | The order of a Discord server's channels, the first circle page and the report of what was left out. The app still uses Dart for the copy |
 | [src/friends](src/friends/) | Who is a friend, what goes to them and to groups of them until they have it, and how the account's devices come to hold the same |
 | [src/open_chat](src/open_chat/) | One chat as it is read and written in, of any kind: the rows its messages make, where a message goes and what a failure does, and what waits for later |
 | [src/spaces](src/spaces/) | What is said in a space and who may say it, what a device keeps of it, and in `room` all that happens in its chat |
