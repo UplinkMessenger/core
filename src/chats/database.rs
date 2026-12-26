@@ -47,7 +47,8 @@ impl Database {
     pub fn open(path: Option<&Path>, old_form: Option<&Path>, now: i64, again: bool) -> Result<Self, String> {
         let open = || -> Result<Result<Self, String>> {
             let file = path.map_or_else(Connection::open_in_memory, Connection::open)?;
-            file.busy_timeout(Duration::from_secs(2))?;
+            // The app begins again by starting another of itself, which may be here before this one has gone.
+            file.busy_timeout(Duration::from_secs(8))?;
             file.set_prepared_statement_cache_capacity(32);
             // One app has it open at a time, and needs no file for others to go by, which a full disk has no room for.
             // What was committed outlives the app being ended. A computer losing its power may take the last moments,

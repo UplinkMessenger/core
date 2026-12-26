@@ -8,7 +8,7 @@ import 'package:uplink_core/uplink_core.dart';
 class _Seat implements Host {
   _Seat({this.file});
 
-  final String? file;
+  String? file;
   int opened = 0;
   final kept = {'chat_marks': ''}, blocks = <String, Uint8List>{}, read = <(String, int)>[];
   late final core = Core(this)
@@ -73,17 +73,13 @@ void main() {
   });
 
   test('where the file is not to be had after a turn that failed, nothing is taken in until it is', () async {
-    final file = File('${folder.path}/chats'), away = Directory('${folder.path}/away'), seen = <ChatList>[];
-    final seat = _Seat(file: file.path);
+    final seat = _Seat(file: '${folder.path}/chats'), seen = <ChatList>[];
     addTearDown(seat.core.end);
     seat.core.chats().listen(seen.add);
     Future<ChatKept> comes(String body) => seat.core.chatIn(address: '@maya', body: body, at: 5, fresh: true, mid: body);
     await comes('one');
-    for (final part in ['', '-wal']) {
-      File('${file.path}$part').renameSync('${folder.path}/kept$part');
-    }
-    away.createSync();
-    away.renameSync(file.path);
+    // Where a folder is.
+    seat.file = folder.path;
     await expectLater(seat.core.debugFail(), throwsA(isA<CoreFault>()));
     for (var i = 0; i < 20; i++) {
       await expectLater(comes('two'), throwsA(isA<CoreFault>()));
@@ -91,10 +87,7 @@ void main() {
     expect(seat.opened, 2, reason: 'it is not opened again and again');
     expect(seen.last.chats.single.last?.body, 'one', reason: 'the screens keep what they had');
 
-    Directory(file.path).deleteSync();
-    for (final part in ['', '-wal']) {
-      File('${folder.path}/kept$part').renameSync('${file.path}$part');
-    }
+    seat.file = '${folder.path}/chats';
     await Future<void>.delayed(const Duration(milliseconds: 1100));
     expect((await comes('two')).added, isTrue);
     expect(seen.last.chats.single.last?.body, 'two');
