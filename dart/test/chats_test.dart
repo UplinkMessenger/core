@@ -9,18 +9,20 @@ class _Seat implements Host {
   _Seat({this.file});
 
   final String? file;
-  final kept = <String, String>{}, blocks = <String, Uint8List>{}, read = <(String, int)>[];
-  late final core = Core(
-    kept,
-    blocks: blocks,
-    keep: (name, value) => kept[name] = value,
-    keepBlock: (name, bytes) => bytes == null ? blocks.remove(name) : blocks[name] = bytes,
-    host: this,
-    opened: (core) {
-      core.chatsBegin(file, 0);
-      core.chatsFriends(['maya'], ['maya']);
-    },
-  );
+  final kept = {'chat_marks': ''}, blocks = <String, Uint8List>{}, read = <(String, int)>[];
+  late final core = Core(this)
+    ..add(
+      CorePart(
+        kept: kept,
+        keep: (name, value) => kept[name] = value,
+        blocks: blocks,
+        keepBlock: (name, bytes) => bytes == null ? blocks.remove(name) : blocks[name] = bytes,
+        begin: (core) {
+          core.chatsBegin(file, 0);
+          core.chatsFriends(['maya'], ['maya']);
+        },
+      ),
+    );
 
   @override
   Future<bool> sendMine({required String kind, required String body, required bool keep}) async => true;
@@ -63,7 +65,7 @@ void main() {
 
   test('a file that is no database is put aside as it is, and one that can not be opened refused', () async {
     final file = File('${folder.path}/chats')..writeAsStringSync('not one' * 999);
-    final core = Core({}, keep: (_, _) {}, host: _Seat(), opened: (_) {});
+    final core = Core(_Seat());
     expect(await core.chatsBegin(file.path, 0), isFalse);
     final aside = folder.listSync().whereType<File>().singleWhere((it) => it.path.contains('.unreadable-'));
     expect(aside.readAsStringSync(), 'not one' * 999);

@@ -108,6 +108,10 @@ calls! {
             core.chats = Chats::on(shelf, base, Marks::kept(core.kept(MARKS)));
             Ok(had)
         }
+        /// Lets go of them, and of the file they are in.
+        pub fn chats_end(core: &mut Core) {
+            core.chats = Chats::default();
+        }
         /// Takes in conversations as they were kept before the core had them, or as an older version has left them since;
         /// `{}` for none. Whether they can be read.
         pub fn chats_import(core: &mut Core, text: &[u8]) -> bool {

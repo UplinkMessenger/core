@@ -5,33 +5,31 @@ part of '../uplink_core.dart';
 ///
 /// A turn that fails takes with it all the core knew. It is opened again at once from what was kept, and its watches go on.
 class Core {
-  /// Begins with what was kept, by name. What is to be kept from now on is given to [keep], and [opened] is run each time
-  /// it is opened, to tell it what is not kept.
-  ///
-  /// In a browser, which has no database, the larger things are kept as [blocks]. A changed one is given to [keepBlock], and
-  /// null for one that is to go.
-  Core(
-    Map<String, String> kept, {
-    required void Function(String name, String value) keep,
-    required Host host,
-    required void Function(Core) opened,
-    Map<String, Uint8List> blocks = const {},
-    void Function(String name, Uint8List? bytes)? keepBlock,
-  }) : _kept = {...kept},
-      _keep = keep,
-      _blocks = {...blocks},
-      _keepBlock = keepBlock,
-      _host = host,
-      _onOpened = opened {
+  Core(this._host) {
     _start();
   }
 
-  final Map<String, String> _kept;
-  final void Function(String name, String value) _keep;
-  final Map<String, Uint8List> _blocks;
-  final void Function(String name, Uint8List? bytes)? _keepBlock;
   final Host _host;
-  final void Function(Core) _onOpened;
+  final _parts = <CorePart>[];
+
+  /// Adds a part of it.
+  void add(CorePart part) {
+    _parts.add(part);
+    _tell(part);
+  }
+
+  /// Takes a part away: nothing more is kept for it.
+  void remove(CorePart part) => _parts.remove(part);
+
+  void _tell(CorePart part) {
+    final kept = [for (final MapEntry(:key, :value) in part._kept.entries) (name: key, value: value)];
+    final blocks = [for (final MapEntry(:key, :value) in part._blocks.entries) (name: key, bytes: value)];
+    unawaited(_know(kept, blocks).catchError(_failed));
+    part._begin(this);
+  }
+
+  /// A turn that failed has told whoever asked for it.
+  static void _failed(Object _) {}
 
   final _id = Random.secure().nextInt(0x100000000);
   final _watches = <int, _Watch>{};
@@ -47,10 +45,8 @@ class Core {
   void _start() {
     _opened++;
     _open = false;
-    final kept = [for (final MapEntry(:key, :value) in _kept.entries) (name: key, value: value)];
-    final blocks = [for (final MapEntry(:key, :value) in _blocks.entries) (name: key, bytes: value)];
-    unawaited(_begin(kept, blocks).then((_) => _open = true));
-    _onOpened(this);
+    unawaited(_begin().then((_) => _open = true));
+    _parts.forEach(_tell);
     _watches.forEach(_show);
   }
 
@@ -114,12 +110,16 @@ class Core {
   /// Takes in what a turn changed (`Parcel` in running.rs): every watch has it before anything that was waiting for the turn.
   void _take(In i) {
     for (final (name, value) in i.list(() => (i.text(), i.text()))) {
-      _kept[name] = value;
-      _keep(name, value);
+      for (final part in _parts.where((part) => part._kept.containsKey(name))) {
+        part._kept[name] = value;
+        part._keep(name, value);
+      }
     }
     for (final (name, bytes) in i.list(() => (i.text(), i.maybe(i.bytes)))) {
-      bytes == null ? _blocks.remove(name) : _blocks[name] = bytes;
-      _keepBlock?.call(name, bytes);
+      for (final part in _parts.where((part) => part._keepBlock != null)) {
+        bytes == null ? part._blocks.remove(name) : part._blocks[name] = bytes;
+        part._keepBlock!(name, bytes);
+      }
     }
     final seen = i.list(() => (i.u32(), i.bytes())), asked = i.list(() => (i.u32(), i.u32(), i.bytes()));
     _wakeAt(i.maybe(i.i64));
@@ -153,6 +153,34 @@ class Core {
     }
     if (opened == _opened) await _said(ticket, done ? said.written : null);
   }
+}
+
+/// A part of a core that begins with something of its own: the rail, the conversations.
+class CorePart {
+  /// [kept] is what was kept last time under each name the part has, empty where nothing was. A new value is given to
+  /// [keep]. [begin] is run each time the core is opened, to begin the part and tell it what is not kept.
+  ///
+  /// In a browser, which has no database, the larger things are kept as [blocks]. A changed one is given to [keepBlock], and
+  /// null for one that is to go.
+  CorePart({
+    Map<String, String> kept = const {},
+    void Function(String name, String value) keep = _nowhere,
+    Map<String, Uint8List> blocks = const {},
+    void Function(String name, Uint8List? bytes)? keepBlock,
+    required void Function(Core) begin,
+  }) : _kept = {...kept},
+      _keep = keep,
+      _blocks = {...blocks},
+      _keepBlock = keepBlock,
+      _begin = begin;
+
+  final Map<String, String> _kept;
+  final void Function(String name, String value) _keep;
+  final Map<String, Uint8List> _blocks;
+  final void Function(String name, Uint8List? bytes)? _keepBlock;
+  final void Function(Core) _begin;
+
+  static void _nowhere(String _, String _) {}
 }
 
 typedef _Watch = ({int number, void Function(Out) write, void Function(In) show, void Function(Object) fail});

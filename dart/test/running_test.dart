@@ -4,13 +4,21 @@ import 'package:uplink_core/uplink_core.dart';
 
 /// A core that is running, asked as the app asks it, by the first thing that lives in one: the rail's order.
 class _Seat implements Host {
-  final kept = <String, String>{}, sent = <String>[];
+  final kept = {'rail_order': '', 'rail_order_sync': ''}, sent = <String>[];
   Object? trouble;
   int opened = 0;
-  late final core = Core(kept, keep: (name, value) => kept[name] = value, host: this, opened: (core) {
-    opened++;
-    core.railSay();
-  });
+  late final core = Core(this)
+    ..add(
+      CorePart(
+        kept: kept,
+        keep: (name, value) => kept[name] = value,
+        begin: (core) {
+          opened++;
+          core.railBegin();
+          core.railSay();
+        },
+      ),
+    );
 
   @override
   Future<bool> sendMine({required String kind, required String body, required bool keep}) async {

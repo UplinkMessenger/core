@@ -45,11 +45,14 @@ wire! {
 
 calls! {
     turn {
-        /// Begins, from what was kept.
-        pub fn _begin(core: &mut Core, kept: Vec<Kept>, blocks: Vec<Block>) {
-            let kept = kept.into_iter().map(|one| (one.name, one.value)).collect();
-            *core = Core { open: true, now: core.now, kept, blocks, ..Core::default() };
-            core.rail = rail::Order::kept(core);
+        /// Begins, with nothing in it yet.
+        pub fn _begin(core: &mut Core) {
+            *core = Core { open: true, now: core.now, ..Core::default() };
+        }
+        /// What was kept by a part of it that begins next.
+        pub fn _know(core: &mut Core, kept: Vec<Kept>, blocks: Vec<Block>) {
+            core.kept.extend(kept.into_iter().map(|one| (one.name, one.value)));
+            core.blocks = blocks;
         }
         /// Ends, and lets go of the files it had open. The next that comes for it is a new beginning.
         pub fn _end(core: &mut Core) {
@@ -121,7 +124,7 @@ pub struct Core {
     pub me: String,
     pub rail: rail::Order,
     pub chats: Chats,
-    /// What was kept in blocks, for the engine that is to begin with them.
+    /// What was kept in blocks, for the part that begins next.
     pub blocks: Vec<Block>,
     open: bool,
     kept: HashMap<String, String>,
@@ -275,7 +278,9 @@ pub mod tests {
             self.asked.clear();
             let kept = self.kept.iter().map(|(name, value)| Kept { name: name.clone(), value: value.clone() }).collect();
             let blocks = self.blocks();
-            self.turn(|core| _begin(core, kept, blocks));
+            self.turn(_begin);
+            self.turn(|core| _know(core, kept, blocks));
+            self.turn(crate::rail::rail_begin);
         }
 
         pub fn turn<T>(&mut self, what: impl FnOnce(&mut Core) -> T) -> T {
@@ -346,7 +351,9 @@ pub mod tests {
 
     fn begin(core: u32) {
         let kept = vec![Kept { name: "rail_order".into(), value: ORDER.into() }];
-        assert_eq!(ask(core, 5, "_begin", |out| (kept.put(out), Vec::<Block>::new().put(out)).1).0, DONE);
+        assert_eq!(ask(core, 5, "_begin", |_| {}).0, DONE);
+        assert_eq!(ask(core, 5, "_know", |out| (kept.put(out), Vec::<Block>::new().put(out)).1).0, DONE);
+        assert_eq!(ask(core, 5, "rail_begin", |_| {}).0, DONE);
     }
 
     #[test]

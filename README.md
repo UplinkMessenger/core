@@ -33,7 +33,7 @@ A call can fail in two ways. `CoreRefusal` is the world outside: a full disk, a 
 
 ### A core that runs
 
-What has to be remembered lives in a [`Core`](src/running.rs), which an app opens with what it kept last time. It has no thread, clock, disk or network of its own. Everything that happens to it is a **turn**, an ordinary function given the core: a tap, a message that came, the time it asked to be woken at. Turns are answered one after another, away from the thread that asked, and each hands over what it changed:
+What has to be remembered lives in a [`Core`](src/running.rs). An app has one, and adds each part to it with what it kept for that part last time. It has no thread, clock, disk or network of its own. Everything that happens to it is a **turn**, an ordinary function given the core: a tap, a message that came, the time it asked to be woken at. Turns are answered one after another, away from the thread that asked, and each hands over what it changed:
 
 - what is to be **kept**, by name. Conversations go to a database of the core's own; a browser, which has none, is handed them in blocks
 - what the **watches** now see. A watch is a function of the core that a screen looks at, sent again only where it comes out different
