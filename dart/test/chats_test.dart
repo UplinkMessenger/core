@@ -40,6 +40,7 @@ void main() {
   for (final inFile in [true, false]) {
     test('what is said is there again after the core failed, ${inFile ? 'from its file' : 'from its blocks'}', () async {
       final seat = _Seat(file: inFile ? '${folder.path}/chats' : null), seen = <ChatList>[];
+      addTearDown(seat.core.end);
       seat.core.chats().listen(seen.add);
       final came = await seat.core.chatIn(address: '@maya', body: 'hello 🚀', at: 5, fresh: true, mid: 'a');
       expect((came.at, came.added, came.tell), (5, true, true));
