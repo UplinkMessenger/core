@@ -49,6 +49,8 @@ mod talk;
 mod text;
 mod time;
 pub mod update;
+#[cfg(test)]
+mod work;
 
 /// Every part's calls. A new part is added here, and nowhere else.
 static PARTS: &[&[&[calls::Call]]] = &[

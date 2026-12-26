@@ -83,6 +83,8 @@ Eight things live in one so far: the order of the app's rail ([src/rail.rs](src/
 
 The files in [vectors](vectors/) are what other implementations made, for the core to be held to. A comment that names a file under `lib/` means the app's.
 
+[Work addresses](vectors/work_v1.json) are hand-written examples for the Dart and Rust readers. Each row gives an address and its service, kind, identifier, account, part, uncertainty and lookup key, or null. Message rows give the text, limit and ordered keys.
+
 ## In a browser
 
 A page has to fetch the core before it can ask it anything, so an app does three things:
