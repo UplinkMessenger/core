@@ -10,7 +10,9 @@ use crate::chats::{Block, Chats};
 use crate::rail;
 use crate::wire::{In, Out, Put, Take};
 use crate::{calls, wire};
+use std::cell::Cell;
 use std::collections::{BTreeMap, HashMap};
+use std::ops::{Deref, DerefMut};
 use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
 
 wire! {
@@ -122,8 +124,8 @@ pub struct Core {
     pub now: i64,
     /// Whose account is signed in to; empty where that is not known yet.
     pub me: String,
-    pub rail: rail::Order,
-    pub chats: Chats,
+    pub rail: Part<rail::Order>,
+    pub chats: Part<Chats>,
     /// What was kept in blocks, for the part that begins next.
     pub blocks: Vec<Block>,
     open: bool,
@@ -135,6 +137,35 @@ pub struct Core {
     /// What this turn has for its parcel so far.
     to_keep: Vec<Kept>,
     to_ask: Vec<Asked>,
+}
+
+/// One engine of the core. It notes that it was read and that it was changed, so a watch is worked out again only when
+/// something it was worked out from has changed.
+#[derive(Default)]
+pub struct Part<T> {
+    it: T,
+    mark: Mark,
+}
+
+#[derive(Default)]
+struct Mark {
+    read: Cell<bool>,
+    changed: Cell<bool>,
+}
+
+impl<T> Deref for Part<T> {
+    type Target = T;
+    fn deref(&self) -> &T {
+        self.mark.read.set(true);
+        &self.it
+    }
+}
+
+impl<T> DerefMut for Part<T> {
+    fn deref_mut(&mut self) -> &mut T {
+        self.mark.changed.set(true);
+        &mut self.it
+    }
 }
 
 /// What a core does when the time comes, and with the answer to a question: none where it could not be done.
@@ -152,7 +183,11 @@ struct Watch {
     show: fn(&Core, &mut In<'_>, &mut Out) -> Outcome,
     given: Vec<u8>,
     shown: Option<Vec<u8>>,
+    /// Which parts that was worked out from.
+    read: [bool; PARTS],
 }
+
+const PARTS: usize = 2;
 
 impl Core {
     /// What is kept under a name; empty where nothing is.
@@ -200,19 +235,32 @@ impl Core {
         }
     }
 
-    /// What this turn changed. Every watch is worked out again, and sent where it is another than it was.
+    fn marks(&self) -> [&Mark; PARTS] {
+        [&self.rail.mark, &self.chats.mark]
+    }
+
+    /// What this turn changed. A watch that was worked out from any of it is worked out again, and sent where it is another
+    /// than it was.
     fn hand_over(&mut self) -> Parcel {
-        let blocks = self.chats.commit();
+        let blocks = if self.chats.mark.changed.get() { self.chats.commit() } else { Vec::new() };
         let mut seen = Vec::new();
         let mut watches = std::mem::take(&mut self.watches);
         for watch in &mut watches {
+            let same = watch.shown.is_some() && !self.marks().iter().zip(watch.read).any(|(mark, read)| read && mark.changed.get());
+            if same && !cfg!(debug_assertions) {
+                continue;
+            }
+            self.marks().iter().for_each(|mark| mark.read.set(false));
             let mut now = Out::default();
             assert_eq!((watch.show)(self, &mut In::new(&watch.given), &mut now), Outcome::Done, "a watch that can be read");
+            watch.read = self.marks().map(|mark| mark.read.get());
             if watch.shown.as_ref() != Some(&now.0) {
+                assert!(!same, "a watch is worked out from the parts of a core and nothing else");
                 seen.push(Seen { watch: watch.id, what: now.0.clone() });
                 watch.shown = Some(now.0);
             }
         }
+        self.marks().iter().for_each(|mark| mark.changed.set(false));
         self.watches = watches;
         let wake = self.timers.values().map(|(at, _)| *at).chain(self.waiting.values().map(|it| it.until)).min();
         Parcel { kept: std::mem::take(&mut self.to_keep), blocks, seen, asked: std::mem::take(&mut self.to_ask), wake }
@@ -244,7 +292,7 @@ pub fn turn(from: &mut In<'_>, out: &mut Out, what: impl FnOnce(&mut Core, &mut 
 pub fn watch(from: &mut In<'_>, out: &mut Out, show: fn(&Core, &mut In<'_>, &mut Out) -> Outcome) -> Outcome {
     turn(from, out, |core, from, _| {
         let Some(id) = u32::take(from) else { return Outcome::Unread };
-        core.watches.push(Watch { id, show, given: from.rest().to_vec(), shown: None });
+        core.watches.push(Watch { id, show, given: from.rest().to_vec(), shown: None, read: [false; PARTS] });
         Outcome::Done
     })
 }

@@ -117,7 +117,7 @@ fn replay(run: &Run, n: usize, kept: &Kept) {
     let mut threads = serde_json::Map::new();
     device.now = run.steps[0].now;
     device.turn(|core| {
-        core.chats = Chats::on(shelf, run.base, Marks::default());
+        *core.chats = Chats::on(shelf, run.base, Marks::default());
         core.chats.notes = run.notes;
         if !run.start.is_null() {
             assert!(chats_import(core, run.start.to_string().as_bytes()));
@@ -131,11 +131,11 @@ fn replay(run: &Run, n: usize, kept: &Kept) {
         // The clock may go back.
         device.now = one.now;
         if i % 3 == n % 3 {
-            let was = std::mem::take(&mut device.core.chats);
+            let was = std::mem::take(&mut *device.core.chats);
             let shelf = kept.shelf(&device);
             let again = Chats::on(shelf, run.base, Marks::default());
             // The rest is told again when a core is opened, but for what is only of the moment.
-            device.core.chats = Chats { marks: was.marks, friends: was.friends, notes: was.notes, open: was.open, rev: was.rev, ..again };
+            *device.core.chats = Chats { marks: was.marks, friends: was.friends, notes: was.notes, open: was.open, rev: was.rev, ..again };
             for (it, had) in device.core.chats.all.iter_mut().zip(&was.all) {
                 it.rev = had.rev;
             }

@@ -105,12 +105,12 @@ calls! {
         pub fn chats_begin(core: &mut Core, file: Option<&str>, base: i64) -> Result<bool, Refusal> {
             let mut shelf = open(file, &std::mem::take(&mut core.blocks), core.now).map_err(Refusal)?;
             let had = shelf.note(IMPORTED).is_some();
-            core.chats = Chats::on(shelf, base, Marks::kept(core.kept(MARKS)));
+            *core.chats = Chats::on(shelf, base, Marks::kept(core.kept(MARKS)));
             Ok(had)
         }
         /// Lets go of them, and of the file they are in.
         pub fn chats_end(core: &mut Core) {
-            core.chats = Chats::default();
+            *core.chats = Chats::default();
         }
         /// Takes in conversations as they were kept before the core had them, or as an older version has left them since;
         /// `{}` for none. Whether they can be read.
@@ -151,7 +151,7 @@ calls! {
         /// a copy another device of the account passed on. `mid` is its own name, and one that is here is not kept again.
         pub fn chat_in(core: &mut Core, address: &str, body: &str, at: i64, fresh: bool, mid: Option<&str>) -> ChatKept {
             let now = core.now;
-            let chats = &mut core.chats;
+            let chats = &mut *core.chats;
             let t = chats.thread(address, now);
             let mut row = Row::said(body, at, false, ChatState::Received, mid);
             if let Some(had) = chats.held(t, &row, now) {
@@ -171,7 +171,7 @@ calls! {
         /// `state` it then has.
         pub fn chat_out(core: &mut Core, address: &str, body: &str, at: Option<i64>, mid: Option<&str>, state: Option<ChatState>) -> i64 {
             let now = core.now;
-            let chats = &mut core.chats;
+            let chats = &mut *core.chats;
             let t = chats.thread(address, now);
             let row = Row::said(body, at.unwrap_or(now), true, state.unwrap_or(ChatState::Sending), mid);
             if let Some(had) = chats.held(t, &row, now) {
@@ -195,7 +195,7 @@ calls! {
         /// Something the person wrote that no way would take.
         pub fn chat_not_sent(core: &mut Core, address: &str, body: &str) -> i64 {
             let now = core.now;
-            let chats = &mut core.chats;
+            let chats = &mut *core.chats;
             let t = chats.thread(address, now);
             let row = Row { id: chats.next_id(), ..Row::said(body, now, true, ChatState::Failed, None) };
             chats.append(t, row);
@@ -205,7 +205,7 @@ calls! {
         /// that passes it back knows no more than that it went.
         pub fn chat_state(core: &mut Core, id: i64, state: ChatState) {
             let now = core.now;
-            let chats = &mut core.chats;
+            let chats = &mut *core.chats;
             let Some(mut at) = chats.shelf.row(id) else { return };
             if state == ChatState::Sent && at.row.state != ChatState::Sending {
                 return;
@@ -238,7 +238,7 @@ calls! {
         /// A line about a call. One that was missed is unread.
         pub fn chat_call(core: &mut Core, address: &str, body: &str, at: i64, out: bool) {
             let now = core.now;
-            let chats = &mut core.chats;
+            let chats = &mut *core.chats;
             let t = chats.thread(address, now);
             let state = if out { ChatState::Sent } else { ChatState::Received };
             let mut row = Row { id: chats.next_id(), notice: Some("call".into()), ..Row::said(body, at, out, state, None) };
@@ -264,7 +264,7 @@ calls! {
         }
         /// What the friend wrote that nobody has read yet, and the newest `most` of it.
         pub fn chat_unread(core: &mut Core, thread: i64, most: u32) -> ChatUnread {
-            let chats = &mut core.chats;
+            let chats = &mut *core.chats;
             let Some(t) = chats.at(thread) else { return ChatUnread { total: 0, rows: Vec::new() } };
             let mut rows = chats.shelf.written(thread, false, chats.all[t].head.read_at + 1, i64::MAX, usize::MAX);
             rows.retain(|at| at.row.notice.is_none());
@@ -279,7 +279,7 @@ calls! {
         }
         /// The person has read a conversation up to its newest message. The account's other devices are told.
         pub fn chat_read(core: &mut Core, thread: i64) {
-            let chats = &mut core.chats;
+            let chats = &mut *core.chats;
             let Some(t) = chats.at(thread) else { return };
             let newest = chats.newest(t);
             let moved = chats.read_to(t, newest);
@@ -291,7 +291,7 @@ calls! {
         /// Another device of the account has read a conversation up to `at`. Whether that is news here.
         pub fn chat_read_up_to(core: &mut Core, address: &str, at: i64) -> bool {
             let (now, at) = (core.now, on_a_calendar(at));
-            let chats = &mut core.chats;
+            let chats = &mut *core.chats;
             if !address.starts_with('@') || at <= 0 || (chats.with(address).is_none() && !chats.is_friend(address)) {
                 return false;
             }
@@ -305,7 +305,7 @@ calls! {
         /// Puts a conversation in the archive, pins it or mutes it, or no longer.
         pub fn chat_mark(core: &mut Core, thread: i64, mark: ChatMark, on: bool) {
             let now = core.now;
-            let chats = &mut core.chats;
+            let chats = &mut *core.chats;
             let Some(t) = chats.at(thread) else { return };
             let from = if mark == ChatMark::Archived { chats.newest_in(t) } else { 0 };
             let head = &mut chats.all[t].head;
@@ -316,7 +316,7 @@ calls! {
         }
         /// Notes how the conversations stood before the person's words on them were kept.
         pub fn chats_find_marks(core: &mut Core) {
-            let chats = &mut core.chats;
+            let chats = &mut *core.chats;
             let mut new = false;
             for t in 0..chats.all.len() {
                 let head = chats.all[t].head.clone();
@@ -341,7 +341,7 @@ calls! {
         }
         /// Takes the account's words on the conversations, the newer of each and this device's being what stands.
         pub fn chats_take_marks(core: &mut Core, said: Vec<ChatSaid>) {
-            let chats = &mut core.chats;
+            let chats = &mut *core.chats;
             let fresh: HashSet<_> = said.into_iter().filter(|it| chats.marks.take(&it.name, on_a_calendar(it.at))).map(|it| it.name).collect();
             if fresh.is_empty() {
                 return;
@@ -538,7 +538,7 @@ fn keep_marks(core: &mut Core) {
 /// device. Archived over there after it came, it was there to be seen; archived here, where it had not come yet, it
 /// is news, and the other devices are told that the conversation is back.
 fn came(core: &mut Core, t: usize, at: i64, past: bool) {
-    let chats = &mut core.chats;
+    let chats = &mut *core.chats;
     let newest_in = chats.newest_in(t);
     let head = &mut chats.all[t].head;
     let archived = chats.marks.of(ChatMark::Archived, &head.address).unwrap_or(0);

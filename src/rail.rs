@@ -81,7 +81,7 @@ calls! {
     turn {
         /// The rail begins, in the order it was kept in.
         pub fn rail_begin(core: &mut Core) {
-            core.rail = Order::kept(core);
+            *core.rail = Order::kept(core);
         }
         /// Puts a thing or a folder before or after another on the rail, or at its end; a thing into a folder, there.
         pub fn rail_place(core: &mut Core, present: Vec<&str>, id: &str, folder: Option<&str>, before: Option<&str>, after: Option<&str>) {
