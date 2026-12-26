@@ -14,6 +14,7 @@ pub mod wire;
 
 mod files;
 mod history;
+mod json;
 mod pictures;
 mod rail;
 mod recording;

@@ -1,6 +1,8 @@
 //! What people wrote: how it is compared, the pieces a week's summary is asked for in, and the sections of a chat's map.
+pub(crate) mod base64;
 mod recap;
 mod topics;
+pub(crate) mod units;
 
 pub use recap::CALLS as RECAP;
 pub use topics::CALLS as TOPICS;
