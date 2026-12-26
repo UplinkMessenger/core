@@ -37,6 +37,12 @@ impl<'a> In<'a> {
     fn align(&mut self) -> Option<()> {
         self.some(self.at.next_multiple_of(8) - self.at).map(drop)
     }
+    /// All that is not read yet.
+    pub fn rest(&mut self) -> &'a [u8] {
+        let rest = &self.bytes[self.at..];
+        self.at = self.bytes.len();
+        rest
+    }
     /// Whether all of it was read: a message with more behind it was not written for whoever read it.
     pub fn finished(&self) -> bool {
         self.at == self.bytes.len()

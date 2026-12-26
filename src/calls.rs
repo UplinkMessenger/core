@@ -1,7 +1,8 @@
 //! Everything a face can ask of the core. A call is a Rust function written once, with its doc, inside `calls!` in
 //! the part it belongs to; `bindings` writes the function a face calls. A call's number is its place in [`all`], and
 //! both sides carry the same [`contract`], so no face can ask a core of another build for the wrong thing.
-use crate::wire::{Book, In, Out, Put, Shape};
+use crate::running;
+use crate::wire::{Book, In, Out, Put, Shape, Shaped};
 use std::cell::Cell;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{LazyLock, Once};
@@ -10,13 +11,24 @@ use std::sync::{LazyLock, Once};
 pub struct Call {
     pub name: &'static str,
     pub doc: &'static str,
-    /// Answered on one of the core's own threads, and so may take its time, touch files and keep things. The rest are
-    /// answered at once on the thread that asked, a screen's as likely as not: short work on what is given, nothing
-    /// kept, so that a browser can hold a second copy of the core for them.
-    pub aside: bool,
+    pub way: Way,
     /// Runs it on a request it can read, and says how it went.
     pub run: fn(&mut In<'_>, &mut Out) -> Outcome,
     pub shape: fn(&mut Book) -> Said,
+}
+
+/// How a call is answered.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Way {
+    /// At once, on the thread that asked, a screen's as likely as not: short work on what is given, nothing kept, so
+    /// that a browser can hold a second copy of the core for it.
+    Now,
+    /// On one of the core's own threads, and so it may take its time, touch files and keep things.
+    Aside,
+    /// By a core that is running, one turn after another (running.rs).
+    Turn,
+    /// By a core that is running, now and whenever the answer is another.
+    Watch,
 }
 
 /// The name and shape of each thing given, and the shape of the answer.
@@ -74,31 +86,57 @@ impl<T: Put> Answer for Result<T, Refusal> {
     }
 }
 
-/// The calls of one part of the core: those in `now` answered at once, those in `aside` on a thread of the core's.
+/// The calls of one part of the core, each group answered in a [`Way`] of its own. Those in `turn` and `watch` are given
+/// the core they are asked of before anything else.
 #[macro_export]
 macro_rules! calls {
-    ($(now { $($now:tt)* })? $(aside { $($aside:tt)* })?) => {
+    ($(now { $($now:tt)* })? $(aside { $($aside:tt)* })? $(turn { $($turn:tt)* })? $(watch { $($watch:tt)* })?) => {
         $($($now)*)?
         $($($aside)*)?
-        pub static CALLS: &[&[$crate::calls::Call]] = &[$($crate::calls!(@list false $($now)*),)? $($crate::calls!(@list true $($aside)*),)?];
+        $($($turn)*)?
+        $($($watch)*)?
+        pub static CALLS: &[&[$crate::calls::Call]] = &[
+            $($crate::calls!(@plain Now $($now)*),)?
+            $($crate::calls!(@plain Aside $($aside)*),)?
+            $($crate::calls!(@turn $($turn)*),)?
+            $($crate::calls!(@watch $($watch)*),)?
+        ];
     };
-    (@list $aside:literal $( $(#[doc = $doc:literal])* pub fn $name:ident($($arg:ident: $t:ty),* $(,)?) $(-> $r:ty)? $body:block )*) => {
-        &[$( $crate::calls::Call {
+    (@plain $way:ident $( $(#[doc = $doc:literal])* pub fn $name:ident($($arg:ident: $t:ty),* $(,)?) $(-> $r:ty)? $body:block )*) => {
+        &[$( $crate::calls!(@call $way [$($doc)*] $name [$($arg: $t),*] [$($r)?] |from, out| {
+            $crate::calls!(@take from $($arg: $t),*);
+            $crate::calls::Answer::write($name($($arg),*), out)
+        }) ),*]
+    };
+    (@turn $( $(#[doc = $doc:literal])* pub fn $name:ident($core:ident: &mut Core $(, $arg:ident: $t:ty)* $(,)?) $(-> $r:ty)? $body:block )*) => {
+        &[$( $crate::calls!(@call Turn [$($doc)*] $name [$($arg: $t),*] [$($r)?] |from, out| $crate::running::turn(from, out, |$core, from, out| {
+            $crate::calls!(@take from $($arg: $t),*);
+            $crate::calls::Answer::write($name($core $(, $arg)*), out)
+        })) ),*]
+    };
+    (@watch $( $(#[doc = $doc:literal])* pub fn $name:ident($core:ident: &Core $(, $arg:ident: $t:ty)* $(,)?) -> $r:ty $body:block )*) => {
+        &[$( $crate::calls!(@call Watch [$($doc)*] $name [$($arg: $t),*] [$r] |from, out| $crate::running::watch(from, out, |$core, from, out| {
+            $crate::calls!(@take from $($arg: $t),*);
+            $crate::calls::Answer::write($name($core $(, $arg)*), out)
+        })) ),*]
+    };
+    (@take $from:ident $($arg:ident: $t:ty),*) => {
+        $( let Some($arg) = <$t as $crate::wire::Take>::take($from) else { return $crate::calls::Outcome::Unread }; )*
+        if !$from.finished() {
+            return $crate::calls::Outcome::Unread;
+        }
+    };
+    (@call $way:ident [$($doc:literal)*] $name:ident [$($arg:ident: $t:ty),*] [$($r:ty)?] $run:expr) => {
+        $crate::calls::Call {
             name: stringify!($name),
             doc: concat!($($doc, "\n"),*),
-            aside: $aside,
-            run: |from, out| {
-                $( let Some($arg) = <$t as $crate::wire::Take>::take(from) else { return $crate::calls::Outcome::Unread }; )*
-                if !from.finished() {
-                    return $crate::calls::Outcome::Unread;
-                }
-                $crate::calls::Answer::write($name($($arg),*), out)
-            },
+            way: $crate::calls::Way::$way,
+            run: $run,
             shape: |book| (
                 vec![$( (stringify!($arg), <$t as $crate::wire::Shaped>::shape(book)) ),*],
                 $crate::calls!(@shape book $($r)?),
             ),
-        } ),*]
+        }
     };
     (@shape $book:ident) => { <() as $crate::wire::Shaped>::shape($book) };
     (@shape $book:ident $r:ty) => { <<$r as $crate::calls::Answer>::Of as $crate::wire::Shaped>::shape($book) };
@@ -152,8 +190,12 @@ pub fn contract() -> u32 {
         let mut book = Book::new();
         let mut said = String::new();
         for call in all() {
-            said += &format!("{} {} {:?}\n", call.name, call.aside, (call.shape)(&mut book));
+            said += &format!("{} {:?} {:?}\n", call.name, call.way, (call.shape)(&mut book));
         }
+        for question in running::QUESTIONS {
+            said += &format!("{} {:?}\n", question.name, (question.shape)(&mut book));
+        }
+        running::Parcel::shape(&mut book);
         for (name, record) in &book {
             let fields: Vec<_> = record.fields.iter().map(|(name, shape, _)| (name, shape)).collect();
             said += &format!("{name} {fields:?}\n");
@@ -203,7 +245,7 @@ mod tests {
         assert_eq!(run(&now[0], &request.0).0, Outcome::Unread);
         request.0.truncate(9);
         assert_eq!(run(&now[0], &request.0).0, Outcome::Unread);
-        assert_eq!((now[0].doc, now[1].doc, now[0].aside, aside[0].aside), (" Adds.\n", "", false, true));
+        assert_eq!((now[0].doc, now[1].doc, now[0].way, aside[0].way), (" Adds.\n", "", Way::Now, Way::Aside));
         nothing();
         assert_eq!(shout(""), None);
     }

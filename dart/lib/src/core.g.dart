@@ -2,7 +2,7 @@
 // ignore_for_file: type=lint
 part of '../uplink_core.dart';
 
-const _contract = 0x560933da;
+const _contract = 0x4470c8d9;
 
 /// What goes to an inbox.
 typedef Boxed = ({
@@ -80,6 +80,16 @@ void _putInbox(Out o, Inbox v) {
   o.text(v.about);
 }
 
+/// Something kept from one run of the app to the next.
+typedef Kept = ({
+  String name,
+  String value,
+});
+void _putKept(Out o, Kept v) {
+  o.text(v.name);
+  o.text(v.value);
+}
+
 /// A kind that is on.
 typedef KindChoice = ({
   TextKind kind,
@@ -126,6 +136,36 @@ typedef ProfileSizes = ({
   Uint8List full,
 });
 ProfileSizes _readProfileSizes(In i) => (sharp: i.bytes(), small: i.bytes(), full: i.bytes());
+
+/// The rail's order as it is kept.
+typedef Rail = ({
+  String order,
+  /// The same as the account's other devices are given it, which is without what is open here.
+  String shared,
+  /// When the person last changed it, on any device.
+  int at,
+});
+Rail _readRail(In i) => (order: i.text(), shared: i.text(), at: i.i64());
+
+/// A folder on the rail.
+typedef RailFolder = ({
+  String id,
+  /// Empty where the person gave it none: the names of what is in it stand for it.
+  String name,
+  /// One of the circles' colours, or empty.
+  String hue,
+  bool open,
+  /// The keys in it, in order, of what is there now and what is not.
+  List<String> items,
+});
+RailFolder _readRailFolder(In i) => (id: i.text(), name: i.text(), hue: i.text(), open: i.flag(), items: i.list(() => i.text()));
+
+/// One place on the rail as it is drawn: a folder with the things of it that are there now, or a thing alone.
+typedef RailSlot = ({
+  RailFolder? folder,
+  List<String> items,
+});
+RailSlot _readRailSlot(In i) => (folder: i.maybe(() => _readRailFolder(i)), items: i.list(() => i.text()));
 
 /// A device a packet is for, and the short-lived keys it offered.
 typedef Reader = ({
@@ -902,3 +942,117 @@ Future<Uint8List> stageUpdate({required Uint8List map, required String out, requ
 
 /// The map of the package at `path`, as a release publishes it.
 Future<Uint8List> updateMap(String path) => _door.ask(76, (o) => o.text(path), (i) => i.bytes());
+
+/// The rail as it is drawn, of the things in `present`: each where it was put, the new ones at the end. A folder
+/// with fewer than two of its things there is drawn as those things alone.
+List<RailSlot> railArrange(String order, List<String> present) => _door.call(82, (o) {
+      o.text(order);
+      o.list(present, (v) => o.text(v));
+    }, (i) => i.list(() => _readRailSlot(i)));
+
+/// The folders of an order.
+List<RailFolder> railFolders(String order) => _door.call(83, (o) => o.text(order), (i) => i.list(() => _readRailFolder(i)));
+
+/// Which of two orders is kept, each with when it was made: above 0 the first, below 0 the second. Of two made at the
+/// same time, or before orders had one, the one with more folders, then the longer, so that all devices keep the same.
+int railNewer({required int at, required String order, required int otherAt, required String other}) => _door.call(84, (o) {
+      o.i64(at);
+      o.text(order);
+      o.i64(otherAt);
+      o.text(other);
+    }, (i) => i.i32());
+
+/// What can be asked of a core that is running. Each is a turn of its own, in the order they are asked.
+extension Turns on Core {
+/// Begins, from what was kept.
+Future<void> _begin(List<Kept> kept) => _turn(77, (o) => o.list(kept, (v) => _putKept(o, v)), (i) {});
+
+/// Nothing but the time.
+Future<void> _wake() => _turn(78, (o) {}, (i) {});
+
+/// The answer to a question; none where it could not be done.
+Future<void> _said(int ticket, Uint8List? said) => _turn(79, (o) {
+      o.u32(ticket);
+      o.maybe(said, (v) => o.bytes(v));
+    }, (i) {});
+
+/// A watch nobody looks at any more.
+Future<void> _unwatch(int watch) => _turn(80, (o) => o.u32(watch), (i) {});
+
+/// Whose account is signed in to.
+Future<void> signedIn(String me) => _turn(81, (o) => o.text(me), (i) {});
+
+/// Puts a thing or a folder before or after another on the rail, or at its end; a thing into a folder, there.
+Future<void> railPlace({required List<String> present, required String id, String? folder, String? before, String? after}) => _turn(85, (o) {
+      o.list(present, (v) => o.text(v));
+      o.text(id);
+      o.maybe(folder, (v) => o.text(v));
+      o.maybe(before, (v) => o.text(v));
+      o.maybe(after, (v) => o.text(v));
+    }, (i) {});
+
+/// A thing dropped onto another: a new folder of both in the other's place, or into the folder the other is in,
+/// after it. The folder's id, or none where one of the two is not there any more.
+Future<String?> railCombine({required List<String> present, required String key, required String onto}) => _turn(86, (o) {
+      o.list(present, (v) => o.text(v));
+      o.text(key);
+      o.text(onto);
+    }, (i) => i.maybe(() => i.text()));
+
+/// Moves a thing or a folder up (-1) or down (1) by one among what is drawn beside it.
+Future<void> railMove({required List<String> present, required String id, required int by}) => _turn(87, (o) {
+      o.list(present, (v) => o.text(v));
+      o.text(id);
+      o.i32(by);
+    }, (i) {});
+
+/// Takes a thing out of its folder, to just after the folder.
+Future<void> railTakeOut(List<String> present, String key) => _turn(88, (o) {
+      o.list(present, (v) => o.text(v));
+      o.text(key);
+    }, (i) {});
+
+/// Opens or closes a folder, on this device alone.
+Future<void> railToggle(String folder) => _turn(89, (o) => o.text(folder), (i) {});
+
+Future<void> railRename(String folder, String name) => _turn(90, (o) {
+      o.text(folder);
+      o.text(name);
+    }, (i) {});
+
+Future<void> railRecolor(String folder, String hue) => _turn(91, (o) {
+      o.text(folder);
+      o.text(hue);
+    }, (i) {});
+
+/// Takes a folder away and leaves its things in its place.
+Future<void> railDissolve(String folder) => _turn(92, (o) => o.text(folder), (i) {});
+
+/// Says the order to the account's other devices, and from now on each change of it: kept for them where it has one
+/// they were not told of, or else to those that are there, which answer where theirs is newer.
+Future<void> railSay() => _turn(93, (o) {}, (i) {});
+
+/// What another device of the account said of its rail, and whether it asked for a newer one.
+Future<void> railHeard({required int at, required String order, required bool ask}) => _turn(94, (o) {
+      o.i64(at);
+      o.text(order);
+      o.flag(ask);
+    }, (i) {});
+
+/// The rail's order.
+Stream<Rail> rail() => _watch(95, (o) {}, (i) => _readRail(i));
+}
+
+/// What a core that is running asks of whoever runs it. What throws an [Exception] could not be done.
+abstract interface class Host {
+/// Sends `body`, a JSON object, to the account's own devices as a `kind` of envelope: kept for those that are away,
+/// or for those that are there alone. Whether it went.
+Future<bool> sendMine({required String kind, required String body, required bool keep});
+}
+
+Future<void> _ask(Host host, int question, In i, Out o) async {
+  switch (question) {
+    case 0:
+      o.flag(await host.sendMine(kind: i.text(), body: i.text(), keep: i.flag()));
+  }
+}

@@ -45,9 +45,9 @@ extension type _Memory._(JSObject _) implements JSObject {
   external JSArrayBuffer get buffer;
 }
 
-/// What goes to the worker (the core once, then requests) and comes back from it: no answer where the core failed.
+/// What goes to a worker (the core once, then requests) and comes back from it: no answer where the core failed.
 extension type _Post._(JSObject _) implements JSObject {
-  external factory _Post.core({JSObject module});
+  external factory _Post.core({JSObject module, bool keeps});
   external factory _Post.ask({int ticket, int number, JSUint8Array request});
   external int get ticket;
   external JSUint8Array? get said;
@@ -71,14 +71,34 @@ class _Request extends Out {
   }
 }
 
-/// A request written here, to be sent to the worker.
-class _Message extends Out {
-  _Message(void Function(Out) write) {
-    write(this);
+/// A worker with a copy of the core. One that [keeps] is where cores run, and never makes way for a fresh one of itself.
+class _Worker {
+  _Worker(JSObject module, {required bool keeps}) {
+    _worker
+      ..onmessage = ((web.MessageEvent event) {
+        final post = event.data as _Post, said = post.said, answer = _asked.remove(post.ticket)!;
+        said == null ? answer.completeError(CoreFault('in the worker')) : answer.complete(said.toDart);
+      }).toJS
+      ..onerror = ((web.Event _) {
+        for (final answer in _asked.values) {
+          answer.completeError(CoreFault('the worker did not start'));
+        }
+        _asked.clear();
+      }).toJS
+      ..postMessage(_Post.core(module: module, keeps: keeps));
   }
 
-  @override
-  Uint8List room(int size) => Uint8List(size)..setRange(0, length, written);
+  final _worker = web.Worker('uplink_core.js'.toJS);
+  final _asked = <int, Completer<Uint8List>>{};
+  int _ticket = 0;
+
+  Future<Uint8List> ask(int number, void Function(Out) write) {
+    final request = Memory();
+    write(request);
+    final ticket = _ticket++, answer = _asked[ticket] = Completer<Uint8List>();
+    _worker.postMessage(_Post.ask(ticket: ticket, number: number, request: request.written.toJS));
+    return answer.future;
+  }
 }
 
 class Door {
@@ -87,6 +107,7 @@ class Door {
   final int _contract;
   late final JSObject _module;
   late _Core _core;
+  late final _aside = _Worker(_module, keeps: false), _running = _Worker(_module, keeps: true);
 
   Future<void> open() async {
     _module = await _compile(web.window.fetch('uplink_core.wasm'.toJS)).toDart;
@@ -100,7 +121,7 @@ class Door {
     return core = _Instance(_module, _World(env: _Asked(random: random.toJS))).exports;
   }
 
-  T call<T>(int number, void Function(Out) write, T Function(In) read) {
+  T call<T>(int number, void Function(Out) write, T Function(In) read, {void Function(In)? then}) {
     final int said;
     try {
       final request = _Request(_core, write);
@@ -115,7 +136,7 @@ class Door {
     if (said == 0) throw CoreFault('an answer too long');
     final answer = _core.memory.buffer.toDart.asUint8List(said, _core.len(said));
     try {
-      return In.answer(answer, read, lent: true);
+      return In.answer(answer, read, then: then, lent: true);
     } finally {
       _core.free(said);
     }
@@ -123,27 +144,12 @@ class Door {
 
   Future<T> ask<T>(int number, void Function(Out) write, T Function(In) read) {
     if (debugCoreInline) return Future.sync(() => call(number, write, read));
-    final request = _Message(write).written;
-    final ticket = _ticket++;
-    final answer = Completer<Uint8List>();
-    _asked[ticket] = answer;
-    _worker.postMessage(_Post.ask(ticket: ticket, number: number, request: request.toJS));
-    return answer.future.then((said) => In.answer(said, read));
+    return _aside.ask(number, write).then((said) => In.answer(said, read));
   }
 
-  int _ticket = 0;
-  final _asked = <int, Completer<Uint8List>>{};
-
-  late final _worker = web.Worker('uplink_core.js'.toJS)
-    ..onmessage = ((web.MessageEvent event) {
-      final post = event.data as _Post, said = post.said, answer = _asked.remove(post.ticket)!;
-      said == null ? answer.completeError(CoreFault('in the worker')) : answer.complete(said.toDart);
-    }).toJS
-    ..onerror = ((web.Event _) {
-      for (final answer in _asked.values) {
-        answer.completeError(CoreFault('the worker did not start'));
-      }
-      _asked.clear();
-    }).toJS
-    ..postMessage(_Post.core(module: _module));
+  /// Asks a core that is running. Its worker answers these one after another, and [then] reads what follows the answer.
+  Future<T> turn<T>(int number, void Function(Out) write, T Function(In) read, void Function(In) then) {
+    if (debugCoreInline) return Future.microtask(() => call(number, write, read, then: then));
+    return _running.ask(number, write).then((said) => In.answer(said, read, then: then));
+  }
 }

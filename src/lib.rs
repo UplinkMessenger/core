@@ -14,7 +14,9 @@ pub mod wire;
 mod files;
 mod history;
 mod pictures;
+mod rail;
 mod recording;
+mod running;
 pub mod search;
 mod strangers;
 mod text;
@@ -43,4 +45,6 @@ static PARTS: &[&[&[calls::Call]]] = &[
     crypto::KEM,
     crypto::BOXES,
     update::CALLS,
+    running::CALLS,
+    rail::CALLS,
 ];

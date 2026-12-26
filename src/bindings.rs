@@ -1,6 +1,7 @@
 //! Writes the Dart side of every call (dart/lib/src/core.g.dart) from the same table that answers them. `cargo test`
 //! fails where the file there is another than this would write; `make` writes it.
-use crate::calls::{Call, all, contract};
+use crate::calls::{Call, Said, Way, all, contract};
+use crate::running::QUESTIONS;
 use crate::wire::{Book, Record, Shape};
 use std::collections::BTreeSet;
 use std::fmt::Write;
@@ -11,13 +12,15 @@ pub const DART: &str = "dart/lib/src/core.g.dart";
 pub fn dart() -> String {
     let mut book = Book::new();
     let calls: Vec<_> = all().map(|call| (call, (call.shape)(&mut book))).collect();
+    let questions: Vec<_> = QUESTIONS.iter().map(|question| (question, (question.shape)(&mut book))).collect();
     let (mut given, mut answered) = (BTreeSet::new(), BTreeSet::new());
-    for (_, (args, answer)) in &calls {
-        for (_, shape) in args {
-            reach(shape, &book, &mut given);
-        }
-        reach(answer, &book, &mut answered);
-    }
+    let meet = |(args, answer): &Said, given: &mut BTreeSet<_>, answered: &mut BTreeSet<_>| {
+        args.iter().for_each(|(_, shape)| reach(shape, &book, given));
+        reach(answer, &book, answered);
+    };
+    calls.iter().for_each(|(_, said)| meet(said, &mut given, &mut answered));
+    // The other way about: the core gives, and is answered.
+    questions.iter().for_each(|(_, said)| meet(said, &mut answered, &mut given));
     let mut to = format!(
         "// Written by `make`. Change it there.\n// ignore_for_file: type=lint\npart of '../uplink_core.dart';\n\nconst _contract = {:#010x};\n",
         contract()
@@ -25,9 +28,29 @@ pub fn dart() -> String {
     for (name, record) in &book {
         named(&mut to, name, record, given.contains(name), answered.contains(name));
     }
-    for (number, (call, (args, answer))) in calls.iter().enumerate() {
-        function(&mut to, number, call, args, answer);
+    let (running, plain): (Vec<_>, Vec<_>) = calls.iter().enumerate().partition(|(_, (call, _))| matches!(call.way, Way::Turn | Way::Watch));
+    for (number, (call, said)) in plain {
+        function(&mut to, number, call, said);
     }
+    to.push_str(
+        "\n/// What can be asked of a core that is running. Each is a turn of its own, in the order they are asked.\nextension Turns on Core {",
+    );
+    for (number, (call, said)) in running {
+        function(&mut to, number, call, said);
+    }
+    to.push_str("}\n\n/// What a core that is running asks of whoever runs it. What throws an [Exception] could not be done.\nabstract interface class Host {");
+    for (question, (args, answer)) in &questions {
+        to.push('\n');
+        doc(&mut to, question.doc);
+        writeln!(to, "Future<{}> {}{};", kind(answer), camel(question.name), taken(args)).unwrap();
+    }
+    to.push_str("}\n\nFuture<void> _ask(Host host, int question, In i, Out o) async {\n  switch (question) {\n");
+    for (number, (question, (args, answer))) in questions.iter().enumerate() {
+        let each: Vec<_> =
+            args.iter().map(|(name, shape)| if args.len() > 2 { format!("{}: {}", camel(name), read(shape)) } else { read(shape) }).collect();
+        writeln!(to, "    case {number}:\n      {};", put(answer, &format!("await host.{}({})", camel(question.name), each.join(", ")))).unwrap();
+    }
+    to.push_str("  }\n}\n");
     to
 }
 
@@ -50,7 +73,11 @@ fn doc(to: &mut String, doc: &str) {
     }
 }
 
+/// A name as Dart writes one. What begins with a line, and is not for the app, begins with one there too.
 fn camel(name: &str) -> String {
+    if let Some(own) = name.strip_prefix('_') {
+        return format!("_{}", camel(own));
+    }
     let mut words = name.split('_');
     let first = words.next().unwrap_or_default();
     let rest = words.map(|word| word[..1].to_uppercase() + &word[1..]);
@@ -87,27 +114,34 @@ fn named(to: &mut String, name: &str, record: &Record, given: bool, answered: bo
     }
 }
 
-fn function(to: &mut String, number: usize, call: &Call, args: &[(&str, Shape)], answer: &Shape) {
+/// What a function takes, as Dart writes it. Two things in order are plain enough; more are named where it is called.
+fn taken(args: &[(&str, Shape)]) -> String {
+    if args.len() <= 2 {
+        return format!("({})", args.iter().map(|(name, shape)| format!("{} {}", kind(shape), camel(name))).collect::<Vec<_>>().join(", "));
+    }
+    let must = |shape: &Shape| if matches!(shape, Shape::Maybe(_)) { "" } else { "required " };
+    let each: Vec<_> = args.iter().map(|(name, shape)| format!("{}{} {}", must(shape), kind(shape), camel(name))).collect();
+    format!("({{{}}})", each.join(", "))
+}
+
+fn function(to: &mut String, number: usize, call: &Call, (args, answer): &Said) {
     to.push('\n');
     doc(to, call.doc);
-    let taken: Vec<_> = args.iter().map(|(name, shape)| (camel(name), shape)).collect();
-    // Two things in order are plain enough; more are named where they are called.
-    let list = if taken.len() > 2 {
-        let each =
-            taken.iter().map(|(name, shape)| format!("{}{} {name}", if matches!(shape, Shape::Maybe(_)) { "" } else { "required " }, kind(shape)));
-        format!("({{{}}})", each.collect::<Vec<_>>().join(", "))
-    } else {
-        format!("({})", taken.iter().map(|(name, shape)| format!("{} {name}", kind(shape))).collect::<Vec<_>>().join(", "))
+    let answered = kind(answer);
+    let (gives, way) = match call.way {
+        Way::Now => (answered, "_door.call"),
+        Way::Aside => (format!("Future<{answered}>"), "_door.ask"),
+        Way::Turn => (format!("Future<{answered}>"), "_turn"),
+        Way::Watch => (format!("Stream<{answered}>"), "_watch"),
     };
-    let (gives, way) = if call.aside { (format!("Future<{}>", kind(answer)), "_door.ask") } else { (kind(answer), "_door.call") };
-    let puts: Vec<_> = taken.iter().map(|(name, shape)| put(shape, name)).collect();
+    let puts: Vec<_> = args.iter().map(|(name, shape)| put(shape, &camel(name))).collect();
     let writes = match puts.as_slice() {
         [] => "(o) {}".into(),
         [one] => format!("(o) => {one}"),
         many => format!("(o) {{\n      {};\n    }}", many.join(";\n      ")),
     };
     let reads = if *answer == Shape::Nothing { "(i) {}".into() } else { format!("(i) => {}", read(answer)) };
-    writeln!(to, "{gives} {}{list} => {way}({number}, {writes}, {reads});", camel(call.name)).unwrap();
+    writeln!(to, "{gives} {}{} => {way}({number}, {writes}, {reads});", camel(call.name), taken(args)).unwrap();
 }
 
 /// A shape as Dart names it.

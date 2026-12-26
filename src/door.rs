@@ -131,6 +131,7 @@ pub unsafe extern "C" fn uplink_call(number: u32, room: *mut u8, len: usize) -> 
 #[cfg(not(target_family = "wasm"))]
 mod aside {
     use super::*;
+    use crate::calls::{Way, all};
     use std::collections::VecDeque;
     use std::ffi::c_void;
     use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
@@ -140,48 +141,62 @@ mod aside {
 
     /// What waits to be done, and the threads that do it.
     struct Hands {
+        now: Mutex<Now>,
+        more: Condvar,
+        /// How many there are at most.
+        most: fn() -> usize,
+    }
+    struct Now {
         jobs: VecDeque<Job>,
         idle: usize,
         all: usize,
     }
-    static HANDS: Mutex<Hands> = Mutex::new(Hands { jobs: VecDeque::new(), idle: 0, all: 0 });
-    static MORE: Condvar = Condvar::new();
+    /// As many as the device has cores, four at least; past that a job waits.
+    static ASIDE: Hands = Hands::new(|| std::thread::available_parallelism().map_or(4, |cores| cores.get().max(4)));
+    /// One alone, so that turns are taken in the order they come in.
+    static TURNS: Hands = Hands::new(|| 1);
     /// How long a thread waits for something to do before it goes.
     const IDLE: Duration = Duration::from_secs(10);
 
-    fn hands() -> MutexGuard<'static, Hands> {
-        HANDS.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    /// Has `job` done by a thread that is idle, or else a new one, so that a letter typed never waits for a film to be
-    /// sealed. There are as many as the device has cores, four at least; past that it waits.
-    fn put_aside(job: Job) {
-        let mut hands = hands();
-        hands.jobs.push_back(job);
-        if hands.idle >= hands.jobs.len() {
-            MORE.notify_one();
-        } else if hands.all < std::thread::available_parallelism().map_or(4, |cores| cores.get().max(4)) {
-            hands.all += 1;
-            std::thread::Builder::new().name("uplink-core".into()).spawn(work).expect("a thread for the core");
+    impl Hands {
+        const fn new(most: fn() -> usize) -> Self {
+            Self { now: Mutex::new(Now { jobs: VecDeque::new(), idle: 0, all: 0 }), more: Condvar::new(), most }
         }
-    }
 
-    fn work() {
-        let mut hands = hands();
-        loop {
-            if let Some(job) = hands.jobs.pop_front() {
-                drop(hands);
-                job();
-                hands = self::hands();
-                continue;
+        fn now(&self) -> MutexGuard<'_, Now> {
+            self.now.lock().unwrap_or_else(PoisonError::into_inner)
+        }
+
+        /// Has `job` done by a thread that is idle, or else a new one, so that a letter typed never waits for a film to be
+        /// sealed.
+        fn put_aside(&'static self, job: Job) {
+            let mut now = self.now();
+            now.jobs.push_back(job);
+            if now.idle >= now.jobs.len() {
+                self.more.notify_one();
+            } else if now.all < (self.most)() {
+                now.all += 1;
+                std::thread::Builder::new().name("uplink-core".into()).spawn(|| self.work()).expect("a thread for the core");
             }
-            hands.idle += 1;
-            let waited;
-            (hands, waited) = MORE.wait_timeout(hands, IDLE).unwrap_or_else(PoisonError::into_inner);
-            hands.idle -= 1;
-            if waited.timed_out() && hands.jobs.is_empty() {
-                hands.all -= 1;
-                return;
+        }
+
+        fn work(&self) {
+            let mut now = self.now();
+            loop {
+                if let Some(job) = now.jobs.pop_front() {
+                    drop(now);
+                    job();
+                    now = self.now();
+                    continue;
+                }
+                now.idle += 1;
+                let waited;
+                (now, waited) = self.more.wait_timeout(now, IDLE).unwrap_or_else(PoisonError::into_inner);
+                now.idle -= 1;
+                if waited.timed_out() && now.jobs.is_empty() {
+                    now.all -= 1;
+                    return;
+                }
             }
         }
     }
@@ -241,7 +256,8 @@ mod aside {
                 let_go(std::ptr::null_mut(), peer);
             }
         };
-        put_aside(Box::new(job));
+        let running = all().nth(number as usize).is_some_and(|call| matches!(call.way, Way::Turn | Way::Watch));
+        if running { &TURNS } else { &ASIDE }.put_aside(Box::new(job));
     }
 }
 

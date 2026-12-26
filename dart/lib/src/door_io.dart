@@ -52,12 +52,12 @@ class Door {
 
   Future<void> open() async {}
 
-  T call<T>(int number, void Function(Out) write, T Function(In) read) {
+  T call<T>(int number, void Function(Out) write, T Function(In) read, {void Function(In)? then}) {
     final request = _Request(write);
     final said = _call(number, request.at, request.length);
     if (said == nullptr) throw CoreFault('an answer too long');
     try {
-      return In.answer(said.asTypedList(_len(said)), read, lent: true);
+      return In.answer(said.asTypedList(_len(said)), read, then: then, lent: true);
     } finally {
       _free(said);
     }
@@ -65,13 +65,23 @@ class Door {
 
   Future<T> ask<T>(int number, void Function(Out) write, T Function(In) read) {
     if (debugCoreInline) return Future.sync(() => call(number, write, read));
+    return _asking(number, write).then((said) => In.answer(said, read));
+  }
+
+  /// Asks a core that is running. The core has these answered one after another, and [then] reads what follows the answer.
+  Future<T> turn<T>(int number, void Function(Out) write, T Function(In) read, void Function(In) then) {
+    if (debugCoreInline) return Future.microtask(() => call(number, write, read, then: then));
+    return _asking(number, write).then((said) => In.answer(said, read, then: then));
+  }
+
+  Future<Uint8List> _asking(int number, void Function(Out) write) {
     final request = _Request(write);
     final ticket = _ticket = (_ticket + 1) & 0xffffffff;
     final answer = Completer<Uint8List>();
     _asked[ticket] = answer;
     _port.keepIsolateAlive = true;
     _ask(_port.sendPort.nativePort, NativeApi.postCObject, ticket, number, request.at, request.length);
-    return answer.future.then((said) => In.answer(said, read));
+    return answer.future;
   }
 
   int _ticket = 0;

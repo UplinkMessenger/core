@@ -2,11 +2,14 @@
 /// Import it `as core`.
 ///
 /// One that gives a `Future` is worked out on a thread of the core's own, and may touch files. Several asked at once
-/// may be answered in any order. The rest are answered at once, on the thread that asked, and are short.
+/// may be answered in any order. The rest are answered at once, on the thread that asked, and are short. What the core
+/// goes on knowing is asked of a [Core].
 ///
 /// Any of them can throw a [CoreRefusal]; README.md says how to add one.
 library;
 
+import 'dart:async';
+import 'dart:math' show Random, max;
 import 'dart:typed_data';
 
 import 'src/bytes.dart';
@@ -15,6 +18,7 @@ import 'src/door.dart';
 export 'src/bytes.dart' show CoreFault, CoreRefusal, debugCoreInline;
 
 part 'src/core.g.dart';
+part 'src/running.dart';
 
 final _door = Door(_contract);
 

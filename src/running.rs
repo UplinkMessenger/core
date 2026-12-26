@@ -1,0 +1,400 @@
+//! A core that is running: what it knows, from one turn to the next. Everything that happens to it is a turn, one after
+//! another: a tap, a packet, an answer it waited for, a time it asked to be woken at. A turn is given the time, touches
+//! nothing outside, and ends in a [`Parcel`] of what it changed. So the same turns come to the same end each time, and a
+//! face, a test and a command line run it alike.
+//!
+//! A turn that fails takes its core with it, half changed as it may be. Whoever runs it opens another from what was
+//! kept, which has everything but that turn.
+use crate::calls::Outcome;
+use crate::rail;
+use crate::wire::{In, Out, Put, Take};
+use crate::{calls, wire};
+use std::collections::{BTreeMap, HashMap};
+use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
+
+wire! {
+    /// Something kept from one run of the app to the next.
+    pub struct Kept {
+        pub name: String,
+        pub value: String,
+    }
+    /// What a watch has to show, as the call that began it answers.
+    pub struct Seen {
+        pub watch: u32,
+        pub what: Vec<u8>,
+    }
+    /// A question for whoever runs the core, by its place in [`QUESTIONS`].
+    pub struct Asked {
+        pub ticket: u32,
+        pub question: u32,
+        pub given: Vec<u8>,
+    }
+    /// What a turn changed, in the order it is to be taken in. It follows the turn's own answer, and dart/lib/src/running.dart
+    /// reads it.
+    pub struct Parcel {
+        pub kept: Vec<Kept>,
+        pub seen: Vec<Seen>,
+        pub asked: Vec<Asked>,
+        /// When the next turn is wanted, if nothing happens before.
+        pub wake: Option<i64>,
+    }
+}
+
+calls! {
+    turn {
+        /// Begins, from what was kept.
+        pub fn _begin(core: &mut Core, kept: Vec<Kept>) {
+            let kept = kept.into_iter().map(|one| (one.name, one.value)).collect();
+            *core = Core { open: true, now: core.now, kept, ..Core::default() };
+            core.rail = rail::Order::kept(core);
+        }
+        /// Nothing but the time.
+        pub fn _wake(_core: &mut Core) {}
+        /// The answer to a question; none where it could not be done.
+        pub fn _said(core: &mut Core, ticket: u32, said: Option<&[u8]>) {
+            if let Some(waiting) = core.waiting.remove(&ticket) {
+                (waiting.then)(core, said);
+            }
+        }
+        /// A watch nobody looks at any more.
+        pub fn _unwatch(core: &mut Core, watch: u32) {
+            core.watches.retain(|it| it.id != watch);
+        }
+        /// Whose account is signed in to.
+        pub fn signed_in(core: &mut Core, me: &str) {
+            core.me = me.into();
+        }
+    }
+}
+
+/// How long an answer is waited for, in milliseconds.
+const PATIENCE: i64 = 60_000;
+
+/// What is asked of whoever runs the core. Each is asked as a function, whose `then` has the answer in a later turn, or
+/// none where it could not be done or was too long in coming.
+macro_rules! questions {
+    ($( $(#[doc = $doc:literal])* pub fn $name:ident($($arg:ident: $t:ty),*) -> $r:ty; )*) => {
+        $(
+            $(#[doc = $doc])*
+            pub fn $name(core: &mut Core, $($arg: $t,)* then: impl FnOnce(&mut Core, Option<$r>) + Send + 'static) {
+                let mut given = Out::default();
+                $( $arg.put(&mut given); )*
+                core.ask(stringify!($name), given.0, Box::new(|core, said| then(core, said.and_then(|said| Take::take(&mut In::new(said))))));
+            }
+        )*
+        pub static QUESTIONS: &[Question] = &[$( Question {
+            name: stringify!($name),
+            doc: concat!($($doc, "\n"),*),
+            shape: |book| (vec![$( (stringify!($arg), <$t as wire::Shaped>::shape(book)) ),*], <$r as wire::Shaped>::shape(book)),
+        } ),*];
+    };
+}
+
+/// A question as it looks from outside.
+pub struct Question {
+    pub name: &'static str,
+    pub doc: &'static str,
+    pub shape: fn(&mut wire::Book) -> calls::Said,
+}
+
+questions! {
+    /// Sends `body`, a JSON object, to the account's own devices as a `kind` of envelope: kept for those that are away,
+    /// or for those that are there alone. Whether it went.
+    pub fn send_mine(kind: &str, body: &str, keep: bool) -> bool;
+}
+
+/// One core, with every engine it has as a field.
+#[derive(Default)]
+pub struct Core {
+    /// When this turn is, in milliseconds since 1970, by the clock of whoever runs the core.
+    pub now: i64,
+    /// Whose account is signed in to; empty where that is not known yet.
+    pub me: String,
+    pub rail: rail::Order,
+    open: bool,
+    kept: HashMap<String, String>,
+    timers: BTreeMap<&'static str, (i64, Due)>,
+    questions: u32,
+    waiting: BTreeMap<u32, Waiting>,
+    watches: Vec<Watch>,
+    /// What this turn has for its parcel so far.
+    to_keep: Vec<Kept>,
+    to_ask: Vec<Asked>,
+}
+
+/// What a core does when the time comes, and with the answer to a question: none where it could not be done.
+type Due = fn(&mut Core);
+type Then = Box<dyn FnOnce(&mut Core, Option<&[u8]>) + Send>;
+
+/// A question that was asked, and what its answer is for.
+struct Waiting {
+    until: i64,
+    then: Then,
+}
+
+struct Watch {
+    id: u32,
+    show: fn(&Core, &mut In<'_>, &mut Out) -> Outcome,
+    given: Vec<u8>,
+    shown: Option<Vec<u8>>,
+}
+
+impl Core {
+    /// What is kept under a name; empty where nothing is.
+    pub fn kept(&self, name: &str) -> &str {
+        self.kept.get(name).map_or("", String::as_str)
+    }
+
+    pub fn keep(&mut self, name: &str, value: String) {
+        if self.kept(name) != value {
+            self.kept.insert(name.into(), value.clone());
+            self.to_keep.push(Kept { name: name.into(), value });
+        }
+    }
+
+    /// Does `then` in `ms`, in place of what was to be done under that name.
+    pub fn later(&mut self, name: &'static str, ms: i64, then: fn(&mut Core)) {
+        self.timers.insert(name, (self.now + ms, then));
+    }
+
+    pub fn not_later(&mut self, name: &str) {
+        self.timers.remove(name);
+    }
+
+    pub fn is_later(&self, name: &str) -> bool {
+        self.timers.contains_key(name)
+    }
+
+    fn ask(&mut self, question: &str, given: Vec<u8>, then: Then) {
+        self.questions += 1;
+        let ticket = self.questions;
+        let question = QUESTIONS.iter().position(|it| it.name == question).expect("a question of the list") as u32;
+        self.to_ask.push(Asked { ticket, question, given });
+        self.waiting.insert(ticket, Waiting { until: self.now + PATIENCE, then });
+    }
+
+    /// Does what is due, and gives up on answers that were too long in coming.
+    fn catch_up(&mut self) {
+        let now = self.now;
+        while let Some((&name, &(_, then))) = self.timers.iter().filter(|(_, (at, _))| *at <= now).min_by_key(|(_, (at, _))| *at) {
+            self.timers.remove(name);
+            then(self);
+        }
+        for (_, waiting) in self.waiting.extract_if(.., |_, waiting| waiting.until <= now).collect::<Vec<_>>() {
+            (waiting.then)(self, None);
+        }
+    }
+
+    /// What this turn changed. Every watch is worked out again, and sent where it is another than it was.
+    fn hand_over(&mut self) -> Parcel {
+        let mut seen = Vec::new();
+        let mut watches = std::mem::take(&mut self.watches);
+        for watch in &mut watches {
+            let mut now = Out::default();
+            assert_eq!((watch.show)(self, &mut In::new(&watch.given), &mut now), Outcome::Done, "a watch that can be read");
+            if watch.shown.as_ref() != Some(&now.0) {
+                seen.push(Seen { watch: watch.id, what: now.0.clone() });
+                watch.shown = Some(now.0);
+            }
+        }
+        self.watches = watches;
+        let wake = self.timers.values().map(|(at, _)| *at).chain(self.waiting.values().map(|it| it.until)).min();
+        Parcel { kept: std::mem::take(&mut self.to_keep), seen, asked: std::mem::take(&mut self.to_ask), wake }
+    }
+}
+
+fn cores() -> MutexGuard<'static, HashMap<u32, Core>> {
+    static CORES: LazyLock<Mutex<HashMap<u32, Core>>> = LazyLock::new(Default::default);
+    CORES.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Runs one turn. It begins with which core it is for and what time it is, and its parcel follows its answer.
+pub fn turn(from: &mut In<'_>, out: &mut Out, what: impl FnOnce(&mut Core, &mut In<'_>, &mut Out) -> Outcome) -> Outcome {
+    let (Some(id), Some(now)) = (u32::take(from), i64::take(from)) else { return Outcome::Unread };
+    // Out of the table while it works, and back in it only if it comes to its end.
+    let mut core = cores().remove(&id).unwrap_or_default();
+    core.now = now;
+    core.catch_up();
+    let went = what(&mut core, from, out);
+    assert!(core.open, "a turn of a core that was opened");
+    if went != Outcome::Unread {
+        core.hand_over().put(out);
+        cores().insert(id, core);
+    }
+    went
+}
+
+/// Begins a watch, a turn that goes on with the watch's number and then what `show` is given.
+pub fn watch(from: &mut In<'_>, out: &mut Out, show: fn(&Core, &mut In<'_>, &mut Out) -> Outcome) -> Outcome {
+    turn(from, out, |core, from, _| {
+        let Some(id) = u32::take(from) else { return Outcome::Unread };
+        core.watches.push(Watch { id, show, given: from.rest().to_vec(), shown: None });
+        Outcome::Done
+    })
+}
+
+#[cfg(test)]
+pub mod tests {
+    use super::*;
+    use crate::calls::{HEAD, all, answer};
+    use crate::rail::Rail;
+
+    /// Someone who runs a core: keeps what it says, and notes what it asks.
+    pub struct Device {
+        pub core: Core,
+        pub now: i64,
+        pub wake: Option<i64>,
+        /// Questions not answered yet: the ticket, which it is, and what was given.
+        pub asked: Vec<Asked>,
+        kept: HashMap<String, String>,
+    }
+
+    impl Device {
+        pub fn new<'a>(kept: impl IntoIterator<Item = (&'a str, &'a str)>) -> Self {
+            let kept = kept.into_iter().map(|(name, value)| (name.to_owned(), value.to_owned())).collect();
+            let mut device = Self { core: Core::default(), now: 0, wake: None, asked: Vec::new(), kept };
+            device.open_again();
+            device
+        }
+
+        pub fn open_again(&mut self) {
+            self.asked.clear();
+            let kept = self.kept.iter().map(|(name, value)| Kept { name: name.clone(), value: value.clone() }).collect();
+            self.turn(|core| _begin(core, kept));
+        }
+
+        pub fn turn<T>(&mut self, what: impl FnOnce(&mut Core) -> T) -> T {
+            self.core.now = self.now;
+            self.core.catch_up();
+            let said = what(&mut self.core);
+            let parcel = self.core.hand_over();
+            self.kept.extend(parcel.kept.into_iter().map(|one| (one.name, one.value)));
+            self.asked.extend(parcel.asked);
+            self.wake = parcel.wake;
+            said
+        }
+
+        pub fn answer(&mut self, ticket: u32, said: Option<&[u8]>) {
+            self.turn(|core| _said(core, ticket, said));
+        }
+
+        pub fn kept(&self, name: &str) -> &str {
+            self.kept.get(name).map_or("", String::as_str)
+        }
+
+        /// Lets time go by, waking the core whenever it wants to be.
+        pub fn wait(&mut self, ms: i64, mut each: impl FnMut(&mut Self)) {
+            let until = self.now + ms;
+            while let Some(at) = self.wake.filter(|at| *at <= until) {
+                self.now = self.now.max(at);
+                self.turn(_wake);
+                each(self);
+            }
+            self.now = until;
+        }
+    }
+
+    /// Asks as a face does, through the table: how it went, and what follows.
+    fn ask(core: u32, now: i64, name: &str, given: impl FnOnce(&mut Out)) -> (u8, Vec<u8>) {
+        let mut request = Out::default();
+        core.put(&mut request);
+        now.put(&mut request);
+        given(&mut request);
+        let said = answer(all().position(|call| call.name == name).unwrap() as u32, &request.0);
+        (said[0], said[HEAD..].to_vec())
+    }
+
+    fn parcel(said: &[u8]) -> Parcel {
+        let mut from = In::new(said);
+        let parcel = Parcel::take(&mut from).unwrap();
+        assert!(from.finished());
+        parcel
+    }
+
+    fn seen(parcel: &Parcel) -> Vec<(u32, Rail)> {
+        parcel.seen.iter().map(|seen| (seen.watch, Rail::take(&mut In::new(&seen.what)).unwrap())).collect()
+    }
+
+    const DONE: u8 = Outcome::Done as u8;
+    const FAILED: u8 = Outcome::Failed as u8;
+    const ORDER: &str = r#"["c:a","c:b"]"#;
+
+    fn begin(core: u32) {
+        let kept = vec![Kept { name: "rail_order".into(), value: ORDER.into() }];
+        assert_eq!(ask(core, 5, "_begin", |out| kept.put(out)).0, DONE);
+    }
+
+    #[test]
+    fn a_turn_hands_over_what_it_changed_and_no_more() {
+        begin(1);
+        let (_, said) = ask(1, 6, "rail", |out| 9u32.put(out));
+        assert_eq!(seen(&parcel(&said)), [(9, Rail { order: ORDER.into(), shared: ORDER.into(), at: 1 })]);
+        assert_eq!(parcel(&ask(1, 7, "_wake", |_| {}).1), Parcel { kept: vec![], seen: vec![], asked: vec![], wake: None });
+
+        let (went, said) = ask(1, 8, "rail_move", |out| (vec!["c:a", "c:b"].put(out), "c:b".put(out), (-1i32).put(out)).2);
+        let (moved, parcel) = (r#"["c:b","c:a"]"#, parcel(&said));
+        assert_eq!((went, seen(&parcel)), (DONE, vec![(9, Rail { order: moved.into(), shared: moved.into(), at: 8 })]));
+        assert_eq!(parcel.kept[0], Kept { name: "rail_order".into(), value: moved.into() });
+
+        ask(1, 9, "_unwatch", |out| 9u32.put(out));
+        let (_, said) = ask(1, 9, "rail_move", |out| (vec!["c:a", "c:b"].put(out), "c:b".put(out), 1i32.put(out)).2);
+        assert_eq!(seen(&super::tests::parcel(&said)), []);
+    }
+
+    #[test]
+    fn a_core_that_failed_is_gone_until_it_is_begun_again_and_the_others_go_on() {
+        begin(2);
+        begin(3);
+        let mut request = Out::default();
+        2u32.put(&mut request);
+        6i64.put(&mut request);
+        let failed = || turn(&mut In::new(&request.0), &mut Out::default(), |_, _, _| panic!("asked to"));
+        assert!(std::panic::catch_unwind(failed).is_err());
+        assert_eq!(ask(2, 7, "_wake", |_| {}).0, FAILED);
+        assert_eq!(ask(3, 7, "_wake", |_| {}).0, DONE);
+        begin(2);
+        assert_eq!(ask(2, 8, "_wake", |_| {}).0, DONE);
+    }
+
+    #[test]
+    fn an_answer_too_long_in_coming_is_none() {
+        let mut device = Device::new([]);
+        let said = |device: &mut Device, ms: i64| {
+            device.turn(|core| send_mine(core, "kind", "{}", false, |core, went| core.keep("went", format!("{went:?} {}", core.now))));
+            device.wait(ms, |_| {});
+            device.kept("went").to_owned()
+        };
+        assert_eq!(said(&mut device, PATIENCE - 1), "");
+        assert_eq!(device.wake, Some(PATIENCE));
+        device.answer(1, Some(&[1]));
+        assert_eq!((device.kept("went"), device.wake), ("Some(true) 59999", None));
+        assert_eq!(said(&mut device, PATIENCE), "None 119999");
+        // It comes after all, and nobody waits for it.
+        device.answer(2, Some(&[1]));
+        assert_eq!(device.kept("went"), "None 119999");
+    }
+
+    #[test]
+    fn what_is_due_is_done_in_the_order_it_was_for() {
+        let mut device = Device::new([]);
+        fn note(core: &mut Core, what: &str) {
+            let so_far = format!("{}{what}@{} ", core.kept("done"), core.now);
+            core.keep("done", so_far);
+        }
+        device.turn(|core| {
+            core.later("a", 300, |core| note(core, "a"));
+            core.later("b", 200, |core| {
+                note(core, "b");
+                core.later("c", 50, |core| note(core, "c"));
+            });
+            core.later("a", 220, |core| note(core, "a"));
+        });
+        device.wait(1000, |_| {});
+        assert_eq!(device.kept("done"), "b@200 a@220 c@250 ");
+        // A computer that slept: all that is overdue is done as soon as anything happens.
+        device.turn(|core| (core.later("a", 30, |core| note(core, "a")), core.later("b", 20, |core| note(core, "b"))).0);
+        device.now += 500;
+        device.turn(|_| {});
+        assert_eq!(device.kept("done"), "b@200 a@220 c@250 b@1500 a@1500 ");
+    }
+}

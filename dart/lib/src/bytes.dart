@@ -139,28 +139,45 @@ abstract class Out {
   }
 }
 
+/// What is written here, to be sent on.
+class Memory extends Out {
+  @override
+  Uint8List room(int size) => Uint8List(size)..setRange(0, length, written);
+}
+
 /// An answer being read. Of one that is only [_lent], and gone once it is read, bytes and numbers are copied; of the
 /// rest they are looked at where they are.
 class In {
   In._(this._bytes, this._lent) : _data = ByteData.sublistView(_bytes);
+
+  /// Something written on its own inside an answer, whose numbers lie where they do from its own beginning.
+  In(Uint8List bytes) : this._(bytes.offsetInBytes % 8 == 0 ? bytes : Uint8List.fromList(bytes), false);
 
   final Uint8List _bytes;
   final ByteData _data;
   final bool _lent;
   int _at = 0;
 
-  /// Reads an answer with [read], or throws what it says went wrong. An answer begins with how it went and a ticket,
-  /// four bytes each (src/calls.rs).
-  static T answer<T>(Uint8List bytes, T Function(In) read, {bool lent = false}) {
+  /// Reads an answer with [read], and what follows it with [then], or throws what it says went wrong. An answer begins
+  /// with how it went and a ticket, four bytes each (src/calls.rs).
+  static T answer<T>(Uint8List bytes, T Function(In) read, {void Function(In)? then, bool lent = false}) {
     final i = In._(bytes, lent);
     final went = i.u32();
     i.u32();
-    return switch (went) {
-      0 => read(i),
-      1 => throw CoreRefusal(i.text()),
-      2 => throw CoreFault('a request it could not read'),
-      _ => throw CoreFault(i.text()),
-    };
+    switch (went) {
+      case 0:
+        final said = read(i);
+        then?.call(i);
+        return said;
+      case 1:
+        final why = CoreRefusal(i.text());
+        then?.call(i);
+        throw why;
+      case 2:
+        throw CoreFault('a request it could not read');
+      default:
+        throw CoreFault(i.text());
+    }
   }
 
   @pragma('vm:prefer-inline')
@@ -172,6 +189,7 @@ class In {
 
   int u8() => _bytes[_next(1)];
   bool flag() => u8() == 1;
+  int i32() => _data.getInt32(_next(4), Endian.little);
   int u32() => _data.getUint32(_next(4), Endian.little);
 
   int i64() {

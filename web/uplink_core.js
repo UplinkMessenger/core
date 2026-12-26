@@ -1,6 +1,6 @@
-// The core's own thread in a browser: a second copy of uplink_core.wasm, for what may take its time. dart/lib/src/door_web.dart
-// sends it the core once and then what it asks, which is answered in that order.
-let module, core;
+// A thread of the core's own in a browser: another copy of uplink_core.wasm, for what may take its time or for the cores
+// that are running. dart/lib/src/door_web.dart sends it the core once and then what it asks, answered in that order.
+let module, core, keeps;
 
 /** A copy of the core, which has its random bytes from the browser. */
 const start = () => {
@@ -12,7 +12,7 @@ const start = () => {
 
 onmessage = ({ data }) => {
   if (data.module) {
-    module = data.module;
+    ({ module, keeps } = data);
     core = start();
     return;
   }
@@ -25,9 +25,10 @@ onmessage = ({ data }) => {
     said = new Uint8Array(core.memory.buffer, at, core.uplink_len(at)).slice();
     core.uplink_free(at);
     // A copy never gives memory back: one that took much (a password's stretching takes 64 MB) makes way for another.
-    if (core.memory.buffer.byteLength > 32 << 20) core = start();
+    if (!keeps && core.memory.buffer.byteLength > 32 << 20) core = start();
   } catch {
-    // A fault stops a copy where it stands. The next request gets a new one, which has kept nothing of the old one's.
+    // A fault stops a copy where it stands. The next request gets a new one, which has kept nothing of the old one's, and
+    // cores that ran in it are opened again (dart/lib/src/running.dart).
     core = start();
   }
   postMessage({ ticket, said }, said ? [said.buffer] : []);

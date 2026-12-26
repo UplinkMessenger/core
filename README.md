@@ -23,15 +23,30 @@ Install Rust with [rustup](https://rustup.rs). The crate names its toolchain, an
 | [dart](dart/) | The Dart package that asks it, once for a library and once for a browser. Flutter and Dart build the library through [its hook](dart/hook/build.dart), for a Mac, Windows, Linux, Android and iPhone |
 | [web](web/) | The same core as WebAssembly, and the worker a browser runs it in |
 
+### Calls
+
 A call in `now` is answered at once, on the thread that asked. It is short and keeps nothing. A call in `aside` goes to a thread of the core's own and answers when it is done, so it may take its time, read files and keep things. In a browser the first kind runs in the page and the second in a worker.
 
 Both sides carry a number made from every name and type in the table, and compare it before the first call. A core of another build is an error the app stops at.
 
 A call can fail in two ways. `CoreRefusal` is the world outside: a full disk, a file that is gone. `CoreFault` is a mistake in the core or in what it was given. It ends that call and not the app, and says only where in the source it happened, never what was being worked on.
 
-### Adding a call
+### A core that runs
 
-1. Write the function inside `calls!` in the module it belongs to, with a doc comment. New record types go in `wire!`, lists of names in `names!`.
+What has to be remembered lives in a [`Core`](src/running.rs), which an app opens with what it kept last time. It has no thread, clock, disk or network of its own. Everything that happens to it is a **turn**, an ordinary function given the core: a tap, a message that came, the time it asked to be woken at. Turns are answered one after another, away from the thread that asked, and each hands over what it changed:
+
+- what is to be **kept**, by name
+- what the **watches** now see. A watch is a function of the core that a screen looks at, sent again only where it comes out different
+- **questions** for the app, such as sending something. The answer is another turn, and none within a minute counts as no
+- when it wants to be **woken**
+
+So the same turns in the same order always end the same way, and a test can play days of them in a moment. A turn that fails takes with it all that core knew. The app opens it again from what was kept, and its watches go on.
+
+The order of the app's rail ([src/rail.rs](src/rail.rs)) is the first thing that lives in one.
+
+### Adding to it
+
+1. Write the function inside `calls!` in the module it belongs to, in `now`, `aside`, `turn` or `watch`, with a doc comment. New record types go in `wire!`, lists of names in `names!`. What a core asks of the app goes in `questions!` in [src/running.rs](src/running.rs).
 2. Run `make`. It writes `core.g.dart` again and runs the tests, which fail if the file is out of date.
 3. Test what it answers in Rust. What an app does with it is tested in the app.
 
