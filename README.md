@@ -83,6 +83,8 @@ Eight things live in one so far: the order of the app's rail ([src/rail.rs](src/
 
 The files in [vectors](vectors/) are what other implementations made, for the core to be held to. A comment that names a file under `lib/` means the app's.
 
+The [usage recording](vectors/analytics_v1.json) covers queued events while the device is offline, the saved and sent forms, and the timing of each batch. Its [replay](src/analytics/tests.rs) uses a clock and replies from the recording.
+
 ## In a browser
 
 A page has to fetch the core before it can ask it anything, so an app does three things:
