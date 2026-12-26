@@ -141,7 +141,7 @@ fn reading_stops_before_an_entry_whose_key_is_on_its_way() {
     relay.log.push(("x".into(), keys.seal(circle_seed, &place.key, Purpose::Files, entry("late").as_bytes()).unwrap()));
     relay.others(1);
     let mut space = Space::new(place, &owner, by, Some("ab".into()), own(), None);
-    let mut with = With { now: 1000, circle: Some((&without, circle_seed)) };
+    let mut with = With { now: 1000, circle: Some((circle_seed, Some(&without))) };
     space.read(with);
     let done = settle(&mut space, &mut relay, &private, with);
     // Nothing after it is taken out of its order, and nothing goes missing without a word.
@@ -150,7 +150,7 @@ fn reading_stops_before_an_entry_whose_key_is_on_its_way() {
     // Nor is anything written that others could read with the key from before.
     let number = space.write(Op::Folder("new".into()), with);
     assert!(settle(&mut space, &mut relay, &private, with).contains(&Do::NotWritten(number, Why::Unreached.into())));
-    with.circle = Some((&keys, circle_seed));
+    with.circle = Some((circle_seed, Some(&keys)));
     space.read(with);
     settle(&mut space, &mut relay, &private, with);
     assert_eq!((space.seq(), space.needs_key), (3, false));
@@ -169,10 +169,42 @@ fn an_entry_sealed_with_what_nobody_named_is_passed_over() {
     relay.others(1);
     let keys = CircleKeys::read("", "aa", 1000).unwrap();
     let mut space = Space::new(place, &owner, public_key(&private).unwrap(), Some("ab".into()), own(), None);
-    let with = With { now: 1000, circle: Some((&keys, SEED)) };
+    let with = With { now: 1000, circle: Some((SEED, Some(&keys))) };
     space.read(with);
     settle(&mut space, &mut relay, &private, with);
     assert_eq!((space.seq(), space.list.folders.len(), space.needs_key), (2, 1, false));
+}
+
+#[test]
+fn a_circle_can_resume_from_the_first_entry_when_its_store_opens() {
+    let (private, owner) = owner();
+    let by = public_key(&private).unwrap();
+    let place = Place::of(SEED).unwrap();
+    let seed = "3686fd7567124fdd77e4f14bdf1006429f504c6da535c15960bf0c6baabdcd07";
+    let admins = [name_of(&by).unwrap()];
+    let circle = Circle { seed, key: &[7; 32], admins: &admins, generation: 1 };
+    let mut keys = CircleKeys::read("", "aa", 1000).unwrap();
+    let draft = keys.new_key(&circle, &by, 1000).unwrap();
+    let signature = sign(&private, draft.words().as_bytes()).unwrap();
+    keys.made(draft, &signature, 1000).unwrap();
+    let mut relay = Relay::new(&admins[0], &place.key);
+    for name in ["one", "two"] {
+        let entry = json!({"t": "dir", "d": name}).to_string();
+        relay.log.push(("x".into(), keys.seal(seed, &place.key, Purpose::Files, entry.as_bytes()).unwrap()));
+    }
+    let mut space = Space::new(place, &owner, by, Some("ab".into()), own(), None);
+    let mut with = With { now: 1000, circle: Some((seed, None)) };
+    space.read(with);
+    assert!(settle(&mut space, &mut relay, &private, with).contains(&Do::NeedsKey));
+    assert_eq!((space.seq(), space.needs_key), (0, true));
+    let number = space.write(Op::Folder("later".into()), with);
+    assert!(settle(&mut space, &mut relay, &private, with).contains(&Do::NotWritten(number, Why::Unreached.into())));
+    assert_eq!((space.seq(), relay.log.len()), (0, 2));
+    with.circle = Some((seed, Some(&keys)));
+    space.read(with);
+    settle(&mut space, &mut relay, &private, with);
+    assert_eq!((space.seq(), space.needs_key), (2, false));
+    assert_eq!(space.list.folders.iter().collect::<Vec<_>>(), ["one", "two"]);
 }
 
 #[test]

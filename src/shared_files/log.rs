@@ -34,7 +34,8 @@ const PAUSE_MOST: i64 = 300;
 #[derive(Clone, Copy)]
 pub struct With<'a> {
     pub now: i64,
-    pub circle: Option<(&'a CircleKeys, &'a str)>,
+    /// A circle can be known before its key store has opened.
+    pub circle: Option<(&'a str, Option<&'a CircleKeys>)>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -437,7 +438,7 @@ impl Space {
         let Some((_, Step::Sign { op, roster })) = self.step.take_if(|it| it.0 == number && matches!(it.1, Step::Sign { .. })) else { return };
         let sealed = signature.map(|it| signed(op, it).to_string()).and_then(|it| {
             let sealed = match with.circle {
-                Some((keys, circle)) => keys.seal(circle, &self.place.key, Purpose::Files, it.as_bytes()),
+                Some((circle, keys)) => keys.and_then(|keys| keys.seal(circle, &self.place.key, Purpose::Files, it.as_bytes())),
                 None => Some(seal(&self.place.key, BOUND, it.as_bytes())),
             };
             if sealed.is_none() {
@@ -602,7 +603,8 @@ impl Space {
     /// stop the reading for good.
     fn opened_entry(&self, sealed: &[u8], with: With) -> Option<Option<Json>> {
         let clear = match with.circle {
-            Some((keys, circle)) => {
+            Some((circle, keys)) => {
+                let keys = keys?;
                 let opened = keys.open(circle, &self.place.key, Purpose::Files, sealed, with.now);
                 if opened.clear.is_none() && opened.unknown && keys.lacking(circle) {
                     return None;

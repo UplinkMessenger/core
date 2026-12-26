@@ -105,6 +105,7 @@ wire! {
 }
 
 pub(super) struct Book {
+    seed: String,
     pub(super) space: Space,
     uploading: Vec<(u32, String)>,
     listing: HashMap<u64, (u32, u64)>,
@@ -295,6 +296,7 @@ calls! {
             let mut log = Space::new(place, &room.owner, room.key, room.room_hash, rules, kept);
             log.slice = 32;
             let book = Book {
+                seed: room.seed,
                 space: log,
                 uploading: Vec::new(),
                 listing: HashMap::new(),
@@ -417,6 +419,10 @@ impl From<Request> for FileRequest {
 }
 
 pub(super) fn open_upload(core: &mut Core, space: u32, queue: u32, seed: String, again: bool) {
+    // A restored upload can have its handle before the space can be opened.
+    if core.files.books.get(&space).is_none_or(|book| book.seed != seed) {
+        return super::send::opened(core, space, queue, &seed, Err(Why::Unreached.into()));
+    }
     run(core, space, |book, with| {
         book.uploading.push((queue, seed));
         book.space.open(again, with);
@@ -424,6 +430,9 @@ pub(super) fn open_upload(core: &mut Core, space: u32, queue: u32, seed: String,
 }
 
 pub(super) fn list_upload(core: &mut Core, space: u32, queue: u32, upload: u64, entry: Op) {
+    if !core.files.books.contains_key(&space) {
+        return super::send::listed(core, queue, upload, Err(Why::Unreached.into()));
+    }
     run(core, space, |book, with| {
         let number = book.space.write(entry, with);
         book.listing.insert(number, (queue, upload));
@@ -433,7 +442,7 @@ pub(super) fn list_upload(core: &mut Core, space: u32, queue: u32, upload: u64, 
 fn run(core: &mut Core, space: u32, turn: impl FnOnce(&mut Book, With)) {
     let Some(book) = core.files.books.get_mut(&space) else { return };
     let circle = book.circle.clone();
-    let with = With { now: core.now, circle: core.circles.keys.as_ref().zip(circle.as_deref()) };
+    let with = With { now: core.now, circle: circle.as_deref().map(|seed| (seed, core.circles.keys.as_ref())) };
     turn(book, with);
     drain(core, space)
 }
