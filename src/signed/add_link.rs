@@ -5,22 +5,24 @@ use super::names::{is_username, tidy_username};
 use super::{NAME, is_hex};
 use crate::relays::address::{escaped, is_relay_host, read_query};
 use crate::text::units;
+use crate::wire;
 
 const SITE: &str = "https://uplinkmessenger.com";
 const HOSTS: [&str; 3] = ["uplinkmessenger.com/add/", "satellite.im/add/", "gogho.st/add/"];
 const LINE_ENDS: [char; 4] = ['\n', '\r', '\u{2028}', '\u{2029}'];
 const LONGEST_WITH_REFERRAL: usize = 512;
 
-/// What such a link says.
-#[derive(Clone, Debug, PartialEq)]
-pub struct AddLink {
-    pub username: String,
-    /// The name of the account, or the start of it: at least eight of its digits.
-    pub key: Option<String>,
-    /// The relay the username is on, where it is not Uplink's own; only ever with a key.
-    pub relay: Option<String>,
-    /// The code of whoever invited.
-    pub referral: Option<String>,
+wire! {
+    /// What a link says that adds someone.
+    pub struct AddLink {
+        pub username: String,
+        /// The name of the account, or the start of it: at least eight of its digits.
+        pub key: Option<String>,
+        /// The relay the username is on, where it is not Uplink's own; only ever with a key.
+        pub relay: Option<String>,
+        /// The code of whoever invited.
+        pub referral: Option<String>,
+    }
 }
 
 impl AddLink {

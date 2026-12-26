@@ -42,7 +42,7 @@ What has to be remembered lives in a [`Core`](src/running.rs). An app has one, a
 
 So the same turns in the same order always end the same way, and a test can play days of them in a moment. A turn that fails takes with it all that core knew. The app opens it again from what was kept, and its watches go on.
 
-Two things live in one so far: the order of the app's rail ([src/rail.rs](src/rail.rs)), and conversations with friends ([src/chats](src/chats/)).
+Three things live in one so far: the order of the app's rail ([src/rail.rs](src/rail.rs)), friends ([src/people](src/people/)), and conversations with them ([src/chats](src/chats/)).
 
 ### Where things are
 
@@ -53,6 +53,7 @@ Two things live in one so far: the order of the app's rail ([src/rail.rs](src/ra
 | [src/relays](src/relays/) | A connection to a relay, which relays there are, and which to use |
 | [src/account](src/account/) | What one account's devices keep the same: which of two changes stays, and how the relay keeps it sealed |
 | [src/signed](src/signed/) | What an account signs for others to believe: where it lives, that it moved, whom it vouches for |
+| [src/people](src/people/) | Friends by username: who asked whom, what they say of themselves, who is vouched for and introduced, and whether each username still leads to them |
 | [src/chats](src/chats/) | Conversations with friends |
 | [src/open_chat](src/open_chat/) | One chat as it is read and written in, of any kind: the rows its messages make, where a message goes and what a failure does, and what waits for later |
 | [src/spaces](src/spaces/) | What is said in a space and who may say it, and what a device keeps of it |

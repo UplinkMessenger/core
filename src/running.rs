@@ -8,6 +8,8 @@
 use crate::blocks::Block;
 use crate::calls::Outcome;
 use crate::chats::Chats;
+use crate::people::outside::{FriendNews, Way, Went, WhoIs};
+use crate::people::{Did, NameChange, People};
 use crate::rail;
 use crate::wire::{In, Out, Put, Take};
 use crate::{calls, wire};
@@ -96,6 +98,7 @@ macro_rules! questions {
     };
     (@ask [$($doc:literal)*] $name:ident($($arg:ident: $t:ty),*) -> $r:ty) => {
         $(#[doc = $doc])*
+        #[allow(unused_mut)] // where nothing is given
         pub fn $name(core: &mut Core, $($arg: $t,)* then: impl FnOnce(&mut Core, Option<$r>) + Send + 'static) {
             let mut given = Out::default();
             $( $arg.put(&mut given); )*
@@ -105,6 +108,7 @@ macro_rules! questions {
     };
     (@ask [$($doc:literal)*] $name:ident($($arg:ident: $t:ty),*)) => {
         $(#[doc = $doc])*
+        #[allow(unused_mut)] // where nothing is given
         pub fn $name(core: &mut Core, $($arg: $t),*) {
             let mut given = Out::default();
             $( $arg.put(&mut given); )*
@@ -129,6 +133,43 @@ questions! {
     pub fn send_mine(kind: &str, body: &str, keep: bool) -> bool;
     /// The person has read the conversation with `address` up to `at`: for the account's other devices.
     pub fn note_read(address: &str, at: i64);
+
+    /// This account's signature of `words`.
+    pub fn sign(words: &[u8]) -> Vec<u8>;
+    /// Sends `body`, a JSON object, to the account `to` as a `kind` of envelope. What became of it.
+    pub fn say(to: &str, kind: &str, body: &str, way: Way) -> Went;
+    /// Who has the username `name` on the relay `host`; where that is empty, on the network this account is on. `dial` where
+    /// the person waits for it, so that a relay that is not connected is dialled.
+    pub fn who_is(name: &str, host: &str, dial: bool) -> WhoIs;
+    /// What the relay has as the hash of this account's username; empty where it has none.
+    pub fn held_name() -> String;
+    /// Whether the person lets people who are no friends write to them for nothing, and so may be introduced.
+    pub fn may_introduce() -> bool;
+    /// Which of these accounts are there now.
+    pub fn friends_here(ids: Vec<String>) -> Vec<String>;
+    /// Whether this account's devices are handing messages over to each other.
+    pub fn handing_over() -> bool;
+    /// A part of the person's own profile, as its other devices are told of it: in pieces, JSON objects, that each fit in a
+    /// packet.
+    pub fn my_part(part: &str) -> Vec<String>;
+    /// Another device changed a part of the profile at `at`; `said` has what its pieces said.
+    pub fn take_my_part(part: &str, at: i64, said: &str);
+    /// It is time to look whether the words of the profile are the same in the account's sealed copy.
+    pub fn my_words_due();
+    /// Where a friend lives, as they signed it, for the routes to know; empty where that is to be forgotten.
+    pub fn friend_home(id: &str, home: &str);
+    /// Another device of this account signed this as where the account lives.
+    pub fn own_home(record: &str);
+    /// An account that is known here said that it started over with new keys.
+    pub fn move_heard(moved: &str);
+    /// Of those that claim to be the account `old` now, the person says it is `to`.
+    pub fn choose_move(old: &str, to: &str);
+    /// Something happened between this account and another: `what` has the payment, or what they play.
+    pub fn friend_news(id: &str, news: FriendNews, what: &str);
+    /// Something is wrong with this account's username, which the person is to be told.
+    pub fn name_notice(change: NameChange);
+    /// What the person did came out so. `number` is the one it was begun with.
+    pub fn friend_did(number: u32, did: Did);
 }
 
 /// What is asked of an engine at the end of a turn that changed it.
@@ -188,6 +229,8 @@ engines! {
     rail: rail::Order,
     /// Conversations with friends.
     chats: Chats,
+    /// Friends by username.
+    people: People,
 }
 
 /// One engine of the core. It notes that it was read and that it was changed, so a watch is worked out again only when
@@ -263,6 +306,11 @@ impl Core {
 
     pub fn not_later(&mut self, name: &str) {
         self.timers.remove(name);
+    }
+
+    /// Nothing under a name that begins so is done any more.
+    pub fn none_later(&mut self, under: &str) {
+        self.timers.retain(|name, _| !name.starts_with(under));
     }
 
     pub fn is_later(&self, name: &str) -> bool {
@@ -364,6 +412,8 @@ pub mod tests {
         pub wake: Option<i64>,
         /// Questions not answered yet: the ticket, which it is, and what was given.
         pub asked: Vec<Asked>,
+        /// What its watches had to show, until somebody takes it.
+        pub seen: Vec<Seen>,
         kept: HashMap<String, String>,
         blocks: BTreeMap<String, Vec<u8>>,
     }
@@ -371,7 +421,8 @@ pub mod tests {
     impl Device {
         pub fn new<'a>(kept: impl IntoIterator<Item = (&'a str, &'a str)>) -> Self {
             let kept = kept.into_iter().map(|(name, value)| (name.to_owned(), value.to_owned())).collect();
-            let mut device = Self { core: Core::default(), now: 0, wake: None, asked: Vec::new(), kept, blocks: BTreeMap::new() };
+            let core = Core::default();
+            let mut device = Self { core, now: 0, wake: None, asked: Vec::new(), seen: Vec::new(), kept, blocks: BTreeMap::new() };
             device.open_again();
             device
         }
@@ -399,8 +450,15 @@ pub mod tests {
                 };
             }
             self.asked.extend(parcel.asked);
+            self.seen.extend(parcel.seen);
             self.wake = parcel.wake;
             said
+        }
+
+        /// Begins a feed, as [`watch`] does for one that asks through the table.
+        pub fn feed(&mut self, id: u32, show: Show) {
+            let watch = Watch { id, feed: true, show, given: Vec::new(), shown: None, read: [false; PARTS] };
+            self.turn(|core| core.watches.push(watch));
         }
 
         pub fn answer(&mut self, ticket: u32, said: Option<&[u8]>) {

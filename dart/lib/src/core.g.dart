@@ -2,7 +2,30 @@
 // ignore_for_file: type=lint
 part of '../uplink_core.dart';
 
-const _contract = 0x453b8b8d;
+const _contract = 0xc3aa9537;
+
+/// An account, and its key in base64.
+typedef AccountKey = ({
+  String id,
+  String key,
+});
+AccountKey _readAccountKey(In i) => (id: i.text(), key: i.text());
+void _putAccountKey(Out o, AccountKey v) {
+  o.text(v.id);
+  o.text(v.key);
+}
+
+/// What a link says that adds someone.
+typedef AddLink = ({
+  String username,
+  /// The name of the account, or the start of it: at least eight of its digits.
+  String? key,
+  /// The relay the username is on, where it is not Uplink's own; only ever with a key.
+  String? relay,
+  /// The code of whoever invited.
+  String? referral,
+});
+AddLink _readAddLink(In i) => (username: i.text(), key: i.maybe(() => i.text()), relay: i.maybe(() => i.text()), referral: i.maybe(() => i.text()));
 
 /// Some of what a browser keeps for the core, sealed by whoever writes it. No bytes: it is to be deleted.
 typedef Block = ({
@@ -23,6 +46,17 @@ typedef Boxed = ({
   Uint8List sealed,
 });
 Boxed _readBoxed(In i) => (once: i.bytes(), sent: i.maybe(() => i.bytes()), sealed: i.bytes());
+
+/// The card of files sent to a friend, as it goes.
+typedef Card = ({
+  /// What a list and an older version show.
+  String line,
+  /// The line, and the card under it.
+  String words,
+  /// The card alone, as JSON.
+  String json,
+});
+Card _readCard(In i) => (line: i.text(), words: i.text(), json: i.text());
 
 /// Where a message that came is kept.
 typedef ChatKept = ({
@@ -123,12 +157,82 @@ void _putChecksum(Out o, Checksum v) {
   o.bytes(v.state);
 }
 
+/// How something a person did came out.
+typedef Did = ({
+  /// Why it was not done; none where it was.
+  No? no,
+  /// The account it was about, the name as it was typed, and the relay it was typed with.
+  String id,
+  String name,
+  String host,
+  /// In how many minutes the directory may be asked again.
+  int minutes,
+  /// What the directory said was wrong.
+  String words,
+});
+Did _readDid(In i) => (no: i.maybe(() => No.values[i.u8()]), id: i.text(), name: i.text(), host: i.text(), minutes: i.u32(), words: i.text());
+
 /// One of the devices a packet is for, and which of its keys opens it.
 typedef Entry = ({
   Uint8List device,
   Uint8List prekey,
 });
 Entry _readEntry(In i) => (device: i.bytes(), prekey: i.bytes());
+
+/// Files on the card a friend sent.
+typedef FilesSent = ({
+  /// What the space they are kept in is made of: 64 hex digits.
+  String seed,
+  /// Each of them as the files' own rules read it, a JSON list.
+  String files,
+});
+FilesSent _readFilesSent(In i) => (seed: i.text(), files: i.text());
+
+/// Who changed in the list of friends. All of them are said once, `whole`, and then only those.
+typedef FriendList = ({
+  bool whole,
+  List<FriendRow> friends,
+  /// Who is to be taken out of it before those are put in.
+  List<String> gone,
+});
+FriendList _readFriendList(In i) => (whole: i.flag(), friends: i.list(() => _readFriendRow(i)), gone: i.list(() => i.text()));
+
+/// What happened between this account and someone, for the app to sound, count or pay for.
+enum FriendNews { asked, askedAgain, asks, saidYes, accepted, blocked, paidBack, paidKept, plays }
+
+/// Someone in the list of friends.
+typedef FriendRow = ({
+  /// The name of their account.
+  String id,
+  /// How they are kept, where that changed: a JSON object, to which the pictures go as `p` and `bp`.
+  String? line,
+  /// Their pictures in base64, where those changed.
+  String? picture,
+  String? banner,
+  /// Their wallet, where they signed that it is.
+  WalletSaid? wallet,
+  /// The host of the relay they are on, where that is another; and whether it is on a network of its own.
+  String relay,
+  bool beyond,
+  /// What was last sent to them there did not reach it.
+  bool unreached,
+  /// The accounts that claim to be them now, where the person has to choose.
+  List<AccountKey> claims,
+});
+FriendRow _readFriendRow(In i) => (id: i.text(), line: i.maybe(() => i.text()), picture: i.maybe(() => i.text()), banner: i.maybe(() => i.text()), wallet: i.maybe(() => _readWalletSaid(i)), relay: i.text(), beyond: i.flag(), unreached: i.flag(), claims: i.list(() => _readAccountKey(i)));
+
+/// Who vouches for someone, and until when this account does.
+typedef FriendVouches = ({
+  List<String> by,
+  int? until,
+});
+FriendVouches _readFriendVouches(In i) => (by: i.list(() => i.text()), until: i.maybe(() => i.i64()));
+
+typedef FriendsName = ({
+  String friend,
+  NameChange change,
+});
+FriendsName _readFriendsName(In i) => (friend: i.text(), change: _readNameChange(i));
 
 typedef GainPoint = ({
   int sample,
@@ -152,6 +256,37 @@ void _putInbox(Out o, Inbox v) {
   o.maybe(v.kem, (v) => o.bytes(v));
   o.text(v.about);
 }
+
+/// Which of the three this account is in an introduction.
+enum IntroRole { asker, mutual, guest }
+
+typedef IntroRow = ({
+  String id,
+  int at,
+  IntroRole role,
+  String question,
+  /// The friend it came from or went to, and their username.
+  String friend,
+  String friendName,
+  /// Empty while nobody was offered.
+  String note,
+  /// Whom this person offered.
+  String candidateName,
+  /// This person said yes; and all of them have.
+  bool approved,
+  bool connected,
+  /// Whom it led to. `peer` is their account, where a message can be written to them.
+  String username,
+  String peer,
+});
+IntroRow _readIntroRow(In i) => (id: i.text(), at: i.i64(), role: IntroRole.values[i.u8()], question: i.text(), friend: i.text(), friendName: i.text(), note: i.text(), candidateName: i.text(), approved: i.flag(), connected: i.flag(), username: i.text(), peer: i.text());
+
+typedef Introductions = ({
+  /// Whether there can be any now.
+  bool open,
+  List<IntroRow> items,
+});
+Introductions _readIntroductions(In i) => (open: i.flag(), items: i.list(() => _readIntroRow(i)));
 
 /// Something kept from one run of the app to the next.
 typedef Kept = ({
@@ -193,6 +328,113 @@ void _putKindChoices(Out o, KindChoices v) {
 /// Which rows are found, and in what order.
 enum Matching { ranked, every, phrase, words, menu, choices, exact, chats }
 
+/// An account that started over with new keys.
+typedef Moved = ({
+  String old,
+  /// Which one it is now, after every move there was. None where that is not certain.
+  AccountKey? to,
+  /// Those that claim to be it, where they are two or more and the person has not chosen yet.
+  List<AccountKey> claims,
+});
+void _putMoved(Out o, Moved v) {
+  o.text(v.old);
+  o.maybe(v.to, (v) => _putAccountKey(o, v));
+  o.list(v.claims, (v) => _putAccountKey(o, v));
+}
+
+/// The person's pictures, in base64: the small one, the sharp one, which is the same where there is no sharper, and the
+/// banner.
+typedef MyPictures = ({
+  String picture,
+  String sharp,
+  String banner,
+});
+void _putMyPictures(Out o, MyPictures v) {
+  o.text(v.picture);
+  o.text(v.sharp);
+  o.text(v.banner);
+}
+
+/// What this account says of itself.
+typedef MyProfile = ({
+  /// Empty where it has none.
+  String username,
+  String name,
+  String bio,
+  String status,
+  /// The pictures, where one of them changed since they were last said.
+  MyPictures? pictures,
+  /// The accounts on other networks it shows, `{"github": "maya"}`.
+  String links,
+  /// What it wears, and the links it put there itself, as they are sent.
+  String cosmetics,
+  String own,
+  List<ProfilePart> parts,
+  /// Which of the account's devices this one is, and how many there are.
+  int device,
+  int devices,
+});
+void _putMyProfile(Out o, MyProfile v) {
+  o.text(v.username);
+  o.text(v.name);
+  o.text(v.bio);
+  o.text(v.status);
+  o.maybe(v.pictures, (v) => _putMyPictures(o, v));
+  o.text(v.links);
+  o.text(v.cosmetics);
+  o.text(v.own);
+  o.list(v.parts, (v) => _putProfilePart(o, v));
+  o.u32(v.device);
+  o.u32(v.devices);
+}
+
+typedef NameChange = ({
+  String username,
+  /// The account it leads to.
+  String other,
+  int at,
+  NameKind kind,
+  /// The friend who said so.
+  String? by,
+});
+NameChange _readNameChange(In i) => (username: i.text(), other: i.text(), at: i.i64(), kind: NameKind.values[i.u8()], by: i.maybe(() => i.text()));
+
+/// Why a name is not as it was.
+enum NameKind { friend, none, changed, old, contradicts, told }
+
+/// Someone under a username, and since when.
+typedef NamedSince = ({
+  String username,
+  int at,
+});
+void _putNamedSince(Out o, NamedSince v) {
+  o.text(v.username);
+  o.i64(v.at);
+}
+
+/// What the watch on names found.
+typedef NamesWatched = ({
+  /// This account's own name, where something is wrong with it.
+  NameChange? own,
+  /// What friends say of it.
+  List<NameChange> told,
+  List<FriendsName> friends,
+  /// When a name was last asked about, 0 where none was, and how many are watched.
+  int asked,
+  int watched,
+});
+NamesWatched _readNamesWatched(In i) => (own: i.maybe(() => _readNameChange(i)), told: i.list(() => _readNameChange(i)), friends: i.list(() => _readFriendsName(i)), asked: i.i64(), watched: i.u32());
+
+/// So many new devices of a friend's were heard from at about the same time.
+typedef NewDevices = ({
+  int at,
+  int count,
+});
+NewDevices _readNewDevices(In i) => (at: i.i64(), count: i.i64());
+
+/// Why something a person did was not done.
+enum No { chooseName, notAnAddress, unlinked, nobody, elsewhere, notPassedOn, oldVersion, otherKey, you, notTheirs, unknown, busy, cannotCheck, trouble, notHere, onlyFriends, notSigned, gone, question, settings }
+
 /// What can be seen of a packet without opening it.
 typedef Outside = ({
   /// The key made for it, which no other packet has.
@@ -226,6 +468,16 @@ void _putPastRow(Out o, PastRow v) {
   o.flag(v.out);
   o.text(v.mid);
   o.i64(v.kept);
+}
+
+/// One part of the person's own profile, and when it was last changed on any of the account's devices.
+typedef ProfilePart = ({
+  String part,
+  int at,
+});
+void _putProfilePart(Out o, ProfilePart v) {
+  o.text(v.part);
+  o.i64(v.at);
 }
 
 /// A profile picture at its three sizes, each a square JPEG. Empty where none is small enough.
@@ -309,9 +561,32 @@ typedef RecapPiece = ({
 });
 RecapPiece _readRecapPiece(In i) => (letters: i.u32(), text: i.text());
 
+/// The relay this account is signed in to.
+typedef RelayHere = ({
+  /// Where it says it is, and where it was dialled. Both are empty where there is none.
+  String address,
+  String dialled,
+  /// Whether the account is signed in to it now.
+  bool up,
+  /// Since when it runs, in milliseconds; 0 where it does not say.
+  int since,
+  /// Where this account lives, as it signed it itself; empty where it has not yet.
+  String home,
+});
+void _putRelayHere(Out o, RelayHere v) {
+  o.text(v.address);
+  o.text(v.dialled);
+  o.flag(v.up);
+  o.i64(v.since);
+  o.text(v.home);
+}
+
 /// A sign that a chat with a stranger is a scam, those of the name first. What each is in words is the screens' to
 /// say (lib/inbox/scams.dart).
 enum ScamSign { telegram, hearts, dressed, romance, flirt, emoji, invest, support, money, job }
+
+/// What the code on the other's screen is.
+enum Scanned { same, other, notOne }
 
 /// Something `seal` sealed, with what opens it.
 typedef Sealed = ({
@@ -525,6 +800,13 @@ typedef TopicSection = ({
 });
 TopicSection _readTopicSection(In i) => (end: i.u32(), group: i.u32());
 
+/// A username as it is typed, and the relay it is on, where one is typed after it.
+typedef Username = ({
+  String name,
+  String? relay,
+});
+Username _readUsername(In i) => (name: i.text(), relay: i.maybe(() => i.text()));
+
 /// A voice for the mix.
 typedef VoiceTrack = ({
   String path,
@@ -539,6 +821,12 @@ void _putVoiceTrack(Out o, VoiceTrack v) {
   o.maybe(v.alone, (v) => o.text(v));
 }
 
+typedef WalletSaid = ({
+  int chain,
+  String address,
+});
+WalletSaid _readWalletSaid(In i) => (chain: i.i64(), address: i.text());
+
 /// What a waveform is drawn from.
 typedef Waveform = ({
   /// How loud it gets in each stretch of it, 0 to 1.
@@ -547,6 +835,50 @@ typedef Waveform = ({
   int samples,
 });
 Waveform _readWaveform(In i) => (peaks: i.f64s(), samples: i.i64());
+
+/// How something goes to someone.
+enum Way { sealed, quiet, every, clear }
+
+/// What became of something that was sent to someone.
+typedef Went = ({
+  bool sent,
+  /// Another relay took it for them.
+  bool passedOn,
+  /// The relay keeps it until they are there.
+  bool held,
+  /// They are there now.
+  bool here,
+});
+void _putWent(Out o, Went v) {
+  o.flag(v.sent);
+  o.flag(v.passedOn);
+  o.flag(v.held);
+  o.flag(v.here);
+}
+
+/// What a directory of usernames answered.
+typedef WhoIs = ({
+  /// Whose the name is; none where it is nobody's.
+  AccountKey? who,
+  /// Where they live, as they signed it; empty where that is not known.
+  String home,
+  /// Whether this account's own relay answered for its own names.
+  bool here,
+  /// Whether the relay they are on passes packets on to other relays.
+  bool talks,
+  /// Why it could not be asked, in words for the person. Empty where it was.
+  String trouble,
+  /// It could not, because this account has asked too often within the hour.
+  bool tooMany,
+});
+void _putWhoIs(Out o, WhoIs v) {
+  o.maybe(v.who, (v) => _putAccountKey(o, v));
+  o.text(v.home);
+  o.flag(v.here);
+  o.flag(v.talks);
+  o.text(v.trouble);
+  o.flag(v.tooMany);
+}
 
 /// A secret for the holder of a key, and what tells them of it.
 typedef Wrapped = ({
@@ -1037,6 +1369,92 @@ int railNewer({required int at, required String order, required int otherAt, req
 /// The order that puts `times` oldest first, those of one moment staying as they were.
 List<int> oldestFirst(List<int> times) => _door.call(96, (o) => o.i64s(times), (i) => i.u32s());
 
+/// Which of some friends are shown, by their places among them: of those under one username, the newest.
+List<int> friendsShown(List<NamedSince> all) => _door.call(124, (o) => o.list(all, (v) => _putNamedSince(o, v)), (i) => i.u32s());
+
+/// What a link says that adds someone. None for any other text.
+AddLink? addLinkRead(String text) => _door.call(162, (o) => o.text(text), (i) => i.maybe(() => _readAddLink(i)));
+
+/// The link that adds the account `id` by its `username`. The relay it is on is said only with the account, which holds
+/// what that relay answers to it.
+String addLink({required String username, String? id, String? relay, String? referral}) => _door.call(163, (o) {
+      o.text(username);
+      o.maybe(id, (v) => o.text(v));
+      o.maybe(relay, (v) => o.text(v));
+      o.maybe(referral, (v) => o.text(v));
+    }, (i) => i.text());
+
+/// Whether it can be a username.
+bool usernameFits(String typed) => _door.call(164, (o) => o.text(typed), (i) => i.flag());
+
+Username usernameSplit(String typed) => _door.call(165, (o) => o.text(typed), (i) => _readUsername(i));
+
+/// The sixty digits two accounts share, by their names and keys. None where one is no key.
+String? safetyNumber({required String myId, required String myKey, required String theirId, required String theirKey}) => _door.call(166, (o) {
+      o.text(myId);
+      o.text(myKey);
+      o.text(theirId);
+      o.text(theirKey);
+    }, (i) => i.maybe(() => i.text()));
+
+/// What the code on the other's screen carries.
+String safetyCode(String digits) => _door.call(167, (o) => o.text(digits), (i) => i.text());
+
+Scanned safetyCompare(String scanned, String digits) => _door.call(168, (o) {
+      o.text(scanned);
+      o.text(digits);
+    }, (i) => Scanned.values[i.u8()]);
+
+/// Whether a friend was compared under the key held for them now. `kept` is every friend who was.
+bool safetyWasCompared({required String kept, required String id, required String key}) => _door.call(169, (o) {
+      o.text(kept);
+      o.text(id);
+      o.text(key);
+    }, (i) => i.flag());
+
+/// The friends who were compared, with this one under `key`, or without them.
+String safetyMark({required String kept, required String id, String? key}) => _door.call(170, (o) {
+      o.text(kept);
+      o.text(id);
+      o.maybe(key, (v) => o.text(v));
+    }, (i) => i.text());
+
+/// The 33 bytes of an account's key, in base64 or in hex.
+Uint8List? accountKey(String key) => _door.call(171, (o) => o.text(key), (i) => i.maybe(() => i.bytes()));
+
+/// The files that some words from a friend are the card of. None for any other words.
+FilesSent? filesSentRead(String words) => _door.call(172, (o) => o.text(words), (i) => i.maybe(() => _readFilesSent(i)));
+
+/// The files of a card that came without its words, as JSON.
+FilesSent? filesSentOf(String card) => _door.call(173, (o) => o.text(card), (i) => i.maybe(() => _readFilesSent(i)));
+
+/// The card of some files, the JSON of `s`, their seed, and `a`, a list of them. None where they are too many.
+Card? filesSentCard(String card) => _door.call(174, (o) => o.text(card), (i) => i.maybe(() => _readCard(i)));
+
+/// What a list shows of a message: a card's line, or the message as it is.
+String filesSentPreview(String words) => _door.call(175, (o) => o.text(words), (i) => i.text());
+
+/// How many bytes the small picture of each may have where so many files go together.
+int filesSentPictureRoom(int files) => _door.call(176, (o) => o.u32(files), (i) => i.u32());
+
+/// The seed of the space an account keeps the files it sends friends in, from the key its devices share.
+String filesSentSeed(Uint8List sharedKey) => _door.call(177, (o) => o.bytes(sharedKey), (i) => i.text());
+
+/// Whether it can be the relay in `maya@relay.example.com`.
+bool relayHostFits(String host) => _door.call(178, (o) => o.text(host), (i) => i.flag());
+
+/// Whether a relay someone else named may be asked: one on the public internet, at the usual port.
+bool relayHostMayBeAsked(String host) => _door.call(179, (o) => o.text(host), (i) => i.flag());
+
+/// The address of the hub at a relay's host.
+String? relayHubOfHost(String host) => _door.call(180, (o) => o.text(host), (i) => i.maybe(() => i.text()));
+
+/// A hub's address in the one way it is kept and compared. None for what is none.
+String? relayHub(String address) => _door.call(181, (o) => o.text(address), (i) => i.maybe(() => i.text()));
+
+/// The host an account is shown at, of one of its homes, with its port where that is not the usual one.
+String? relayHostOfHome(String address) => _door.call(182, (o) => o.text(address), (i) => i.maybe(() => i.text()));
+
 /// What can be asked of a core that is running. Each is a turn of its own, in the order they are asked.
 extension Turns on Core {
 /// Begins, with nothing in it yet.
@@ -1279,6 +1697,175 @@ Future<int> chatKeepHistory({required String address, required List<PastRow> row
 
 /// Every conversation there is.
 Stream<ChatList> chats() => _watch(123, (o) {}, (i) => _readChatList(i));
+
+/// Begins as the account `me`, with the list of friends as it was kept, and before anything else here is asked.
+Future<void> peopleBegin(AccountKey me, String list) => _turn(125, (o) {
+      _putAccountKey(o, me);
+      o.text(list);
+    }, (i) {});
+
+/// Has what waits be said, in a moment and then every few minutes: the app runs with this account from now on.
+Future<void> peopleStart() => _turn(126, (o) {}, (i) {});
+
+/// Lets go of everyone, and of all that was to be done.
+Future<void> peopleEnd() => _turn(127, (o) {}, (i) {});
+
+/// What this account says of itself, whenever something of it changed.
+Future<void> peopleMine(MyProfile mine) => _turn(128, (o) => _putMyProfile(o, mine), (i) {});
+
+/// A part of the profile was changed by the person on this device, after [`people_mine`] was told so: `words`,
+/// `picture`, `banner` or `callsign`. The account's other devices are told.
+Future<void> peopleChangedMine(String part) => _turn(129, (o) => o.text(part), (i) {});
+
+/// The relay this account is signed in to, whenever something of it changed; with no addresses where there is none.
+/// Where the routes were begun anew they know nobody's home, and are told of all after it was said there is none.
+Future<void> peopleRelay(RelayHere relay) => _turn(130, (o) => _putRelayHere(o, relay), (i) {});
+
+/// Every account known to have started over with new keys.
+Future<void> peopleMoved(List<Moved> moved) => _turn(131, (o) => o.list(moved, (v) => _putMoved(o, v)), (i) {});
+
+/// Something came that is for here: an envelope's kind and body, and whether it was `sealed` by the account `from`.
+Future<void> personSaid({required String from, required String kind, required String body, required bool sealed}) => _turn(132, (o) {
+      o.text(from);
+      o.text(kind);
+      o.text(body);
+      o.flag(sealed);
+    }, (i) {});
+
+/// Finds out who has a username, which [`outside::friend_did`] answers with their account, or why it has none.
+Future<void> friendFind(int number, String username) => _turn(133, (o) {
+      o.u32(number);
+      o.text(username);
+    }, (i) {});
+
+/// Asks someone to be friends, or says yes where they asked already. A link says how the name of their account has
+/// to begin (`key`); `pay` is what was paid to ask, empty for nothing.
+Future<void> friendAdd({required int number, required String username, String? key, required String pay}) => _turn(134, (o) {
+      o.u32(number);
+      o.text(username);
+      o.maybe(key, (v) => o.text(v));
+      o.text(pay);
+    }, (i) {});
+
+Future<void> friendAccept(int number, String id) => _turn(135, (o) {
+      o.u32(number);
+      o.text(id);
+    }, (i) {});
+
+Future<void> friendDecline(int number, String id) => _turn(136, (o) {
+      o.u32(number);
+      o.text(id);
+    }, (i) {});
+
+/// Lets go of a friend, who is told.
+Future<void> friendRemove(int number, String id) => _turn(137, (o) {
+      o.u32(number);
+      o.text(id);
+    }, (i) {});
+
+/// Blocks an account. Its key and username are for one that is not in the list.
+Future<void> friendBlock({required int number, required String id, required String key, required String username}) => _turn(138, (o) {
+      o.u32(number);
+      o.text(id);
+      o.text(key);
+      o.text(username);
+    }, (i) {});
+
+Future<void> friendUnblock(String id) => _turn(139, (o) => o.text(id), (i) {});
+
+/// Says which of the accounts that claim to be a friend is the friend. The others are blocked.
+Future<void> friendChoose(String id, String to) => _turn(140, (o) {
+      o.text(id);
+      o.text(to);
+    }, (i) {});
+
+/// Vouches for a friend, or takes it back.
+Future<void> friendVouch({required int number, required String id, required bool on}) => _turn(141, (o) {
+      o.u32(number);
+      o.text(id);
+      o.flag(on);
+    }, (i) {});
+
+/// Whether friends are told who vouches for this account.
+Future<void> vouchesHide(bool hide) => _turn(142, (o) => o.flag(hide), (i) {});
+
+/// Tells every friend the profile as it is now.
+Future<void> friendsTell() => _turn(143, (o) {}, (i) {});
+
+/// Tells every friend what this person plays or listens to, as a JSON object; nothing, where it is empty.
+Future<void> friendsTellPlaying(String playing) => _turn(144, (o) => o.text(playing), (i) {});
+
+/// Tells every friend which wallet is this account's, signed, each of them once.
+Future<void> friendsTellWallet(int chain, String address) => _turn(145, (o) {
+      o.i64(chain);
+      o.text(address);
+    }, (i) {});
+
+/// Tells the friends on this relay that the account goes elsewhere, before it does.
+Future<void> friendsTellLeaving(int number) => _turn(146, (o) => o.u32(number), (i) {});
+
+/// Joins a list of friends that another device or a copy of the account held, and `gone`, whom it let go of and
+/// when, to the one here. How many friends are new.
+Future<int> friendsJoin(String list, String gone) => _turn(147, (o) {
+      o.text(list);
+      o.text(gone);
+    }, (i) => i.u32());
+
+/// Puts a question to friends: whether they know somebody for it.
+Future<void> introductionAsk({required int number, required String question, required List<String> friends}) => _turn(148, (o) {
+      o.u32(number);
+      o.text(question);
+      o.list(friends, (v) => o.text(v));
+    }, (i) {});
+
+/// Offers the friend `candidate` for the question of an introduction, with a word about them.
+Future<void> introductionOffer({required int number, required String id, required String candidate, required String note}) => _turn(149, (o) {
+      o.u32(number);
+      o.text(id);
+      o.text(candidate);
+      o.text(note);
+    }, (i) {});
+
+Future<void> introductionAccept(int number, String id) => _turn(150, (o) {
+      o.u32(number);
+      o.text(id);
+    }, (i) {});
+
+Future<void> introductionClose(String id) => _turn(151, (o) => o.text(id), (i) {});
+
+/// A friend was heard from on a device: its name, 32 hex digits, which it takes the place of, where it says so, and
+/// whether they had one before that said no name.
+Future<void> friendDevice({required String id, required String device, String? replaces, required bool unnamedOld}) => _turn(152, (o) {
+      o.text(id);
+      o.text(device);
+      o.maybe(replaces, (v) => o.text(v));
+      o.flag(unnamedOld);
+    }, (i) {});
+
+/// A friend was heard from on a device of an old version, which says no name.
+Future<void> friendDeviceUnnamed(String id) => _turn(153, (o) => o.text(id), (i) {});
+
+/// Lets go of what is only this account's own: its introductions and what the watch on names found.
+Future<void> peopleForget() => _turn(154, (o) {}, (i) {});
+
+/// Who vouches for someone; for this account, where `id` is empty.
+Stream<FriendVouches> friendVouches(String id) => _watch(155, (o) => o.text(id), (i) => _readFriendVouches(i));
+
+/// Whether friends are not told who vouches for this account.
+Stream<bool> vouchesHidden() => _watch(156, (o) {}, (i) => i.flag());
+
+Stream<Introductions> introductions() => _watch(157, (o) {}, (i) => _readIntroductions(i));
+
+/// The friends who can be asked for an introduction, or introduced.
+Stream<List<String>> introducible() => _watch(158, (o) {}, (i) => i.list(() => i.text()));
+
+Stream<NamesWatched> namesWatched() => _watch(159, (o) {}, (i) => _readNamesWatched(i));
+
+/// When new devices of a friend's were heard from, the oldest first.
+Stream<List<NewDevices>> friendDevices(String id) => _watch(160, (o) => o.text(id), (i) => i.list(() => _readNewDevices(i)));
+
+/// Everyone in the list of friends, in the order they came to it.
+Stream<FriendList> friendList() => _watch(161, (o) {}, (i) => _readFriendList(i));
 }
 
 /// What a core that is running asks of whoever runs it. What throws an [Exception] could not be done.
@@ -1289,6 +1876,59 @@ Future<bool> sendMine({required String kind, required String body, required bool
 
 /// The person has read the conversation with `address` up to `at`: for the account's other devices.
 void noteRead(String address, int at);
+
+/// This account's signature of `words`.
+Future<Uint8List> sign(Uint8List words);
+
+/// Sends `body`, a JSON object, to the account `to` as a `kind` of envelope. What became of it.
+Future<Went> say({required String to, required String kind, required String body, required Way way});
+
+/// Who has the username `name` on the relay `host`; where that is empty, on the network this account is on. `dial` where
+/// the person waits for it, so that a relay that is not connected is dialled.
+Future<WhoIs> whoIs({required String name, required String host, required bool dial});
+
+/// What the relay has as the hash of this account's username; empty where it has none.
+Future<String> heldName();
+
+/// Whether the person lets people who are no friends write to them for nothing, and so may be introduced.
+Future<bool> mayIntroduce();
+
+/// Which of these accounts are there now.
+Future<List<String>> friendsHere(List<String> ids);
+
+/// Whether this account's devices are handing messages over to each other.
+Future<bool> handingOver();
+
+/// A part of the person's own profile, as its other devices are told of it: in pieces, JSON objects, that each fit in a
+/// packet.
+Future<List<String>> myPart(String part);
+
+/// Another device changed a part of the profile at `at`; `said` has what its pieces said.
+void takeMyPart({required String part, required int at, required String said});
+
+/// It is time to look whether the words of the profile are the same in the account's sealed copy.
+void myWordsDue();
+
+/// Where a friend lives, as they signed it, for the routes to know; empty where that is to be forgotten.
+void friendHome(String id, String home);
+
+/// Another device of this account signed this as where the account lives.
+void ownHome(String record);
+
+/// An account that is known here said that it started over with new keys.
+void moveHeard(String moved);
+
+/// Of those that claim to be the account `old` now, the person says it is `to`.
+void chooseMove(String old, String to);
+
+/// Something happened between this account and another: `what` has the payment, or what they play.
+void friendNews({required String id, required FriendNews news, required String what});
+
+/// Something is wrong with this account's username, which the person is to be told.
+void nameNotice(NameChange change);
+
+/// What the person did came out so. `number` is the one it was begun with.
+void friendDid(int number, Did did);
 }
 
 Future<void> _ask(Host host, int question, In i, Out o) async {
@@ -1297,5 +1937,39 @@ Future<void> _ask(Host host, int question, In i, Out o) async {
       o.flag(await host.sendMine(kind: i.text(), body: i.text(), keep: i.flag()));
     case 1:
       host.noteRead(i.text(), i.i64());
+    case 2:
+      o.bytes(await host.sign(i.bytes()));
+    case 3:
+      _putWent(o, await host.say(to: i.text(), kind: i.text(), body: i.text(), way: Way.values[i.u8()]));
+    case 4:
+      _putWhoIs(o, await host.whoIs(name: i.text(), host: i.text(), dial: i.flag()));
+    case 5:
+      o.text(await host.heldName());
+    case 6:
+      o.flag(await host.mayIntroduce());
+    case 7:
+      o.list(await host.friendsHere(i.list(() => i.text())), (v) => o.text(v));
+    case 8:
+      o.flag(await host.handingOver());
+    case 9:
+      o.list(await host.myPart(i.text()), (v) => o.text(v));
+    case 10:
+      host.takeMyPart(part: i.text(), at: i.i64(), said: i.text());
+    case 11:
+      host.myWordsDue();
+    case 12:
+      host.friendHome(i.text(), i.text());
+    case 13:
+      host.ownHome(i.text());
+    case 14:
+      host.moveHeard(i.text());
+    case 15:
+      host.chooseMove(i.text(), i.text());
+    case 16:
+      host.friendNews(id: i.text(), news: FriendNews.values[i.u8()], what: i.text());
+    case 17:
+      host.nameNotice(_readNameChange(i));
+    case 18:
+      host.friendDid(i.u32(), _readDid(i));
   }
 }

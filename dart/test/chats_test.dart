@@ -31,6 +31,10 @@ class _Seat implements Host {
 
   @override
   void noteRead(String address, int at) => read.add((address, at));
+
+  // What the other parts ask is not asked here.
+  @override
+  Object? noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
 void main() {

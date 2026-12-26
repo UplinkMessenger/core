@@ -29,6 +29,10 @@ class _Seat implements Host {
 
   @override
   void noteRead(String address, int at) {}
+
+  // What the other parts ask is not asked here.
+  @override
+  Object? noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
 const _both = ['c:a', 'c:b'];

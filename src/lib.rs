@@ -27,6 +27,7 @@ mod locks;
 mod money;
 mod open_chat;
 mod packets;
+mod people;
 mod pictures;
 mod rail;
 mod recording;
@@ -67,4 +68,6 @@ static PARTS: &[&[&[calls::Call]]] = &[
     running::CALLS,
     rail::CALLS,
     chats::CALLS,
+    people::CALLS,
+    signed::CALLS,
 ];

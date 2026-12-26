@@ -175,7 +175,7 @@ fn names_links_numbers_and_cards_are_as_in_dart() {
         let said = match compare_safety(row[0].str().unwrap(), safety.get("digits").unwrap().str().unwrap()) {
             Scanned::Same => "same",
             Scanned::Other => "other",
-            Scanned::None => "notOne",
+            Scanned::NotOne => "notOne",
         };
         assert_eq!(Some(said), row[1].str());
     }
@@ -188,7 +188,7 @@ fn names_links_numbers_and_cards_are_as_in_dart() {
         let [body, seed] = ["body", "seed"].map(|field| card.get(field).unwrap().str().unwrap());
         let files = card.get("files").unwrap().list().unwrap().to_vec();
         if let Some(words) = card.get("words").unwrap().str() {
-            assert_eq!(FileCard { seed: seed.into(), files }.words(), words);
+            assert_eq!(FileCard { seed: seed.into(), files }.said().words, words);
         }
         assert_eq!(or_null(FileCard::read(body).map(|it| it.files.len() as i64)), *card.get("card").unwrap(), "{body:?}");
         assert_eq!(Some(preview(body)), card.get("preview").unwrap().str());
@@ -311,7 +311,7 @@ impl Replay {
             "told" => self.book.told(&who(1).name, now),
             "mark" => self.book.owes(now).map_or((), |hash| self.book.told_all(hash)),
             "hide" => self.book.hide(n(1) == 1),
-            "forget" => self.book.forget(&who(1).name, now),
+            "forget" => _ = self.book.forget(&who(1).name, now),
             "own" => {
                 let said = self.words(&op[1], true);
                 let took = self.book.heard_own(&said, now, key_of);
@@ -651,7 +651,7 @@ fn a_card_holds_one_to_five_files() {
     let read = |n| FileCard::from_json(&card(n));
     assert!(read(0).is_none() && read(5).is_some() && read(6).is_none());
     assert_eq!(
-        read(1).unwrap().words(),
+        read(1).unwrap().said().words,
         format!("📎 a.jpg (1.3 MB)\nGhost file: {{\"s\":\"{}\",\"a\":[{{\"id\":\"1\",\"n\":\"a.jpg\",\"z\":1250000,\"new\":1}}]}}", "ab".repeat(32))
     );
     for files in [json!([1]), json!([]), json!({"a": 1})] {
@@ -912,7 +912,7 @@ fn nothing_anyone_sends_breaks_a_rule() {
             assert!(HomeRecord::check(&json, now, None, None).is_none_or(|it| it == home));
             assert!(Move::check(&json, now, None).is_none_or(|it| it == moved));
             newer_wallet(None, &json, &maya.name, &maya.said, now);
-            FileCard::from_json(&json).map(|card| card.words());
+            FileCard::from_json(&json).map(|card| card.said());
             let mut book = Vouches::read(&maya.name, &maya.said, &json.to_string());
             book.heard(&json, &sam.name, &sam.said, now);
             book.heard_carried(&sam.name, &sam.said, &json, now, |_| Some(sam.said.clone()));

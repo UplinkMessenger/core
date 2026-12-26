@@ -5,11 +5,24 @@ use crate::files::hex;
 use crate::json;
 use crate::json::Json;
 use crate::text::units;
+use crate::wire;
 
 const MOST: usize = 5;
 const MARK: &str = "\nGhost file: ";
 /// How much the small pictures on one card may weigh together, so that it goes in one packet.
 const PICTURES: usize = 18 * 1024;
+
+wire! {
+    /// The card of files sent to a friend, as it goes.
+    pub struct Card {
+        /// What a list and an older version show.
+        pub line: String,
+        /// The line, and the card under it.
+        pub words: String,
+        /// The card alone, as JSON.
+        pub json: String,
+    }
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct FileCard {
@@ -34,7 +47,7 @@ impl FileCard {
     }
 
     /// Without who put each file up and when, which whoever reads it knows from the message.
-    pub fn to_json(&self) -> Json {
+    fn to_json(&self) -> Json {
         let mut files = self.files.clone();
         for file in &mut files {
             if let Json::Map(file) = file {
@@ -44,8 +57,7 @@ impl FileCard {
         json!({"s": self.seed.as_str(), "a": files})
     }
 
-    /// What a list and an older version show.
-    pub fn line(&self) -> String {
+    fn line(&self) -> String {
         match &self.files[..] {
             [file] => {
                 let name = file.get("n").and_then(Json::text).unwrap_or_default();
@@ -55,8 +67,9 @@ impl FileCard {
         }
     }
 
-    pub fn words(&self) -> String {
-        format!("{}{MARK}{}", self.line(), self.to_json())
+    pub fn said(&self) -> Card {
+        let (line, json) = (self.line(), self.to_json().to_string());
+        Card { words: format!("{line}{MARK}{json}"), line, json }
     }
 }
 

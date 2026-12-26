@@ -3,6 +3,7 @@
 use super::Key;
 use crate::files::unhex;
 use crate::json::Json;
+use crate::names;
 use crate::text::{base64, units};
 use sha2::{Digest, Sha512};
 
@@ -26,7 +27,7 @@ fn half(name: &str, key: &Key) -> String {
     hash[..30].chunks(5).map(|bytes| format!("{:05}", five(bytes))).collect()
 }
 
-fn read_key(key: &str) -> Option<Key> {
+pub fn read_key(key: &str) -> Option<Key> {
     let key: Key = if key.len() == 66 { unhex(key)?.try_into().ok()? } else { base64::exactly(key)? };
     matches!(key[0], 2 | 3).then_some(key)
 }
@@ -36,19 +37,22 @@ pub fn safety_code(digits: &str) -> String {
     format!("{PREFIX}{digits}")
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Scanned {
-    Same,
-    Other,
-    /// No safety number at all.
-    None,
+names! {
+    /// What the code on the other's screen is.
+    pub enum Scanned {
+        Same,
+        /// The safety number of other accounts.
+        Other,
+        /// No safety number at all.
+        NotOne,
+    }
 }
 
 pub fn compare_safety(scanned: &str, digits: &str) -> Scanned {
     match units::trim(scanned).strip_prefix(PREFIX) {
         Some(theirs) if theirs == digits => Scanned::Same,
         Some(_) => Scanned::Other,
-        None => Scanned::None,
+        None => Scanned::NotOne,
     }
 }
 

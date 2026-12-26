@@ -6,11 +6,14 @@ part of '../uplink_core.dart';
 /// A turn that fails takes with it all the core knew. It is opened again at once from what was kept, and its watches go on.
 /// Where it fails again right after, it is given a moment first, and what is asked of it until then fails.
 class Core {
-  Core(this._host) {
+  /// A test may give it a clock and timers of its own.
+  Core(this._host, {DateTime Function() now = DateTime.now, Timer Function(Duration, void Function()) timer = Timer.new}) : _clock = now, _after = timer {
     _start();
   }
 
   final Host _host;
+  final DateTime Function() _clock;
+  final Timer Function(Duration, void Function()) _after;
   final _parts = <CorePart>[];
 
   /// Adds a part of it.
@@ -80,7 +83,7 @@ class Core {
 
   /// The last time the core was woken for. It is never earlier than that, though a test's timers don't go by the clock on the wall.
   int _due = 0;
-  int get _now => max(DateTime.now().millisecondsSinceEpoch, _due);
+  int get _now => max(_clock().millisecondsSinceEpoch, _due);
 
   Stream<T> _watch<T>(int number, void Function(Out) write, T Function(In) read) {
     final id = _watched++;
@@ -105,6 +108,9 @@ class Core {
       }),
     );
   }
+
+  /// Is done once all that was asked of it so far is.
+  Future<void> get settled => _unwatch(0xffffffff).catchError(_failed);
 
   /// Ends it. The files it had open are let go once this is done, and nothing is kept or shown from now on.
   Future<void> end() {
@@ -148,7 +154,7 @@ class Core {
     _timer?.cancel();
     _wakes = time;
     if (time == null) return;
-    _timer = Timer(Duration(milliseconds: max(0, time - _now)), () {
+    _timer = _after(Duration(milliseconds: max(0, time - _now)), () {
       _wakes = null;
       _due = time;
       unawaited(_wake());

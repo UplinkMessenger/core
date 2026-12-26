@@ -6,7 +6,9 @@ use crate::files::hex;
 use crate::json;
 use crate::json::{Json, Map};
 use crate::text::base64;
+use std::cell::RefCell;
 use std::cmp::Reverse;
+use std::collections::HashSet;
 
 const YEAR: i64 = 365 * DAY;
 /// The most vouches said that are kept of one account, and as many taken back; and the most a device tells another of.
@@ -47,6 +49,10 @@ impl Vouch {
     /// Whether it has not run out, and was not signed further ahead than a clock is wrong.
     pub fn is_good(&self, now: i64) -> bool {
         lasts(self.at, now) && self.at <= now.saturating_add(DAY)
+    }
+
+    pub fn until(&self) -> i64 {
+        self.at.saturating_add(YEAR)
     }
 
     /// As it is sent to whom it is of, and kept.
@@ -120,6 +126,7 @@ impl<T> Named<T> {
 
 /// The vouches of one account: those it gave, those its friends gave it, and those its friends' profiles say they hold.
 /// It is read from what was kept, and after any change [`Self::write`] is what to keep.
+#[derive(Default)]
 pub struct Vouches {
     me: String,
     key: String,
@@ -147,7 +154,12 @@ pub struct Vouches {
     floors: Named<Named<i64>>,
     /// What a newer version kept here.
     rest: Map,
+    /// The words that were found to be signed, by their hash with both keys: who vouches for someone is looked up again
+    /// whenever a friend says anything.
+    sure: RefCell<HashSet<Vec<u8>>>,
 }
+
+const SURE_MOST: usize = 1000;
 
 impl Vouches {
     /// The vouches of the account `me`, whose key is `key` in base64, from what was kept of them.
@@ -183,7 +195,25 @@ impl Vouches {
             last_told: take("lc").and_then(|hash| hash.str().map(Into::into)),
             floors: Named::read(take("fl"), |_, all| all.map().map(|_| times(Some(all.clone())))),
             rest: kept,
+            sure: RefCell::default(),
         }
+    }
+
+    /// Whether `word` is signed, as [`Vouch::is_from`] says, found out once.
+    fn is_sure(&self, word: &Vouch, key_by: &str, key_of: &str) -> bool {
+        let hash = sha256(&[key_by.as_bytes(), &word.signature, &word.words_to_sign(key_of)].concat());
+        let mut sure = self.sure.borrow_mut();
+        if sure.contains(&hash) {
+            return true;
+        }
+        let signed = word.is_from(key_by, key_of);
+        if signed {
+            if sure.len() >= SURE_MOST {
+                sure.clear();
+            }
+            sure.insert(hash);
+        }
+        signed
     }
 
     /// What to keep of them.
@@ -239,7 +269,7 @@ impl Vouches {
 
     /// The word of this account that a friend's profile brought back, as another device of its own gave it.
     fn carried_back(&self, of: &str, key_of: &str) -> Option<&Vouch> {
-        self.carried.get(of)?.get(&self.me).filter(|word| word.is_from(&self.key, key_of))
+        self.carried.get(of)?.get(&self.me).filter(|word| self.is_sure(word, &self.key, key_of))
     }
 
     /// The vouch of this account for a friend, if there is one.
@@ -320,6 +350,10 @@ impl Vouches {
         self.hidden = hidden;
     }
 
+    pub fn are_hidden(&self) -> bool {
+        self.hidden
+    }
+
     /// What the profile of `friend` said they hold. `key_of` gives the key of this account's own friends: a word of one of
     /// those is checked as it comes, once, and only the newest that is there.
     pub fn heard_carried(&mut self, friend: &str, key: &str, said: &Json, now: i64, key_of: impl Fn(&str) -> Option<String>) {
@@ -366,21 +400,24 @@ impl Vouches {
         let Some(words) = (if of == self.me { Some(&self.held) } else { self.carried.get(of) }) else { return Vec::new() };
         let floor = |by: &str| self.floors.get(of).and_then(|floors| floors.get(by)).copied().unwrap_or(0);
         let counts =
-            |by: &str, key: &str, word: &Vouch| by != of && word.said && word.is_good(now) && word.at >= floor(by) && word.is_from(key, key_of);
+            |by: &str, key: &str, word: &Vouch| by != of && word.said && word.is_good(now) && word.at >= floor(by) && self.is_sure(word, key, key_of);
         friends.filter(|(by, key)| words.get(by).is_some_and(|word| counts(by, key, word))).map(|(by, _)| by).collect()
     }
 
-    /// Someone is no friend any more: their vouch goes, this account's for them, and what their profile said.
-    pub fn forget(&mut self, name: &str, now: i64) {
+    /// Someone is no friend any more: their vouch goes, this account's for them, and what their profile said. True where
+    /// they had vouched, which friends are to stop counting.
+    pub fn forget(&mut self, name: &str, now: i64) -> bool {
         self.tidy(now);
         let sent = self.sent_to.remove(name);
-        if self.held.remove(name).is_some_and(|word| word.said) {
+        let vouched = self.held.remove(name).is_some_and(|word| word.said);
+        if vouched {
             self.dropped.set(name.into(), now);
             self.dropped_to.set(name.into(), sent.unwrap_or_default());
         }
         self.given.remove(name);
         self.carried.remove(name);
         self.floors.remove(name);
+        vouched
     }
 
     /// The newest words of this account about its friends, as its other devices are told of them.
