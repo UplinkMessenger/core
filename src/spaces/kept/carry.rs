@@ -3,35 +3,14 @@
 //! of the app has written some of it, and is still written, so that the version before this one finds it where it looks.
 use super::books::{Book, Books, Paper, Rank, deletion_in, reactions_in, tip_in, votes_in};
 use super::shelf::{Message, Shelves};
-use crate::files::{hex, is_hex};
+use crate::files::hex;
 use crate::json::Json;
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
 
-/// The parts of a room that are each in a choice, beside its papers. Those with a colon came after the others.
-const PARTS: [&str; 16] = ["m", "v", ":vs", ":r", ":rs", ":d", ":t", ":n", ":cx", ":i", ":p", ":o", ":u", ":s", "amh", "ama"];
-
 /// The choice a part of a room is in.
 fn choice(room: &str, part: &str) -> String {
     if part.starts_with(':') { format!("hangout_{room}{part}_v") } else { format!("hangout_{room}_{part}") }
-}
-/// The choice that says how far the relay whose rooms are kept at `home` has handed a room over.
-fn place(room: &str, home: &str) -> String {
-    format!("hub_room_at|{home}|{room}")
-}
-fn home<'a>(room: &str, choice: &'a str) -> Option<&'a str> {
-    choice.strip_prefix("hub_room_at|")?.strip_suffix(room)?.strip_suffix('|')
-}
-
-/// The room that a choice of the app keeps something of. None for one that is about something else.
-pub fn room_of(name: &str) -> Option<&str> {
-    let room = match name.strip_prefix("hub_room_at|") {
-        Some(rest) => rest.rsplit_once('|')?.1,
-        None => name.strip_prefix("hangout_")?.split(['_', ':']).next()?,
-    };
-    let is_room = (1..=128).contains(&room.len()) && is_hex(room, room.len());
-    let is_part = home(room, name).is_some() || PARTS.into_iter().chain(Paper::ALL.map(Paper::name)).any(|part| choice(room, part) == name);
-    (is_room && is_part).then_some(room)
 }
 
 /// The messages of a room's file, with what its `tail` says of them since. The tail is lots of lines, each lot after a
@@ -101,7 +80,7 @@ impl Shelves {
     pub fn take_old(&mut self, room: &str, file: Option<(&[u8], &[u8])>, choices: &[(String, String)], now: i64) {
         let text = |part: &str| choices.iter().find(|it| it.0 == choice(room, part)).map_or("", |it| &it.1);
 
-        let is_whole = self.take_old_messages(room, file, [":d", "m", "amh"].map(text), now);
+        self.take_old_messages(room, file, [":d", "m", "amh"].map(text), now);
         let (said, seals) = self.sealed_news(room, [":r", ":rs"], text);
         for it in reactions_in(&said, &seals) {
             self.books(room, |books| books.react(&it));
@@ -127,36 +106,22 @@ impl Shelves {
                 self.books(room, |books| books.take_paper(paper, &rank, text));
             }
         }
-        for (name, at) in choices {
-            if let Some(home) = home(room, name)
-                && self.is_news(room, home, at.as_bytes(), b"")
-                && let Ok(at) = at.parse::<i64>()
-            {
-                // The relay is asked for all of it again where the other version wants that, and where what it handed
-                // over can't be read.
-                let had = self.books(room, |books| books.place(home).unwrap_or(0));
-                let at = if is_whole && at > 0 { at.max(had) } else { 0 };
-                self.books(room, |books| books.set_place(home, at));
-            }
-        }
     }
 
-    /// Whether all of them could be read.
-    fn take_old_messages(&mut self, room: &str, file: Option<(&[u8], &[u8])>, [deletions, messages, held]: [&str; 3], now: i64) -> bool {
+    fn take_old_messages(&mut self, room: &str, file: Option<(&[u8], &[u8])>, [deletions, messages, held]: [&str; 3], now: i64) {
         // Deletions go first, for nothing they took away to come back.
         for it in self.news(room, ":d", deletions).iter().filter_map(deletion_in) {
             self.books(room, |books| books.bury(&it));
             if it.writer.is_some() && self.shelf.message(room, &it.id).map(|had| had.author) == it.writer {
-                self.shelf.take_out(room, &it.id);
+                self.let_go(room, &it.id);
             }
         }
 
         let messages = match file {
-            Some((file, tail)) if file.is_empty() || self.is_news(room, "m", file, tail) => messages_in(file, tail),
+            Some((file, tail)) if self.is_news(room, "m", file, tail) => messages_in(file, tail),
             None if self.is_news(room, "m", messages.as_bytes(), b"") => messages_in(messages.as_bytes(), b""),
             _ => Some(Vec::new()),
         };
-        let is_whole = messages.is_some();
         let messages = messages.unwrap_or_default();
         for it in &messages {
             if self.shelf.message(room, &it.id).is_some_and(|had| is_newer(it, &had)) {
@@ -173,7 +138,6 @@ impl Shelves {
                 }
             });
         }
-        is_whole
     }
 
     /// What of a room the version before this one doesn't find as it is now, each by the name of its choice. Where
@@ -190,7 +154,7 @@ impl Shelves {
         all.into_iter().map(|(_, name, text)| (name, text)).collect()
     }
 
-    fn old_rows(&mut self, room: &str) -> String {
+    fn old_rows(&self, room: &str) -> String {
         list(&self.shelf.before(room, None, self.most).iter().rev().filter_map(row_of).collect::<Vec<_>>())
     }
 
@@ -223,9 +187,7 @@ impl Shelves {
             if books.knows_inside() {
                 all.push((":i", ids(Book::Inside)));
             }
-            let mut all: Vec<_> = all.into_iter().map(|(part, text)| (part.to_owned(), choice(room, part), text)).collect();
-            all.extend(books.each(Book::Places).map(|(home, line)| (home.to_owned(), place(room, home), line.said.clone())));
-            all
+            all.into_iter().map(|(part, text)| (part.to_owned(), choice(room, part), text)).collect()
         })
     }
 

@@ -1,7 +1,6 @@
 //! Where what is kept of spaces stands: over a database ([`super::database`]), or over memory, which is what a browser
 //! has. Both are a few plain ways to put rows and to find them; what is right to keep is not decided here.
 use super::books::{Book, Books, Line};
-use super::history::FEW;
 use crate::blocks::Block;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -24,23 +23,21 @@ pub fn units(id: &str) -> Vec<u8> {
 }
 
 pub trait Shelf: Send {
-    /// Every room something is kept of.
-    fn rooms(&mut self) -> Vec<String>;
-    /// Lets go of all that is kept of a room.
-    fn forget(&mut self, room: &str);
+    /// Lets go of all that is kept of every room.
+    fn forget(&mut self);
 
-    fn message(&mut self, room: &str, id: &str) -> Option<Message>;
+    fn message(&self, room: &str, id: &str) -> Option<Message>;
     /// Keeps a message, in place of the one with its id.
     fn put(&mut self, room: &str, message: &Message);
     fn take_out(&mut self, room: &str, id: &str);
-    fn count(&mut self, room: &str) -> usize;
+    fn count(&self, room: &str) -> usize;
     /// The `most` that stand last before a message, given by its time and its id, or last of all. The newest first.
-    fn before(&mut self, room: &str, place: Option<(i64, &str)>, most: usize) -> Vec<Message>;
+    fn before(&self, room: &str, place: Option<(i64, &str)>, most: usize) -> Vec<Message>;
     /// When the first was written, and its id.
-    fn first(&mut self, room: &str) -> Option<(i64, String)>;
+    fn first(&self, room: &str) -> Option<(i64, String)>;
 
     /// All that is in a room's books.
-    fn lines(&mut self, room: &str) -> Vec<(Book, String, Line)>;
+    fn lines(&self, room: &str) -> Vec<(Book, String, Line)>;
     /// Keeps a line, in place of the one of the same.
     fn write(&mut self, room: &str, book: Book, about: &str, line: &Line);
     fn strike(&mut self, room: &str, book: Book, about: &str, who: &str);
@@ -56,24 +53,29 @@ pub struct Shelves {
     pub(super) most: usize,
     /// The books that were asked for, by room.
     books: HashMap<String, Books>,
+    /// How many messages the rooms have that some were added to: counting them each time would take longer than all else.
+    pub(super) counts: HashMap<String, usize>,
 }
 
 impl Shelves {
     #[cfg(not(target_family = "wasm"))]
     pub fn in_database(database: crate::database::Database) -> Self {
-        Self { shelf: Box::new(super::database::Shelved(database)), most: super::history::MOST, books: HashMap::new() }
+        Self { shelf: Box::new(super::database::Shelved(database)), most: super::history::MOST, books: HashMap::new(), counts: HashMap::new() }
     }
-    /// From the blocks a browser kept; none where one of them makes no sense.
-    pub fn in_blocks(blocks: &[Block]) -> Option<Self> {
-        Some(Self { shelf: Box::new(Memory::from(blocks)?), most: FEW, books: HashMap::new() })
+    /// From the blocks a browser kept, with at most so many messages of a room; none where one of them makes no sense.
+    pub fn in_blocks(blocks: &[Block], most: usize) -> Option<Self> {
+        Some(Self { shelf: Box::new(Memory::from(blocks)?), most, books: HashMap::new(), counts: HashMap::new() })
     }
 
-    pub fn rooms(&mut self) -> Vec<String> {
-        self.shelf.rooms()
+    pub fn forget(&mut self) {
+        self.books.clear();
+        self.counts.clear();
+        self.shelf.forget();
     }
-    pub fn forget(&mut self, room: &str) {
-        self.books.remove(room);
-        self.shelf.forget(room);
+
+    /// The books of a room that were asked for before ([`Self::books`]).
+    pub fn read(&self, room: &str) -> &Books {
+        self.books.get(room).expect("the books of a room are open")
     }
 
     /// Does something with a room's books, and keeps what that changed in them.
@@ -89,6 +91,12 @@ impl Shelves {
             }
         }
         said
+    }
+
+    /// Takes out a message that is there.
+    pub(super) fn let_go(&mut self, room: &str, id: &str) {
+        self.shelf.take_out(room, id);
+        self.counts.entry(room.into()).and_modify(|it| *it -= 1);
     }
 
     /// Everything this turn changed is kept. What a browser is to write of it.
@@ -148,15 +156,13 @@ impl Memory {
 }
 
 impl Shelf for Memory {
-    fn rooms(&mut self) -> Vec<String> {
-        self.rooms.keys().cloned().collect()
-    }
-    fn forget(&mut self, room: &str) {
-        let Some(it) = self.rooms.remove(room) else { return };
-        self.changed.extend(it.books.keys().map(|book| Some(*book)).chain([None]).map(|part| (room.to_owned(), part)));
+    fn forget(&mut self) {
+        for (room, it) in std::mem::take(&mut self.rooms) {
+            self.changed.extend(it.books.keys().map(|book| Some(*book)).chain([None]).map(|part| (room.clone(), part)));
+        }
     }
 
-    fn message(&mut self, room: &str, id: &str) -> Option<Message> {
+    fn message(&self, room: &str, id: &str) -> Option<Message> {
         let room = self.rooms.get(room)?;
         room.placed.get(&(*room.times.get(id)?, units(id))).cloned()
     }
@@ -172,21 +178,21 @@ impl Shelf for Memory {
             room.placed.remove(&(at, units(id)));
         }
     }
-    fn count(&mut self, room: &str) -> usize {
+    fn count(&self, room: &str) -> usize {
         self.rooms.get(room).map_or(0, |room| room.placed.len())
     }
-    fn before(&mut self, room: &str, place: Option<(i64, &str)>, most: usize) -> Vec<Message> {
+    fn before(&self, room: &str, place: Option<(i64, &str)>, most: usize) -> Vec<Message> {
         let Some(room) = self.rooms.get(room) else { return Vec::new() };
         match place {
             Some((at, id)) => room.placed.range(..(at, units(id))).rev().take(most).map(|it| it.1.clone()).collect(),
             None => room.placed.values().rev().take(most).cloned().collect(),
         }
     }
-    fn first(&mut self, room: &str) -> Option<(i64, String)> {
+    fn first(&self, room: &str) -> Option<(i64, String)> {
         self.rooms.get(room)?.placed.values().next().map(|it| (it.at, it.id.clone()))
     }
 
-    fn lines(&mut self, room: &str) -> Vec<(Book, String, Line)> {
+    fn lines(&self, room: &str) -> Vec<(Book, String, Line)> {
         let books = self.rooms.get(room).into_iter().flat_map(|room| &room.books);
         let lines = books.flat_map(|(book, lines)| lines.iter().map(|((about, _), line)| (Book::ALL[*book as usize], about.clone(), line.clone())));
         lines.collect()

@@ -40,16 +40,13 @@ impl Shelved {
 }
 
 impl Shelf for Shelved {
-    fn rooms(&mut self) -> Vec<String> {
-        self.0.find("SELECT name FROM spaces ORDER BY name", [], |row| row.get(0))
-    }
-    fn forget(&mut self, room: &str) {
-        self.0.change(&format!("DELETE FROM space_messages WHERE space = {ROOM}"), [room]);
-        self.0.change(&format!("DELETE FROM space_books WHERE space = {ROOM}"), [room]);
-        self.0.change("DELETE FROM spaces WHERE name = ?1", [room]);
+    fn forget(&mut self) {
+        for table in ["space_messages", "space_books", "spaces"] {
+            self.0.change(&format!("DELETE FROM {table}"), []);
+        }
     }
 
-    fn message(&mut self, room: &str, id: &str) -> Option<Message> {
+    fn message(&self, room: &str, id: &str) -> Option<Message> {
         let of = format!("SELECT id, at, author, body FROM space_messages WHERE space = {ROOM} AND id = ?2");
         self.0.one(&of, params![room, units(id)], message)
     }
@@ -61,11 +58,11 @@ impl Shelf for Shelved {
     fn take_out(&mut self, room: &str, id: &str) {
         self.0.change(&format!("DELETE FROM space_messages WHERE space = {ROOM} AND id = ?2"), params![room, units(id)]);
     }
-    fn count(&mut self, room: &str) -> usize {
+    fn count(&self, room: &str) -> usize {
         let count = self.0.one(&format!("SELECT count(*) FROM space_messages WHERE space = {ROOM}"), [room], |row| row.get::<_, i64>(0));
         count.unwrap_or(0) as usize
     }
-    fn before(&mut self, room: &str, place: Option<(i64, &str)>, most: usize) -> Vec<Message> {
+    fn before(&self, room: &str, place: Option<(i64, &str)>, most: usize) -> Vec<Message> {
         let of =
             |place: &str| format!("SELECT id, at, author, body FROM space_messages WHERE space = {ROOM} {place} ORDER BY at DESC, id DESC LIMIT ?2");
         let most = most as i64;
@@ -74,12 +71,12 @@ impl Shelf for Shelved {
             None => self.0.find(&of(""), params![room, most], message),
         }
     }
-    fn first(&mut self, room: &str) -> Option<(i64, String)> {
+    fn first(&self, room: &str) -> Option<(i64, String)> {
         let of = format!("SELECT at, id FROM space_messages WHERE space = {ROOM} ORDER BY at, id LIMIT 1");
         self.0.one(&of, [room], |row| Ok((row.get(0)?, id(row.get(1)?))))
     }
 
-    fn lines(&mut self, room: &str) -> Vec<(Book, String, Line)> {
+    fn lines(&self, room: &str) -> Vec<(Book, String, Line)> {
         let of = format!("SELECT book, about, who, first, last, said FROM space_books WHERE space = {ROOM}");
         let lines = self.0.find(&of, [room], |row| {
             let line = Line { who: row.get(2)?, first: row.get(3)?, last: row.get(4)?, said: row.get(5)? };

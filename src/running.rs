@@ -9,6 +9,8 @@ use crate::blocks::Block;
 use crate::calls::Outcome;
 use crate::chats::{ChatState, Chats};
 use crate::circles::{CircleDid, Circles};
+#[cfg(not(target_family = "wasm"))]
+use crate::database::Database;
 use crate::friends::Friends;
 use crate::friends::groups::Groups;
 use crate::friends::outside::{FriendRecords, GroupMember, GroupRecord, NetSent, SpaceRead, Stands};
@@ -25,6 +27,7 @@ use crate::open_chat::{self, OpenChats};
 use crate::people::outside::{FriendNews, Way, Went, WhoIs};
 use crate::people::{Did, NameChange, People};
 use crate::rail;
+use crate::spaces::room::{RoomKey, RoomMessage, RoomSent, RoomWay, Rooms};
 use crate::wire::{In, Out, Put, Take};
 use crate::{calls, wire};
 use std::cell::Cell;
@@ -151,6 +154,27 @@ questions! {
     /// or for those that are there alone. Whether it went.
     pub fn send_mine(kind: &str, body: &str, keep: bool) -> bool;
 
+    /// Has `words` signed in a space's room by whoever goes by the id `by`: the room's own person, or by a key they had
+    /// before. None where they can't, or the person let ten seconds go by.
+    pub fn room_sign(room: u32, by: &str, words: &[u8]) -> Vec<u8>;
+    /// Seals `packet`, in JSON, with the key named, and sends it to the room, or to one person there. What is to be kept has
+    /// gone once the relay says it has it, or where it never says so.
+    pub fn room_send(room: u32, packet: &str, key: RoomKey, to: Option<&str>, way: RoomWay) -> RoomSent;
+    /// Goes into the room on the relay, or asks in again: with `all` to be handed everything it keeps, and else what came since
+    /// the last mark ([`room_kept`]). Who is there. None where it can't be reached: once it can, the turn `room_joined` says so.
+    pub fn room_join(room: u32, all: bool) -> Vec<String>;
+    pub fn room_leave(room: u32);
+    /// Which of these messages may stand by the circle: whether an agent has its person's word for it, whether a plugin's card
+    /// is by one who may post it, whether it was paid for. `past`: they were said a while ago.
+    pub fn room_admits(room: u32, messages: Vec<RoomMessage>, past: bool) -> Vec<bool>;
+    /// Someone said something in the room that is for another part of the app, in JSON: that they are typing, their picture or
+    /// that they ask for one, what a blend's circles tell one another, that an agent may write for nobody any more. `sync?` is
+    /// said where this device hands over what they missed, and may tell them which agents those are.
+    pub fn room_pass(room: u32, from: &str, packet: &str);
+    /// Whether all that the relay handed over up to `mark` is kept, and need not be asked for again.
+    pub fn room_kept(room: u32, mark: i64, all: bool);
+    /// Whether what a turn began with this `task` was done.
+    pub fn room_done(room: u32, task: u32, went: bool);
     /// Signs `words` with the key of the account `by`: the one that is signed in to, or the one it goes on from.
     pub fn sign(by: &str, words: &[u8]) -> Vec<u8>;
     /// Keeps the circles' keys in the system's key store.
@@ -368,6 +392,9 @@ macro_rules! engines {
             $( $(#[doc = $doc])* pub $name: Part<$engine>, )*
             /// What was kept in blocks, each engine's until it begins with them.
             pub blocks: Vec<Block>,
+            /// The device's database, once the first engine that has something in it opened it.
+            #[cfg(not(target_family = "wasm"))]
+            pub database: Option<Database>,
             open: bool,
             kept: HashMap<String, String>,
             timers: BTreeMap<&'static str, (i64, Due)>,
@@ -403,6 +430,8 @@ engines! {
     rail: rail::Order,
     /// Conversations with friends.
     chats: Chats,
+    /// The rooms of spaces.
+    rooms: Rooms,
     /// The circles.
     circles: Circles,
     /// The links to relays, and the switchboard.
@@ -613,13 +642,15 @@ pub mod tests {
         pub seen: Vec<Seen>,
         pub kept: HashMap<String, String>,
         blocks: BTreeMap<String, Vec<u8>>,
+        /// The database it keeps things in; none where it does as a browser.
+        pub file: Option<String>,
     }
 
     impl Device {
         pub fn new<'a>(kept: impl IntoIterator<Item = (&'a str, &'a str)>) -> Self {
             let kept = kept.into_iter().map(|(name, value)| (name.to_owned(), value.to_owned())).collect();
             let (core, blocks) = (Core::default(), BTreeMap::new());
-            let mut device = Self { core, now: 0, wake: None, asked: vec![], written: vec![], seen: vec![], kept, blocks };
+            let mut device = Self { core, now: 0, wake: None, asked: vec![], written: vec![], seen: vec![], kept, blocks, file: None };
             device.open_again();
             device
         }
@@ -631,7 +662,10 @@ pub mod tests {
             self.turn(_begin);
             self.turn(|core| _know(core, kept, blocks));
             self.turn(crate::rail::rail_begin);
-            self.turn(|core| crate::chats::chats_begin(core, None, None, 0, None, false)).unwrap();
+            let file = self.file.clone();
+            self.turn(|core| crate::chats::chats_begin(core, file.as_deref(), None, 0, None, false)).unwrap();
+            self.turn(|core| crate::spaces::room::rooms_begin(core, None)).unwrap();
+            self.turn(|core| crate::spaces::room::rooms_names(core, vec![], vec![], "Member {id}"));
         }
 
         pub fn turn<T>(&mut self, what: impl FnOnce(&mut Core) -> T) -> T {

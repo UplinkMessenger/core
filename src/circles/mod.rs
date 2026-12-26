@@ -33,7 +33,7 @@ mod tests;
 mod turns;
 pub(crate) mod welcome;
 
-pub use blend::Tag;
+pub use blend::{Place, Tag, may_moderate};
 pub use engine::{Circles, Moved};
 pub use people::circles_moved;
 pub use record::{HUES, Record, Space, SpaceKind, SpaceWriters, owner_move_words};

@@ -79,6 +79,7 @@ static PARTS: &[&[&[calls::Call]]] = &[
     open_chat::going::CALLS,
     open_chat::later::CALLS,
     open_chat::given::CALLS,
+    spaces::room::CALLS,
     friends::CALLS,
     friends::groups::CALLS,
     circles::CALLS,

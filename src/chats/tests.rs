@@ -121,8 +121,8 @@ enum Kept {
 impl Kept {
     fn shelf(&self, device: &Device) -> Desk {
         match self {
-            Self::File(path) => open(Some(path.to_str().unwrap()), None, &[], 0, false).unwrap(),
-            Self::Blocks => open(None, None, &device.blocks(), 0, false).unwrap(),
+            Self::File(path) => open(&mut Core::default(), Some(path.to_str().unwrap()), None, false).unwrap(),
+            Self::Blocks => in_memory(&mut device.blocks()).unwrap(),
         }
     }
 }
@@ -987,7 +987,7 @@ fn a_page_that_ends_between_two_blocks_gives_out_no_number_twice() {
 
 #[test]
 fn many_find_room_in_one_place() {
-    for shelf in [in_memory(&[]).unwrap(), Desk::over(database::Database::over(Database::open(None, 0, false).unwrap(), None))] {
+    for shelf in [in_memory(&mut Vec::new()).unwrap(), Desk::over(database::Database::over(Database::open(None, 0, false).unwrap(), None))] {
         let mut chats = Chats::on(shelf, 0, Marks::default());
         let t = chats.thread("@maya", 0);
         let mut times: Vec<i64> = (0..300).map(|n| n * 10_000).collect();
@@ -1062,7 +1062,7 @@ fn a_damaged_database_is_put_aside_and_a_newer_one_refused() {
     assert_eq!(begin("newer").ok(), Some(true));
     rusqlite::Connection::open(folder.file("newer")).unwrap().pragma_update(None, "user_version", 99).unwrap();
     assert_eq!(begin("newer").err().unwrap().0, "it was written by a newer version");
-    assert!(open(None, None, &[Block { name: "rows-0".into(), bytes: Some(b"[".to_vec()) }], 0, false).is_err());
+    assert!(in_memory(&mut vec![Block { name: "rows-0".into(), bytes: Some(b"[".to_vec()) }]).is_err());
 }
 
 #[test]

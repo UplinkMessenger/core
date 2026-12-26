@@ -1,12 +1,12 @@
 //! What is said in a space and who may say it: messages, the packets they go in, rosters, and what each author signs.
 //! And what a device keeps of it ([`kept`]).
-#![allow(dead_code)] // until the app asks it
 mod cards;
 pub(crate) mod file;
 mod kept;
 mod message;
 mod packets;
 mod polls;
+pub mod room;
 pub(crate) mod roster;
 mod seals;
 #[cfg(test)]

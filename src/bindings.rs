@@ -53,7 +53,7 @@ pub fn dart() -> String {
         let each: Vec<_> =
             args.iter().map(|(name, shape)| if args.len() > 2 { format!("{}: {}", camel(name), read(shape)) } else { read(shape) }).collect();
         let asked = format!("host.{}({})", camel(question.name), each.join(", "));
-        let line = answer.as_ref().map_or(asked.clone(), |answer| put(answer, &format!("await {asked}")));
+        let line = answer.as_ref().map_or(asked.clone(), |answer| put(answer, &format!("(await {asked})")));
         writeln!(to, "    case {number}:\n      {line};").unwrap();
     }
     to.push_str("  }\n}\n");

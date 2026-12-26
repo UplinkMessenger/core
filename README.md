@@ -42,7 +42,7 @@ What has to be remembered lives in a [`Core`](src/running.rs). An app has one, a
 
 So the same turns in the same order always end the same way, and a test can play days of them in a moment. A turn that fails takes with it all that core knew. The app opens it again from what was kept, and its watches go on.
 
-Seven things live in one so far: the order of the app's rail ([src/rail.rs](src/rail.rs)), friends ([src/people](src/people/)), conversations with them ([src/chats](src/chats/)), how what is said in them goes between devices ([src/friends](src/friends/)), circles with their rooms and keys ([src/circles](src/circles/)), the network ([src/net](src/net/)), that is the links to relays, the switchboard that finds the way to someone, where an account and its other devices are, who goes on under new keys, and which relay to use; and the chat that is open, with what waits for later ([src/open_chat](src/open_chat/)).
+Eight things live in one so far: the order of the app's rail ([src/rail.rs](src/rail.rs)), friends ([src/people](src/people/)) and conversations with them ([src/chats](src/chats/)), how what is said in those goes between devices ([src/friends](src/friends/)), circles with their rooms and keys ([src/circles](src/circles/)), the chats of spaces ([src/spaces/room](src/spaces/room/)), the chat that is open, with what waits for later ([src/open_chat](src/open_chat/)), and the network ([src/net](src/net/)): the links to relays, the switchboard that finds the way to someone, where an account and its other devices are, who goes on under new keys, and which relay to use.
 
 ### Where things are
 
@@ -56,7 +56,7 @@ Seven things live in one so far: the order of the app's rail ([src/rail.rs](src/
 | [src/chats](src/chats/) | Conversations with friends |
 | [src/friends](src/friends/) | Who is a friend, what goes to them and to groups of them until they have it, and how the account's devices come to hold the same |
 | [src/open_chat](src/open_chat/) | One chat as it is read and written in, of any kind: the rows its messages make, where a message goes and what a failure does, and what waits for later |
-| [src/spaces](src/spaces/) | What is said in a space and who may say it, and what a device keeps of it |
+| [src/spaces](src/spaces/) | What is said in a space and who may say it, what a device keeps of it, and in `room` all that happens in its chat |
 | [src/circles](src/circles/) | A circle's signed record, every change to it, and the keys its members share |
 | [src/linked](src/linked/) | The chats of accounts at other apps: what is held, shown and kept of them, and which of them deserve an alert |
 | [src/helpers](src/helpers/) | How the programs that talk to those apps are spoken with, one for each: their lines, signing in and out, what each says and is asked for, and which program is fetched |

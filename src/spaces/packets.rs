@@ -428,12 +428,13 @@ impl Ask {
         start(id, 12)
     }
 
-    /// Which of `held` they lack: those from the oldest they name on that they don't, or where they named none, those newer
-    /// than their newest.
-    pub fn lacks<'a>(&self, held: &'a [Message]) -> Vec<&'a Message> {
-        let newer = |it: &&Message| it.at > self.since;
-        let Some(have) = &self.have else { return held.iter().filter(newer).collect() };
-        let (have, from) = (have.iter().map(|it| &**it).collect::<HashSet<_>>(), self.from.unwrap_or(0));
-        held.iter().filter(|it| (it.at >= from || newer(it)) && !have.contains(&*Self::mark(&it.id))).collect()
+    /// Which messages they lack, by id and time: those from the oldest they name on that they don't, or where they named
+    /// none, those newer than their newest.
+    pub fn lacks(&self) -> impl Fn(&str, i64) -> bool {
+        let have: Option<HashSet<_>> = self.have.as_ref().map(|it| it.iter().map(|it| &**it).collect());
+        move |id, at| match &have {
+            Some(have) => (at >= self.from.unwrap_or(0) || at > self.since) && !have.contains(&*Self::mark(id)),
+            None => at > self.since,
+        }
     }
 }

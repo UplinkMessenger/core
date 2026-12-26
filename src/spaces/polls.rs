@@ -43,11 +43,6 @@ pub struct Tally {
 }
 
 impl Poll {
-    /// A poll to ask, tidied; none with fewer than two answers.
-    pub fn new(options: &[&str], multi: bool, shown: bool) -> Option<Self> {
-        Self { options: options.iter().filter_map(|it| answer(it)).take(MOST).collect(), multi, gathering: None, shown }.whole()
-    }
-
     pub fn read(j: &Json, shown: bool) -> Option<Self> {
         let options = j.get("o")?.list()?.iter().take(MOST).filter_map(|it| answer(&it.text()?)).collect();
         let gathering = match j.get("g").and_then(Json::list) {
@@ -114,18 +109,6 @@ impl Poll {
             }
         }
         out
-    }
-}
-
-impl Vote {
-    /// From `[choices, at]`, as kept and handed on.
-    pub fn read(j: &Json) -> Option<Self> {
-        let [choices, at] = j.list()? else { return None };
-        Some(Self { choices: choices.list()?.iter().filter_map(Json::int).collect(), at: at.int()? })
-    }
-
-    pub fn write(&self) -> Json {
-        crate::json!([self.choices.clone(), self.at])
     }
 }
 

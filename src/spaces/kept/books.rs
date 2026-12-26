@@ -45,8 +45,6 @@ crate::names! {
         Signing,
         /// By [`Paper`].
         Papers,
-        /// How far the relay has handed the room over, by where it keeps it.
-        Places,
         /// What is known of how the room was kept before (`carry`), by its parts.
         Before,
     }
@@ -102,7 +100,7 @@ impl Book {
             Self::Awaiting | Self::Unsent | Self::Signing => 200,
             Self::Unsaid => 100,
             // The first two have an order of their own to go in, and of the rest there are few.
-            Self::Votes | Self::Held | Self::Papers | Self::Places | Self::Before => usize::MAX,
+            Self::Votes | Self::Held | Self::Papers | Self::Before => usize::MAX,
         }
     }
 }
@@ -421,6 +419,10 @@ impl Books {
         self.word(book, about, who).is_some_and(|had| had.at > at || (had.at == at && (!sealed || had.seal.is_some())))
     }
 
+    fn next(&self, book: Book, about: &str, who: &str, now: i64) -> i64 {
+        self.word(book, about, who).map_or(now, |had| now.max(had.at.saturating_add(1)))
+    }
+
     /// Puts the seal on a word of this device's own, signed after it was taken, where it still is what is held.
     fn sign(&mut self, book: Book, about: &str, who: &str, at: i64, seal: &str) -> bool {
         let Some(mut had) = self.word(book, about, who).filter(|had| had.at == at && had.seal.as_deref() != Some(seal)) else { return false };
@@ -447,6 +449,10 @@ impl Books {
     }
     pub fn has_reaction(&self, message: &str, person: &str, emoji: &str, at: i64, sealed: bool) -> bool {
         self.has(Book::Reactions, message, &by_emoji(person, emoji), at, sealed)
+    }
+    /// When a person's word on an emoji is said to be, said at `now`: after their last, though it was by another clock.
+    pub fn next_reaction(&self, message: &str, person: &str, emoji: &str, now: i64) -> i64 {
+        self.next(Book::Reactions, message, &by_emoji(person, emoji), now)
     }
     pub fn sign_reaction(&mut self, message: &str, person: &str, emoji: &str, at: i64, seal: &str) -> bool {
         self.sign(Book::Reactions, message, &by_emoji(person, emoji), at, seal)
@@ -514,9 +520,9 @@ impl Books {
     pub fn sign_vote(&mut self, poll: &str, voter: &str, at: i64, seal: &str) -> bool {
         self.sign(Book::Votes, poll, voter, at, seal)
     }
-    /// When a vote cast at `now` is said to be: after the voter's last, though the clock has not moved on since.
+    /// The same of a vote.
     pub fn next_vote(&self, poll: &str, voter: &str, now: i64) -> i64 {
-        self.word(Book::Votes, poll, voter).map_or(now, |had| now.max(had.at.saturating_add(1)))
+        self.next(Book::Votes, poll, voter, now)
     }
 
     /// The votes of a poll, in the order people first voted.
@@ -653,15 +659,13 @@ pub fn tip_in(it: &Json) -> Option<Tip> {
 
 /// What waits for a moderator, and who let what through.
 impl Books {
-    /// Holds a message back, or has the one that is held say something else. Of too many the one written first goes.
-    pub fn hold(&mut self, message: &Message) {
+    /// Holds a message back, or has the one that is held say something else. Of too many the one written first goes: its id.
+    pub fn hold(&mut self, message: &Message) -> Option<String> {
         let said = serde_json::to_string(message).expect("a message can be written");
         self.write(Book::Held, &message.id, "", said);
-        if self.books[Book::Held as usize].order.len() > HELD
-            && let Some(first) = self.held().first()
-        {
-            self.strike(Book::Held, &first.id, "");
-        }
+        let first = (self.books[Book::Held as usize].order.len() > HELD).then(|| self.held().swap_remove(0).id)?;
+        self.strike(Book::Held, &first, "");
+        Some(first)
     }
     /// What is held, by when it was written.
     pub fn held(&self) -> Vec<Message> {
@@ -721,6 +725,9 @@ impl Books {
         self.write(book, &place.to_string(), "", said.to_string());
         (place, first)
     }
+    pub fn first(&self, book: Book) -> Option<Packet> {
+        self.each(book).find_map(|it| packet_in(book, it))
+    }
     /// All that wait, the first first.
     pub fn waiting(&self, book: Book) -> Vec<Packet> {
         self.each(book).filter_map(|it| packet_in(book, it)).collect()
@@ -739,7 +746,7 @@ fn packet_in(book: Book, (place, line): (&str, &Line)) -> Option<Packet> {
     Some(Packet { place: place.parse().ok()?, what: it.remove("w")?, keep, reaction })
 }
 
-/// Papers, and the relay's place.
+/// Papers.
 impl Books {
     /// Takes a signed paper, as it is written, where it is newer than the one held.
     pub fn take_paper(&mut self, paper: Paper, rank: &Rank, words: &str) -> bool {
@@ -761,14 +768,5 @@ impl Books {
     pub fn paper(&self, paper: Paper) -> Option<String> {
         let said = Json::read(&self.line(Book::Papers, paper.name(), "")?.said)?;
         said.list()?.last()?.str().map(Into::into)
-    }
-
-    /// How far the relay whose rooms are kept at `home` has handed the room over. It is kept in the turn that keeps what
-    /// came, so the one is never without the other.
-    pub fn place(&self, home: &str) -> Option<i64> {
-        self.line(Book::Places, home, "")?.said.parse().ok()
-    }
-    pub fn set_place(&mut self, home: &str, at: i64) {
-        self.write(Book::Places, home, "", at.to_string());
     }
 }

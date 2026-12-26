@@ -16,6 +16,7 @@ use crate::blocks::{Block, take_own};
 use crate::calls::Refusal;
 use crate::friends::{chats_closed, chats_opened, read_here};
 use crate::running::{Core, Engine};
+use crate::spaces::room::Rooms;
 use crate::{calls, wire};
 #[cfg(not(target_family = "wasm"))]
 pub use database::{FIRST_READ, ON_THE_WAY, TABLES};
@@ -132,17 +133,20 @@ calls! {
             let now = core.now;
             // Let go of first: a database is open once.
             chats_end(core);
-            let shelf = open(file, old_form, &take_own(&mut core.blocks, shelf::is_own), now, again).map_err(Refusal)?;
+            let shelf = open(core, file, old_form, again).map_err(Refusal)?;
             let mut chats = Chats::on(shelf, base, Marks::kept(core.kept(MARKS)));
             let read = chats.catch_up(record, now)?;
             *core.chats = chats;
             chats_opened(core);
             Ok(read)
         }
-        /// Lets go of them, and of the file they are in.
+        /// Lets go of them and of the file they are in, and so of all else that is in it.
         pub fn chats_end(core: &mut Core) {
             chats_closed(core);
             *core.chats = Chats::default();
+            *core.rooms = Rooms::default();
+            #[cfg(not(target_family = "wasm"))]
+            drop(core.database.take());
         }
         /// All of them in the form they had before.
         pub fn chats_export(core: &mut Core) -> Vec<u8> {
@@ -557,21 +561,18 @@ struct Chat {
 }
 
 #[cfg(not(target_family = "wasm"))]
-fn open(file: Option<&str>, old_form: Option<&str>, blocks: &[Block], now: i64, again: bool) -> Result<Desk, String> {
-    match file {
-        Some(file) => {
-            let file = crate::database::Database::open(Some(file.as_ref()), now, again)?;
-            Ok(Desk::over(database::Database::over(file, old_form.map(AsRef::as_ref))))
-        }
-        None => in_memory(blocks),
-    }
+fn open(core: &mut Core, file: Option<&str>, old_form: Option<&str>, again: bool) -> Result<Desk, String> {
+    let Some(file) = file else { return in_memory(&mut core.blocks) };
+    let file = crate::database::Database::open(Some(file.as_ref()), core.now, again)?;
+    core.database = Some(file.clone());
+    Ok(Desk::over(database::Database::over(file, old_form.map(AsRef::as_ref))))
 }
 #[cfg(target_family = "wasm")]
-fn open(_: Option<&str>, _: Option<&str>, blocks: &[Block], _: i64, _: bool) -> Result<Desk, String> {
-    in_memory(blocks)
+fn open(core: &mut Core, _: Option<&str>, _: Option<&str>, _: bool) -> Result<Desk, String> {
+    in_memory(&mut core.blocks)
 }
-fn in_memory(blocks: &[Block]) -> Result<Desk, String> {
-    Ok(Desk::over(Memory::from(blocks).ok_or("what was kept can't be read")?))
+fn in_memory(blocks: &mut Vec<Block>) -> Result<Desk, String> {
+    Ok(Desk::over(Memory::from(&take_own(blocks, shelf::is_own)).ok_or("what was kept can't be read")?))
 }
 
 fn shown(row: Row) -> ChatRow {

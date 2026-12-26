@@ -35,7 +35,8 @@ impl Shelves {
         }
         // What is among the messages waits for no moderator.
         self.books(room, |books| new.iter().for_each(|id| drop(books.let_go(id))));
-        let (mut left, mut gone) = (self.shelf.count(room), Vec::new());
+        let mut left = self.counts.get(room).map_or_else(|| self.shelf.count(room), |it| it + new.len());
+        let mut gone = Vec::new();
         while left > FEW {
             let Some((at, id)) = self.shelf.first(room) else { break };
             if left <= self.most && at >= now.saturating_sub(MONTH) {
@@ -45,6 +46,7 @@ impl Shelves {
             gone.push(id);
             left -= 1;
         }
+        self.counts.insert(room.into(), left);
         Added { new, gone }
     }
 
@@ -62,7 +64,7 @@ impl Shelves {
         let held = self.books(room, |books| books.let_go(id));
         let here = self.shelf.message(room, id);
         if here.is_some() {
-            self.shelf.take_out(room, id);
+            self.let_go(room, id);
         }
         here.or(held)
     }
@@ -75,12 +77,12 @@ impl Shelves {
         Some(it)
     }
 
-    pub fn message(&mut self, room: &str, id: &str) -> Option<Message> {
+    pub fn message(&self, room: &str, id: &str) -> Option<Message> {
         self.shelf.message(room, id)
     }
 
     /// The newest `most`, or the newest before the one at this time with this id. The newest first.
-    pub fn page(&mut self, room: &str, before: Option<(i64, &str)>, most: usize) -> Vec<Message> {
+    pub fn page(&self, room: &str, before: Option<(i64, &str)>, most: usize) -> Vec<Message> {
         self.shelf.before(room, before, most)
     }
 }

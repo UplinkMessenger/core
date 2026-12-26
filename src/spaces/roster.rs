@@ -48,7 +48,7 @@ impl Perm {
         if in_thread { Self::Comment } else { Self::Chat }
     }
 
-    fn named(name: &str) -> Option<Self> {
+    pub fn named(name: &str) -> Option<Self> {
         PERMS.iter().find(|it| it.1 == name).map(|it| it.0)
     }
 }
@@ -98,17 +98,7 @@ impl Role {
         Self::new(LISTENER, "Listener", 5, [Perm::Chat])
     }
 
-    /// The colour its people's names are drawn in; none for the text's own.
-    pub fn shown_color(&self) -> Option<&str> {
-        let usual = match &*self.id {
-            ADMIN => Some("#e74c3c"),
-            MODERATOR => Some("#3498db"),
-            _ => None,
-        };
-        self.color.as_deref().or(usual)
-    }
-
-    fn read(j: &Json) -> Option<Self> {
+    pub fn read(j: &Json) -> Option<Self> {
         let names: Vec<_> = j.get("p")?.list()?.iter().map(said).collect();
         let known = |key: &str| matches!(key, "id" | "n" | "p" | "r" | "c");
         Some(Self {
@@ -116,7 +106,7 @@ impl Role {
             name: j.get("n").filter(|it| it.text().is_some())?.clone(),
             perms: names.iter().filter_map(|it| Perm::named(it)).collect(),
             rank: j.get("r")?.int()?,
-            color: j.get_text("c").filter(|it| super::cards::is_color(it)).map(|it| it.to_ascii_lowercase()),
+            color: j.get_text("c").and_then(|it| color(&it)),
             other: Map(j.map()?.0.iter().filter(|(key, one)| !known(key) && !one.is_null()).cloned().collect()),
             other_perms: names.into_iter().filter(|it| Perm::named(it).is_none()).collect(),
         })
@@ -132,6 +122,11 @@ impl Role {
         put(&mut out, "c", self.color.as_deref());
         out.into()
     }
+}
+
+/// A colour as a role has it.
+pub fn color(text: &str) -> Option<String> {
+    super::cards::is_color(text).then(|| text.to_ascii_lowercase())
 }
 
 /// The roles of a roster that names none.
@@ -252,6 +247,12 @@ impl Roster {
             && self.role(ADMIN).is_some()
             && self.role(&self.newcomer).is_some()
             && self.newcomer != ADMIN
+    }
+
+    /// Whether it takes the place of `held`. Of two of one version the one whose signature sorts last does, on every device.
+    pub fn replaces(&self, held: &Self) -> bool {
+        let signature = |it: &Self| it.signature.clone().unwrap_or_default();
+        self.version > held.version || (self.version == held.version && units::order(&signature(self), &signature(held)).is_gt())
     }
 
     fn owner_id(&self) -> Option<String> {
@@ -388,9 +389,9 @@ impl Notice {
         format!("ghost-hangout {}|{out}", self.kind.names().0).into_bytes()
     }
 
-    /// Whether to believe it in `room`: it is signed by who it says, and they may.
-    pub fn trusted(&self, room: &str, roster: &Roster) -> bool {
-        roster.can_manage(&self.by) && holds(&self.by, &self.key, &self.signature, &self.words_to_sign(room))
+    /// Whether it is signed by who it says, in `room`. Whether they may is the roster's.
+    pub fn is_signed(&self, room: &str) -> bool {
+        holds(&self.by, &self.key, &self.signature, &self.words_to_sign(room))
     }
 
     /// Whether it takes the place of `held`. Of two of one version the one whose signature sorts last does, on every device.

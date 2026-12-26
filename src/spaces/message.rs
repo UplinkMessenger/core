@@ -202,6 +202,11 @@ impl Message {
         self.seal.is_some() && (self.edited.is_none() || (self.edit_seal.is_some() && self.sealed_words.is_some()))
     }
 
+    /// Whether it is `had` with the seals that one lacks.
+    pub fn is_seal_of(&self, had: &Self) -> bool {
+        self.can_be_handed_on() && !had.can_be_handed_on() && self.unsealed() == had.unsealed()
+    }
+
     /// The message with its words changed, and the edit's own seal where it came with one. `first` is the hash of the words
     /// the message was sealed with, where that is known from elsewhere.
     pub fn edit(&self, text: &str, mentions: Vec<Mention>, at: i64, seal: Option<String>, first: Option<String>) -> Self {

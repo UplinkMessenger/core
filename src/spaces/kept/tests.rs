@@ -1,17 +1,16 @@
 use super::books::*;
-use super::carry::room_of;
-use super::history::Arriving;
+use super::history::{Arriving, FEW};
 use super::shelf::{Message, Shelves};
 use crate::blocks::Block;
 use crate::json::Json;
 use crate::text::base64;
+use crate::time::DAY;
 use crate::{database::Database, json};
 use serde::Deserialize;
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap};
 
 const ROOM: &str = "ab01";
-const DAY: i64 = 24 * 60 * 60 * 1000;
 
 /// What the Dart answered that kept these before (`vectors/shelves_v1.json`).
 #[derive(Deserialize)]
@@ -96,7 +95,7 @@ impl Device {
         let path = std::env::temp_dir().join(format!("uplink-core-{}-spaces-{name}.db", std::process::id()));
         [Some(path), None].map(|path| {
             path.iter().for_each(|path| gone(path));
-            let mut it = Self { shelves: Shelves::in_blocks(&[]).unwrap(), path, blocks: BTreeMap::new(), choices: BTreeMap::new() };
+            let mut it = Self { shelves: Shelves::in_blocks(&[], FEW).unwrap(), path, blocks: BTreeMap::new(), choices: BTreeMap::new() };
             it.open_again();
             it
         })
@@ -107,7 +106,7 @@ impl Device {
     /// What was not kept by a turn that ended is lost.
     fn open_again(&mut self) {
         let blocks: Vec<_> = self.blocks.iter().map(|(name, bytes)| Block { name: name.clone(), bytes: Some(bytes.clone()) }).collect();
-        self.shelves = Shelves::in_blocks(&blocks).unwrap();
+        self.shelves = Shelves::in_blocks(&blocks, FEW).unwrap();
         if let Some(path) = &self.path {
             self.shelves = Shelves::in_database(Database::open(Some(path), 0, false).unwrap());
         }
@@ -163,7 +162,7 @@ fn as_many_messages_stay_as_did_in_dart() {
     let recorded = recorded();
     let few = recorded.few.iter().map(|(n, kept)| (*n, 1, 0, 1 << 41, *kept, None));
     for (is_browser, (n, step, start, now, kept, first)) in recorded.kept.into_iter().map(|it| (false, it)).chain(few.map(|it| (true, it))) {
-        let shelves = if is_browser { Shelves::in_blocks(&[]) } else { Some(Shelves::in_database(Database::open(None, 0, false).unwrap())) };
+        let shelves = if is_browser { Shelves::in_blocks(&[], FEW) } else { Some(Shelves::in_database(Database::open(None, 0, false).unwrap())) };
         let mut shelves = shelves.unwrap();
         let all: Vec<_> = (0..n).map(|i| message(&format!("m{i:05}"), start + i * step)).collect();
         let added = shelves.add(ROOM, all, now);
@@ -431,13 +430,14 @@ fn a_room_of_an_older_version_is_taken_in_and_written_for_it_again() {
             device.shelves.books(&room.room, |it| it.forget_before());
             let mut expected = room.choices.clone();
             expected.insert(format!("hangout_{}_m", room.room), format!("[{}]", room.messages.join(",")));
-            expected.retain(|_, text| !["[]", "{}"].contains(&text.as_str()));
+            // How far the relay is stays where it was.
+            expected.retain(|name, text| !["[]", "{}"].contains(&text.as_str()) && name.starts_with("hangout_"));
             let old: BTreeMap<_, _> = device.shelves.give_old(&room.room).into_iter().collect();
             assert_eq!(old.keys().collect::<Vec<_>>(), expected.keys().collect::<Vec<_>>());
-            old.iter().for_each(|(name, text)| assert_eq!((text, room_of(name)), (&expected[name], Some(room.room.as_str())), "{name}"));
+            old.iter().for_each(|(name, text)| assert_eq!(text, &expected[name], "{name}"));
 
             // Whoever finds that takes the same from it.
-            let mut other = Shelves::in_blocks(&[]).unwrap();
+            let mut other = Shelves::in_blocks(&[], FEW).unwrap();
             other.take_old(&room.room, None, &old.into_iter().collect::<Vec<_>>(), room.now);
             assert_eq!(other.give_old(&room.room), []);
             assert_eq!(other.page(&room.room, None, 1000), all);
@@ -557,41 +557,43 @@ fn a_message_too_old_to_stay_is_gone_as_it_comes() {
         let added = device.shelves.add(ROOM, vec![message("old", 5)], 41 * DAY);
         assert_eq!((added.new, added.gone), (vec!["old".to_owned()], vec!["old".to_owned()]));
         assert_eq!(device.ids().len(), 300);
+        // Where one was taken out, there is room for one more.
+        device.shelves.take_out(ROOM, "n7");
+        assert!(device.shelves.add(ROOM, vec![message("old", 5)], 41 * DAY).gone.is_empty());
+        assert_eq!(device.shelves.add(ROOM, vec![message("new", 41 * DAY)], 41 * DAY).gone, ["old"]);
     }
 }
 
 #[test]
-fn what_came_and_how_far_the_relay_is_are_kept_together_or_not_at_all() {
+fn what_a_turn_changed_is_kept_whole_or_not_at_all() {
     for mut device in Device::both("together") {
         device.shelves.add(ROOM, vec![message("a", 5)], 9);
-        device.books(|it| it.set_place("https://one.example", 5));
+        device.books(|it| it.name("ann", "Ann"));
         device.restart();
         // This turn never ends.
         device.shelves.add(ROOM, vec![message("b", 6)], 9);
-        device.books(|it| it.set_place("https://one.example", 6));
+        device.books(|it| it.name("ann", "Anna"));
         device.open_again();
         assert_eq!(device.ids(), ["a"]);
-        assert_eq!(device.books(|it| (it.place("https://one.example"), it.place("https://two.example"))), (Some(5), None));
+        assert_eq!(device.books(|it| it.name_of("ann").map(str::to_owned)).as_deref(), Some("Ann"));
     }
 }
 
 #[test]
-fn a_room_that_is_forgotten_leaves_nothing() {
+fn rooms_that_are_forgotten_leave_nothing() {
     for mut device in Device::both("forgotten") {
         for room in ["cd", ROOM] {
             device.shelves.add(room, vec![message("a", 5)], 9);
             device.shelves.books(room, |it| it.name("ann", "Ann"));
         }
         device.restart();
-        assert_eq!(device.shelves.rooms(), [ROOM, "cd"]);
-        device.shelves.forget(ROOM);
+        assert!([ROOM, "cd"].iter().all(|room| device.shelves.message(room, "a").is_some()));
+        device.shelves.forget();
         device.commit();
-        assert!(device.blocks.keys().all(|name| name.starts_with("space/cd/")));
+        assert!(device.blocks.is_empty());
         for _ in 0..2 {
-            assert_eq!(device.shelves.rooms(), ["cd"]);
-            assert_eq!(device.shelves.message(ROOM, "a"), None);
+            assert!([ROOM, "cd"].iter().all(|room| device.shelves.message(room, "a").is_none()));
             assert_eq!(device.books(|it| it.name_of("ann").map(str::to_owned)), None);
-            assert!(device.shelves.message("cd", "a").is_some());
             device.restart();
         }
         // Nor does the next room find any of it.
@@ -721,7 +723,6 @@ fn that_nothing_is_the_circles_alone_is_known_too() {
 #[test]
 fn what_an_older_version_wrote_meanwhile_is_taken_in() {
     let row = |id: &str, at: i64, more: &str| format!(r#"{{"id":"{id}","x":"hi","at":{at}{more},"f":"ann"}}"#);
-    let place = format!("hub_room_at|https://one.example|{ROOM}");
     for mut device in Device::both("meanwhile") {
         let edited = |id: &str, at, more: &str| Message { body: row(id, at, more).replace(r#","f":"ann""#, ""), ..message(id, at) };
         let ours = vec![edited("a", 1, ""), edited("b", 2, r#","ed":9"#), edited("c", 3, r#","ed":3"#), message("d", 4), edited("s", 5, "")];
@@ -729,7 +730,6 @@ fn what_an_older_version_wrote_meanwhile_is_taken_in() {
         device.books(|it| {
             it.queue(Book::Unsent, &json!({"id": "p"}), true, false);
             it.queue(Book::Awaiting, &json!({"id": "q"}), true, false);
-            it.set_place("https://one.example", 70);
             it.name("ann", "Ann");
             it.hold(&message("h", 3));
         });
@@ -752,7 +752,6 @@ fn what_an_older_version_wrote_meanwhile_is_taken_in() {
             (format!("hangout_{ROOM}:n_v"), r#"{"ann":"Anna","bob":7}"#.into()),
             (format!("hangout_{ROOM}_amh"), format!("[{},{}]", row("h", 3, ""), row("e", 5, ""))),
             (format!("hangout_{ROOM}_new"), "[1]".into()),
-            (place.clone(), "60".into()),
         ];
         let file = (!device.is_browser()).then_some((rows.as_bytes(), b"".as_slice()));
         if file.is_none() {
@@ -771,7 +770,7 @@ fn what_an_older_version_wrote_meanwhile_is_taken_in() {
                 (ids(Book::Unsent), ids(Book::Awaiting)),
                 (vec![r#"{"id":"p"}"#.into(), r#"{"id":"r"}"#.into()], vec![r#"{"id":"q"}"#.into()])
             );
-            assert_eq!((it.name_of("ann"), it.name_of("bob"), it.place("https://one.example")), (Some("Anna"), None, Some(70)));
+            assert_eq!((it.name_of("ann"), it.name_of("bob")), (Some("Anna"), None));
             assert_eq!(it.held(), [message("h", 3)]);
         });
 
@@ -779,43 +778,16 @@ fn what_an_older_version_wrote_meanwhile_is_taken_in() {
         device.books(|it| it.name("ann", "Ann") && it.sent(Book::Unsent, 2));
         device.shelves.take_old(ROOM, file, &choices, 9);
         assert_eq!(device.books(|it| (it.waiting(Book::Unsent).len(), it.name_of("ann").map(str::to_owned))), (1, Some("Ann".into())));
-
-        // It wants the room handed over again.
-        device.shelves.take_old(ROOM, file, &[(place.clone(), "0".into())], 9);
-        assert_eq!(device.books(|it| it.place("https://one.example")), Some(0));
     }
 }
 
 #[test]
-fn the_relay_is_asked_again_where_a_file_cannot_be_read() {
-    let place = (format!("hub_room_at|https://one.example|{ROOM}"), "60".to_owned());
-    for (file, at) in [("[]", 60), ("[", 0), ("{}", 0), ("", 0)] {
-        let [mut device, _] = Device::both("unread");
-        device.shelves.take_old(ROOM, Some((file.as_bytes(), b"")), std::slice::from_ref(&place), 9);
-        assert_eq!(device.books(|it| it.place("https://one.example")), Some(at), "{file}");
+fn a_file_that_cannot_be_read_is_as_good_as_none() {
+    let [mut device, _] = Device::both("unread");
+    for file in ["[", "{}", ""] {
+        device.shelves.take_old(ROOM, Some((file.as_bytes(), b"")), &[], 9);
+        assert!(device.ids().is_empty(), "{file}");
     }
-}
-
-#[test]
-fn a_choice_says_which_room_it_is_about() {
-    let long = "a".repeat(129);
-    let names = [
-        ("hangout_ab_v", Some("ab")),
-        ("hangout_ab:w_v", Some("ab")),
-        ("hangout_ab_amr", Some("ab")),
-        ("hub_room_at|https://one.example|ab", Some("ab")),
-        ("hub_room_at|https://one.example/a|b|ab", Some("ab")),
-        ("hangout_ab:new_v", None),
-        ("hangout_ab_new", None),
-        ("hangout_ab", None),
-        ("hangout__v", None),
-        ("hangout_xy_v", None),
-        ("hub_room_at|ab", None),
-        ("other_ab_v", None),
-        ("", None),
-    ];
-    names.iter().for_each(|(name, room)| assert_eq!(room_of(name), *room, "{name}"));
-    assert_eq!(room_of(&format!("hangout_{long}_v")), None);
 }
 
 /// Numbers that are the same at each run.
@@ -886,17 +858,17 @@ fn nothing_an_older_version_can_leave_stops_the_core() {
         let text = |bytes: Vec<u8>| String::from_utf8_lossy(&bytes).into_owned();
         let choices: Vec<_> = room.choices.iter().map(|(name, said)| (name.clone(), text(spoil(said)))).collect();
         let file = room.file.as_ref().map(|file| (spoil(file), spoil(&format!("\n{{\"on\":{}}}\n{file}\n", file.len()))));
-        let mut shelves = Shelves::in_blocks(&[]).unwrap();
+        let mut shelves = Shelves::in_blocks(&[], FEW).unwrap();
         shelves.take_old(&room.room, file.as_ref().map(|it| (it.0.as_slice(), it.1.as_slice())), &choices, room.now);
         // Whatever it took, it writes so that the same is found again.
         let old: BTreeMap<_, _> = choices.into_iter().chain(shelves.give_old(&room.room)).collect();
-        let mut other = Shelves::in_blocks(&[]).unwrap();
+        let mut other = Shelves::in_blocks(&[], FEW).unwrap();
         other.take_old(&room.room, None, &old.into_iter().collect::<Vec<_>>(), room.now);
         assert_eq!(other.page(&room.room, None, 1000), shelves.page(&room.room, None, 1000), "{i}");
 
         // Nor do blocks that are damaged.
         let blocks: Vec<_> =
             shelves.commit().into_iter().map(|it| Block { name: text(spoil(&it.name)), bytes: it.bytes.map(|it| spoil(&text(it))) }).collect();
-        drop(Shelves::in_blocks(&blocks));
+        drop(Shelves::in_blocks(&blocks, FEW));
     }
 }

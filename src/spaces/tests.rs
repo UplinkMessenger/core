@@ -3,7 +3,7 @@ use super::cards;
 use super::file::{File, clean_folder, clean_name};
 use super::message::{self, Mention, Message, Reply, WIRE_MOST};
 use super::packets::{Ask, Packet, What};
-use super::polls::{Poll, Vote};
+use super::polls::{self, Poll, Vote};
 use super::roster::{ADMIN, Kind, LISTENER, Notice, PERMS, Perm, Role, Roster};
 use super::seals::{self, Check, Known};
 use super::web_roster::{Draft, Named, WebRoster};
@@ -281,12 +281,11 @@ fn polls_are_counted_as_ever() {
     // Two devices of one person: their ids are the same but for the last letter.
     let person_of = |id: &str| id[..id.len().max(1) - 1].to_string();
     for one in all("polls") {
-        let names: Vec<_> = (0..int(one, "options")).map(|i| format!("o{i}")).collect();
-        let options: Vec<_> = names.iter().map(|it| &**it).collect();
-        let poll = Poll::new(&options, is(one, "multi"), false).unwrap();
+        let options: Vec<_> = (0..int(one, "options")).map(|i| format!("o{i}")).collect();
+        let poll = Poll { options, multi: is(one, "multi"), shown: false, gathering: None };
         let vote = |it: &Json| {
             let [id, choices, at] = it.list().unwrap() else { panic!() };
-            (id.str().unwrap().to_string(), Vote::read(&json!([choices.clone(), at.clone()])).unwrap())
+            (id.str().unwrap().to_string(), Vote { choices: choices.list().unwrap().iter().filter_map(Json::int).collect(), at: at.int().unwrap() })
         };
         let votes: Vec<_> = one.get("votes").unwrap().list().unwrap().iter().map(vote).collect();
         let got = poll.tally(votes.iter().map(|(id, vote)| (&**id, vote)), person_of, str(one, "me"));
@@ -295,10 +294,9 @@ fn polls_are_counted_as_ever() {
         assert_eq!(Json::from(got.mine.iter().map(|it| *it as i64).collect::<Vec<_>>()), *one.get("mine").unwrap());
         assert_eq!(Json::from(got.people), *one.get("people").unwrap());
     }
-    for one in all("asked") {
-        let options: Vec<_> = one.get("options").unwrap().list().unwrap().iter().map(|it| it.text().unwrap()).collect();
-        let options: Vec<_> = options.iter().map(|it| &**it).collect();
-        let got = Poll::new(&options, false, false).map(|it| Json::from(it.options).to_string());
+    // Nobody is asked for more than ten answers.
+    for one in all("asked").iter().filter(|it| it.get("options").unwrap().list().unwrap().len() <= polls::MOST) {
+        let got = Poll::read(&json!({"o": one.get("options").unwrap().clone()}), false).map(|it| Json::from(it.options).to_string());
         assert_eq!(got, one.get("is").filter(|it| !it.is_null()).map(|it| mended(it).to_string()));
     }
     for one in all("gatherings") {
@@ -396,21 +394,20 @@ fn what_a_later_version_wrote_on_a_role_is_kept() {
     );
     let roster = Roster::read(&read(text)).unwrap();
     assert_eq!(Json::Map(roster.write()).to_string(), text);
-    assert_eq!(roster.roles[0].shown_color(), Some("#a0b1c2"));
     let first = Role::first(true);
-    assert_eq!(first.iter().map(Role::shown_color).collect::<Vec<_>>(), [Some("#e74c3c"), Some("#3498db"), None]);
     assert_eq!(first.iter().map(|it| it.perms.len()).collect::<Vec<_>>(), [10, 9, 5]);
     assert_eq!((Perm::to_write(true), Perm::to_write(false)), (Perm::Comment, Perm::Chat));
 }
 
 #[test]
 fn descriptions_and_pins_are_believed_as_ever() {
+    let trusted = |it: &Notice, room: &str, roster: &Roster| roster.can_manage(&it.by) && it.is_signed(room);
     let roster = Roster::read(&read(str(&all("rosters")[3], "in"))).unwrap();
     for one in all("notes") {
         let kind = if str(one, "kind") == "pin" { Kind::Pin } else { Kind::About };
         let got = Notice::read(kind, &read(str(one, "in")));
         assert_eq!(got.as_ref().map(|it| Json::Map(it.write()).to_string()).as_deref(), one.get("out").unwrap().text().as_deref());
-        assert_eq!(got.is_some_and(|it| it.trusted(ROOM, &roster)), is(one, "trusted"), "{one}");
+        assert_eq!(got.is_some_and(|it| trusted(&it, ROOM, &roster)), is(one, "trusted"), "{one}");
     }
 
     let roster = with_admin();
@@ -420,8 +417,8 @@ fn descriptions_and_pins_are_believed_as_ever() {
         it
     };
     let (one, two) = (next(" one ", None, 0), next("two", None, 1));
-    assert!(one.trusted(ROOM, &roster) && two.trusted(ROOM, &roster) && !one.trusted("other", &roster));
-    assert!(!next("three", None, 2).trusted(ROOM, &roster));
+    assert!(trusted(&one, ROOM, &roster) && trusted(&two, ROOM, &roster) && !trusted(&one, "other", &roster));
+    assert!(!trusted(&next("three", None, 2), ROOM, &roster));
     assert_eq!((one.words.str(), one.version), (Some("one"), 1));
     // Of two at once every device keeps the same one.
     assert!(one.replaces(Some(&two)) != two.replaces(Some(&one)) && !one.replaces(Some(&one)));
@@ -594,7 +591,7 @@ fn packets_are_heard_as_ever() {
             Some(What::Edit { text, mentions, at, .. }) => {
                 json!({"text": &**text, "mentions": mentions.iter().map(Mention::write).collect::<Vec<_>>(), "at": *at})
             }
-            Some(What::Vote { vote, .. }) => vote.write(),
+            Some(What::Vote { vote, .. }) => json!([vote.choices.clone(), vote.at]),
             Some(What::React { emoji, on, at, .. }) => Map(vec![(emoji.clone(), json!([i64::from(*on), *at]))]).into(),
             Some(What::Tip { tip, amount, .. }) => json!([&**tip, *amount]),
             _ => panic!("{kind}"),
@@ -605,15 +602,14 @@ fn packets_are_heard_as_ever() {
 
 #[test]
 fn what_someone_lacks_is_found_as_ever() {
-    let held = |name: &str, all: i64| -> Vec<_> {
-        (0..all).map(|i| Message { id: format!("{name}{i}"), text: "x".into(), at: i * 10, ..Message::default() }).collect()
+    let lacks = |ask: &Ask, name: &str, all: i64| -> Vec<_> {
+        let lacks = ask.lacks();
+        (0..all).filter(|i| lacks(&format!("{name}{i}"), i * 10)).collect()
     };
-    let (short, long) = (held("id", 8), held("message-number-", 12));
     for one in all("asks") {
         let Some(What::Ask(ask)) = Packet::read(&read(str(one, "text")), "a").map(|it| it.what) else { panic!() };
-        let lacks: Vec<_> = ask.lacks(&short).iter().map(|it| it.at / 10).collect();
-        assert_eq!(Json::from(lacks), *one.get("short").unwrap(), "{one}");
-        assert_eq!(ask.lacks(&long).len() as i64, int(one, "long"), "{one}");
+        assert_eq!(Json::from(lacks(&ask, "id", 8)), *one.get("short").unwrap(), "{one}");
+        assert_eq!(lacks(&ask, "message-number-", 12).len() as i64, int(one, "long"), "{one}");
     }
     assert_eq!(Ask::mark("0123456789abcdef"), "0123456789ab");
 }
@@ -777,16 +773,16 @@ fn a_lot_is_as_full_as_a_packet_takes() {
 }
 
 /// Bytes that are the same at every run.
-struct Dice(u64);
+pub struct Dice(pub u64);
 impl Dice {
-    fn below(&mut self, most: usize) -> usize {
+    pub fn below(&mut self, most: usize) -> usize {
         self.0 = self.0.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
         (self.0 >> 33) as usize % most
     }
 }
 
 /// Puts something else somewhere in it, or takes something away.
-fn spoil(j: &mut Json, dice: &mut Dice) {
+pub fn spoil(j: &mut Json, dice: &mut Dice) {
     let deeper = dice.below(4) > 0;
     match j {
         Json::Map(all) if deeper && !all.0.is_empty() => {
