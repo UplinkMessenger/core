@@ -92,59 +92,65 @@ fn view(it: &Upload) -> UploadView {
 calls! {
     turn {
         /// Adds local files, including any recovered from the kept queue, before the first one starts.
-        pub fn upload_add(core:&mut Core, queue:u32, files:Vec<UploadInput>, chunks:u32) {
-            let uploads=core.files.queues.entry(queue).or_insert_with(||Queue {uploads:Uploads::read(""),input:HashMap::new(),rooms:HashMap::new()});
-            uploads.uploads.chunks = i64::from(chunks.clamp(1,16));
-            for file in files {uploads.add(file);}
+        pub fn upload_add(core: &mut Core, queue: u32, files: Vec<UploadInput>, chunks: u32) {
+            let uploads =
+                core.files.queues.entry(queue).or_insert_with(|| Queue { uploads: Uploads::read(""), input: HashMap::new(), rooms: HashMap::new() });
+            uploads.uploads.chunks = i64::from(chunks.clamp(1, 16));
+            for file in files {
+                uploads.add(file);
+            }
             uploads.uploads.keep(core.now);
             uploads.uploads.pass(core.now);
-            drive(core,queue);
+            drive(core, queue);
         }
         /// Stops this device's queue without removing its files.
-        pub fn upload_end(core:&mut Core,queue:u32) {
+        pub fn upload_end(core: &mut Core, queue: u32) {
             core.files.queues.remove(&queue);
             wake(core);
         }
         /// Cancels the file, including any pieces the host prepared for it.
-        pub fn upload_cancel(core:&mut Core,queue:u32,handle:u32) {
-            change(core,queue,|it,now| {it.cancel(u64::from(handle),now);it.keep(now);});
+        pub fn upload_cancel(core: &mut Core, queue: u32, handle: u32) {
+            change(core, queue, |it, now| {
+                it.cancel(u64::from(handle), now);
+                it.keep(now);
+            });
         }
         /// Tries again at the person's request.
-        pub fn upload_retry(core:&mut Core,queue:u32,handle:u32) {
-            change(core,queue,|it,now|it.retry(u64::from(handle),now));
+        pub fn upload_retry(core: &mut Core, queue: u32, handle: u32) {
+            change(core, queue, |it, now| it.retry(u64::from(handle), now));
         }
         /// The relay is reachable again.
-        pub fn upload_back(core:&mut Core,queue:u32) {
-            change(core,queue,Uploads::back);
+        pub fn upload_back(core: &mut Core, queue: u32) {
+            change(core, queue, Uploads::back);
         }
         /// The device has signed out.
-        pub fn upload_leave(core:&mut Core,queue:u32,seed:&str) {
-            change(core,queue,|it,now|it.leave(seed,now));
+        pub fn upload_leave(core: &mut Core, queue: u32, seed: &str) {
+            change(core, queue, |it, now| it.leave(seed, now));
         }
         /// The file's size and stamp, if it is still there.
-        pub fn upload_looked(core:&mut Core,queue:u32,handle:u32,size:Option<i64>,modified:Option<i64>) {
-            change(core,queue,|it,now|it.looked(u64::from(handle),size.zip(modified),now));
+        pub fn upload_looked(core: &mut Core, queue: u32, handle: u32, size: Option<i64>, modified: Option<i64>) {
+            change(core, queue, |it, now| it.looked(u64::from(handle), size.zip(modified), now));
         }
         /// Its checksum. A resumed transfer is checked before its next piece.
-        pub fn upload_hashed(core:&mut Core,queue:u32,handle:u32,sha:Option<String>) {
-            change(core,queue,|it,now|it.hashed(u64::from(handle),sha,now));
+        pub fn upload_hashed(core: &mut Core, queue: u32, handle: u32, sha: Option<String>) {
+            change(core, queue, |it, now| it.hashed(u64::from(handle), sha, now));
         }
         /// Its small picture, where there is one.
-        pub fn upload_drawn(core:&mut Core,queue:u32,handle:u32,png:Option<Vec<u8>>,width:i64,height:i64) {
-            change(core,queue,|it,now|it.drawn(u64::from(handle),png.map(|p|(p,width,height)),now));
+        pub fn upload_drawn(core: &mut Core, queue: u32, handle: u32, png: Option<Vec<u8>>, width: i64, height: i64) {
+            change(core, queue, |it, now| it.drawn(u64::from(handle), png.map(|p| (p, width, height)), now));
         }
         /// What the sealed piece consists of. The bytes stay with the host until the request.
-        pub fn upload_sealed(core:&mut Core,queue:u32,number:i64,sha:Option<String>,length:i64) {
-            change(core,queue,|it,now|it.sealed(number as u64,sha.map(|s|(s,length)),now));
+        pub fn upload_sealed(core: &mut Core, queue: u32, number: i64, sha: Option<String>, length: i64) {
+            change(core, queue, |it, now| it.sealed(number as u64, sha.map(|s| (s, length)), now));
         }
         /// An answer to a request, which can take longer than a minute on a slow connection.
-        pub fn upload_answered(core:&mut Core,queue:u32,number:i64,answer:FileAnswer) {
-            let answer=Answer{body:answer.body,status:answer.status,pause:answer.pause};
-            change(core,queue,|it,now|it.answered(number as u64,&answer,now));
+        pub fn upload_answered(core: &mut Core, queue: u32, number: i64, answer: FileAnswer) {
+            let answer = Answer { body: answer.body, status: answer.status, pause: answer.pause };
+            change(core, queue, |it, now| it.answered(number as u64, &answer, now));
         }
         /// The write has finished. A file waits for its key to be on disk before anything goes out.
-        pub fn upload_kept(core:&mut Core,queue:u32,number:i64,written:bool) {
-            change(core,queue,|it,now|if written {it.kept(number as u64,now)} else {it.not_kept(number as u64,now)});
+        pub fn upload_kept(core: &mut Core, queue: u32, number: i64, written: bool) {
+            change(core, queue, |it, now| if written { it.kept(number as u64, now) } else { it.not_kept(number as u64, now) });
         }
     }
 }

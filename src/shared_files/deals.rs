@@ -5,7 +5,6 @@
 //!
 //! The page that opens a link (website/public/d/deal.js) goes by the same words and fields.
 use super::client::{Base, Request};
-use super::list::Listed;
 use crate::crypto::{seal, unseal};
 use crate::json;
 use crate::json::{Json, Map};
@@ -40,12 +39,36 @@ impl Life {
     }
 }
 
+/// A link passes on the sealed file's description unchanged. Opening a chunk belongs to the viewer.
+pub struct ShareFile {
+    id: String,
+    description: Json,
+}
+
+impl ShareFile {
+    pub fn read(file: &Json) -> Option<Self> {
+        let id = file.get_text("id").filter(|id| crate::files::is_hex(id, 32))?;
+        let name = file.get_str("n")?;
+        let mime = file.get_str("m")?;
+        let size = file.get("z")?.whole()?;
+        let key = file.get_str("k")?;
+        let prefix = file.get_str("p")?;
+        let chunk = file.get("c").and_then(Json::whole).unwrap_or(256 * 1024);
+        let sha = file.get_str("h").unwrap_or_default();
+        base64::exactly::<32>(key)?;
+        if !matches!(base64::decode(prefix)?.len(), 4 | 8) {
+            return None;
+        }
+        let description = json!({"n": name, "m": mime, "z": size, "b": &*id, "k": key, "p": prefix, "c": chunk, "h": sha});
+        Some(Self { id, description })
+    }
+}
+
 /// What a link says to whoever opens it.
-#[derive(Clone, Debug, PartialEq)]
 pub struct Deal<'a> {
     pub title: &'a str,
     pub from: &'a str,
-    pub files: &'a [&'a Listed],
+    pub files: &'a [ShareFile],
     /// Whether they are asked for their name and email, which is then drawn across every file.
     pub watermark: bool,
     /// Whether they are offered the files themselves.
@@ -54,19 +77,14 @@ pub struct Deal<'a> {
 
 impl Deal<'_> {
     fn write(&self) -> Json {
-        let file = |it: &&Listed| {
-            let it = &it.file;
-            json!({"n": &*it.name, "m": &*it.mime, "z": it.size, "b": &*it.id, "k": base64::encode(&it.key), "p": base64::encode(&it.prefix),
-                "c": it.chunk, "h": &*it.sha})
-        };
-        let files: Vec<_> = self.files.iter().map(file).collect();
+        let files: Vec<_> = self.files.iter().map(|it| it.description.clone()).collect();
         json!({"v": 1, "t": self.title, "from": self.from, "wm": self.watermark, "dl": self.downloads, "f": files})
     }
 
     /// Asks the relay for a link to it, sealed with `key`, which is new for every link. The answer's `id` is the link's. It
     /// goes with the token of the space, which is `room` there.
     pub fn make(&self, room: &str, key: &[u8; 32], end: i64) -> Request {
-        let files: Vec<_> = self.files.iter().map(|it| &*it.file.id).collect();
+        let files: Vec<_> = self.files.iter().map(|it| &*it.id).collect();
         let sealed = base64::encode(&seal(key, SAID, self.write().to_string().as_bytes()));
         Request::json("POST", "", &json!({"space": room, "blobs": files, "manifest": sealed, "expires": end}))
     }
@@ -239,39 +257,69 @@ fn visit(it: View) -> LinkVisit {
 calls! {
     now {
         /// The bytes to give the device that signs a file or link request.
-        pub fn file_words(method:&str,path:&str,time:i64,sha:&str)->Vec<u8>{
-            crate::relays::request::words_to_sign("files",method,path,time,sha)
+        pub fn file_words(method: &str, path: &str, time: i64, sha: &str) -> Vec<u8> {
+            crate::relays::request::words_to_sign("files", method, path, time, sha)
         }
         /// A link to the viewer. The key never goes to the relay.
-        pub fn deal_url(id:&str,key:&[u8],host:&str)->String {
-            let origin=if host.is_empty(){SITE.into()}else{format!("https://{host}")};
-            url(id,key,&Base {origin,path:String::new()})
+        pub fn deal_url(id: &str, key: &[u8], host: &str) -> String {
+            let origin = if host.is_empty() { SITE.into() } else { format!("https://{host}") };
+            url(id, key, &Base { origin, path: String::new() })
         }
         /// Make the sealed request for a new link, omitting the file descriptions outside it.
-        pub fn deal_make(room:&str,key:&[u8],end:i64,title:&str,from:&str,files:Vec<String>,watermark:bool,downloads:bool)->Option<FileRequest> {
-            let entries=files.iter().map(|s| Listed::read(&Json::read(s)?,"",0,true)).collect::<Option<Vec<_>>>()?;
-            let files=entries.iter().collect::<Vec<_>>();
-            Some(Deal{title,from,files:&files,watermark,downloads}.make(room,key.try_into().ok()?,end).into())
+        pub fn deal_make(
+            room: &str,
+            key: &[u8],
+            end: i64,
+            title: &str,
+            from: &str,
+            files: Vec<String>,
+            watermark: bool,
+            downloads: bool,
+        ) -> Option<FileRequest> {
+            let files = files.iter().map(|s| ShareFile::read(&Json::read(s)?)).collect::<Option<Vec<_>>>()?;
+            Some(Deal { title, from, files: &files, watermark, downloads }.make(room, key.try_into().ok()?, end).into())
         }
-        pub fn deal_list()->FileRequest { list().into() }
-        pub fn deal_looks(id:&str)->FileRequest { looks(id).into() }
-        pub fn deal_change(id:&str,on:Option<bool>,end:Option<i64>)->FileRequest {change(id,on,end).into()}
-        pub fn deal_remove(id:&str)->FileRequest { remove(id).into() }
-        pub fn deal_visit(record:&str,key:&[u8])->Option<LinkVisit> {view(&Json::read(record)?,key).map(visit)}
+        pub fn deal_list() -> FileRequest {
+            list().into()
+        }
+        pub fn deal_looks(id: &str) -> FileRequest {
+            looks(id).into()
+        }
+        pub fn deal_change(id: &str, on: Option<bool>, end: Option<i64>) -> FileRequest {
+            change(id, on, end).into()
+        }
+        pub fn deal_remove(id: &str) -> FileRequest {
+            remove(id).into()
+        }
+        pub fn deal_visit(record: &str, key: &[u8]) -> Option<LinkVisit> {
+            view(&Json::read(record)?, key).map(visit)
+        }
     }
     aside {
         /// Only the descriptions the device has a key for.
-        pub fn deal_links(answer:&str,keys:&str)->Vec<SharedLink> {
-            let Some(keys)=Json::read(keys) else {return Vec::new()};
-            let Some(keys)=keys.map() else {return Vec::new()};
-            links(&Json::read(answer).unwrap_or(Json::Null),keys).into_iter().map(|it| SharedLink{
-                id:it.id,key:it.key,created:it.created,expires:it.expires,last:it.last,views:it.views,revoked:it.revoked,
-                gone:it.gone,title:it.title,files:it.files.into_iter().map(|(name,size)|LinkFile{name,size}).collect(),
-                watermark:it.watermark,downloads:it.downloads,
-            }).collect()
+        pub fn deal_links(answer: &str, keys: &str) -> Vec<SharedLink> {
+            let Some(keys) = Json::read(keys) else { return Vec::new() };
+            let Some(keys) = keys.map() else { return Vec::new() };
+            links(&Json::read(answer).unwrap_or(Json::Null), keys)
+                .into_iter()
+                .map(|it| SharedLink {
+                    id: it.id,
+                    key: it.key,
+                    created: it.created,
+                    expires: it.expires,
+                    last: it.last,
+                    views: it.views,
+                    revoked: it.revoked,
+                    gone: it.gone,
+                    title: it.title,
+                    files: it.files.into_iter().map(|(name, size)| LinkFile { name, size }).collect(),
+                    watermark: it.watermark,
+                    downloads: it.downloads,
+                })
+                .collect()
         }
-        pub fn deal_views(answer:&str,key:&[u8])->Vec<LinkVisit> {
-            views(&Json::read(answer).unwrap_or(Json::Null),key).into_iter().map(visit).collect()
+        pub fn deal_views(answer: &str, key: &[u8]) -> Vec<LinkVisit> {
+            views(&Json::read(answer).unwrap_or(Json::Null), key).into_iter().map(visit).collect()
         }
     }
 }

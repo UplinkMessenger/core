@@ -108,48 +108,52 @@ impl From<Write> for RecordWrite {
 calls! {
     now {
         /// A folder's kept name is tied to the room and the full local path.
-        pub fn folder_record(room:&str,root:&str)->String{Record::name(room,root)}
+        pub fn folder_record(room: &str, root: &str) -> String {
+            Record::name(room, root)
+        }
     }
     turn {
-        pub fn folder_begin(core:&mut Core,handle:u32,input:FolderInput) -> FolderJob {
-            let record=Record::read(&input.root,input.record.as_deref(),input.journal.as_deref());
-            let seen=Seen{
-                here:input.here.into_iter().map(|it|(it.path,it.stamp.into())).collect(),
-                there:input.there.into_iter().map(Into::into).collect(),
-                blocked:input.blocked.into_iter().collect(),
-                left:if input.unreadable{vec![Left::Unreadable]}else{Vec::new()},
-                capped:input.capped,largest:input.largest,free:input.free,
+        pub fn folder_begin(core: &mut Core, handle: u32, input: FolderInput) -> FolderJob {
+            let record = Record::read(&input.root, input.record.as_deref(), input.journal.as_deref());
+            let seen = Seen {
+                here: input.here.into_iter().map(|it| (it.path, it.stamp.into())).collect(),
+                there: input.there.into_iter().map(Into::into).collect(),
+                blocked: input.blocked.into_iter().collect(),
+                left: if input.unreadable { vec![Left::Unreadable] } else { Vec::new() },
+                capped: input.capped,
+                largest: input.largest,
+                free: input.free,
             };
-            let said=Said{allow:input.allow.into_iter().collect(),keep:input.keep.into_iter().collect()};
-            let mut pass=Pass::limited(&input.name,seen,record,&said,input.most as usize,input.hold as usize);
-            let job=next(&mut pass);
-            core.files.folders.insert(handle,pass);
+            let said = Said { allow: input.allow.into_iter().collect(), keep: input.keep.into_iter().collect() };
+            let mut pass = Pass::limited(&input.name, seen, record, &said, input.most as usize, input.hold as usize);
+            let job = next(&mut pass);
+            core.files.folders.insert(handle, pass);
             job
         }
-        pub fn folder_next(core:&mut Core,handle:u32,answer:FolderResult)->Option<FolderJob>{
-            let pass=core.files.folders.get_mut(&handle)?;
-            let yes=match answer.fault{
-                None=>Ok(()),
-                Some(FolderFault::Skip)=>Err(Not::Left(Left::Unreadable)),
-                Some(FolderFault::Taken)=>Err(Not::Taken),
-                Some(FolderFault::Stop)=>Err(Not::Stop),
+        pub fn folder_next(core: &mut Core, handle: u32, answer: FolderResult) -> Option<FolderJob> {
+            let pass = core.files.folders.get_mut(&handle)?;
+            let yes = match answer.fault {
+                None => Ok(()),
+                Some(FolderFault::Skip) => Err(Not::Left(Left::Unreadable)),
+                Some(FolderFault::Taken) => Err(Not::Taken),
+                Some(FolderFault::Stop) => Err(Not::Stop),
             };
-            let made=answer.stamp.zip(answer.sha.as_ref()).map(|(it,sha)|Made{stamp:it.into(),sha:sha.clone()});
-            match answer.step{
-                FolderStep::Hash=>pass.hashed(answer.sha.as_deref()),
-                FolderStep::Send=>pass.sent(yes.map(|()|(answer.found.map(Into::into),made))),
-                FolderStep::Bring=>pass.brought(yes.and_then(|()|made.ok_or(Not::Left(Left::Changed)))),
-                FolderStep::Remove=>pass.removed(yes.map(|()|answer.removed)),
-                FolderStep::Aside=>pass.moved(yes),
-                FolderStep::Over=>pass.stop(),
+            let made = answer.stamp.zip(answer.sha.as_ref()).map(|(it, sha)| Made { stamp: it.into(), sha: sha.clone() });
+            match answer.step {
+                FolderStep::Hash => pass.hashed(answer.sha.as_deref()),
+                FolderStep::Send => pass.sent(yes.map(|()| (answer.found.map(Into::into), made))),
+                FolderStep::Bring => pass.brought(yes.and_then(|()| made.ok_or(Not::Left(Left::Changed)))),
+                FolderStep::Remove => pass.removed(yes.map(|()| answer.removed)),
+                FolderStep::Aside => pass.moved(yes),
+                FolderStep::Over => pass.stop(),
             }
             Some(next(pass))
         }
         /// A failed journal is replaced by the complete state, before continuing.
-        pub fn folder_whole(core:&mut Core,handle:u32)->Option<RecordWrite>{
+        pub fn folder_whole(core: &mut Core, handle: u32) -> Option<RecordWrite> {
             Some(core.files.folders.get_mut(&handle)?.record.whole().into())
         }
-        pub fn folder_end(core:&mut Core,handle:u32){
+        pub fn folder_end(core: &mut Core, handle: u32) {
             core.files.folders.remove(&handle);
         }
     }

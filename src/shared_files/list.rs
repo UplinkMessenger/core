@@ -268,10 +268,6 @@ pub struct Entry {
 }
 
 impl Entry {
-    pub(super) fn added(&self) -> Option<&str> {
-        if let Some(Op::Add(it)) = &self.op { Some(&it.file.id) } else { None }
-    }
-
     /// One of the relay's lines, with what it opened as, checked.
     pub fn of(line: &Json, sealed: &[u8], body: Option<Json>, room: &str) -> Option<Self> {
         let (seq, by) = (line.get("s")?.whole()?, line.get("by").map(crate::spaces::said).unwrap_or_default());
@@ -455,7 +451,7 @@ impl List {
         }
         let (mut hashes, mut signatures) = (HashMap::new(), HashSet::new());
         let mut list = Self::default();
-        for entry in log {
+        for (place, entry) in log.iter().enumerate() {
             hashes.extend(entry.hash.as_ref().map(|it| (entry.seq, it)));
             let moved = entry.trust == Trust::Moved && (entry.exact || strict_after.is_some_and(|it| entry.seq > it));
             let judges = match (entry.trust, &entry.seal) {
@@ -479,7 +475,7 @@ impl List {
                 }
             };
             if let Some(op) = &entry.op {
-                list.apply(op, &entry.by, &judges);
+                list.apply(place, op, &entry.by, &judges);
             } else if let Some(roster) = entry.roster(owner, list.revision).filter(|it| follows(it, last.as_deref(), held.map(|it| &**it))) {
                 list.revision = roster.version;
                 // The first one believed at a revision stands: this device's own, where it holds that one.
@@ -492,12 +488,11 @@ impl List {
     }
 
     /// Does what `by` asks, where all of `judges` let them.
-    fn apply(&mut self, op: &Op, by: &str, judges: &[Rules; 2]) {
+    fn apply(&mut self, place: usize, op: &Op, by: &str, judges: &[Rules; 2]) {
         let may_add = || judges.iter().all(|it| it.may_add(by));
         let may_change = |file: &Listed| judges.iter().all(|it| it.may_change(by, &file.by));
         match op {
             Op::Add(file) => {
-                let place = self.places.len();
                 if !self.places.contains_key(&file.file.id) {
                     self.places.insert(file.file.id.clone(), place);
                     if may_add() {
@@ -582,6 +577,11 @@ impl List {
 
     pub fn get(&self, id: &str) -> Option<&Arc<Listed>> {
         self.files.get(self.places.get(id)?)
+    }
+
+    /// The log entry each visible file came from, in the order they were added.
+    pub(super) fn indexed(&self) -> impl Iterator<Item = (&usize, &Arc<Listed>)> {
+        self.files.iter()
     }
 
     /// In the order they were added.

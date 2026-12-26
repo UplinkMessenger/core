@@ -31,48 +31,50 @@ pub(super) struct Receiving {
 calls! {
     now {
         /// Parallel reads for this device and its connection.
-        pub fn file_readers(call:bool, cores:u32)->u32 {downloads::ways(call, cores as usize) as u32}
+        pub fn file_readers(call: bool, cores: u32) -> u32 {
+            downloads::ways(call, cores as usize) as u32
+        }
     }
     turn {
         /// Continue at the last whole chunk already on the device.
-        pub fn download_begin(core:&mut Core, handle:u32, file:&str, length:i64, ways:u32)->bool {
-            let Some(file) = Json::read(file).and_then(|json|File::read(&json)) else {return false};
-            let mut list=Downloads::new(ways.clamp(1,4) as usize);
-            let id=list.fetch("", &file);
-            list.begun(id,Some(length),core.now);
-            core.files.receiving.insert(handle, Receiving{list,id});
-            drive(core,handle);
+        pub fn download_begin(core: &mut Core, handle: u32, file: &str, length: i64, ways: u32) -> bool {
+            let Some(file) = Json::read(file).and_then(|json| File::read(&json)) else { return false };
+            let mut list = Downloads::new(ways.clamp(1, 4) as usize);
+            let id = list.fetch("", &file);
+            list.begun(id, Some(length), core.now);
+            core.files.receiving.insert(handle, Receiving { list, id });
+            drive(core, handle);
             true
         }
         /// Stop without publishing any bytes still on their way.
-        pub fn download_end(core:&mut Core,handle:u32){
+        pub fn download_end(core: &mut Core, handle: u32) {
             core.files.receiving.remove(&handle);
             wake(core);
         }
         /// How much of the requested range has arrived.
-        pub fn download_reading(core:&mut Core, handle:u32, number:i64, got:i64) {
-            change(core,handle,|it,now|it.list.reading(number as u64,got,now));
+        pub fn download_reading(core: &mut Core, handle: u32, number: i64, got: i64) {
+            change(core, handle, |it, now| it.list.reading(number as u64, got, now));
         }
         /// The host has opened a lot or reports why it couldn't.
-        pub fn download_came(core:&mut Core,handle:u32,number:i64,status:i64) {
-            let result=match status {
-                200 | 206=>Ok(()),
-                -2=>Err(Fault::Shut),
-                _=>Err(Fault::Relay(Answer{status,..Default::default()}.read().err().unwrap_or_else(||Why::Strange.into()))),
+        pub fn download_came(core: &mut Core, handle: u32, number: i64, status: i64) {
+            let result = match status {
+                200 | 206 => Ok(()),
+                -2 => Err(Fault::Shut),
+                _ => Err(Fault::Relay(Answer { status, ..Default::default() }.read().err().unwrap_or_else(|| Why::Strange.into()))),
             };
-            change(core,handle,|it,now|it.list.came(number as u64,result,now));
+            change(core, handle, |it, now| it.list.came(number as u64, result, now));
         }
         /// Finish one ordered write.
-        pub fn download_written(core:&mut Core,handle:u32,number:i64,done:bool) {
-            change(core,handle,|it,now|it.list.written(number as u64,done,now));
+        pub fn download_written(core: &mut Core, handle: u32, number: i64, done: bool) {
+            change(core, handle, |it, now| it.list.written(number as u64, done, now));
         }
         /// Check the contents before publishing.
-        pub fn download_hashed(core:&mut Core,handle:u32,sha:Option<String>) {
-            change(core,handle,|it,_|it.list.hashed(it.id,sha.as_deref()));
+        pub fn download_hashed(core: &mut Core, handle: u32, sha: Option<String>) {
+            change(core, handle, |it, _| it.list.hashed(it.id, sha.as_deref()));
         }
         /// The checked file has its final name.
-        pub fn download_placed(core:&mut Core,handle:u32,done:bool) {
-            change(core,handle,|it,_|it.list.placed(it.id,done));
+        pub fn download_placed(core: &mut Core, handle: u32, done: bool) {
+            change(core, handle, |it, _| it.list.placed(it.id, done));
         }
     }
 }

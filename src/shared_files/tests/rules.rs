@@ -632,6 +632,27 @@ fn four_lots_come_at_once_and_two_in_a_call() {
 }
 
 #[test]
+fn a_resumed_download_moves_even_before_the_first_chunk_is_whole() {
+    let (file, _, _) = sealed(80_000, 4096);
+    let mut downloads = Downloads::new(2);
+    let id = downloads.fetch(SEED, &file);
+    downloads.begun(id, Some(4096 + 7), 0);
+    let first = downloads
+        .todo()
+        .into_iter()
+        .find_map(|it| match it {
+            downloads::Do::Read { number, .. } => Some(number),
+            _ => None,
+        })
+        .unwrap();
+    downloads.reading(first, 2, 200);
+    assert_eq!(downloads.all[0].done, 4097);
+    assert!(downloads.todo().contains(&downloads::Do::Moved));
+    downloads.reading(first, 0, 400);
+    assert_eq!(downloads.all[0].done, 4097);
+}
+
+#[test]
 fn a_download_goes_on_from_the_last_whole_chunk() {
     let (file, all, words) = sealed(700_000, 4096);
     for (had, from) in [(4096 * 3 + 5, 3), (4095, 0), (700_000, 170), (9_000_000, 170)] {

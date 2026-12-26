@@ -256,7 +256,7 @@ impl Downloads {
             it.lots[at].got = got.clamp(0, end + 1 - start);
             let coming: i64 = it.lots.iter().map(|it| it.got).sum();
             // It never goes back, and is never full before all is done.
-            let now = it.written * it.file.chunk + coming / (it.file.chunk + TAG) * it.file.chunk;
+            let now = it.written * it.file.chunk + coming * it.file.chunk / (it.file.chunk + TAG);
             it.done = now.max(it.done).min(it.file.size - 1).max(0);
             self.moving.asked = true;
         }

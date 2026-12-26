@@ -9,7 +9,7 @@ use crate::crypto::{name_of, public_key, sign};
 use crate::files::{hex, unhex};
 use crate::json;
 use crate::json::{Json, Map};
-use crate::spaces::file::{File, clean_folder, clean_name};
+use crate::spaces::file::{clean_folder, clean_name};
 use crate::spaces::roster::Roster;
 use crate::text::base64;
 use std::sync::Arc;
@@ -306,11 +306,7 @@ fn an_answer_is_read_as_it_was() {
 fn links_say_what_they_said() {
     let case = at(&FILE, "deals");
     let key: [u8; 32] = bytes(at(case, "key")).try_into().unwrap();
-    let files: Vec<_> = list(at(case, "files"))
-        .iter()
-        .map(|it| Listed { file: File::read(it).unwrap(), by: String::new(), by_name: "X".into(), at: 1, verified: true })
-        .collect();
-    let files: Vec<_> = files.iter().collect();
+    let files: Vec<_> = list(at(case, "files")).iter().map(|it| deals::ShareFile::read(it).unwrap()).collect();
     let deal = deals::Deal { title: "For \"you\"", from: "Sam", files: &files, watermark: true, downloads: true };
     let asked = deal.make(&"c".repeat(32), &key, deals::Life::Never.end(1000));
     let Body::Bytes(body) = &asked.body else { panic!() };
