@@ -1,6 +1,7 @@
 //! Devices that talk to each other by a relay, each with a core of its own, and the switchboard among routes of other
 //! kinds. What the app's Dart did before the core had its network is done again in the tests of `packets` and `relays`.
 mod living;
+mod moves;
 
 use super::board::{NetCame, NetTry, NetWent, NotSent, RouteBy, RouteHow, RouteTo, RouteTook};
 use super::fallback::CircleHop;

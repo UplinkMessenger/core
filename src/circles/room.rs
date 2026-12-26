@@ -101,7 +101,7 @@ fn is_time(noted: &mut BTreeMap<String, i64>, who: &str, every: i64, now: i64) -
 }
 
 /// What one says to be known by a key they had before.
-pub(super) fn was_words(seed: &str, now: &str) -> Vec<u8> {
+pub fn was_words(seed: &str, now: &str) -> Vec<u8> {
     format!("ghost-circle was|{seed}|{now}").into_bytes()
 }
 /// What an admin signs to tell someone that they are out.

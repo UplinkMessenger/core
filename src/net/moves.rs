@@ -90,10 +90,10 @@ const HOPS: usize = 8;
 /// How many others may be claimed for one account.
 const CLAIMS: usize = 16;
 
-struct One {
-    claims: Vec<Move>,
-    heard_at: i64,
-    contested_at: i64,
+pub(super) struct One {
+    pub(super) claims: Vec<Move>,
+    pub(super) heard_at: i64,
+    pub(super) contested_at: i64,
     chosen: Option<String>,
 }
 
@@ -110,7 +110,7 @@ pub struct Moves {
 
 impl Moves {
     /// Those that were kept, each checked again. One that was made ahead of the clock then may be good now.
-    fn read(kept: Option<&Json>) -> Self {
+    pub(super) fn read(kept: Option<&Json>) -> Self {
         let mut it = Self { touched: true, whole: true, ..Self::default() };
         let list = |name| kept.and_then(|kept| kept.get(name)?.list()).unwrap_or_default().iter();
         let said = |one: &Json| Some((Move::check(one.get("m")?, i64::MAX, None)?, one.get("at").and_then(Json::int).unwrap_or(0)));
@@ -133,7 +133,7 @@ impl Moves {
         it
     }
 
-    fn kept(&self) -> String {
+    pub(super) fn kept(&self) -> String {
         let one = |it: &Move, at: i64| json!({"m": it.to_json(), "at": at});
         let first: Vec<_> = self.all.iter().map(|it| one(&it.claims[0], it.heard_at)).collect();
         let others: Vec<_> = self.all.iter().flat_map(|it| it.claims[1..].iter().map(|other| one(other, it.contested_at))).collect();
@@ -157,7 +157,7 @@ impl Moves {
         self.at.insert(id.into(), 0);
     }
 
-    fn heard(&mut self, now: i64, it: Move) -> MoveTook {
+    pub(super) fn heard(&mut self, now: i64, it: Move) -> MoveTook {
         if self.retired(&it.new) {
             return MoveTook::Refused;
         }
@@ -178,19 +178,23 @@ impl Moves {
         MoveTook::Contested
     }
 
-    fn choose(&mut self, old: &str, new: &str) -> bool {
+    pub(super) fn choose(&mut self, old: &str, new: &str) -> bool {
         let one = self.at.get(old).map(|at| &mut self.all[*at]).filter(|one| one.has(new));
         let chosen = one.map(|one| one.chosen = Some(new.into())).is_some();
         self.touched |= chosen;
         chosen
     }
 
-    fn next(&self, old: &str) -> Option<&Move> {
-        self.all[*self.at.get(old)?].next()
+    pub(super) fn of(&self, old: &str) -> Option<&One> {
+        self.at.get(old).map(|at| &self.all[*at])
+    }
+
+    pub(super) fn next(&self, old: &str) -> Option<&Move> {
+        self.of(old)?.next()
     }
 
     /// The last move of all that began with this one's.
-    fn last(&self, old: &str) -> Option<&Move> {
+    pub(super) fn last(&self, old: &str) -> Option<&Move> {
         let mut it = self.next(old)?;
         for _ in 0..HOPS {
             if !self.retired(&it.new) {
@@ -235,7 +239,7 @@ impl One {
     }
 
     /// The move that stands; none while it is contested.
-    fn next(&self) -> Option<&Move> {
+    pub(super) fn next(&self) -> Option<&Move> {
         match &self.chosen {
             Some(new) => self.claims.iter().find(|it| it.new == *new),
             None => self.claims.first().filter(|_| self.claims.len() == 1),

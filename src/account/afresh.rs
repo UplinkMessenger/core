@@ -5,9 +5,9 @@ use super::backup::{Backup, Carried, PasswordKey};
 use super::devices::{hello, new_number};
 use super::entry::{self, Here, Joining, answered};
 use super::kept::mine_key;
-use super::moves::{say_in_circle, say_to_friend, words_in_circle};
+use super::moves::{say_in_circle, say_to_friend};
 use super::words::Words;
-use crate::circles::owner_move_words;
+use crate::circles::{owner_move_words, was_words};
 use crate::crypto::{key_fits, public_key, sign};
 use crate::files::{hex, unhex};
 use crate::json;
@@ -38,7 +38,7 @@ pub enum Do {
     Switch,
     /// A step of that, as when one signs in. The last is that it is done, and that the app is to start again.
     Step(entry::Do),
-    /// The identity this device had is nobody any more: for [`super::moves::Moves`].
+    /// The identity this device had is nobody any more: for [`crate::net::moves::Moves`].
     Moved(Box<Move>),
     /// Once the friends and circles are there, tell those who weren't told, and say to [`Afresh::told`] who was. Paired
     /// computers are forgotten too, and the person's own files go over ([`Afresh::files`]).
@@ -378,7 +378,7 @@ impl Afresh {
     /// What is said in a circle, by its seed.
     pub fn to_circle(&self, seed: &str) -> Option<Json> {
         let made = self.made()?;
-        let signature = sign(&self.secret("oi")?, words_in_circle(seed, &made.new).as_bytes())?;
+        let signature = sign(&self.secret("oi")?, &was_words(seed, &made.new))?;
         Some(say_in_circle(&made, &signature))
     }
     /// The old key's word that a circle it owns is the new one's, for `Circle::hand_over`, which goes before the circle is told.

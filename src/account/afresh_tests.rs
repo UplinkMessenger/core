@@ -1,14 +1,13 @@
 //! Starting over against what today's Dart did (`vectors/account_afresh_v1.json`): runs cut off at every step, with a relay that
-//! says anything; the files that go over; and the moves a device keeps. Then the rules, by name.
+//! says anything; and the files that go over. Then the rules, by name.
 use super::afresh::{Afresh, Do, FIRST_TURN, Left, Not, Now, Progress, Relay, number_before};
 use super::backup::{Carried, PasswordKey, Stretch};
 use super::entry::{self, Here, Me};
-use super::moves::{Moves, Taken, Was, told, was};
 use super::my_files::{self, Drive, File, Going};
 use super::testing::{bent, int, list, read, text};
 use super::words::Words;
-use crate::circles::owner_move_words;
-use crate::crypto::{public_key, sign, signed_by, tests::fix, verify};
+use crate::circles::{owner_move_words, was_words};
+use crate::crypto::{public_key, signed_by, tests::fix, verify};
 use crate::files::{hex, unhex};
 use crate::json;
 use crate::json::{Json, Map};
@@ -291,48 +290,6 @@ fn a_file_leaves_the_old_drive_only_for_one_of_its_own() {
     assert!(it.is_over(&old));
 }
 
-#[test]
-fn moves_are_kept_as_they_were() {
-    for run in recorded("moves") {
-        let mut moves = Moves::default();
-        for step in list(run) {
-            let [now, did, people] = list(step) else { panic!() };
-            let did = list(did);
-            match text(&did[0]) {
-                "take" => {
-                    let taken = Move::check(&did[1], int(now), None).map_or(Taken::Refused, |it| moves.take(it, int(now)));
-                    let was = match text(&did[2]) {
-                        "first" => Taken::First,
-                        "repeat" => Taken::Again,
-                        "contested" => Taken::Contested,
-                        _ => Taken::Refused,
-                    };
-                    assert_eq!(taken, was);
-                }
-                "choose" => assert!(moves.choose(text(&did[1]), text(&did[2]))),
-                _ => {
-                    // What this version keeps and what that one did are read alike.
-                    let ours = Moves::read(&moves.to_keep()).to_keep();
-                    moves = Moves::read(text(&did[1]));
-                    assert_eq!(read(&moves.to_keep()).get("first"), read(&ours).get("first"));
-                    assert_eq!(read(&moves.to_keep()).sorted().get("chosen"), read(&ours).sorted().get("chosen"));
-                }
-            }
-            for one in list(people) {
-                let [id, has_moved, is_contested, next, current, key, before, heard, contested, _] = list(one) else { panic!() };
-                let id = text(id);
-                assert_eq!((moves.has_moved(id), moves.is_contested(id)), (has_moved.bool().unwrap(), is_contested.bool().unwrap()));
-                assert_eq!(moves.next(id).map(|it| it.new.as_str()), next.str());
-                assert_eq!((moves.current(id).as_deref(), moves.current_key(id).map(|it| hex(&it)).as_deref()), (current.str(), key.str()), "{step}");
-                let mut both = [moves.before(id), list(before).iter().map(text).collect()];
-                both.iter_mut().for_each(|it| it.sort());
-                assert_eq!(both[0], both[1]);
-                assert_eq!(moves.heard(id).map_or((None, None), |it| (Some(it.0), it.1)), (heard.int(), contested.int()));
-            }
-        }
-    }
-}
-
 // --- the rules
 
 const NOW: i64 = 1_765_000_000_000;
@@ -414,52 +371,16 @@ fn a_circle_hears_it_from_both_keys() {
     let (it, old, _) = started();
     let seed = "5e".repeat(32);
     let said = it.to_circle(&seed).unwrap();
-    let made = told(&it.to_friend().unwrap(), NOW).unwrap();
-    assert_eq!(was(&said, &seed, &made.new, NOW), Some(Was::Moved(made.clone().into())));
-    // Nobody else is it, and a version that reads only the pair finds the old one by it, in this circle alone.
-    assert_eq!(was(&said, &seed, &made.old, NOW), None);
-    let mut pair = said.clone().into_map();
-    pair.remove("mv");
-    let pair = pair.into();
-    assert_eq!(was(&pair, &seed, &made.new, NOW), Some(Was::Joined(made.old.clone())));
-    assert_eq!([was(&pair, &"5f".repeat(32), &made.new, NOW), was(&pair, &seed, "other", NOW)], [None, None]);
+    let made = Move::check(it.to_friend().unwrap().get("m").unwrap(), NOW, None).unwrap();
+    assert_eq!(said.get("mv"), Some(&made.to_json()));
+    // A version that reads only the pair finds the old one by it, in this circle alone.
+    let [key, signature] = ["k", "sig"].map(|it| unhex(at(&said, it)).unwrap());
+    assert!(signed_by(&made.old, &key, &was_words(&seed, &made.new), &signature));
+    assert!(!signed_by(&made.old, &key, &was_words(&"5f".repeat(32), &made.new), &signature));
     let (statement, word) = it.hand_over(&seed).unwrap();
     assert_eq!(statement, made.to_json());
     let old = public_key(&old.keys().identity()).unwrap();
     assert!(verify(&old, &owner_move_words(&seed, &made.new_key), &word));
-}
-
-/// A statement of these two, by their secrets.
-fn moved(from: u8, to: u8, at: i64) -> Move {
-    let key = |of: u8| public_key(&[of; 32]).unwrap().try_into().unwrap();
-    let mut it = Move::unsigned(key(from), key(to), "", at).unwrap();
-    it.old_signature = sign(&[from; 32], &it.words_to_sign()).unwrap().try_into().unwrap();
-    it.new_signature = sign(&[to; 32], &it.words_to_countersign()).unwrap().try_into().unwrap();
-    assert!(signed_by(&it.old, &it.old_key, &it.words_to_sign(), &it.old_signature));
-    it
-}
-
-#[test]
-fn somebody_two_claim_to_be_is_nobody_until_one_is_picked() {
-    let (mine, thiefs) = (moved(1, 2, NOW), moved(1, 3, NOW + 1));
-    let (old, own) = (mine.old.clone(), mine.new.clone());
-    let mut it = Moves::default();
-    assert_eq!([it.take(mine.clone(), NOW), it.take(mine, NOW)], [Taken::First, Taken::Again]);
-    assert_eq!(it.current(&old), Some(own.clone()));
-    assert_eq!(it.take(thiefs.clone(), NOW + 5), Taken::Contested);
-    assert_eq!((it.current(&old), it.next(&old), it.before(&own).len()), (None, None, 0));
-    assert!(it.choose(&old, &thiefs.new) && !it.choose(&old, "nobody") && !it.choose("nobody", &own));
-    assert_eq!((it.current(&old), it.current_key(&old)), (Some(thiefs.new.clone()), Some(thiefs.new_key)));
-    // Nobody goes back to being who they were, and only so many claims are kept.
-    assert_eq!(it.take(moved(2, 1, NOW), NOW), Taken::Refused);
-    (4..100).for_each(|n| assert_eq!(it.take(moved(1, n, NOW), NOW), Taken::Contested));
-    assert_eq!(it.claims(&old).len(), 64);
-    assert_eq!(Moves::read(&it.to_keep()).to_keep(), it.to_keep());
-    // A long way is not followed for ever.
-    let mut it = Moves::default();
-    (1..12).for_each(|n| assert_eq!(it.take(moved(n, n + 1, NOW), NOW), Taken::First));
-    assert_eq!(it.current(&moved(1, 2, NOW).old), None);
-    assert_eq!(it.current(&moved(4, 5, NOW).old), Some(moved(1, 12, NOW).new));
 }
 
 #[test]
@@ -467,9 +388,6 @@ fn what_no_relay_and_no_disk_says_harms_nobody() {
     let mut dice = Dice(5);
     let (mut it, old, _) = started();
     let made = last_kept(&it.todo()).unwrap();
-    let mut moves = Moves::default();
-    [(1, 2), (1, 3), (2, 4), (5, 1)].into_iter().for_each(|(from, to)| assert_ne!(moves.take(moved(from, to, NOW), NOW), Taken::Again));
-    let moves = read(&moves.to_keep());
     let run = &recorded("runs")[0];
     let switched = read(at(run.get("first").unwrap(), "kept"));
     let address = old.keys().address().to_owned();
@@ -490,7 +408,6 @@ fn what_no_relay_and_no_disk_says_harms_nobody() {
                 }
             }
         }
-        Moves::read(&bent(&moves, &mut dice).to_string()).current("x");
         Going::read(&bent(&json!({"q": Json::List(vec!["a".into()]), "of": 3}), &mut dice)).to_json();
     }
 }
