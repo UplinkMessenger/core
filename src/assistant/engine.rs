@@ -112,6 +112,15 @@ pub(super) struct Room {
 }
 
 impl Room {
+    fn read_to(&mut self, at: i64) -> bool {
+        if at <= self.read {
+            return false;
+        }
+        self.read = at;
+        self.marked = true;
+        true
+    }
+
     fn row(&self, id: &str, message: Option<&Message>) -> AssistantRow {
         let state = self.chat.states.get(id).map(|it| TaskState {
             status: it.status,
@@ -127,6 +136,26 @@ impl Room {
         let view =
             [TaskView::Archived, TaskView::You, TaskView::Working].into_iter().find(|view| self.chat.is_in(id, *view)).unwrap_or(TaskView::Done);
         AssistantRow { id: id.into(), message: message.map(Into::into), removed, state, view }
+    }
+}
+
+impl Assistants {
+    /// A choice can arrive from another device after the chat has already begun.
+    pub(crate) fn read_changed(core: &mut Core, name: &str, value: &str) -> bool {
+        let Some(&who) = Assistant::ALL.iter().find(|who| who.read_key() == name) else { return false };
+        let Some(it) = room(core, who) else { return false };
+        if let Ok(at) = value.parse()
+            && it.read_to(at)
+        {
+            core.keep(name, value.to_owned());
+        }
+        true
+    }
+
+    /// Each open room may own a shelf on the conversations database.
+    pub(crate) fn close(&mut self) {
+        self.rooms = Default::default();
+        self.blocks = None;
     }
 }
 
@@ -330,6 +359,8 @@ calls! {
             } else if durable && chat.messages.is_empty() {
                 chat.read_old("{}");
             }
+            // A watch can outlive a close and reopen on the same core.
+            chat.reset = true;
             let read = core.kept(who.read_key()).parse().unwrap_or_default();
             core.assistants.rooms[who as usize] = Some(Room {
                 read,
@@ -437,9 +468,9 @@ calls! {
         /// The chat is open on this device.
         pub fn assistant_mark(core: &mut Core, who: Assistant) {
             let now = core.now;
-            if let Some(it) = room(core, who) {
-                it.read = now;
-                it.marked = true;
+            if let Some(it) = room(core, who)
+                && it.read_to(now)
+            {
                 core.keep(who.read_key(), now.to_string());
             }
         }
@@ -531,6 +562,47 @@ mod tests {
 
     fn task(core: &mut Core, who: Assistant, text: &str) -> String {
         assistant_write(core, who, AssistantDraft { text, root: None, is_its: false, progress: false, files: None, model: "", effort: "" })
+    }
+
+    #[test]
+    #[cfg(not(target_family = "wasm"))]
+    fn closing_chats_releases_every_assistant_shelf() {
+        use crate::chats::{chats_begin, chats_end};
+        let path = std::env::temp_dir().join(format!("uplink-assistant-close-{}.db", std::process::id()));
+        let file = path.to_str().unwrap();
+        let mut it = Device::new([]);
+        it.now = 1000;
+        let open = |core: &mut Core| chats_begin(core, Some(file), None, 0, None, false).unwrap();
+        it.turn(open);
+        for &who in Assistant::ALL {
+            it.turn(|core| assistant_begin(core, who, "owner"));
+            it.turn(|core| task(core, who, "before close"));
+        }
+        it.turn(chats_end);
+        assert!(it.core.assistants.rooms.iter().all(Option::is_none));
+        // Reopening before unlinking also catches a retained handle on Unix.
+        it.turn(open);
+        it.turn(|core| assistant_begin(core, CLAUDE, "owner"));
+        assert_eq!(shown(&it.core, CLAUDE).unwrap().chat.tasks().next().unwrap().text, "before close");
+        it.turn(chats_end);
+        std::fs::remove_file(&path).unwrap();
+        it.turn(open);
+        it.turn(chats_end);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn an_earlier_mark_cannot_undo_a_read_on_another_device() {
+        use crate::running::{Kept, _know};
+        let mut it = Device::new([]);
+        it.turn(|core| assistant_begin(core, CLAUDE, ""));
+        let mark = |at: i64| Kept { name: CLAUDE.read_key().into(), value: at.to_string() };
+        it.turn(|core| _know(core, vec![mark(200)], vec![]));
+        it.turn(|core| _know(core, vec![mark(100)], vec![]));
+        it.now = 150;
+        it.turn(|core| assistant_mark(core, CLAUDE));
+        assert_eq!(it.core.kept(CLAUDE.read_key()), "200");
+        assert_eq!(shown(&it.core, CLAUDE).unwrap().read, 200);
     }
 
     #[test]

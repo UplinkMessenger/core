@@ -74,7 +74,12 @@ calls! {
         }
         /// What was kept by a part of it that begins next.
         pub fn _know(core: &mut Core, kept: Vec<Kept>, blocks: Vec<Block>) {
-            core.kept.extend(kept.into_iter().map(|one| (one.name, one.value)));
+            // A read mark can also arrive while the part is open.
+            for one in kept {
+                if !Assistants::read_changed(core, &one.name, &one.value) {
+                    core.kept.insert(one.name, one.value);
+                }
+            }
             core.blocks = blocks;
         }
         /// Ends, and lets go of the files it had open. The next that comes for it is a new beginning.
