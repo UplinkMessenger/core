@@ -2,7 +2,7 @@
 // ignore_for_file: type=lint
 part of '../uplink_core.dart';
 
-const _contract = 0x6869659e;
+const _contract = 0xd2b6d078;
 
 /// An account, and its key in base64.
 typedef AccountKey = ({
@@ -1347,6 +1347,21 @@ void _putLinkAbout(Out o, LinkAbout v) {
   o.text(v.device);
   o.flag(v.keeps);
   o.maybe(v.pace, (v) => _putLinkPace(o, v));
+}
+
+typedef LinkDetails = ({
+  String title,
+  String from,
+  List<String> files,
+  bool watermark,
+  bool downloads,
+});
+void _putLinkDetails(Out o, LinkDetails v) {
+  o.text(v.title);
+  o.text(v.from);
+  o.list(v.files, (v) => o.text(v));
+  o.flag(v.watermark);
+  o.flag(v.downloads);
 }
 
 typedef LinkFile = ({
@@ -4928,15 +4943,11 @@ String dealUrl({required String id, required Uint8List key, required String host
     }, (i) => i.text());
 
 /// Make the sealed request for a new link, omitting the file descriptions outside it.
-FileRequest? dealMake({required String room, required Uint8List key, required int end, required String title, required String from, required List<String> files, required bool watermark, required bool downloads}) => _door.call(635, (o) {
+FileRequest? dealMake({required String room, required Uint8List key, required int end, required LinkDetails details}) => _door.call(635, (o) {
       o.text(room);
       o.bytes(key);
       o.i64(end);
-      o.text(title);
-      o.text(from);
-      o.list(files, (v) => o.text(v));
-      o.flag(watermark);
-      o.flag(downloads);
+      _putLinkDetails(o, details);
     }, (i) => i.maybe(() => _readFileRequest(i)));
 
 FileRequest dealList() => _door.call(636, (o) {}, (i) => _readFileRequest(i));

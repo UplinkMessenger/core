@@ -307,10 +307,11 @@ impl Upload {
         new.folder = record.folder.as_deref().and_then(clean_folder);
         new.owned = record.owned;
         new.sha = record.sha.filter(|it| is_hex(it, 64));
-        if let (Some(key), Some(prefix), Some(blob)) = (record.key, record.prefix, record.blob) {
-            if new.sha.is_some() && is_hex(&blob, 32) {
-                new.seal = Some(Seal { key: key.try_into().ok()?, prefix: prefix.try_into().ok()?, blob });
-            }
+        if let (Some(key), Some(prefix), Some(blob)) = (record.key, record.prefix, record.blob)
+            && new.sha.is_some()
+            && is_hex(&blob, 32)
+        {
+            new.seal = Some(Seal { key: key.try_into().ok()?, prefix: prefix.try_into().ok()?, blob });
         }
         new.modified = record.modified;
         new.picture = record.thumb;

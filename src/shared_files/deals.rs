@@ -223,6 +223,13 @@ use super::book::FileRequest;
 use crate::{calls, wire};
 
 wire! {
+    pub struct LinkDetails {
+        pub title: String,
+        pub from: String,
+        pub files: Vec<String>,
+        pub watermark: bool,
+        pub downloads: bool,
+    }
     pub struct LinkFile {
         pub name: String,
         pub size: i64,
@@ -266,18 +273,11 @@ calls! {
             url(id, key, &Base { origin, path: String::new() })
         }
         /// Make the sealed request for a new link, omitting the file descriptions outside it.
-        pub fn deal_make(
-            room: &str,
-            key: &[u8],
-            end: i64,
-            title: &str,
-            from: &str,
-            files: Vec<String>,
-            watermark: bool,
-            downloads: bool,
-        ) -> Option<FileRequest> {
+        pub fn deal_make(room: &str, key: &[u8], end: i64, details: LinkDetails) -> Option<FileRequest> {
+            let LinkDetails { title, from, files, watermark, downloads } = details;
             let files = files.iter().map(|s| ShareFile::read(&Json::read(s)?)).collect::<Option<Vec<_>>>()?;
-            Some(Deal { title, from, files: &files, watermark, downloads }.make(room, key.try_into().ok()?, end).into())
+            let deal = Deal { title: &title, from: &from, files: &files, watermark, downloads };
+            Some(deal.make(room, key.try_into().ok()?, end).into())
         }
         pub fn deal_list() -> FileRequest {
             list().into()
