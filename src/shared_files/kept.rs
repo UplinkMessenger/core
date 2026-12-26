@@ -108,13 +108,28 @@ impl Files {
             (self.entries, self.tail) = (kept.log.len(), self.tail + line.len());
             return Write::Line(line);
         }
+        let mut text = Self::start(kept.log.len());
+        for (i, entry) in kept.log.iter().enumerate() {
+            if i > 0 {
+                text.push(',');
+            }
+            text.push_str(&entry.write().to_string());
+        }
+        self.whole(kept, mark, text)
+    }
+
+    pub(super) fn start(count: usize) -> String {
+        format!(r#"{{"seq":{count},"log":["#)
+    }
+
+    /// Finish the same file whether its entries were written together or over several turns.
+    pub(super) fn whole(&mut self, kept: &Kept, mark: i64, mut text: String) -> Write {
         let mut out = Map::default();
-        out.set("seq", kept.log.len() as i64);
-        out.set("log", entries(0));
         put(&mut out, "sa", kept.strict_after);
-        put(&mut out, "info", info);
+        put(&mut out, "info", kept.info.as_ref().map(Info::write));
         out.set("n", mark);
-        let text = Json::from(out).to_string();
+        text.push_str("],");
+        text.push_str(&Json::from(out).to_string()[1..]);
         let entries = if text.len() < LONG { 0 } else { kept.log.len() };
         *self = Self { mark, strict_after: kept.strict_after, whole: text.len(), tail: 0, entries };
         Write::Whole(text)

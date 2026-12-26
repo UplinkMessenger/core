@@ -6,7 +6,7 @@
 use super::Place;
 use super::client::{Answer, Info, Page, Part, Refusal, Request, Why, number};
 use super::kept::{Files, Kept, Write};
-use super::list::{Entry, List, Op, Rules, roster_entry, signed, to_sign};
+use super::list::{Entry, List, Op, Replay, Rules, roster_entry, signed, to_sign};
 use crate::circles::keys::{CircleKeys, Purpose};
 use crate::crypto::{BOUND, name_of, random, seal, sha256, unseal};
 use crate::files::hex;
@@ -25,7 +25,7 @@ const REST: i64 = 10_000;
 /// How often one entry is signed again, after others got there first.
 const TRIES: u32 = 16;
 /// The most of a log that is held: far more than any relay keeps of one.
-const ENTRIES_MOST: usize = 100_000;
+pub(super) const ENTRIES_MOST: usize = 100_000;
 const BYTES_MOST: usize = 64 << 20;
 /// The longest that a relay may ask to be left alone, in seconds.
 const PAUSE_MOST: i64 = 300;
@@ -100,6 +100,30 @@ struct Reading {
     again: bool,
 }
 
+/// A first reading that has been checked in full. Neither the list nor the disk
+/// record is published until the last part has reached the host.
+struct First {
+    reading: Reading,
+    info: Info,
+    replay: Replay,
+    next: usize,
+    text: String,
+}
+
+impl First {
+    fn new(reading: Reading, info: Info, owner: &str, rules: &Rules) -> Self {
+        let replay = Replay::new(&reading.fresh, owner, rules);
+        let text = Files::start(reading.fresh.len());
+        Self { reading, info, replay, next: 0, text }
+    }
+}
+
+pub(super) struct Batch {
+    pub from: usize,
+    pub entries: Vec<String>,
+    pub more: bool,
+}
+
 pub struct Space {
     place: Place,
     /// The public key of the space's owner in hex; empty in one with none.
@@ -112,7 +136,7 @@ pub struct Space {
     pub rules: Rules,
     pub kept: Kept,
     pub(super) files: Files,
-    pub list: List,
+    pub list: Arc<List>,
     /// Why the relay couldn't be read, as of the last time.
     pub trouble: Option<Refusal>,
     /// Whether the log is read no further for want of a key.
@@ -126,6 +150,8 @@ pub struct Space {
     step: Option<(u64, Step)>,
     /// A relay page stays private until every entry in it has been checked.
     pending: Option<(Reading, Page, usize, i64)>,
+    first: Option<First>,
+    pub(super) batch: Option<Batch>,
     pub(super) slice: usize,
     numbers: u64,
     /// Whether someone waits for the room to be open, and whether the log is to be read on.
@@ -161,7 +187,7 @@ impl Space {
             rules,
             kept,
             files,
-            list: List::default(),
+            list: Arc::default(),
             trouble: None,
             needs_key: false,
             shown: false,
@@ -169,6 +195,8 @@ impl Space {
             tried: None,
             step: None,
             pending: None,
+            first: None,
+            batch: None,
             slice: usize::MAX,
             numbers: 0,
             opening: false,
@@ -201,7 +229,7 @@ impl Space {
     }
 
     fn make_list(&mut self) {
-        self.list = List::read(&self.kept.log, &self.owner, &self.rules, self.kept.strict_after);
+        self.list = List::read(&self.kept.log, &self.owner, &self.rules, self.kept.strict_after).into();
     }
 
     fn roster(&self) -> Option<&Arc<Roster>> {
@@ -216,6 +244,9 @@ impl Space {
     /// someone put down could still write under the one before, and be judged by it for good.
     pub(super) fn revise(&mut self, rules: Rules) {
         self.rules = rules;
+        if let Some(first) = self.first.take() {
+            self.first = Some(First::new(first.reading, first.info, &self.owner, &self.rules));
+        }
         self.make_list();
         self.out.push(Do::Changed);
     }
@@ -274,7 +305,7 @@ impl Space {
     }
 
     pub fn wake(&self) -> Option<i64> {
-        if self.pending.is_some() {
+        if self.pending.is_some() || self.first.is_some() {
             return Some(0);
         }
         let work = self.opening || self.wanted || !self.writes.is_empty();
@@ -289,6 +320,11 @@ impl Space {
 
     /// The hour it wanted to be woken at.
     pub fn pass(&mut self, with: With) {
+        if let Some(first) = self.first.take() {
+            self.more(first);
+            self.go(with);
+            return;
+        }
         if let Some((reading, page, from, before)) = self.pending.take() {
             if let Err(why) = self.check_page(reading, page, from, before, with) {
                 self.failed(why.into(), with);
@@ -309,7 +345,7 @@ impl Space {
     }
 
     pub(super) fn reading(&self) -> bool {
-        self.pending.is_some() || self.wanted || matches!(self.step, Some((_, Step::Read(_) | Step::Info(_))))
+        self.pending.is_some() || self.first.is_some() || self.wanted || matches!(self.step, Some((_, Step::Read(_) | Step::Info(_))))
     }
 
     pub(super) fn push_roster(&mut self, with: With) -> u64 {
@@ -369,7 +405,7 @@ impl Space {
             self.opening = false;
             self.out.push(Do::Opened(Ok(())));
         }
-        if self.pending.is_some() || self.step.is_some() || with.now < self.rests_until {
+        if self.pending.is_some() || self.first.is_some() || self.step.is_some() || with.now < self.rests_until {
             return;
         }
         // An entry that is in the log is told once the list has it.
@@ -621,20 +657,66 @@ impl Space {
     }
 
     fn finish(&mut self, reading: Reading, info: Info) {
+        if self.slice != usize::MAX && self.kept.log.is_empty() && reading.fresh.len() > 256 {
+            self.first = Some(First::new(reading, info, &self.owner, &self.rules));
+            return;
+        }
+        self.publish(reading, info, None);
+    }
+
+    fn more(&mut self, mut first: First) {
+        let from = first.next;
+        let log = &first.reading.fresh;
+        let mut entries = Vec::new();
+        let start = first.text.len();
+        for entry in log[from..].iter().take(128) {
+            let text = entry.write().to_string();
+            if first.next > 0 {
+                first.text.push(',');
+            }
+            first.text.push_str(&text);
+            entries.push(text);
+            first.next += 1;
+            if first.text.len() - start >= 256 << 10 {
+                break;
+            }
+        }
+        first.replay.add(&log[from..first.next], &self.owner, &self.rules, self.kept.strict_after, from);
+        let more = first.next < log.len();
+        self.batch = Some(Batch { from, entries, more });
+        if more {
+            self.first = Some(first);
+        } else {
+            self.publish(first.reading, first.info, Some((first.replay.finish(), first.text)));
+        }
+    }
+
+    fn publish(&mut self, reading: Reading, info: Info, built: Option<(List, String)>) {
         self.unkept |= !reading.fresh.is_empty() || self.kept.info.as_ref() != Some(&info);
-        self.kept.log.extend(reading.fresh);
+        if self.kept.log.is_empty() {
+            self.kept.log = reading.fresh;
+        } else {
+            self.kept.log.extend(reading.fresh);
+        }
         if info.exact && self.kept.strict_after.is_none() {
             (self.kept.strict_after, self.unkept) = (Some(self.seq()), true);
         }
         self.kept.info = Some(info);
-        self.make_list();
+        let mark = self.read_at.saturating_mul(1000);
+        if let Some((list, text)) = built {
+            self.list = list.into();
+            self.out.push(Do::Keep(self.files.whole(&self.kept, mark, text)));
+            self.unkept = false;
+        } else {
+            self.make_list();
+        }
         (self.trouble, self.reopened, self.needs_key) = (None, false, reading.needs_key);
         self.wanted |= std::mem::take(&mut self.heard) > self.seq() && !reading.needs_key;
         if reading.needs_key {
             self.out.push(Do::NeedsKey);
         }
         if std::mem::take(&mut self.unkept) {
-            self.out.push(Do::Keep(self.files.next(&self.kept, self.read_at.saturating_mul(1000))));
+            self.out.push(Do::Keep(self.files.next(&self.kept, mark)));
         }
         self.out.push(Do::Changed);
     }

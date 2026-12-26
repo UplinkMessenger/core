@@ -10,6 +10,7 @@ use crate::running::{self, Core};
 use crate::spaces::{roster::Roster, unhex};
 use crate::{calls, wire};
 use std::collections::HashMap;
+use std::sync::Arc;
 
 crate::names! {
     pub enum FileCommand { Rename, Move, Delete, NewFolder, MoveFolder, RenameFolder, RemoveFolder, DeleteFolder }
@@ -82,6 +83,8 @@ wire! {
     }
     pub struct FileChanges {
         pub after: i64,
+        pub part: Option<u32>,
+        pub more: bool,
         pub entries: Vec<String>,
         pub rows: Vec<FileRow>,
         pub removed: Vec<String>,
@@ -116,7 +119,7 @@ pub(super) struct Book {
     writes: HashMap<u64, u32>,
     changed: bool,
     keep: Option<FileWrite>,
-    before: List,
+    before: Arc<List>,
     count: usize,
     last: Option<String>,
 }
@@ -134,6 +137,7 @@ fn rules(owner: &str, roster: Option<&str>) -> Rules {
 
 impl Book {
     pub(super) fn settle(&mut self) {
+        self.space.batch = None;
         if self.changed {
             self.before = self.space.list.clone();
             self.count = self.space.kept.log.len();
@@ -148,10 +152,16 @@ impl Book {
         if self.count > 0 && log.get(self.count - 1).is_some_and(|it| it.hash == self.last) { self.count } else { 0 }
     }
 
-    fn changes(&self, first: bool) -> FileChanges {
-        let after = if first { 0 } else { self.after() };
+    fn changes(&self) -> FileChanges {
+        let after = self.after();
         let mut change = view(&self.space.list, &self.before, after, self.space.kept.strict_after);
-        change.entries = self.space.kept.log[after..].iter().map(|it| it.write().to_string()).collect();
+        if let Some(batch) = &self.space.batch {
+            change.part = Some(batch.from as u32);
+            change.more = batch.more;
+            change.entries.clone_from(&batch.entries);
+        } else {
+            change.entries = self.space.kept.log[after..].iter().map(|it| it.write().to_string()).collect();
+        }
         change.info = self.space.info().map(|it| it.write().to_string());
         change.locked = self.space.needs_key;
         change.keep.clone_from(&self.keep);
@@ -169,6 +179,8 @@ fn view(list: &List, before: &List, after: usize, strict: Option<i64>) -> FileCh
         .collect();
     FileChanges {
         after: after as i64,
+        part: None,
+        more: false,
         entries: Vec::new(),
         rows,
         removed: before.files().filter(|it| list.get(&it.file.id).is_none()).map(|it| it.file.id.clone()).collect(),
@@ -285,10 +297,35 @@ calls! {
         }
     }
     turn {
+        /// Restore a long log in order before the first command for the space.
+        pub fn files_restore(core: &mut Core, space: u32, seed: &str, from: u32, entries: Vec<String>) -> bool {
+            let Some(place) = Place::of(seed) else { return false };
+            if from == 0 {
+                core.files.restoring.insert(space, (place.room.clone(), Vec::new()));
+            }
+            let Some((room, log)) = core.files.restoring.get_mut(&space) else { return false };
+            if *room != place.room || from as usize != log.len() || entries.len() > 128 || log.len() + entries.len() > super::log::ENTRIES_MOST {
+                return false;
+            }
+            for text in entries {
+                let Some(entry) = Json::read(&text).and_then(|it| Entry::read(&it, room)) else { return false };
+                if entry.seq != log.len() as i64 + 1 { return false; }
+                log.push(entry);
+            }
+            true
+        }
         /// Begins with the signed log this device has already shown.
-        pub fn files_begin(core: &mut Core, space: u32, room: FileRoom, held: &str, stamp: Option<FileStamp>) -> bool {
+        pub fn files_begin(core: &mut Core, space: u32, room: FileRoom, held: &str, restored: u32, stamp: Option<FileStamp>) -> bool {
             let Some(place) = Place::of(&room.seed) else { return false };
-            let kept = kept::read(held, None, &place.room).map(|(kept, files)| {
+            let mut kept = kept::read(held, None, &place.room);
+            let staged = core.files.restoring.remove(&space);
+            if restored > 0 {
+                let Some((name, entries)) = staged else { return false };
+                let Some((saved, _)) = kept.as_mut() else { return false };
+                if name != place.room || entries.len() != restored as usize || !saved.log.is_empty() { return false; }
+                saved.log = entries;
+            }
+            let kept = kept.map(|(kept, files)| {
                 let files = stamp.map_or(files, |it| kept::Files::resume(it, &kept));
                 (kept, files)
             });
@@ -296,6 +333,9 @@ calls! {
             let mut log = Space::new(place, &room.owner, room.key, room.room_hash, rules, kept);
             log.slice = 32;
             let book = Book {
+                before: log.list.clone(),
+                count: log.kept.log.len(),
+                last: log.kept.log.last().and_then(|it| it.hash.clone()),
                 seed: room.seed,
                 space: log,
                 uploading: Vec::new(),
@@ -305,17 +345,15 @@ calls! {
                 reads: Vec::new(),
                 opens: Vec::new(),
                 writes: HashMap::new(),
-                changed: true,
+                changed: false,
                 keep: None,
-                before: List::default(),
-                count: 0,
-                last: None,
             };
             core.files.books.insert(space, book);
             true
         }
         /// Leaves this space. Late answers can no longer reach it.
         pub fn files_end(core: &mut Core, space: u32) {
+            core.files.restoring.remove(&space);
             core.files.books.remove(&space);
             wake(core);
         }
@@ -376,10 +414,11 @@ calls! {
         }
     }
     feed {
-        /// The list and log, then just what changed.
+        /// The host already has the log it supplied. Send only what changes.
         pub fn files_shown(core: &Core, first: bool, space: u32) -> Option<FileChanges> {
             let book = core.files.books.get(&space)?;
-            (first || book.changed).then(|| book.changes(first))
+            let _ = first;
+            (book.changed || book.space.batch.is_some()).then(|| book.changes())
         }
     }
 }

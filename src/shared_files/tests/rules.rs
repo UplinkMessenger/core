@@ -1289,3 +1289,57 @@ fn a_reopened_log_keeps_its_mark_and_appends_only_new_entries() {
     short.log.clear();
     assert!(matches!(resumed.next(&short, 24), Write::Whole(_)));
 }
+
+#[test]
+fn a_long_first_list_reaches_disk_and_the_screen_only_when_whole() {
+    use super::super::kept::{self, Write};
+    let mut device = Device::new(own());
+    device.space.slice = 32;
+    device.relay.others(521);
+    device.space.read(device.with());
+    let mut shown = Vec::new();
+    let mut batches = Vec::new();
+    let mut saved = None;
+    for _ in 0..500 {
+        let work = device.space.todo();
+        if work.is_empty() {
+            if !device.space.reading() {
+                break;
+            }
+            device.space.pass(device.with());
+            if let Some(batch) = device.space.batch.take() {
+                assert_eq!(batch.from, shown.len());
+                batches.push(batch.entries.len());
+                shown.extend(batch.entries);
+                if batch.more {
+                    assert_eq!(device.space.seq(), 0);
+                    assert!(device.space.list.folders.is_empty());
+                    assert!(saved.is_none());
+                }
+            }
+            continue;
+        }
+        for action in work {
+            match action {
+                Do::Ask { number, request } => {
+                    let reply = device.relay.answer(&request, None);
+                    device.space.answered(number, &reply, device.with());
+                }
+                Do::Keep(Write::Whole(text)) => assert!(saved.replace(text).is_none()),
+                Do::Changed => {
+                    assert!(shown.is_empty() || shown.len() == 521);
+                    assert_eq!(device.space.seq() as usize, shown.len());
+                }
+                _ => panic!("unexpected file action"),
+            }
+        }
+    }
+    assert_eq!(batches, [128, 128, 128, 128, 9]);
+    assert_eq!(device.space.list.folders.len(), 521);
+    assert_eq!(device.space.seq(), 521);
+    let (saved, _) = kept::read(&saved.unwrap(), None, "").unwrap();
+    assert_eq!(saved.log.len(), shown.len());
+    for (entry, text) in saved.log.iter().zip(shown) {
+        assert_eq!(entry.write().to_string(), text);
+    }
+}

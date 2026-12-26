@@ -435,29 +435,40 @@ pub struct List {
     counts: HashMap<String, (usize, usize)>,
 }
 
-impl List {
-    /// Reads a log in its order, in a space of `owner`'s, where `today` is who may do what now. From `strict_after` on the
-    /// relay puts each entry where its author says.
-    ///
-    /// A signed entry is judged by the newest roster shown before it: the last one in the log, or the one the relay had by
-    /// then. So what someone could do then stands, and one who was put down can't go on under the roster from before. Which
-    /// revision an author held is only their claim: one that nobody had shown yet lets them do what both the newest shown and
-    /// today's allow. An unsigned one is judged by today's.
-    pub fn read(log: &[Entry], owner: &str, today: &Rules, strict_after: Option<i64>) -> Self {
-        let held = today.held(owner);
-        let mut by_revision = BTreeMap::from([(held.map_or(0, |it| it.version), today.clone())]);
-        let mut last: Option<Arc<Roster>> = None;
-        // Where each had read to as they first signed. What is unsigned in their name after that is not theirs, however the
-        // relay put them.
-        let mut read_to = HashMap::<&str, i64>::new();
+/// The same checks for a whole log and for a first reading taken a piece at a time.
+/// The first signature of each author is found across the entire log before applying any entry.
+pub(super) struct Replay {
+    by_revision: BTreeMap<i64, Rules>,
+    last: Option<Arc<Roster>>,
+    read_to: HashMap<String, i64>,
+    hashes: HashMap<i64, String>,
+    signatures: HashSet<String>,
+    list: List,
+}
+
+impl Replay {
+    pub(super) fn new(log: &[Entry], owner: &str, today: &Rules) -> Self {
+        let version = today.held(owner).map_or(0, |it| it.version);
+        let mut read_to = HashMap::<String, i64>::new();
         for (entry, seal) in log.iter().filter_map(|it| Some((it, it.seal.as_ref()?))) {
-            let first = read_to.entry(&entry.by).or_insert(seal.after);
+            let first = read_to.entry(entry.by.clone()).or_insert(seal.after);
             *first = seal.after.min(*first);
         }
-        let (mut hashes, mut signatures) = (HashMap::new(), HashSet::new());
-        let mut list = Self::default();
-        for (place, entry) in log.iter().enumerate() {
-            hashes.extend(entry.hash.as_ref().map(|it| (entry.seq, it)));
+        Self {
+            by_revision: BTreeMap::from([(version, today.clone())]),
+            last: None,
+            read_to,
+            hashes: HashMap::new(),
+            signatures: HashSet::new(),
+            list: List::default(),
+        }
+    }
+
+    pub(super) fn add(&mut self, log: &[Entry], owner: &str, today: &Rules, strict_after: Option<i64>, from: usize) {
+        let held = today.held(owner);
+        let Self { by_revision, last, read_to, hashes, signatures, list } = self;
+        for (place, entry) in (from..).zip(log) {
+            hashes.extend(entry.hash.as_ref().map(|it| (entry.seq, it.clone())));
             let moved = entry.trust == Trust::Moved && (entry.exact || strict_after.is_some_and(|it| entry.seq > it));
             let judges = match (entry.trust, &entry.seal) {
                 (Trust::Bad, _) => continue,
@@ -465,9 +476,9 @@ impl List {
                 (Trust::Unsigned | Trust::Unchecked, _) => [today.clone(), today.clone()],
                 (_, None) => continue,
                 (_, Some(seal)) => {
-                    let forked = !seal.hash.is_empty() && hashes.get(&seal.after).is_some_and(|it| **it != seal.hash);
+                    let forked = !seal.hash.is_empty() && hashes.get(&seal.after).is_some_and(|it| *it != seal.hash);
                     // The second time one is seen it is played again.
-                    if moved || forked || !signatures.insert(&seal.signature) {
+                    if moved || forked || !signatures.insert(seal.signature.clone()) {
                         continue;
                     }
                     let shown = list.revision.max(entry.relay_revision.unwrap_or_default());
@@ -485,11 +496,29 @@ impl List {
                 list.revision = roster.version;
                 // The first one believed at a revision stands: this device's own, where it holds that one.
                 by_revision.entry(roster.version).or_insert_with(|| Rules::Roster(roster.clone()));
-                last = Some(roster.clone());
+                *last = Some(roster.clone());
             }
         }
-        list.count();
-        list
+    }
+
+    pub(super) fn finish(mut self) -> List {
+        self.list.count();
+        self.list
+    }
+}
+
+impl List {
+    /// Reads a log in its order, in a space of `owner`'s, where `today` is who may do what now. From `strict_after` on the
+    /// relay puts each entry where its author says.
+    ///
+    /// A signed entry is judged by the newest roster shown before it: the last one in the log, or the one the relay had by
+    /// then. So what someone could do then stands, and one who was put down can't go on under the roster from before. Which
+    /// revision an author held is only their claim: one that nobody had shown yet lets them do what both the newest shown and
+    /// today's allow. An unsigned one is judged by today's.
+    pub fn read(log: &[Entry], owner: &str, today: &Rules, strict_after: Option<i64>) -> Self {
+        let mut replay = Replay::new(log, owner, today);
+        replay.add(log, owner, today, strict_after, 0);
+        replay.finish()
     }
 
     /// Does what `by` asks, where all of `judges` let them.

@@ -2,7 +2,7 @@
 // ignore_for_file: type=lint
 part of '../uplink_core.dart';
 
-const _contract = 0xd2b6d078;
+const _contract = 0x75f0dc66;
 
 /// An account, and its key in base64.
 typedef AccountKey = ({
@@ -794,6 +794,8 @@ FileBelief _readFileBelief(In i) => (trust: i.u32(), revision: i.maybe(() => i.i
 
 typedef FileChanges = ({
   int after,
+  int? part,
+  bool more,
   List<String> entries,
   List<FileRow> rows,
   List<String> removed,
@@ -805,7 +807,7 @@ typedef FileChanges = ({
   bool locked,
   FileWrite? keep,
 });
-FileChanges _readFileChanges(In i) => (after: i.i64(), entries: i.list(() => i.text()), rows: i.list(() => _readFileRow(i)), removed: i.list(() => i.text()), folders: i.list(() => i.text()), lost: i.list(() => i.text()), revision: i.i64(), strict: i.maybe(() => i.i64()), info: i.maybe(() => i.text()), locked: i.flag(), keep: i.maybe(() => _readFileWrite(i)));
+FileChanges _readFileChanges(In i) => (after: i.i64(), part: i.maybe(() => i.u32()), more: i.flag(), entries: i.list(() => i.text()), rows: i.list(() => _readFileRow(i)), removed: i.list(() => i.text()), folders: i.list(() => i.text()), lost: i.list(() => i.text()), revision: i.i64(), strict: i.maybe(() => i.i64()), info: i.maybe(() => i.text()), locked: i.flag(), keep: i.maybe(() => _readFileWrite(i)));
 
 enum FileCommand { rename, move, delete, newFolder, moveFolder, renameFolder, removeFolder, deleteFolder }
 
@@ -4904,31 +4906,31 @@ Future<List<FileBelief>> fileBeliefs(String room, List<FileOpCheck> entries) => 
       o.list(entries, (v) => _putFileOpCheck(o, v));
     }, (i) => i.list(() => _readFileBelief(i)));
 
-List<UploadRecord> uploadsRead(String text) => _door.call(605, (o) => o.text(text), (i) => i.list(() => _readUploadRecord(i)));
+List<UploadRecord> uploadsRead(String text) => _door.call(606, (o) => o.text(text), (i) => i.list(() => _readUploadRecord(i)));
 
 /// Rewrite a queue after signing out before the first upload starts.
-String uploadsKeep(List<UploadRecord> records) => _door.call(606, (o) => o.list(records, (v) => _putUploadRecord(o, v)), (i) => i.text());
+String uploadsKeep(List<UploadRecord> records) => _door.call(607, (o) => o.list(records, (v) => _putUploadRecord(o, v)), (i) => i.text());
 
 /// Parallel reads for this device and its connection.
-int fileReaders(bool call, int cores) => _door.call(619, (o) {
+int fileReaders(bool call, int cores) => _door.call(620, (o) {
       o.flag(call);
       o.u32(cores);
     }, (i) => i.u32());
 
 /// Inspect the entries a pass would resume with, without starting a pass.
-String folderEntries(String? record, Uint8List? journal) => _door.call(627, (o) {
+String folderEntries(String? record, Uint8List? journal) => _door.call(628, (o) {
       o.maybe(record, (v) => o.text(v));
       o.maybe(journal, (v) => o.bytes(v));
     }, (i) => i.text());
 
 /// A folder's kept name is tied to the room and the full local path.
-String folderRecord(String room, String root) => _door.call(628, (o) {
+String folderRecord(String room, String root) => _door.call(629, (o) {
       o.text(room);
       o.text(root);
     }, (i) => i.text());
 
 /// The bytes to give the device that signs a file or link request.
-Uint8List fileWords({required String method, required String path, required int time, required String sha}) => _door.call(633, (o) {
+Uint8List fileWords({required String method, required String path, required int time, required String sha}) => _door.call(634, (o) {
       o.text(method);
       o.text(path);
       o.i64(time);
@@ -4936,44 +4938,44 @@ Uint8List fileWords({required String method, required String path, required int 
     }, (i) => i.bytes());
 
 /// A link to the viewer. The key never goes to the relay.
-String dealUrl({required String id, required Uint8List key, required String host}) => _door.call(634, (o) {
+String dealUrl({required String id, required Uint8List key, required String host}) => _door.call(635, (o) {
       o.text(id);
       o.bytes(key);
       o.text(host);
     }, (i) => i.text());
 
 /// Make the sealed request for a new link, omitting the file descriptions outside it.
-FileRequest? dealMake({required String room, required Uint8List key, required int end, required LinkDetails details}) => _door.call(635, (o) {
+FileRequest? dealMake({required String room, required Uint8List key, required int end, required LinkDetails details}) => _door.call(636, (o) {
       o.text(room);
       o.bytes(key);
       o.i64(end);
       _putLinkDetails(o, details);
     }, (i) => i.maybe(() => _readFileRequest(i)));
 
-FileRequest dealList() => _door.call(636, (o) {}, (i) => _readFileRequest(i));
+FileRequest dealList() => _door.call(637, (o) {}, (i) => _readFileRequest(i));
 
-FileRequest dealLooks(String id) => _door.call(637, (o) => o.text(id), (i) => _readFileRequest(i));
+FileRequest dealLooks(String id) => _door.call(638, (o) => o.text(id), (i) => _readFileRequest(i));
 
-FileRequest dealChange({required String id, bool? on, int? end}) => _door.call(638, (o) {
+FileRequest dealChange({required String id, bool? on, int? end}) => _door.call(639, (o) {
       o.text(id);
       o.maybe(on, (v) => o.flag(v));
       o.maybe(end, (v) => o.i64(v));
     }, (i) => _readFileRequest(i));
 
-FileRequest dealRemove(String id) => _door.call(639, (o) => o.text(id), (i) => _readFileRequest(i));
+FileRequest dealRemove(String id) => _door.call(640, (o) => o.text(id), (i) => _readFileRequest(i));
 
-LinkVisit? dealVisit(String record, Uint8List key) => _door.call(640, (o) {
+LinkVisit? dealVisit(String record, Uint8List key) => _door.call(641, (o) {
       o.text(record);
       o.bytes(key);
     }, (i) => i.maybe(() => _readLinkVisit(i)));
 
 /// Only the descriptions the device has a key for.
-Future<List<SharedLink>> dealLinks(String answer, String keys) => _door.ask(641, (o) {
+Future<List<SharedLink>> dealLinks(String answer, String keys) => _door.ask(642, (o) {
       o.text(answer);
       o.text(keys);
     }, (i) => i.list(() => _readSharedLink(i)));
 
-Future<List<LinkVisit>> dealViews(String answer, Uint8List key) => _door.ask(642, (o) {
+Future<List<LinkVisit>> dealViews(String answer, Uint8List key) => _door.ask(643, (o) {
       o.text(answer);
       o.bytes(key);
     }, (i) => i.list(() => _readLinkVisit(i)));
@@ -7038,39 +7040,48 @@ Future<MediaRead> mediaRead({required int probe, required int offset, required U
 /// The file could not be read.
 Future<void> mediaStop(int probe) => _turn(573, (o) => o.u32(probe), (i) {});
 
+/// Restore a long log in order before the first command for the space.
+Future<bool> filesRestore({required int space, required String seed, required int from, required List<String> entries}) => _turn(597, (o) {
+      o.u32(space);
+      o.text(seed);
+      o.u32(from);
+      o.list(entries, (v) => o.text(v));
+    }, (i) => i.flag());
+
 /// Begins with the signed log this device has already shown.
-Future<bool> filesBegin({required int space, required FileRoom room, required String held, FileStamp? stamp}) => _turn(597, (o) {
+Future<bool> filesBegin({required int space, required FileRoom room, required String held, required int restored, FileStamp? stamp}) => _turn(598, (o) {
       o.u32(space);
       _putFileRoom(o, room);
       o.text(held);
+      o.u32(restored);
       o.maybe(stamp, (v) => _putFileStamp(o, v));
     }, (i) => i.flag());
 
 /// Leaves this space. Late answers can no longer reach it.
-Future<void> filesEnd(int space) => _turn(598, (o) => o.u32(space), (i) {});
+Future<void> filesEnd(int space) => _turn(599, (o) => o.u32(space), (i) {});
 
 /// The room has a different roster now.
-Future<void> filesRoster({required int space, required String owner, String? roster}) => _turn(599, (o) {
+Future<void> filesRoster({required int space, required String owner, String? roster}) => _turn(600, (o) {
       o.u32(space);
       o.text(owner);
       o.maybe(roster, (v) => o.text(v));
     }, (i) {});
 
 /// Finds or creates the room before asking for space for an upload.
-Future<void> filesOpen({required int space, required int task, required bool again}) => _turn(600, (o) {
+Future<void> filesOpen({required int space, required int task, required bool again}) => _turn(601, (o) {
       o.u32(space);
       o.u32(task);
       o.flag(again);
     }, (i) {});
 
 /// Brings the list up to date.
-Future<void> filesRead(int space, int task) => _turn(601, (o) {
+Future<void> filesRead(int space, int task) => _turn(602, (o) {
       o.u32(space);
       o.u32(task);
     }, (i) {});
 
 /// Check the entire change before the first entry is written.
-Future<List<FileEdit>> filesPlan({required int space, required FileCommand command, required String target, String? value}) => _turn(602, (o) {
+Future<List<FileEdit>> filesPlan({required int space, required FileCommand command, required String target, String? value}) => _turn(603, (o) {
       o.u32(space);
       o.u8(command.index);
       o.text(target);
@@ -7078,48 +7089,48 @@ Future<List<FileEdit>> filesPlan({required int space, required FileCommand comma
     }, (i) => i.list(() => _readFileEdit(i)));
 
 /// Adds an entry, or just the newest roster.
-Future<bool> filesWrite({required int space, required int task, String? entry}) => _turn(603, (o) {
+Future<bool> filesWrite({required int space, required int task, String? entry}) => _turn(604, (o) {
       o.u32(space);
       o.u32(task);
       o.maybe(entry, (v) => o.text(v));
     }, (i) => i.flag());
 
-/// The list and log, then just what changed.
-Stream<FileChanges> filesShown(int space) => _watch(604, (o) => o.u32(space), (i) => _readFileChanges(i));
+/// The host already has the log it supplied. Send only what changes.
+Stream<FileChanges> filesShown(int space) => _watch(605, (o) => o.u32(space), (i) => _readFileChanges(i));
 
 /// Adds local files, including any recovered from the kept queue, before the first one starts.
-Future<void> uploadAdd({required int queue, required List<UploadInput> files, required int chunks}) => _turn(607, (o) {
+Future<void> uploadAdd({required int queue, required List<UploadInput> files, required int chunks}) => _turn(608, (o) {
       o.u32(queue);
       o.list(files, (v) => _putUploadInput(o, v));
       o.u32(chunks);
     }, (i) {});
 
 /// Stops this device's queue without removing its files.
-Future<void> uploadEnd(int queue) => _turn(608, (o) => o.u32(queue), (i) {});
+Future<void> uploadEnd(int queue) => _turn(609, (o) => o.u32(queue), (i) {});
 
 /// Cancels the file, including any pieces the host prepared for it.
-Future<void> uploadCancel(int queue, int handle) => _turn(609, (o) {
+Future<void> uploadCancel(int queue, int handle) => _turn(610, (o) {
       o.u32(queue);
       o.u32(handle);
     }, (i) {});
 
 /// Tries again at the person's request.
-Future<void> uploadRetry(int queue, int handle) => _turn(610, (o) {
+Future<void> uploadRetry(int queue, int handle) => _turn(611, (o) {
       o.u32(queue);
       o.u32(handle);
     }, (i) {});
 
 /// The relay is reachable again.
-Future<void> uploadBack(int queue) => _turn(611, (o) => o.u32(queue), (i) {});
+Future<void> uploadBack(int queue) => _turn(612, (o) => o.u32(queue), (i) {});
 
 /// The device has signed out.
-Future<void> uploadLeave(int queue, String seed) => _turn(612, (o) {
+Future<void> uploadLeave(int queue, String seed) => _turn(613, (o) {
       o.u32(queue);
       o.text(seed);
     }, (i) {});
 
 /// The file's size and stamp, if it is still there.
-Future<void> uploadLooked({required int queue, required int handle, int? size, int? modified}) => _turn(613, (o) {
+Future<void> uploadLooked({required int queue, required int handle, int? size, int? modified}) => _turn(614, (o) {
       o.u32(queue);
       o.u32(handle);
       o.maybe(size, (v) => o.i64(v));
@@ -7127,14 +7138,14 @@ Future<void> uploadLooked({required int queue, required int handle, int? size, i
     }, (i) {});
 
 /// Its checksum. A resumed transfer is checked before its next piece.
-Future<void> uploadHashed({required int queue, required int handle, String? sha}) => _turn(614, (o) {
+Future<void> uploadHashed({required int queue, required int handle, String? sha}) => _turn(615, (o) {
       o.u32(queue);
       o.u32(handle);
       o.maybe(sha, (v) => o.text(v));
     }, (i) {});
 
 /// Its small picture, where there is one.
-Future<void> uploadDrawn({required int queue, required int handle, Uint8List? png, required int width, required int height}) => _turn(615, (o) {
+Future<void> uploadDrawn({required int queue, required int handle, Uint8List? png, required int width, required int height}) => _turn(616, (o) {
       o.u32(queue);
       o.u32(handle);
       o.maybe(png, (v) => o.bytes(v));
@@ -7143,7 +7154,7 @@ Future<void> uploadDrawn({required int queue, required int handle, Uint8List? pn
     }, (i) {});
 
 /// What the sealed piece consists of. The bytes stay with the host until the request.
-Future<void> uploadSealed({required int queue, required int number, String? sha, required int length}) => _turn(616, (o) {
+Future<void> uploadSealed({required int queue, required int number, String? sha, required int length}) => _turn(617, (o) {
       o.u32(queue);
       o.i64(number);
       o.maybe(sha, (v) => o.text(v));
@@ -7151,21 +7162,21 @@ Future<void> uploadSealed({required int queue, required int number, String? sha,
     }, (i) {});
 
 /// An answer to a request, which can take longer than a minute on a slow connection.
-Future<void> uploadAnswered({required int queue, required int number, required FileAnswer answer}) => _turn(617, (o) {
+Future<void> uploadAnswered({required int queue, required int number, required FileAnswer answer}) => _turn(618, (o) {
       o.u32(queue);
       o.i64(number);
       _putFileAnswer(o, answer);
     }, (i) {});
 
 /// The write has finished. A file waits for its key to be on disk before anything goes out.
-Future<void> uploadKept({required int queue, required int number, required bool written}) => _turn(618, (o) {
+Future<void> uploadKept({required int queue, required int number, required bool written}) => _turn(619, (o) {
       o.u32(queue);
       o.i64(number);
       o.flag(written);
     }, (i) {});
 
 /// Continue at the last whole chunk already on the device.
-Future<bool> downloadBegin({required int handle, required String file, required int length, required int ways}) => _turn(620, (o) {
+Future<bool> downloadBegin({required int handle, required String file, required int length, required int ways}) => _turn(621, (o) {
       o.u32(handle);
       o.text(file);
       o.i64(length);
@@ -7173,17 +7184,17 @@ Future<bool> downloadBegin({required int handle, required String file, required 
     }, (i) => i.flag());
 
 /// Stop without publishing any bytes still on their way.
-Future<void> downloadEnd(int handle) => _turn(621, (o) => o.u32(handle), (i) {});
+Future<void> downloadEnd(int handle) => _turn(622, (o) => o.u32(handle), (i) {});
 
 /// How much of the requested range has arrived.
-Future<void> downloadReading({required int handle, required int number, required int got}) => _turn(622, (o) {
+Future<void> downloadReading({required int handle, required int number, required int got}) => _turn(623, (o) {
       o.u32(handle);
       o.i64(number);
       o.i64(got);
     }, (i) {});
 
 /// The host has opened a lot or reports why it couldn't.
-Future<void> downloadCame({required int handle, required int number, required int status, int? pause}) => _turn(623, (o) {
+Future<void> downloadCame({required int handle, required int number, required int status, int? pause}) => _turn(624, (o) {
       o.u32(handle);
       o.i64(number);
       o.i64(status);
@@ -7191,38 +7202,38 @@ Future<void> downloadCame({required int handle, required int number, required in
     }, (i) {});
 
 /// Finish one ordered write.
-Future<void> downloadWritten({required int handle, required int number, required bool done}) => _turn(624, (o) {
+Future<void> downloadWritten({required int handle, required int number, required bool done}) => _turn(625, (o) {
       o.u32(handle);
       o.i64(number);
       o.flag(done);
     }, (i) {});
 
 /// Check the contents before publishing.
-Future<void> downloadHashed(int handle, String? sha) => _turn(625, (o) {
+Future<void> downloadHashed(int handle, String? sha) => _turn(626, (o) {
       o.u32(handle);
       o.maybe(sha, (v) => o.text(v));
     }, (i) {});
 
 /// The checked file has its final name.
-Future<void> downloadPlaced(int handle, bool done) => _turn(626, (o) {
+Future<void> downloadPlaced(int handle, bool done) => _turn(627, (o) {
       o.u32(handle);
       o.flag(done);
     }, (i) {});
 
-Future<FolderJob> folderBegin(int handle, FolderInput input) => _turn(629, (o) {
+Future<FolderJob> folderBegin(int handle, FolderInput input) => _turn(630, (o) {
       o.u32(handle);
       _putFolderInput(o, input);
     }, (i) => _readFolderJob(i));
 
-Future<FolderJob?> folderNext(int handle, FolderResult answer) => _turn(630, (o) {
+Future<FolderJob?> folderNext(int handle, FolderResult answer) => _turn(631, (o) {
       o.u32(handle);
       _putFolderResult(o, answer);
     }, (i) => i.maybe(() => _readFolderJob(i)));
 
 /// A failed journal is replaced by the complete state, before continuing.
-Future<RecordWrite?> folderWhole(int handle) => _turn(631, (o) => o.u32(handle), (i) => i.maybe(() => _readRecordWrite(i)));
+Future<RecordWrite?> folderWhole(int handle) => _turn(632, (o) => o.u32(handle), (i) => i.maybe(() => _readRecordWrite(i)));
 
-Future<void> folderEnd(int handle) => _turn(632, (o) => o.u32(handle), (i) {});
+Future<void> folderEnd(int handle) => _turn(633, (o) => o.u32(handle), (i) {});
 }
 
 /// What a core that is running asks of whoever runs it. What throws an [Exception] could not be done.
