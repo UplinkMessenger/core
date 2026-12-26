@@ -23,7 +23,7 @@ pub struct Line {
 }
 
 impl Line {
-    fn read(line: &Json) -> Option<Self> {
+    pub fn read(line: &Json) -> Option<Self> {
         let version = line.get("ver").and_then(Json::text).filter(|it| !it.is_empty()).map(Into::into);
         Some(Self { on: line.get("on")?.bool()?, at: whole(line.get("at")?)?, version })
     }
@@ -59,6 +59,7 @@ fn numbers(version: &str) -> Option<[u32; 3]> {
 
 /// Whether a pack listed at one version is what a line that names another asks for: that one or a newer. An older listing is
 /// one not read again yet.
+#[allow(dead_code)] // until the packs are asked here
 pub fn will_do(listed: &str, asked: Option<&str>) -> bool {
     asked.is_none_or(|asked| (numbers(listed), listed) >= (numbers(asked), asked))
 }
@@ -66,7 +67,7 @@ pub fn will_do(listed: &str, asked: Option<&str>) -> bool {
 type List = Vec<(String, Line)>;
 
 /// Whether a plugin has a line at all. The profiler had one in older apps.
-fn has_line(id: &str) -> bool {
+pub fn has_line(id: &str) -> bool {
     (1..=40).contains(&id.len()) && id.bytes().all(|c| c.is_ascii_digit() || c.is_ascii_lowercase()) && id != "performance"
 }
 
@@ -141,6 +142,8 @@ pub struct Switches {
     pub here: Vec<Here>,
     /// The relay tells when the record has changed.
     pub told: bool,
+    /// Who waits until nothing is under way, by the work.
+    pub askers: Vec<u32>,
     /// Random bytes. A test has its own.
     pub dice: Option<fn(&mut [u8])>,
     off: bool,
@@ -190,6 +193,10 @@ impl Switches {
     pub fn todo(&mut self) -> Vec<Do> {
         take(&mut self.out)
     }
+    /// Whether nothing is under way.
+    pub fn rests(&self) -> bool {
+        self.step == Step::Idle && self.applying.is_none() && self.left.is_empty()
+    }
     /// When `tick` is to be called next.
     pub fn wake(&self) -> Option<i64> {
         [self.soon, self.retry, self.synced.map(|at| at + every(self.told))].into_iter().flatten().min().filter(|_| !self.off)
@@ -204,6 +211,9 @@ impl Switches {
         }
     }
 
+    pub fn account(&self) -> &str {
+        &self.account
+    }
     /// The list as this device has it.
     pub fn lines(&self) -> &[(String, Line)] {
         &self.list

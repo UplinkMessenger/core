@@ -208,7 +208,7 @@ impl Market {
         packs.stored(id).zip(self.listing(id)).is_some_and(|(one, (_, pack))| !is_same_developer(one, pack))
     }
 
-    /// What to do about a pack that the account's list of switches has on ([`super::switched::Step::Add`]). One that the
+    /// What to do about a pack that the account's list of switches has on ([`crate::sign_ins::switches::Do::Fetch`]). One that the
     /// person has to agree to on each device is never added so.
     pub fn fetch(&self, id: &str, wanted: Option<&str>, packs: &Installed, now: i64) -> Fetch {
         if !packs.here.has_store || packs.stored(id).is_some() {

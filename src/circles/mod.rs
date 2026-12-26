@@ -40,4 +40,4 @@ pub use record::{HUES, Record, Space, SpaceKind, SpaceWriters, owner_move_words}
 pub use rights::CircleRight;
 pub use room::was_words;
 pub use shown::CircleDid;
-pub use turns::CALLS;
+pub use turns::{CALLS, CircleLeftAt, CircleStands, circles_stand};

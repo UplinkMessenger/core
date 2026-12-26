@@ -35,6 +35,10 @@ impl Marks {
         serde_json::to_string(&self.said).expect("names and times")
     }
 
+    pub fn all(&self) -> impl Iterator<Item = (&str, i64)> {
+        self.said.iter().map(|(name, at)| (name.as_str(), *at))
+    }
+
     /// When it was last said, below 0 where it was taken off.
     pub fn of(&self, mark: ChatMark, address: &str) -> Option<i64> {
         self.said.get(&name(mark, address)).copied()

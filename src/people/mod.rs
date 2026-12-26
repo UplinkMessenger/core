@@ -24,6 +24,7 @@ use crate::time::MINUTE;
 use crate::{calls, names, wire};
 use introductions::{Introductions, Intros};
 use list::{Gone, Held};
+pub use list::{join, stood};
 pub use name_watch::NameChange;
 use name_watch::{Names, NamesWatched};
 use new_devices::NewDevices;
@@ -61,6 +62,13 @@ pub struct People {
     new_devices: new_devices::Known,
     /// The time as what is shown goes by it, which is a few minutes behind at most: a watch may not go by the clock.
     minute: i64,
+}
+
+impl People {
+    /// Whether friends do not see who vouches for this account; none before that is known.
+    pub fn hides_vouches(&self) -> Option<bool> {
+        self.ready.then(|| self.vouches.are_hidden())
+    }
 }
 
 impl Engine for People {

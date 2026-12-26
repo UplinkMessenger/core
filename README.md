@@ -42,7 +42,7 @@ What has to be remembered lives in a [`Core`](src/running.rs). An app has one, a
 
 So the same turns in the same order always end the same way, and a test can play days of them in a moment. A turn that fails takes with it all that core knew. The app opens it again from what was kept, and its watches go on.
 
-Eight things live in one so far: the order of the app's rail ([src/rail.rs](src/rail.rs)), friends ([src/people](src/people/)) and conversations with them ([src/chats](src/chats/)), how what is said in those goes between devices ([src/friends](src/friends/)), circles with their rooms and keys ([src/circles](src/circles/)), the chats of spaces ([src/spaces/room](src/spaces/room/)), the chat that is open, with what waits for later ([src/open_chat](src/open_chat/)), and the network ([src/net](src/net/)): the links to relays, the switchboard that finds the way to someone, where an account and its other devices are, who goes on under new keys, and which relay to use.
+Nine things live in one so far: the order of the app's rail ([src/rail.rs](src/rail.rs)), friends ([src/people](src/people/)) and conversations with them ([src/chats](src/chats/)), how what is said in those goes between devices ([src/friends](src/friends/)), circles with their rooms and keys ([src/circles](src/circles/)), what the devices of an account keep the same ([src/account/shared.rs](src/account/shared.rs), [src/sign_ins](src/sign_ins/)), the chats of spaces ([src/spaces/room](src/spaces/room/)), the chat that is open, with what waits for later ([src/open_chat](src/open_chat/)), and the network ([src/net](src/net/)): the links to relays, the switchboard that finds the way to someone, where an account and its other devices are, who goes on under new keys, and which relay to use.
 
 ### Where things are
 
@@ -63,7 +63,7 @@ Eight things live in one so far: the order of the app's rail ([src/rail.rs](src/
 | [src/assistant](src/assistant/) | The chats with Claude, Codex and a model on the computer: their messages and tasks, what is asked of a model's service, and how a computer works on a task |
 | [src/talk](src/talk/) | Calls: who is in one and connected to whom, what rings, whispers, and the music played to it |
 | [src/shared_files](src/shared_files/) | The files that a space's people share and those an account keeps for itself: their list, files on their way up and down, a folder on a computer kept the same, and what two devices nearby hand each other |
-| [src/packs](src/packs/) | Plugin packs that others made: reading and running them, which are installed, the marketplace they come from, and which plugins are on, the same on every device |
+| [src/packs](src/packs/) | Plugin packs that others made: reading and running them, which are installed, and the marketplace they come from |
 | [src/recaps](src/recaps/) | What a model on the device is asked about chats and what it said, the topics a person follows, and their day, their week and the widgets made of it |
 | [src/money](src/money/) | A wallet's payments and what they cost, a wallet connected over WalletConnect, Stardust, the cards that chats show of these, and usernames on the chain |
 | [src/locks](src/locks/) | The app's lock and what opens it, and a person's vault of logins and notes, which friends may be let into |

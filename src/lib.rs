@@ -83,6 +83,8 @@ static PARTS: &[&[&[calls::Call]]] = &[
     friends::CALLS,
     friends::groups::CALLS,
     circles::CALLS,
+    account::CALLS,
+    sign_ins::CALLS,
     assistant::CALLS,
     assistant::jobs::CALLS,
     assistant::painting::CALLS,

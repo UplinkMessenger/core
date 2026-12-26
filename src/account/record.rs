@@ -405,6 +405,6 @@ fn of(who: &str, another: bool) -> Map {
 }
 
 #[cfg(test)]
-mod plays;
+pub(in crate::account) mod plays;
 #[cfg(test)]
 mod tests;

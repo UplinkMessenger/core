@@ -14,7 +14,7 @@ use crate::time::DAY;
 /// What the names of the account's own lines begin with.
 const OWN: &str = "own:";
 /// The most an unfinished message may be, and all of them together, in bytes.
-const DRAFT: usize = 8192;
+pub const DRAFT: usize = 8192;
 const DRAFTS: usize = 97_000;
 
 /// What is kept the same, by the number of its slot. The numbers are every version's.
@@ -200,10 +200,15 @@ impl Document {
         self.rows.join(&record.into()).then_some(()).ok_or(Not::Unreadable)
     }
 
+    /// Whether the relay's record, of that revision and life of it, has lost what was in the one that was met before.
+    pub fn has_lost(&self, revision: &str, epoch: &str) -> bool {
+        self.epoch.as_ref().is_some_and(|own| revision == "0" || own != epoch)
+    }
+
     /// Takes in the relay's record, of that revision and life of it. What is to be written in its place, or none where it says
     /// the same.
     pub fn meet(&mut self, topic: Topic, read: &Map, revision: &str, epoch: &str, now: i64) -> Result<Option<Map>, Not> {
-        if self.epoch.as_ref().is_some_and(|own| revision == "0" || own != epoch) {
+        if self.has_lost(revision, epoch) {
             return Err(Not::Lost);
         }
         self.take(read)?;
@@ -319,12 +324,12 @@ impl Document {
         self.edit(name, here.unwrap_or(&Json::Null), device);
     }
 
-    /// The unfinished messages of a chat, the one that was changed last first.
-    pub fn drafts(&self, account: &str, chat: &str, now: i64) -> Vec<Draft> {
-        let chat = of_chat(account, chat);
+    /// The unfinished messages, the one that was changed last first. Those of a chat have names that begin with
+    /// [`hidden_name`] of it.
+    pub fn drafts(&self, now: i64) -> Vec<Draft> {
         let draft = |(id, row): (&str, &Row)| {
             let (text, until) = (row.value().get("text")?.str()?, row.value().get("until")?.int()?);
-            let is_one = id.starts_with(&chat) && until > now && (1..=DRAFT).contains(&text.len());
+            let is_one = until > now && (1..=DRAFT).contains(&text.len());
             is_one.then(|| Draft { id: id.into(), text: text.into(), until, n: row.n(), device: row.device().into_owned() })
         };
         let mut all: Vec<_> = self.rows.iter().filter_map(draft).collect();

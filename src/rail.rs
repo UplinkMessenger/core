@@ -32,14 +32,6 @@ wire! {
         pub folder: Option<RailFolder>,
         pub items: Vec<String>,
     }
-    /// The rail's order as it is kept.
-    pub struct Rail {
-        pub order: String,
-        /// The same as the account's other devices are given it, which is without what is open here.
-        pub shared: String,
-        /// When the person last changed it, on any device.
-        pub at: i64,
-    }
 }
 
 calls! {
@@ -71,11 +63,6 @@ calls! {
         /// The folders of an order.
         pub fn rail_folders(order: &str) -> Vec<RailFolder> {
             entries(order).into_iter().filter_map(|entry| if let Entry::Folder(folder) = entry { Some(folder) } else { None }).collect()
-        }
-        /// Which of two orders is kept, each with when it was made: above 0 the first, below 0 the second. Of two made at the
-        /// same time, or before orders had one, the one with more folders, then the longer, so that all devices keep the same.
-        pub fn rail_newer(at: i64, order: &str, other_at: i64, other: &str) -> i32 {
-            newer((at, order), (other_at, other)) as i32
         }
     }
     turn {
@@ -166,8 +153,8 @@ calls! {
     }
     watch {
         /// The rail's order.
-        pub fn rail(core: &Core) -> Rail {
-            Rail { order: core.rail.written(true), shared: core.rail.written(false), at: core.rail.made }
+        pub fn rail(core: &Core) -> String {
+            core.rail.written(true)
         }
     }
 }
@@ -204,6 +191,8 @@ impl Entry {
 
 #[derive(Default)]
 pub struct Order {
+    /// Whether it is the one that was kept: none is known before.
+    begun: bool,
     entries: Vec<Entry>,
     /// Whose it is, when its person last changed it, and the last change of it that the others were told of.
     whose: String,
@@ -237,7 +226,9 @@ fn entries(order: &str) -> Vec<Entry> {
     read(order).unwrap_or_default()
 }
 
-fn newer((at, order): (i64, &str), (other_at, other): (i64, &str)) -> Ordering {
+/// Which of two orders is kept, each with when it was made. Of two made at the same time, or before orders had one, the one
+/// with more folders, then the longer, so that all devices keep the same.
+pub fn newer((at, order): (i64, &str), (other_at, other): (i64, &str)) -> Ordering {
     let rank = |order: &str| (rail_folders(order).len(), order.encode_utf16().collect::<Vec<_>>());
     at.cmp(&other_at).then_with(|| {
         if order == other {
@@ -250,7 +241,7 @@ fn newer((at, order): (i64, &str), (other_at, other): (i64, &str)) -> Ordering {
 
 impl Order {
     pub fn kept(core: &Core) -> Self {
-        let mut rail = Self { entries: entries(core.kept(ORDER)), ..Self::default() };
+        let mut rail = Self { begun: true, entries: entries(core.kept(ORDER)), ..Self::default() };
         match serde_json::from_str(core.kept(SYNC)) {
             Ok(Value::Object(kept)) => {
                 let number = |name: &str| kept.get(name).and_then(Value::as_i64).unwrap_or(0);
@@ -291,6 +282,11 @@ impl Order {
             })
             .collect();
         serde_json::to_string(&all).expect("texts and lists")
+    }
+
+    /// The order for the account's record, and when it was made: none while nothing is on it. None before it is known.
+    pub fn shared(&self) -> Option<Option<(i64, String)>> {
+        self.begun.then(|| (!self.entries.is_empty()).then(|| (self.made, self.written(false))))
     }
 
     /// The order as the other devices are told it, and whether they are asked for a newer one.
@@ -537,8 +533,8 @@ mod tests {
                 });
                 assert_eq!(device.kept(ORDER), one["order"].as_str().unwrap(), "{step} {did:?}");
                 let rail = rail(&device.core);
-                assert_eq!(rail.shared, one["shared"].as_str().unwrap(), "{step} {did:?}");
-                let slots: Vec<_> = rail_arrange(&rail.order, present)
+                assert_eq!(device.core.rail.written(false), one["shared"].as_str().unwrap(), "{step} {did:?}");
+                let slots: Vec<_> = rail_arrange(&rail, present)
                     .into_iter()
                     .map(|slot| match slot.folder {
                         Some(folder) => json!([vec![folder.id], slot.items].concat()),
@@ -554,7 +550,7 @@ mod tests {
     fn the_same_one_of_two_is_kept() {
         for one in recorded()["newer"].as_array().unwrap() {
             let (at, order) = (|n: usize| one[n].as_i64().unwrap(), |n: usize| one[n].as_str().unwrap());
-            assert_eq!(rail_newer(at(0), order(1), at(2), order(3)), at(4) as i32, "{one}");
+            assert_eq!(newer((at(0), order(1)), (at(2), order(3))) as i64, at(4), "{one}");
         }
     }
 
