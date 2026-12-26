@@ -68,6 +68,11 @@ abstract class Out {
 
   void flag(bool v) => u8(v ? 1 : 0);
 
+  void u16(int v) {
+    final at = _next(2);
+    _data.setUint16(at, v, Endian.little);
+  }
+
   void i32(int v) {
     final at = _next(4);
     _data.setInt32(at, v, Endian.little);
@@ -200,6 +205,8 @@ class In {
     if (!_browser) return _data.getInt64(at, Endian.little);
     return _data.getInt32(at + 4, Endian.little) * 0x100000000 + _data.getUint32(at, Endian.little);
   }
+
+  double f64() => _data.getFloat64(_next(8), Endian.little);
 
   Uint8List bytes() => _some(u32());
 

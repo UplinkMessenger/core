@@ -3,9 +3,58 @@
 //! that two readers could take for two places is no address.
 use crate::files::{is_hex, unhex};
 use crate::text::{is_gap, units};
+use crate::{calls, wire};
 use std::collections::HashMap;
 use std::fmt::Write;
 use std::net::{Ipv4Addr, Ipv6Addr};
+
+wire! {
+    /// The address of a relay in someone's app: its name, the device it runs on, and the hub it waits at.
+    pub struct Hosted {
+        pub relay: String,
+        pub node: Option<String>,
+        pub via: Option<String>,
+    }
+}
+
+calls! {
+    now {
+        /// What the person typed, or a link that was shared, as a relay's address; empty for nothing, none for what is no
+        /// address.
+        pub fn relay_tidy(typed: &str) -> Option<String> {
+            tidy(typed)
+        }
+        /// A hub's address in the one way it is kept and compared.
+        pub fn relay_canonical(address: &str) -> Option<String> {
+            canonical(address)
+        }
+        /// Whether it can be the relay in `maya@relay.example.com`.
+        pub fn relay_is_host(host: &str) -> bool {
+            is_relay_host(host)
+        }
+        /// The relay in someone's app that this is the address of.
+        pub fn relay_hosted(address: &str) -> Option<Hosted> {
+            Hosted::read(address)
+        }
+        pub fn relay_written(relay: Hosted) -> String {
+            relay.to_string()
+        }
+        pub fn relay_is_hosted(address: &str) -> bool {
+            is_ghost_relay(address)
+        }
+        /// The hub of a relay on the network one is on.
+        pub fn relay_local_hub(address: &str, port: u16) -> String {
+            local_hub(address, port)
+        }
+        /// The link that hands over a relay's address, and the address such a link hands over.
+        pub fn relay_link_to(address: &str) -> String {
+            relay_link(address)
+        }
+        pub fn relay_in_link(link: &str) -> Option<String> {
+            relay_from_link(link)
+        }
+    }
+}
 
 /// The longest a hub's address may be, and one of a relay in an app, which has a hub's in it.
 pub const ADDRESS_MOST: usize = 200;
@@ -183,14 +232,6 @@ pub fn is_public(it: Ipv4Addr) -> bool {
             | [198, 51, 100, _]
             | [203, 0, 113, _]
     )
-}
-
-/// The address of a relay in someone's app: its name, the device it runs on, and the hub it waits at.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Hosted {
-    pub relay: String,
-    pub node: Option<String>,
-    pub via: Option<String>,
 }
 
 impl Hosted {

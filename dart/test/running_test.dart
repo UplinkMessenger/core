@@ -21,14 +21,15 @@ class _Seat implements Host {
     );
 
   @override
-  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
-
-  @override
   Future<bool> sendMine({required String kind, required String body, required bool keep}) async {
     if (trouble != null) throw trouble!;
     sent.add('$kind $keep $body');
     return true;
   }
+
+  /// Nothing else is asked here.
+  @override
+  dynamic noSuchMethod(Invocation asked) => throw UnsupportedError('${asked.memberName}');
 }
 
 const _both = ['c:a', 'c:b'];

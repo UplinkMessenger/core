@@ -12,6 +12,14 @@ use crate::circles::{CircleDid, Circles};
 use crate::friends::Friends;
 use crate::friends::groups::Groups;
 use crate::friends::outside::{FriendRecords, GroupMember, GroupRecord, NetSent, SpaceRead, Stands};
+use crate::net::Net;
+use crate::net::board::{NetCame, NetWent, RouteBy, RouteTo, RouteTook};
+use crate::net::fallback::CircleHop;
+use crate::net::homes::Whois;
+use crate::net::links::{LinkSent, RoomNews};
+use crate::net::outside::{CirclesReach, MayMove};
+use crate::net::using::{RelayNotAdded, RelayUse};
+use crate::net::visits::{RelayMet, RelayWhy};
 use crate::people::outside::{FriendNews, Way, Went, WhoIs};
 use crate::people::{Did, NameChange, People};
 use crate::rail;
@@ -106,7 +114,6 @@ macro_rules! questions {
     };
     (@ask [$($doc:literal)*] $name:ident($($arg:ident: $t:ty),*) -> $r:ty) => {
         $(#[doc = $doc])*
-        #[allow(unused_mut)] // where nothing is given
         pub fn $name(core: &mut Core, $($arg: $t,)* then: impl FnOnce(&mut Core, Option<$r>) + Send + 'static) {
             #[allow(unused_mut)] // where nothing is given
             let mut given = Out::default();
@@ -173,6 +180,81 @@ questions! {
     pub fn circle_put_out(name: &str);
     /// How something came out that was asked for as `work`. `said`: what was made of it, where the call says so.
     pub fn circle_done(work: u32, did: CircleDid, said: &str);
+
+    /// Dials the relay at `url` for a link, as the connection with this number. `link_opened` or `link_closed` says how it went.
+    pub fn link_dial(link: u32, line: u32, url: &str);
+    pub fn link_say(link: u32, line: u32, words: &str);
+    pub fn link_say_bytes(link: u32, line: u32, bytes: &[u8]);
+    /// Closes a connection. What still comes on it until it ends is told all the same.
+    pub fn link_close(link: u32, line: u32);
+    /// How long a dial to a relay, and then its answer, is given where that would be `within` with nothing in between.
+    pub fn link_given(url: &str, within: i64) -> i64;
+    /// Signs this with the key of the account whose link it is.
+    pub fn link_sign(link: u32, message: &[u8]) -> Vec<u8>;
+    /// A packet came on a link that is no route.
+    pub fn link_packet(link: u32, from: &str, device: Option<&str>, packet: &[u8]);
+    /// What became of a packet, by the number it was sent under (`link_send`).
+    pub fn link_sent(number: u32, how: LinkSent);
+    /// The answer to `link_ask` and `link_room_keep`.
+    pub fn link_yes(number: u32, yes: bool);
+    /// What the relay said of names and accounts: as it said it, for whoever asked.
+    pub fn link_names(link: u32, said: &str);
+    pub fn link_room_news(link: u32, room: &str, news: RoomNews);
+    pub fn link_room_packet(link: u32, room: &str, from: &str, reaction: bool, packet: &[u8]);
+    /// Who is in a room that is only looked at.
+    pub fn link_looked(link: u32, room: &str, members: Vec<String>);
+
+    /// Measures how far these relays of Uplink's are, by their hubs: `relays_measured` says it of each.
+    pub fn relays_measure(hubs: Vec<String>);
+    /// What came of `relay_add`; with `NoAnswer` why nothing answered, and why it was not reached in the words of the way
+    /// there.
+    pub fn relay_added(number: u32, no: Option<RelayNotAdded>, why: Option<RelayWhy>, said: Option<&str>);
+    pub fn may_move() -> MayMove;
+    /// Moves to this relay; `circle` is the name of the one whose relay it is. Whether the app is on it now.
+    pub fn relay_use(hub: &str, why: RelayUse, circle: &str) -> bool;
+    /// The circles of the account that have relays.
+    pub fn circle_relays() -> CirclesReach;
+    /// Asks the person whether whoever keeps the relays of the circle with this name may see this device's address:
+    /// `fallback_said` answers.
+    pub fn circle_ask(circle: &str);
+    /// The one address that is dialled over another relay from now on; none for no address any more.
+    pub fn circle_hop(hop: Option<CircleHop>);
+    /// What became of a talk with a relay, over the link it was begun with (`relay_visit`).
+    pub fn relay_met(link: u32, how: RelayMet);
+    /// What was asked for under this number is seen to (`homes_ensure`, `homes_move`).
+    pub fn homes_done(number: u32);
+    /// The account moves to another relay, which has its record. The friends that its relay takes something for are told
+    /// now; whether they were.
+    pub fn before_leaving() -> bool;
+    /// Who has the username that was asked for (`homes_whois`).
+    pub fn whois_said(number: u32, who: Whois);
+    /// The account's own room has handed over all it kept for this device. Whether all of it is kept here now.
+    pub fn own_kept() -> bool;
+
+    /// Which of the routes that are not a link's reach someone.
+    pub fn route_reaches(who: &str) -> Vec<RouteTo>;
+    /// Has such a route carry a packet to someone; `line` is the connection to answer by.
+    pub fn route_send(route: &str, to: &str, packet: &[u8], by: RouteBy, line: u32) -> RouteTook;
+
+    /// Keeps something in the system's store for secrets. Whether it is there.
+    pub fn keep_secret(name: &str, value: &str) -> bool;
+    /// What became of an envelope, by the number it was sent under (`net_send`).
+    pub fn net_sent(number: u32, how: NetWent);
+    /// A route took something to someone that they are to answer, and `held` it for them or handed it to them.
+    pub fn net_handed(to: &str, id: &str, kind: &str, route: &str, held: bool);
+    /// Someone has the envelope of this id.
+    pub fn net_answered(who: &str, id: &str);
+    /// Something came that is new.
+    pub fn net_came(it: NetCame);
+    /// Someone whose key is not held, or who asks again, asks to be a friend. Nothing says that it is from whom it says.
+    pub fn net_greeting(it: NetCame);
+    /// Something came that this device can't open.
+    pub fn net_unopened(from: &str, route: &str);
+    /// A device of someone's offered a newer key. `replaces`: the device it says it took the place of, which is only a
+    /// claim. `unnamed_old`: they had, of late, a device that couldn't say which it was, and this may be the same.
+    pub fn net_device(who: &str, device: &str, replaces: Option<&str>, unnamed_old: bool);
+    /// Someone has a device of a version from before those keys, which can't say which it is.
+    pub fn net_old_device(who: &str);
     /// Sends `body`, a JSON object, to the account `to` as a `kind` of envelope. What became of it.
     pub fn say(to: &str, kind: &str, body: &str, way: Way) -> Went;
     /// Who has the username `name` on the relay `host`; where that is empty, on the network this account is on. `dial` where
@@ -327,6 +409,8 @@ engines! {
     chats: Chats,
     /// The circles.
     circles: Circles,
+    /// The links to relays, and the switchboard.
+    net: Net,
     /// Friends by username.
     people: People,
     /// Friends, and their messages on their way.
@@ -392,6 +476,11 @@ impl Core {
     /// What is kept under a name; empty where nothing is.
     pub fn kept(&self, name: &str) -> &str {
         self.kept.get(name).map_or("", String::as_str)
+    }
+
+    /// What is kept under each name that begins so.
+    pub fn kept_under(&self, name: &str) -> impl Iterator<Item = (&str, &str)> {
+        self.kept.iter().filter(move |(it, _)| it.starts_with(name)).map(|(name, value)| (name.as_str(), value.as_str()))
     }
 
     pub fn keep(&mut self, name: &str, value: String) {
@@ -516,9 +605,9 @@ pub mod tests {
         pub asked: Vec<Asked>,
         /// The names of all that was kept, in the order in which it was.
         pub written: Vec<String>,
-        /// What its watches had to show, until somebody takes it.
+        /// What the feeds had to show ([`Device::feed`]).
         pub seen: Vec<Seen>,
-        kept: HashMap<String, String>,
+        pub kept: HashMap<String, String>,
         blocks: BTreeMap<String, Vec<u8>>,
     }
 

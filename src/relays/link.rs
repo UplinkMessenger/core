@@ -7,22 +7,17 @@
 //! has told whoever sent them that they went.
 use super::address::{Hosted, host_of};
 use super::choice::shared_hub;
-use super::wire::{self, Hello, How, InRoom, Mark, No, NoRoom, Pass, Said, SignIn, Word};
-use crate::json;
+use super::wire::{self, Hello, How, InRoom, Mark, Pass, RelayNo, RoomNo, Said, SignIn, Word};
 use crate::json::{Json, Map};
-use std::collections::HashMap;
+use crate::{json, names};
+use std::collections::{HashMap, HashSet};
 
-/// How long a relay has to answer a packet or a join, and an app that was away to hear whether its connection still is one.
+/// How long a relay has to answer a packet or a join.
 const ANSWER: i64 = 8_000;
-const NUDGE: i64 = 3_000;
 /// How long an app is away before its connection is asked that.
 const STALE: i64 = 45_000;
-/// The wait before the next dial, doubling to ten times this.
-const RETRY: i64 = 3_000;
 /// The wait after too many wrong pass phrases, where the relay names none.
 const PASS_WAIT: i64 = 600;
-/// How long a mark is waited for before one is left.
-const MARK: i64 = 2_000;
 /// What a room kept just before the last join is asked for again: a message taken twice is taken once.
 const GRACE: i64 = 5_000;
 /// How many connections that were let go of are still listened to.
@@ -30,13 +25,40 @@ const LATE_MOST: usize = 4;
 /// How many rooms are looked at before the rooms' keeper is no longer asked by a look: a relay answers no more than 200.
 const LOOKS_MOST: usize = 150;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub enum State {
-    #[default]
-    Off,
-    Connecting,
-    Up,
-    Down,
+crate::wire! {
+    /// The waits of a connection to a relay that a test has others of.
+    pub struct LinkPace {
+        /// Before the next dial. It doubles, to ten times this.
+        pub retry: i64,
+        /// How long an app that was away waits to hear whether its connection still is one.
+        pub nudge: i64,
+        /// How long a mark is waited for before one is left.
+        pub mark: i64,
+    }
+}
+
+const PACE: LinkPace = LinkPace { retry: 3_000, nudge: 3_000, mark: 2_000 };
+
+names! {
+    /// How a connection to a relay stands.
+    pub enum LinkPhase { Off, Connecting, Up, Down }
+
+    /// How the person is shown to those who watch them.
+    pub enum LinkMode { Online, Away, Busy, Invisible }
+}
+
+// `names!` derives none.
+#[allow(clippy::derivable_impls)]
+impl Default for LinkPhase {
+    fn default() -> Self {
+        Self::Off
+    }
+}
+#[allow(clippy::derivable_impls)]
+impl Default for LinkMode {
+    fn default() -> Self {
+        Self::Online
+    }
 }
 
 /// Why it is down.
@@ -48,19 +70,9 @@ pub enum Trouble {
     WrongRelay,
     /// In the relay's words, where it had any.
     Refused(Option<String>),
-    Pass(Pass),
+    Pass(Pass, Option<String>),
     /// This account has new keys on another device, and these are good no more.
     StartedOver,
-}
-
-/// How the person is shown to those who watch them.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub enum Mode {
-    #[default]
-    Online,
-    Away,
-    Busy,
-    Invisible,
 }
 
 /// What became of a packet for a name.
@@ -73,7 +85,7 @@ pub enum Sent {
         crossed: bool,
         waiting: bool,
     },
-    No(No),
+    No(RelayNo),
     Unanswered,
     /// The connection went before the answer.
     Lost,
@@ -84,7 +96,7 @@ pub enum Sent {
 pub enum News {
     Joined(Vec<String>),
     /// It is not joined again, unless the relay said that it may be.
-    Refused(NoRoom),
+    Refused(RoomNo),
     /// No answer to a join. It is asked for again on the next connection.
     Unanswered,
     Came(String),
@@ -118,7 +130,7 @@ pub enum Do {
     Sign(u32, Vec<u8>),
     /// The relay said hello (`Link::hello`): it is about to be signed in to, and `Link::first` is to be right by then.
     Greeted,
-    State(State),
+    State(LinkPhase),
     /// Who is there changed (`Link::person`).
     Presence,
     Packet {
@@ -228,7 +240,7 @@ pub struct Person {
     /// Of the last packet to them: it was passed on to another relay, waits for it, or was not taken.
     pub crossed: bool,
     pub waiting: bool,
-    pub refused: Option<No>,
+    pub refused: Option<RelayNo>,
 }
 
 struct Look {
@@ -240,8 +252,8 @@ struct Look {
 #[derive(Default)]
 pub struct Link {
     pub url: String,
-    id: String,
-    key: Vec<u8>,
+    pub id: String,
+    pub key: Vec<u8>,
     device: String,
     /// What is said first at each sign-in, as JSON: where this account and its friends live. The relay is to know that
     /// before anything can be sent.
@@ -252,8 +264,10 @@ pub struct Link {
     pub places: HashMap<String, i64>,
     /// Where bytes nobody can guess come from.
     pub dice: Option<fn(&mut [u8])>,
+    /// Waits other than the usual, and then no wait is spread.
+    pub pace: Option<LinkPace>,
 
-    pub state: State,
+    pub state: LinkPhase,
     pub trouble: Option<Trouble>,
     /// What the relay said of itself on the last connection, and as it let this account in.
     pub hello: Hello,
@@ -279,8 +293,10 @@ pub struct Link {
     looks: Vec<Look>,
     watched: Vec<String>,
     people: HashMap<String, Person>,
+    /// Those of whom something changed since this was last asked.
+    changed: HashSet<String>,
     away: bool,
-    mode: Mode,
+    mode: LinkMode,
     push: Option<Json>,
     out: Vec<Do>,
 }
@@ -304,7 +320,18 @@ impl Link {
         self.people.get(id)
     }
 
+    /// Everyone this relay was asked about, or something was sent to.
+    pub fn people(&self) -> impl Iterator<Item = &String> {
+        self.people.keys()
+    }
+
+    /// Those of whom something changed since this was last asked.
+    pub fn changed(&mut self) -> HashSet<String> {
+        std::mem::take(&mut self.changed)
+    }
+
     /// Whether it is told when this one comes and goes.
+    #[cfg(test)]
     pub fn watches(&self, id: &str) -> bool {
         self.people.get(id).is_some_and(|it| it.watched)
     }
@@ -322,19 +349,19 @@ impl Link {
         self.wanted = false;
         self.let_go(false);
         self.late.clear();
-        self.now_is(State::Off);
+        self.now_is(LinkPhase::Off);
     }
 
     /// The app is back after `away`. A dial that waits is made now, and a connection held for long is asked whether it is
     /// there: the device may have let it die and said nothing.
     pub fn nudge(&mut self, now: i64, away: i64) {
-        if !self.wanted || self.line.is_none() && matches!(self.trouble, Some(Trouble::Pass(_))) {
+        if !self.wanted || self.line.is_none() && matches!(self.trouble, Some(Trouble::Pass(..))) {
             return;
         }
         if !matches!(self.line, Some((_, Stage::Open(_) | Stage::Signing(..) | Stage::Signed | Stage::In))) {
             self.dial_now();
         } else if away >= STALE && !self.waits.iter().any(|(_, it)| matches!(it, Wait::There { own: true, .. })) {
-            if self.is_up() { self.ping(now, NUDGE, true) } else { self.dial_now() }
+            if self.is_up() { self.ping(now, self.pace().nudge, true) } else { self.dial_now() }
         }
     }
 
@@ -352,16 +379,16 @@ impl Link {
     /// A pass phrase was given.
     pub fn pass_is(&mut self, phrase: &str) {
         self.pass = Some(phrase.into());
-        self.trouble = self.trouble.take().filter(|it| !matches!(it, Trouble::Pass(_)));
+        self.trouble = self.trouble.take().filter(|it| !matches!(it, Trouble::Pass(..)));
         self.dial_now();
     }
 
     fn dial(&mut self) {
         self.waits.retain(|(_, it)| *it != Wait::Dial);
-        if matches!(self.trouble, Some(Trouble::Pass(Pass::Needed | Pass::Wrong))) {
-            return self.now_is(State::Down);
+        if matches!(self.trouble, Some(Trouble::Pass(Pass::Needed | Pass::Wrong, _))) {
+            return self.now_is(LinkPhase::Down);
         }
-        self.now_is(State::Connecting);
+        self.now_is(LinkPhase::Connecting);
         self.lines += 1;
         self.line = Some((self.lines, Stage::Dialled));
         self.out.push(Do::Dial(self.lines));
@@ -370,7 +397,9 @@ impl Link {
     /// Lets the connection go. Whoever waits for something on it hears that nothing comes. Whether this link itself was
     /// asking if it is there.
     fn let_go(&mut self, replaced: bool) -> bool {
+        let mut met = !self.wanted;
         if let Some((line, stage)) = self.line.take() {
+            met |= stage != Stage::Dialled;
             if stage == Stage::In {
                 self.late.push(line);
                 if self.late.len() > LATE_MOST {
@@ -389,14 +418,16 @@ impl Link {
                 Wait::Dial | Wait::Join(_) | Wait::Mark(_) => {}
             }
         }
-        for room in &mut self.rooms {
+        // Where no connection was there yet, a room goes on waiting for one.
+        for room in self.rooms.iter_mut().filter(|_| met) {
             room.here = Here::default();
             self.out.push(Do::Room(room.join.room.clone(), News::Gone { replaced }));
         }
         self.looks.iter_mut().for_each(|look| look.members = None);
         let mut known = false;
-        for it in self.people.values_mut() {
-            known |= it.here || it.away || it.busy;
+        for (id, it) in self.people.iter_mut().filter(|(_, it)| it.here || it.away || it.busy) {
+            known = true;
+            self.changed.insert(id.clone());
             (it.here, it.away, it.busy) = (false, false, false);
         }
         if known {
@@ -408,22 +439,27 @@ impl Link {
     /// It is down, and dialled again: sooner at first, then every half minute, and spread, so that not everyone comes back
     /// at once after a relay was away.
     fn lost(&mut self, now: i64, why: Trouble) {
-        let wait = RETRY * if self.tries < 4 { 1 << self.tries } else { 10 };
+        let wait = self.pace().retry * if self.tries < 4 { 1 << self.tries } else { 10 };
         self.tries += 1;
-        self.down(why, Some(now + wait * (900 + self.roll(201)) / 1000));
+        let spread = if self.pace.is_some() { 1000 } else { 900 + self.roll(201) };
+        self.down(why, Some(now + wait * spread / 1000));
     }
 
     fn down(&mut self, why: Trouble, again: Option<i64>) {
         self.trouble = Some(why);
-        self.now_is(State::Down);
+        self.now_is(LinkPhase::Down);
         self.waits.extend(again.map(|at| (at, Wait::Dial)));
     }
 
-    fn now_is(&mut self, state: State) {
+    fn now_is(&mut self, state: LinkPhase) {
         if self.state != state {
             self.state = state;
             self.out.push(Do::State(state));
         }
+    }
+
+    fn pace(&self) -> &LinkPace {
+        self.pace.as_ref().unwrap_or(&PACE)
     }
 
     fn is_up(&self) -> bool {
@@ -597,7 +633,7 @@ impl Link {
         for first in self.first.clone() {
             self.say(Said::Words(first));
         }
-        self.now_is(State::Up);
+        self.now_is(LinkPhase::Up);
         if !self.watched.is_empty() {
             self.say(json!({"watch": self.watched.clone()}));
         }
@@ -626,7 +662,7 @@ impl Link {
         };
         // A phrase that was wrong is wrong the next time too, and every try makes the relay wait longer for the right one.
         let wait = refusal.wait.filter(|it| *it > 0).map_or(PASS_WAIT, |it| it.clamp(60, 3600));
-        self.down(Trouble::Pass(pass), (pass == Pass::Busy).then_some(now + wait * 1000));
+        self.down(Trouble::Pass(pass, refusal.said), (pass == Pass::Busy).then_some(now + wait * 1000));
     }
 
     /// The statement that `old` started over with new keys holds.
@@ -637,7 +673,8 @@ impl Link {
                 self.trouble = Some(Trouble::StartedOver);
             }
         } else if let Some(it) = self.people.get_mut(old) {
-            (it.waiting, it.refused) = (false, Some(No::Moved));
+            (it.waiting, it.refused) = (false, Some(RelayNo::Moved));
+            self.changed.insert(old.into());
         }
     }
 
@@ -725,6 +762,7 @@ impl Link {
     fn answered(&mut self, number: u32, how: Sent) {
         let Some(Wait::Sent(_, to)) = self.waited(|it| matches!(it, Wait::Sent(it, _) if *it == number)) else { return };
         if let Some(it) = self.people.get_mut(&to) {
+            self.changed.insert(to.clone());
             match how {
                 Sent::Taken { crossed, waiting, .. } => (it.crossed, it.waiting, it.refused) = (crossed, waiting, None),
                 Sent::No(why) => (it.waiting, it.refused) = (false, Some(why)),
@@ -762,6 +800,7 @@ impl Link {
     fn see(&mut self, id: &str, how: impl FnOnce(&mut Person)) {
         if let Some(it) = self.people.get_mut(id).filter(|it| it.watched) {
             how(it);
+            self.changed.insert(id.into());
         }
     }
 
@@ -771,14 +810,14 @@ impl Link {
     }
 
     fn away_said(&self) -> bool {
-        self.away || self.mode == Mode::Away
+        self.away || self.mode == LinkMode::Away
     }
 
     fn mode_said(&self) -> &'static str {
         match self.mode {
-            Mode::Online | Mode::Away => "online",
-            Mode::Busy => "busy",
-            Mode::Invisible => "invisible",
+            LinkMode::Online | LinkMode::Away => "online",
+            LinkMode::Busy => "busy",
+            LinkMode::Invisible => "invisible",
         }
     }
 
@@ -791,7 +830,7 @@ impl Link {
         }
     }
 
-    pub fn mode_is(&mut self, mode: Mode) {
+    pub fn mode_is(&mut self, mode: LinkMode) {
         let was = self.away_said();
         if std::mem::replace(&mut self.mode, mode) == mode || !self.is_up() {
             return;
@@ -876,8 +915,13 @@ impl Link {
     /// of the room; and of the account's own room by the device, since a place that came from another in a backup is not
     /// this one's.
     fn place(&self, room: &str, own: bool) -> String {
-        let at = self.welcome.rooms.as_deref().map_or_else(|| shared_hub(&self.url), |at| if at.is_empty() { &self.url } else { at });
+        let at = self.rooms_at();
         if own { format!("own_room_at|{}|{at}|{room}", self.device) } else { format!("hub_room_at|{at}|{room}") }
+    }
+
+    /// The relay that keeps the rooms, by its hub.
+    pub fn rooms_at(&self) -> &str {
+        self.welcome.rooms.as_deref().map_or_else(|| shared_hub(&self.url), |at| if at.is_empty() { &self.url } else { at })
     }
 
     fn in_room(&mut self, now: i64, name: String, what: InRoom) {
@@ -943,7 +987,8 @@ impl Link {
             let owner = join.ro.as_ref().filter(|ro| ro.get("only") == Some(&Json::Bool(true))).and_then(|ro| ro.get("owner")?.str());
             let Some(mark) = Mark::of(&join.room, &join.token, owner) else { return };
             here.mark = Some((mark, at));
-            self.waits.push((now + MARK, Wait::Mark(join.room.clone())));
+            let wait = self.pace.as_ref().unwrap_or(&PACE).mark;
+            self.waits.push((now + wait, Wait::Mark(join.room.clone())));
             self.ask_mark(i);
         }
     }
@@ -1075,6 +1120,7 @@ impl Link {
     }
 
     /// Who is in a room that is looked at; none until the relay has said.
+    #[cfg(test)]
     pub fn looked(&self, room: &str) -> Option<&[String]> {
         self.looks.iter().find(|it| it.room == room)?.members.as_deref()
     }

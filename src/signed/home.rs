@@ -9,8 +9,8 @@ use crate::text::base64;
 
 /// How far ahead of this device's clock a record may be signed.
 const AHEAD: i64 = 5 * MINUTE;
-const GOOD_FOR: i64 = 30 * DAY;
-const MOST_HOMES: usize = 3;
+pub const GOOD_FOR: i64 = 30 * DAY;
+pub const MOST_HOMES: usize = 3;
 const LONGEST: usize = 200;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -31,9 +31,8 @@ impl HomeRecord {
         record.fits().then_some(record)
     }
 
-    /// The record `json` is, where it is signed and good at `now`; of the account `whose` and with this `key` (base64),
-    /// where they are known.
-    pub fn check(json: &Json, now: i64, whose: Option<&str>, key: Option<&str>) -> Option<Self> {
+    /// The record `json` is, whatever is true of it.
+    pub fn read(json: &Json) -> Option<Self> {
         let homes = json.get("h")?.list().filter(|homes| homes.len() <= MOST_HOMES)?;
         let record = Self {
             name: json.get_str("a")?.into(),
@@ -43,9 +42,15 @@ impl HomeRecord {
             at: time(json, "t")?,
             signature: bytes(json, "s")?,
         };
+        (json.get("v").is_some_and(Json::is_one) && record.fits()).then_some(record)
+    }
+
+    /// The same, where it is signed and good at `now`; of the account `whose` and with this `key` (base64), where they are
+    /// known.
+    pub fn check(json: &Json, now: i64, whose: Option<&str>, key: Option<&str>) -> Option<Self> {
+        let record = Self::read(json)?;
         let theirs = whose.is_none_or(|whose| whose == record.name) && key.is_none_or(|key| key == base64::encode(&record.key));
-        let good = record.at <= now.saturating_add(AHEAD) && now < record.at + GOOD_FOR;
-        let good = json.get("v").is_some_and(Json::is_one) && theirs && good && record.fits();
+        let good = theirs && record.at <= now.saturating_add(AHEAD) && now < record.at + GOOD_FOR;
         (good && signed_by(&record.name, &record.key, &record.words_to_sign(), &record.signature)).then_some(record)
     }
 

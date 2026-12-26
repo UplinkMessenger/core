@@ -80,6 +80,12 @@ pub struct Record {
 /// Every named type met while describing the calls.
 pub type Book = BTreeMap<&'static str, Record>;
 
+/// Writes down what a named type is made of. No two may have one name.
+pub fn note(book: &mut Book, name: &'static str, it: Record) {
+    let had = book.insert(name, it);
+    assert!(had.is_none_or(|had| had == book[name]), "two types are called {name}");
+}
+
 pub trait Shaped {
     fn shape(book: &mut Book) -> Shape;
     /// The shape of many: bytes and numbers go as one block, all else one by one.
@@ -283,7 +289,7 @@ macro_rules! wire {
         impl $(<$life>)? $crate::wire::Shaped for $name $(<$life>)? {
             fn shape(book: &mut $crate::wire::Book) -> $crate::wire::Shape {
                 let fields = vec![$( (stringify!($field), Some(<$t as $crate::wire::Shaped>::shape(book)), concat!($($about, "\n"),*)) ),*];
-                book.insert(stringify!($name), $crate::wire::Record { doc: concat!($($doc, "\n"),*), fields });
+                $crate::wire::note(book, stringify!($name), $crate::wire::Record { doc: concat!($($doc, "\n"),*), fields });
                 $crate::wire::Shape::Record(stringify!($name))
             }
         }
@@ -323,7 +329,7 @@ macro_rules! names {
         impl $crate::wire::Shaped for $name {
             fn shape(book: &mut $crate::wire::Book) -> $crate::wire::Shape {
                 let fields = vec![$( (stringify!($one), None, concat!($($about, "\n"),*)) ),*];
-                book.insert(stringify!($name), $crate::wire::Record { doc: concat!($($doc, "\n"),*), fields });
+                $crate::wire::note(book, stringify!($name), $crate::wire::Record { doc: concat!($($doc, "\n"),*), fields });
                 $crate::wire::Shape::Names(stringify!($name))
             }
         }

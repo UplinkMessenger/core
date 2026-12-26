@@ -5,6 +5,7 @@ use crate::crypto::{hmac, name_of, pbkdf2, sha256, verify};
 use crate::files::{hex, is_hex, unhex};
 use crate::json::{Json, Map};
 use crate::text::{base64, units};
+use crate::{names, wire};
 
 /// The longest packet a relay takes, with its head.
 const FRAME_MOST: usize = (64 << 10) + 32;
@@ -118,7 +119,7 @@ pub fn frame(bytes: &[u8]) -> Option<Frame<'_>> {
 pub struct Hello {
     /// The number to sign, made for this connection.
     pub nonce: Vec<u8>,
-    pub relay: Option<Card>,
+    pub relay: Option<RelayIs>,
     /// The relay's signature over the number and where it was dialled.
     pub proof: Option<String>,
     /// It takes a signature that says where it was made.
@@ -133,7 +134,7 @@ pub struct Hello {
     pub salt: Option<String>,
     /// Where it is reached through Tor, for the host to check and keep.
     pub onion: Option<String>,
-    pub place: Option<Place>,
+    pub place: Option<RelayAt>,
 }
 
 impl Hello {
@@ -141,7 +142,7 @@ impl Hello {
         let nonce = said.get("hello")?.str().filter(|it| (16..=128).contains(&it.len()) && is_hex(it, it.len()))?;
         Some(Self {
             nonce: unhex(nonce)?,
-            relay: said.get("relay").and_then(Card::read),
+            relay: said.get("relay").and_then(RelayIs::read),
             proof: text(said, "relaySig"),
             bound: is(said, "v2"),
             takes_reactions: is(said, "react"),
@@ -152,14 +153,14 @@ impl Hello {
             asks_pass: is(said, "pass"),
             salt: text(said, "salt").filter(|it| (1..=64).contains(&it.len()) && it.bytes().all(|c| c.is_ascii_digit() || c.is_ascii_lowercase())),
             onion: text(said, "onion"),
-            place: said.get("place").and_then(Place::read),
+            place: said.get("place").and_then(RelayAt::read),
         })
     }
 
     /// Whether the relay is the one its address names: only that relay's key signs the number and where it was dialled.
     pub fn is_from(&self, named: &Hosted) -> bool {
         let message = [b"ghost-hub relay v1 ", &self.nonce[..], named.signed().as_bytes()].concat();
-        let proven = |card: &Card, proof: &String| base64::decode(proof).is_some_and(|proof| verify(&card.key, &message, &proof));
+        let proven = |card: &RelayIs, proof: &String| base64::decode(proof).is_some_and(|proof| verify(&card.key, &message, &proof));
         self.relay.as_ref().filter(|card| card.id == named.relay).zip(self.proof.as_ref()).is_some_and(|(card, proof)| proven(card, proof))
     }
 
@@ -182,20 +183,27 @@ impl Hello {
     }
 }
 
-/// Who a relay is, as it says itself.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Card {
-    /// Made from the key, as every name is.
-    pub id: String,
-    pub key: Vec<u8>,
-    /// Its hub as other relays know it, and the one it stays linked to where it has no address of its own.
-    pub url: Option<String>,
-    pub via: Option<String>,
-    /// It passes packets on to other relays, and asks them who someone is.
-    pub talks: bool,
+wire! {
+    /// Who a relay is, as it says itself.
+    pub struct RelayIs {
+        /// Made from the key, as every name is.
+        pub id: String,
+        pub key: Vec<u8>,
+        /// Its hub as other relays know it, and the one it stays linked to where it has no address of its own.
+        pub url: Option<String>,
+        pub via: Option<String>,
+        /// It passes packets on to other relays, and asks them who someone is.
+        pub talks: bool,
+    }
+    /// Where a relay says it is.
+    pub struct RelayAt {
+        pub city: String,
+        pub lat: f64,
+        pub lon: f64,
+    }
 }
 
-impl Card {
+impl RelayIs {
     pub fn read(said: &Json) -> Option<Self> {
         let (id, key) = (text(said, "id")?, base64::exactly::<33>(said.get("key")?.str()?)?);
         let place = |key: &str| text(said, key).filter(|it| it.starts_with("ws") && it.ends_with("/hub") && hub(it).is_some());
@@ -203,15 +211,7 @@ impl Card {
     }
 }
 
-/// Where a relay says it is.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Place {
-    pub city: String,
-    pub lat: f64,
-    pub lon: f64,
-}
-
-impl Place {
+impl RelayAt {
     pub fn read(said: &Json) -> Option<Self> {
         let number = |key| said.get(key).and_then(Json::real);
         let (city, lat, lon) = (text(said, "city")?, number("lat")?, number("lon")?);
@@ -302,7 +302,7 @@ pub struct Refusal {
 
 /// Why a relay did not take a packet.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub enum No {
+pub enum RelayNo {
     /// Too much is held for them already.
     Full,
     /// Their relay can't be reached from this one.
@@ -318,12 +318,9 @@ pub enum No {
     Other,
 }
 
-/// Why a room did not let someone in.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum NoRoom {
-    Full,
-    AdminsOnly,
-    Other,
+names! {
+    /// Why a room did not let someone in.
+    pub enum RoomNo { Full, AdminsOnly, Other }
 }
 
 /// The answer to a join.
@@ -343,7 +340,7 @@ pub enum InRoom {
     /// Who is there, of a room that is only looked at.
     Looked(Vec<String>),
     /// The answer to the join with this number, where it names one; and of a refusal, whether to ask again.
-    Answer(Option<i64>, Result<Joined, (NoRoom, bool)>),
+    Answer(Option<i64>, Result<Joined, (RoomNo, bool)>),
     Came(String),
     Went(String),
     Out,
@@ -374,7 +371,7 @@ pub enum Word {
     },
     TookNot {
         number: u32,
-        why: No,
+        why: RelayNo,
     },
     Room(String, InRoom),
     Here {
@@ -479,15 +476,15 @@ fn refusal(said: &Json) -> Refusal {
     Refusal { pass, wait: int(said, "wait"), said: words.map(|it| units::cut(&it, WORDS_MOST).into()), moved }
 }
 
-fn why_not(said: Option<&str>) -> No {
+fn why_not(said: Option<&str>) -> RelayNo {
     match said {
-        Some("full") => No::Full,
-        Some("far") => No::Far,
-        Some("refused") => No::Refused,
-        Some("home") => No::Home,
-        Some("busy") => No::Busy,
-        Some("moved" | "retired") => No::Moved,
-        _ => No::Other,
+        Some("full") => RelayNo::Full,
+        Some("far") => RelayNo::Far,
+        Some("refused") => RelayNo::Refused,
+        Some("home") => RelayNo::Home,
+        Some("busy") => RelayNo::Busy,
+        Some("moved" | "retired") => RelayNo::Moved,
+        _ => RelayNo::Other,
     }
 }
 
@@ -502,9 +499,9 @@ fn in_room(said: &Json) -> Option<InRoom> {
             Ok(Joined { members: texts(said, "members"), at: int(said, "at"), count: int(said, "count"), ice })
         } else {
             let why = match text(said, "err").as_deref() {
-                Some("full") => NoRoom::Full,
-                Some("admins only") => NoRoom::AdminsOnly,
-                _ => NoRoom::Other,
+                Some("full") => RoomNo::Full,
+                Some("admins only") => RoomNo::AdminsOnly,
+                _ => RoomNo::Other,
             };
             Err((why, is(said, "retry")))
         };

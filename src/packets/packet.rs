@@ -80,14 +80,22 @@ pub fn wrap(from: &Name, form: Form, body: &[u8]) -> Vec<u8> {
     [&[VERSION | form.flags()], &from[..], body].concat()
 }
 
+/// How many pieces of no more than `max` bytes a packet of this length goes in. None where that is more than `most`.
+pub fn pieces(length: usize, max: usize, most: usize) -> Option<u8> {
+    if length <= max {
+        return Some(1);
+    }
+    let room = max.checked_sub(PIECE_HEAD).filter(|&room| room > 0)?;
+    u8::try_from((length - HEAD).div_ceil(room)).ok().filter(|&count| usize::from(count) <= most)
+}
+
 /// A packet in pieces of no more than `max` bytes, or itself where it fits. None where it would take more than `most`.
 pub fn split(packet: &[u8], max: usize, most: usize) -> Option<Vec<Vec<u8>>> {
+    let count = pieces(packet.len(), max, most)?;
     if packet.len() <= max {
         return Some(vec![packet.to_vec()]);
     }
-    let room = max.checked_sub(PIECE_HEAD).filter(|&room| room > 0)?;
-    let (head, body) = packet.split_at(HEAD);
-    let count = u8::try_from(body.len().div_ceil(room)).ok().filter(|&count| usize::from(count) <= most)?;
+    let (room, (head, body)) = (max - PIECE_HEAD, packet.split_at(HEAD));
     let head = [&[head[0] | PIECE], &head[1..], &random::<4>()].concat();
     Some(body.chunks(room).zip(0..count).map(|(piece, index)| [&head[..], &[index, count], piece].concat()).collect())
 }

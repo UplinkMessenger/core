@@ -3,10 +3,63 @@
 //! asking, over connections of its own.
 use super::address::{bare_host, tidy, written};
 use super::visit::Why;
-use super::wire::{Hello, Place};
+use super::wire::{Hello, RelayAt};
 use crate::json::Json;
 use crate::time::MINUTE;
+use crate::{calls, names, wire};
 use std::collections::{HashMap, HashSet};
+
+wire! {
+    /// One of Uplink's own relays, as a face shows it. The first is the one that keeps the rooms, the files and the names of
+    /// them all.
+    pub struct OfficialIs {
+        /// The airport's.
+        pub code: String,
+        pub city: String,
+        /// By its two letters.
+        pub country: String,
+        pub lat: f64,
+        pub lon: f64,
+        pub hub: String,
+        /// Where it says how it stands with the others.
+        pub mesh: String,
+    }
+}
+
+calls! {
+    now {
+        pub fn relays_official() -> Vec<OfficialIs> {
+            let one = |it: &Official| {
+                let (code, city, country) = (it.code.into(), it.city.into(), it.country.into());
+                OfficialIs { code, city, country, lat: it.lat, lon: it.lon, hub: it.hub(), mesh: it.mesh() }
+            };
+            OFFICIAL.iter().map(one).collect()
+        }
+        /// The code of the one of Uplink's own relays that is at this address, under any of its names.
+        pub fn relay_official(address: &str) -> Option<String> {
+            official(address).map(|it| it.code.into())
+        }
+        /// Whether it is the first of them.
+        pub fn relay_is_home(address: &str) -> bool {
+            is_home(address)
+        }
+        /// The host that a link or a username made on this relay names. None for Uplink's own, which goes without saying.
+        pub fn relay_for_links(address: &str) -> Option<String> {
+            for_links(address)
+        }
+        /// How far the first of Uplink's relays is from another, by what that says at `/mesh`; none where they have no link.
+        pub fn relay_onward(mesh: &str) -> Option<i64> {
+            onward(&links(mesh))
+        }
+        /// The least version a feed asks everyone for. None for one it does not offer itself, or that is no version.
+        pub fn version_required(least: &str, offered: &str) -> Option<String> {
+            required(least, offered).map(Into::into)
+        }
+        pub fn version_behind(installed: &str, least: &str) -> bool {
+            is_behind(installed, least)
+        }
+    }
+}
 
 /// One of Uplink's own relays.
 #[derive(Debug, PartialEq)]
@@ -100,7 +153,7 @@ pub struct Reach {
     pub links: Vec<Link>,
     /// For one that was added: whether it passes packets on to other relays, and where it says it is.
     pub talks: bool,
-    pub place: Option<Place>,
+    pub place: Option<RelayAt>,
 }
 
 /// One relay's link to another.
@@ -122,6 +175,11 @@ pub fn links(mesh: &str) -> Vec<Link> {
     all.iter().filter_map(one).collect()
 }
 
+/// How far the first relay is from the one with these links, where that says so.
+fn onward(links: &[Link]) -> Option<i64> {
+    links.iter().rfind(|link| link.to == OFFICIAL[0].code && link.up).map(|link| link.ms.unwrap_or(0))
+}
+
 /// How much faster another relay has to be, in milliseconds, for a move from one that is `ms` away.
 fn margin(ms: i64) -> i64 {
     (ms / 4).max(25)
@@ -139,8 +197,7 @@ pub fn faster<'a>(address: &str, reach: impl Fn(&Official) -> Option<&'a Reach>)
         if it.is_home() {
             return reach.ms;
         }
-        let onward = reach.links.iter().rfind(|link| link.to == OFFICIAL[0].code && link.up)?;
-        reach.ms?.checked_add(onward.ms.unwrap_or(0))
+        reach.ms?.checked_add(onward(&reach.links)?)
     };
     let (best, ms) = OFFICIAL.iter().filter_map(|it| Some((it, cost(it)?))).min_by_key(|(_, ms)| *ms)?;
     let gains = cost(here).is_none_or(|now| ms.saturating_add(margin(now)) < now);
@@ -169,13 +226,9 @@ const LOOK_FIRST: i64 = 8_000;
 const LOOK_EVERY: i64 = 15 * MINUTE;
 const FRESH: i64 = 8_000;
 
-/// Which relays someone is looking at, on the screen.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub enum Shown {
-    #[default]
-    None,
-    InUse,
-    All,
+names! {
+    /// Which relays someone is looking at, on the screen.
+    pub enum Shown { None, InUse, All }
 }
 
 /// What is to be asked, kept or done. Everything that is asked is answered, if only by saying that no answer came in time.
@@ -189,8 +242,20 @@ pub enum Do {
     Keep(String),
     /// What came of an `add`.
     Added(String, Result<(), NotAdded>),
-    /// Move to this one.
+    /// It is time to look for a nearer relay, where the app may move by itself.
+    Look,
+    /// Move to this one, where it still may.
     Use(&'static Official),
+}
+
+/// What came of measuring one of Uplink's own.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Measured<'a> {
+    /// How long it took, in milliseconds, and what it says at `/mesh`.
+    Took(i64, &'a str),
+    Silent,
+    /// It could not be asked, which says nothing of the relay.
+    Unknown,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -202,15 +267,14 @@ pub enum NotAdded {
     Why(Why),
 }
 
-#[derive(Default)]
 pub struct Relays {
     /// The relay in use; empty where there is none.
     pub using: String,
-    /// The person leaves the choice to the app. In a call nothing moves.
-    pub picks: bool,
-    pub in_call: bool,
     added: Vec<String>,
     reach: HashMap<String, Reach>,
+    /// Those of whom something changed since this was last asked, and whether the list of those that were added did.
+    changed: HashSet<String>,
+    listed: bool,
     /// What was asked and has not answered, and what is to be added once it does.
     asked: HashSet<String>,
     adding: HashSet<String>,
@@ -235,9 +299,27 @@ pub fn read_added(kept: &str) -> Vec<String> {
 }
 
 impl Relays {
-    /// Begins, with the list that was kept.
-    pub fn new(now: i64, added: &str) -> Self {
-        Self { added: read_added(added), in_sight: true, look_at: Some(now + LOOK_FIRST), ..Self::default() }
+    /// Begins, with the list that was kept. `picks`: it is time now and then to look for a nearer one.
+    pub fn new(now: i64, added: &str, picks: bool) -> Self {
+        let (using, reach, changed, asked, adding, out) = Default::default();
+        let (shown, asked_all, asked_one, looking) = (Shown::None, None, None, false);
+        let look_at = picks.then_some(now + LOOK_FIRST);
+        Self {
+            using,
+            added: read_added(added),
+            reach,
+            changed,
+            listed: true,
+            asked,
+            adding,
+            shown,
+            in_sight: true,
+            asked_all,
+            asked_one,
+            look_at,
+            looking,
+            out,
+        }
     }
 
     pub fn todo(&mut self) -> Vec<Do> {
@@ -252,6 +334,11 @@ impl Relays {
         official(address).map_or_else(|| self.reach.get(address), |it| self.reach.get(&it.hub()))
     }
 
+    /// Which of them changed since this was last asked, and whether some were added or removed.
+    pub fn changed(&mut self) -> (HashSet<String>, bool) {
+        (std::mem::take(&mut self.changed), std::mem::take(&mut self.listed))
+    }
+
     pub fn wake(&self) -> Option<i64> {
         self.ask_at().into_iter().chain(self.look_at).min()
     }
@@ -261,7 +348,7 @@ impl Relays {
         match self.shown {
             _ if !self.in_sight => None,
             Shown::None => None,
-            Shown::InUse => official(&self.using).map(|_| self.asked_all.max(self.asked_one).map_or(0, |at| at + 120_000)),
+            Shown::InUse => self.using_known().then(|| self.asked_all.max(self.asked_one).map_or(0, |at| at + 120_000)),
             Shown::All => Some(self.asked_all.map_or(0, |at| at + 20_000)),
         }
     }
@@ -282,16 +369,49 @@ impl Relays {
     pub fn woke(&mut self, now: i64) {
         if self.look_at.is_some_and(|at| at <= now) {
             self.look_at = Some(now + LOOK_EVERY);
-            self.look(now);
+            self.out.push(Do::Look);
         }
         if self.ask_at().is_some_and(|at| at <= now) {
             if self.shown == Shown::All {
                 self.ask_all(now);
-            } else if let Some(it) = official(&self.using) {
-                self.asked_one = Some(now);
-                self.ask(it.hub(), Do::Measure);
+            } else {
+                self.ask_one(now);
             }
         }
+    }
+
+    /// Whether the relay in use is one of those that are asked at all.
+    fn using_known(&self) -> bool {
+        official(&self.using).is_some() || self.added.contains(&self.using)
+    }
+
+    fn ask_one(&mut self, now: i64) {
+        if self.using_known() {
+            self.asked_one = Some(now);
+            match official(&self.using) {
+                Some(it) => self.ask(it.hub(), Do::Measure),
+                None => self.ask(self.using.clone(), Do::Check),
+            }
+        }
+    }
+
+    /// Asks the relay in use now, where anyone sees how it stands.
+    pub fn ask_now(&mut self, now: i64) {
+        if self.shown != Shown::None && self.in_sight {
+            self.ask_one(now);
+        }
+    }
+
+    /// Has all of Uplink's own asked, where that was not done just now. True once all of them have answered.
+    pub fn is_asked(&mut self, now: i64) -> bool {
+        if self.asked_all.is_none_or(|at| now - at >= FRESH) {
+            self.ask_all(now);
+        }
+        self.all_said()
+    }
+
+    pub fn all_said(&self) -> bool {
+        !OFFICIAL.iter().any(|it| self.asked.contains(&it.hub()))
     }
 
     fn ask(&mut self, address: String, how: fn(String) -> Do) {
@@ -314,55 +434,61 @@ impl Relays {
 
     // Which to use.
 
-    fn may_move(&self) -> bool {
-        self.picks && !self.in_call && official(&self.using).is_some()
-    }
-
-    /// Looks for a nearer relay now, as it does by itself from time to time.
+    /// Looks for a nearer relay: `Use` says which, once all have answered. The person's own is never left.
     pub fn look(&mut self, now: i64) {
-        if self.may_move() {
+        if official(&self.using).is_some() {
             self.looking = true;
-            if self.asked_all.is_none_or(|at| now - at >= FRESH) {
-                self.ask_all(now);
-            }
+            self.is_asked(now);
             self.pick();
         }
     }
 
-    /// Moves, once all have answered. The person may have chosen meanwhile, or a call may have begun.
     fn pick(&mut self) {
-        if self.looking && !OFFICIAL.iter().any(|it| self.asked.contains(&it.hub())) {
+        if self.looking && self.all_said() {
             self.looking = false;
-            let to = faster(&self.using, |it| self.reach.get(&it.hub())).filter(|_| self.may_move());
+            let to = faster(&self.using, |it| self.reach.get(&it.hub()));
             self.out.extend(to.map(Do::Use));
         }
     }
 
-    /// How long one of Uplink's own took to answer, in milliseconds, and what it says at `/mesh`; none where it did not.
-    pub fn measured(&mut self, hub: &str, answer: Option<(i64, &str)>) {
-        if self.asked.remove(hub) {
-            let reach = answer.map(|(ms, mesh)| Reach { up: true, ms: Some(ms), links: links(mesh), ..Reach::default() });
-            self.reach.insert(hub.into(), reach.unwrap_or_default());
-            self.pick();
+    pub fn measured(&mut self, hub: &str, answer: &Measured) {
+        if !self.asked.remove(hub) {
+            return;
         }
+        let reach = match answer {
+            Measured::Took(ms, mesh) => Some(Reach { up: true, ms: Some(*ms), links: links(mesh), ..Reach::default() }),
+            Measured::Silent => Some(Reach::default()),
+            Measured::Unknown => None,
+        };
+        match reach {
+            Some(reach) => _ = self.reach.insert(hub.into(), reach),
+            None => _ = self.reach.remove(hub),
+        }
+        self.changed.insert(hub.into());
+        self.pick();
     }
 
     // Those that are added.
 
-    /// Adds a relay the person typed, once one answers there: `Added` says what came of it.
-    pub fn add(&mut self, typed: &str) {
+    /// Adds a relay the person typed, once one answers there: `Added` says what came of it, of the address this gives.
+    pub fn add(&mut self, typed: &str) -> String {
         let address = tidy(typed).unwrap_or_default();
         let no = match () {
             () if address.is_empty() => NotAdded::NoAddress,
             () if official(&address).is_some() => NotAdded::Official,
-            () if self.added.contains(&address) => return self.out.push(Do::Added(address, Ok(()))),
+            () if self.added.contains(&address) => {
+                self.out.push(Do::Added(address.clone(), Ok(())));
+                return address;
+            }
             () if self.added.len() >= ADDED_MOST => NotAdded::TooMany,
             () => {
                 self.adding.insert(address.clone());
-                return self.ask(address, Do::Check);
+                self.ask(address.clone(), Do::Check);
+                return address;
             }
         };
-        self.out.push(Do::Added(address, Err(no)));
+        self.out.push(Do::Added(address.clone(), Err(no)));
+        address
     }
 
     /// How long a relay that was added, or is to be, took to say hello, and what it said.
@@ -392,6 +518,7 @@ impl Relays {
             }
             Err(_) => Reach { place: reach.place.take(), ..Reach::default() },
         };
+        self.changed.insert(address.into());
     }
 
     pub fn remove(&mut self, address: &str) {
@@ -404,6 +531,7 @@ impl Relays {
     }
 
     fn keep(&mut self) {
+        self.listed = true;
         self.out.push(Do::Keep(Json::from(self.added.iter().map(String::as_str).collect::<Vec<_>>()).to_string()));
     }
 }

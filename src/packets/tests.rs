@@ -4,6 +4,10 @@ use super::prekeys::SECRETS;
 use super::*;
 use crate::crypto::tests::fix;
 use crate::json;
+use crate::net::board::{RouteHow, RouteIs, RouteTo, RouteTook};
+use crate::net::tests::{ROUTE, Told, bytes, told};
+use crate::net::*;
+use crate::running::{Core, tests as running};
 use crate::text::base64;
 use std::collections::BTreeMap;
 
@@ -394,8 +398,9 @@ fn keys_are_made_offered_and_taken_as_before() {
     }
 }
 
-/// A whole device: its packets, its stores, and as much of a switchboard as says what goes by which route.
+/// A whole device: a core with the switchboard, which has three routes, and its stores.
 struct Device<'a> {
+    it: running::Device,
     me: Name,
     device: Name,
     wants_pq: bool,
@@ -404,11 +409,9 @@ struct Device<'a> {
     gone: Name,
     /// The private keys of those it seals for.
     theirs: &'a [Json],
-    packets: Packets,
     store: Store,
     secrets: Secrets,
-    /// What is still to be answered, or only just was: when it went, and when it was answered.
-    waits: Vec<(Name, Envelope, &'a str, i64, Option<i64>)>,
+    joiner: Joiner,
     /// What this step is recorded to have made, and what was said in it.
     made: Option<&'a Json>,
     said: Vec<Json>,
@@ -417,9 +420,6 @@ struct Device<'a> {
 impl<'a> Device<'a> {
     /// What goes out, as whoever it is for would read it.
     fn goes(&mut self, by: &str, to: &Name, packet: &[u8]) {
-        let max = if by == "sms" { 133 } else { packet::MOST };
-        let Some(pieces) = split(packet, max, if by == "sms" { 6 } else { 1 }) else { return };
-        assert!(pieces.iter().all(|it| it.len() <= max));
         let pair = &self.pairs[to];
         let ends = Ends { from: &self.me, to, pair };
         let it = Packet::read(packet).unwrap();
@@ -449,29 +449,6 @@ impl<'a> Device<'a> {
         self.said.push(json!(["sent", by, hex(to), format!("{:?}", it.form), devices, clear]));
     }
 
-    fn send(&mut self, now: i64, by: &'a str, to: &Name, envelope: &Envelope) {
-        if *to == self.gone {
-            return;
-        }
-        if envelope.ack {
-            let at = self.waits.iter().position(|it| it.1.id == envelope.id && it.4.is_none());
-            let since = at.map_or(now, |at| self.waits.remove(at).3);
-            self.waits.push((*to, envelope.clone(), by, since, None));
-        }
-        let key = self.pairs[to];
-        self.secrets.renew(&mut self.packets.prekeys, now, &mut self.made);
-        if by == "sms" {
-            let packet = self.packets.seal_small(now, to, &key, envelope);
-            self.goes(by, to, &packet);
-        } else {
-            let (packet, copy) = self.packets.seal(now, to, &key, envelope, packet::MOST);
-            assert!(packet.len() <= packet::MOST);
-            for packet in copy.iter().chain([&packet]) {
-                self.goes(by, to, packet);
-            }
-        }
-    }
-
     /// With the same bytes for chance it comes out the same, byte for byte.
     fn is_sealed_the_same(&self, bytes: &[u8]) {
         let Some(Packet { from, form, body, piece: None }) = Packet::read(bytes) else { return };
@@ -484,67 +461,78 @@ impl<'a> Device<'a> {
         assert_eq!(wrap(&from, form, &again), bytes);
     }
 
-    fn start(&mut self, now: i64) {
-        self.packets = Packets::read(self.me, self.device, now, |name| self.store.get(name));
-        self.packets.prekeys.wants_pq = self.wants_pq;
-        self.waits.clear();
+    fn start(&mut self) {
+        self.it.open_again();
+        let (me, device, gone) = (hex(&self.me), hex(&self.device), hex(&self.gone));
+        assert!(self.it.turn(|core| net_begin(core, &me, &device, None, 0)));
+        let names: Vec<_> = self.pairs.iter().map(|(who, key)| (hex(who), *key)).collect();
+        self.it.turn(|core| {
+            net_post_quantum(core, self.wants_pq);
+            net_keys(core, true, names.iter().map(|(who, key)| NetKey { who, key: Some(key) }).collect());
+            core.net.moves.went(&gone);
+            let one = RouteIs { id: "hub", up: true, max_packet: packet::MOST as u32, max_parts: 1, live: true, answer_within: 1_000, ..ROUTE };
+            route_is(core, RouteIs { id: "own", named: true, ..one });
+            route_is(core, RouteIs { id: "sms", max_packet: 133, max_parts: 6, ..one });
+            route_is(core, one);
+        });
     }
 
-    fn unlock(&mut self, now: i64) {
-        self.packets.prekeys.unlock(&self.secrets.0);
-        self.secrets.renew(&mut self.packets.prekeys, now, &mut self.made);
+    fn unlock(&mut self) {
+        let secrets = self.secrets.0.clone();
+        self.turn(|core| net_unlock(core, &secrets));
     }
 
-    fn save(&mut self, now: i64) {
-        self.store.put(self.packets.save(now));
-    }
-
-    /// Something came. Whose it is, where only they can have sent it.
-    fn take(&mut self, now: i64, by: &'a str, from: &Json, bytes: &[u8]) -> Option<Name> {
-        let came = Came { bytes, from: from.str().map(name), small: by == "sms", passes: by != "own" };
-        let (pairs, gone) = (&self.pairs, self.gone);
-        let taken = self.packets.take(now, &came, |who| Some(Known { key: *pairs.get(who)?, gone: *who == gone }))?;
-        let who: Json = hex(&taken.from).into();
-        self.said.extend(taken.device.map(|it| Json::List([vec!["device".into(), who.clone()], newer_text(&it)].concat())));
-        self.said.extend(taken.unnamed.then(|| json!(["unnamed", who.clone()])));
-        match taken.what {
-            What::Shut { ask, pass } => {
-                self.said.push(json!(["shut", who]));
-                if let Some(ask) = ask {
-                    self.send(now, by, &taken.from, &ask);
-                }
-                if let Some(Pass { tag, packet }) = pass {
-                    let it = Packet::read(&packet).unwrap();
-                    assert_eq!(it.form, Form::Passed);
-                    self.said.push(json!(["passed", "hub", hex(&it.from), sha(&base64::encode(&it.body))]));
-                    self.packets.passed(now, tag, true);
-                }
-                return None;
-            }
-            What::Greeting(it) => {
-                self.said.push(json!(["stranger", who, it.id]));
-                return None;
-            }
-            What::Again => {
-                self.waits.retain(|it| now - it.3 <= 5 * MINUTE);
-                let again = self.waits.iter().filter(|it| it.0 == taken.from && it.4.is_none_or(|at| now - at <= 10_000));
-                for (to, envelope, by, ..) in again.cloned().collect::<Vec<_>>() {
-                    self.send(now, by, &to, &envelope);
-                }
-            }
-            What::Answered(id) => {
-                self.waits.iter_mut().filter(|it| it.1.id == id && it.4.is_none()).for_each(|it| it.4 = Some(now));
-                self.said.push(json!(["acked", id]));
-            }
-            What::Said { envelope, new } => {
-                self.said.extend(new.then(|| json!(["came", who, envelope.id.clone()])));
-                if let Some(answer) = envelope.answer(now) {
-                    self.send(now, by, &taken.from, &answer);
-                }
-            }
-            What::Dropped => {}
+    /// Has it make the keys that the recorded one made next.
+    fn makes(&self) {
+        for one in self.made.iter().flat_map(|made| list(made.get("new").unwrap())) {
+            fix(&["i", "s", "q"].map(|key| unhex(str(one.get(key).unwrap())).unwrap()).concat());
         }
-        Some(taken.from)
+    }
+
+    /// One turn, what the app does as it is asked, and what is said of it in the recording.
+    fn turn(&mut self, what: impl FnOnce(&mut Core)) {
+        self.it.turn(what);
+        while !self.it.asked.is_empty() {
+            for one in std::mem::take(&mut self.it.asked) {
+                let mut answer = None;
+                match told(one.question, &one.given) {
+                    Told::Reaches(_) => answer = Some(bytes(["hub", "own", "sms"].map(|id| RouteTo { id: id.into(), linked: false }).to_vec())),
+                    Told::Secret(name, text) => {
+                        assert_eq!((&*name, Some(&*sha(&text))), (SECRETS, self.made.take().map(|made| str(made.get("all").unwrap()))));
+                        self.secrets.0 = text;
+                        answer = Some(bytes(true));
+                    }
+                    Told::Carry(by, to, packet, ..) => {
+                        let Packet { from, form, body, piece } = Packet::read(&packet).unwrap();
+                        assert!(packet.len() <= if by == "sms" { 133 } else { packet::MOST });
+                        let whole = match piece {
+                            Some(piece) => self.joiner.join(self.it.now, from, form, piece, body).next(),
+                            None => Some(body),
+                        };
+                        match whole {
+                            Some(body) if form == Form::Passed => self.said.push(json!(["passed", by, hex(&from), sha(&base64::encode(&body))])),
+                            Some(body) => self.goes(&by, &name(&to), &wrap(&from, form, &body)),
+                            None => {}
+                        }
+                        answer = Some(bytes(RouteTook { how: RouteHow::Passed, why: String::new() }));
+                    }
+                    Told::NewDevice(who, device, replaces, unnamed) => {
+                        self.said.push(json!(["device", who, device, replaces.map_or(Json::Null, Json::from), unnamed]));
+                    }
+                    Told::OldDevice(who) => self.said.push(json!(["unnamed", who])),
+                    Told::Unopened(who, _) => self.said.push(json!(["shut", who])),
+                    Told::Greeting(it) => self.said.push(json!(["stranger", it.from, Envelope::read(&it.envelope).unwrap().id])),
+                    Told::Came(it) => self.said.push(json!(["came", it.from, Envelope::read(&it.envelope).unwrap().id])),
+                    Told::Answered(_, id) => self.said.push(json!(["acked", id])),
+                    Told::Handed(..) => {}
+                    other => panic!("{other:?}"),
+                }
+                if let Some(answer) = answer {
+                    self.it.answer(one.ticket, Some(&answer));
+                }
+            }
+        }
+        self.store.all = self.it.kept.iter().map(|(name, value)| (name.clone(), value.clone())).collect();
     }
 }
 
@@ -564,28 +552,36 @@ fn what_comes_is_taken_and_what_goes_is_sealed_as_before() {
             pairs: pairs.collect(),
             gone: name(str(part("gone"))),
             theirs: list(part("keys")),
-            packets: Packets::read(me, device, 0, |_| ""),
+            it: running::Device::new([]),
+            joiner: Joiner::default(),
             store: Store { sorted: true, locked: began_locked, ..Store::default() },
             secrets: Secrets::first(run),
-            waits: Vec::new(),
             made: None,
             said: Vec::new(),
         };
         let steps = list(part("steps"));
-        it.start(steps[0].get("at").unwrap().int().unwrap());
+        it.it.now = steps[0].get("at").unwrap().int().unwrap();
+        it.start();
         if !locked {
-            it.unlock(START);
+            it.it.now = START;
+            it.unlock();
         }
         for (i, step) in steps.iter().enumerate() {
             let now = step.get("at").unwrap().int().unwrap();
             let (op, with) = (str(step.get("op").unwrap()), list(step.get("with").unwrap()));
-            while let Some(at) = it.packets.save_at().filter(|at| *at <= now) {
-                it.save(at);
+            while let Some(at) = it.it.wake.filter(|at| *at <= now) {
+                it.it.now = at.max(it.it.now);
+                it.turn(|_| {});
             }
+            it.it.now = now;
             if !locked {
-                it.packets.prekeys.forget_quiet(now, &it.pairs.keys().copied().collect::<Vec<_>>());
+                let all: Vec<_> = it.pairs.keys().copied().collect();
+                it.turn(|core| core.net.board.packets.prekeys.forget_quiet(now, &all));
             }
             it.made = step.get("secrets");
+            if op != "take" {
+                it.makes();
+            }
             it.said.clear();
             let expected = step.get("said").map(list).unwrap_or_default();
             let at = format!("{n}.{i}: {op}");
@@ -596,7 +592,24 @@ fn what_comes_is_taken_and_what_goes_is_sealed_as_before() {
                         all.remove("long");
                         all.set("b", json!({"t": "x".repeat(long as usize)}));
                     }
-                    it.send(now, str(by), &name(str(to)), &Envelope::read(envelope.to_string().as_bytes()).unwrap());
+                    let (key, envelope) = (it.pairs[&name(str(to))], envelope.to_string().into_bytes());
+                    let (only, line) = (Some(vec![str(by).into()]), 0);
+                    let (sealed, metered, urgent, links_only) = (true, false, false, false);
+                    let send = NetSend {
+                        number: 0,
+                        to: str(to),
+                        key: Some(&key),
+                        envelope: &envelope,
+                        sealed,
+                        metered,
+                        urgent,
+                        only,
+                        links_only,
+                        quiet: false,
+                        answers: None,
+                        line,
+                    };
+                    it.turn(|core| net_send(core, send));
                 }
                 ("take", [by, from, bytes, used]) => {
                     let bytes = b64(bytes);
@@ -606,26 +619,30 @@ fn what_comes_is_taken_and_what_goes_is_sealed_as_before() {
                     for own in sent.filter(|it| [ANSWER, ASK].contains(&str(it.get("k").unwrap()))) {
                         fix(&unhex(str(own.get("i").unwrap())).unwrap());
                     }
-                    let theirs = it.take(now, str(by), from, &bytes);
+                    it.makes();
+                    it.turn(|core| {
+                        route_came(core, RouteCame { route: str(by), from: from.str(), device: None, address: None, line: 0, packet: &bytes })
+                    });
                     if let Some(used) = used.str() {
-                        assert_eq!(theirs, Some(name(used)), "{at}");
+                        let all = routes_used(&it.it.core, true).unwrap().used;
+                        assert!(all.iter().any(|it| it.who == used && it.came_by == str(by) && it.came_at == now), "{at}");
                     }
                 }
                 ("save", [held]) => {
-                    it.save(now);
+                    it.turn(net_save);
                     it.store.is(now, held, &at);
                 }
                 ("restart", [held]) => {
-                    it.save(now);
-                    it.start(now);
+                    it.turn(net_save);
+                    it.start();
                     if !locked {
-                        it.unlock(now);
+                        it.unlock();
                     }
                     it.store.is(now, held, &at);
                 }
                 ("unlock", []) => {
                     locked = false;
-                    it.unlock(now);
+                    it.unlock();
                 }
                 _ => panic!("{at}"),
             }
@@ -938,6 +955,11 @@ fn an_offer_is_taken_only_where_it_is_newer_and_no_more_than_a_day_ahead() {
         assert_eq!(hear(made, name, 0), (false, true));
     }
     assert_eq!(hear(START + DAY, "00000004", 0), (true, false));
+    // Nothing can be sealed to a key that is no point on the curve.
+    let mut said = offer.clone();
+    said.set("k", base64::encode(&[[2].as_slice(), &[0xff; 32]].concat()));
+    said.set("m", START + DAY);
+    assert!(anna.heard(START, &[0xc; 16], &said).is_none());
 }
 
 #[test]

@@ -4,7 +4,6 @@
 //!
 //! Which route a packet goes by, who is known and what is sent again is for others to say. They hand over what came and
 //! are told what it was.
-#![allow(dead_code)] // until the app asks it
 pub mod envelope;
 pub mod packet;
 pub mod prekeys;
@@ -375,7 +374,7 @@ fn tag(bytes: &[u8]) -> u64 {
 }
 
 /// What so many bytes are written as, in small hex digits and no other way.
-fn digits<const N: usize>(text: &str) -> Option<[u8; N]> {
+pub fn digits<const N: usize>(text: &str) -> Option<[u8; N]> {
     let bytes: [u8; N] = unhex(text)?.try_into().ok()?;
     (hex(&bytes) == text).then_some(bytes)
 }

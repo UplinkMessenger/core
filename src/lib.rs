@@ -28,6 +28,7 @@ mod linked;
 mod list;
 mod locks;
 mod money;
+mod net;
 mod open_chat;
 mod packets;
 mod packs;
@@ -76,6 +77,17 @@ static PARTS: &[&[&[calls::Call]]] = &[
     friends::CALLS,
     friends::groups::CALLS,
     circles::CALLS,
+    net::CALLS,
+    net::fallback::CALLS,
+    net::homes::CALLS,
+    net::links::CALLS,
+    net::moves::CALLS,
+    net::own::CALLS,
+    net::using::CALLS,
+    net::visits::CALLS,
+    relays::address::CALLS,
+    relays::choice::CALLS,
+    relays::here::CALLS,
     people::CALLS,
     signed::CALLS,
 ];

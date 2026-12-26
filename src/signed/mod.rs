@@ -7,9 +7,7 @@
 //! is believed only after it is read and checked here, and none of its letters are ever mended.
 mod add_link;
 mod file_card;
-#[allow(dead_code)] // until the relay's part makes them
 mod home;
-#[allow(dead_code)] // the same
 mod moves;
 mod names;
 mod safety;
@@ -19,7 +17,7 @@ mod vouches;
 mod wallet;
 
 pub use file_card::{FileCard, size};
-pub use home::HomeRecord;
+pub use home::{GOOD_FOR, HomeRecord, MOST_HOMES};
 pub use moves::Move;
 pub use names::{is_username, split_username, tidy_username};
 pub use vouches::{Vouch, Vouches};
@@ -28,7 +26,6 @@ pub use wallet::{WalletWord, newer_wallet, read_wallet};
 use crate::crypto::name_of;
 use crate::files::{is_hex, unhex};
 use crate::json::Json;
-use crate::relays::address;
 use crate::text::base64;
 use crate::time::{DAY, MINUTE};
 use crate::{calls, wire};
@@ -41,6 +38,28 @@ type Key = [u8; 33];
 type Signature = [u8; 64];
 
 wire! {
+    /// Where an account lives, as it signed it.
+    pub struct HomeIs {
+        pub name: String,
+        pub key: Vec<u8>,
+        pub homes: Vec<String>,
+        pub count: u32,
+        pub at: i64,
+        /// As it goes to others, and the host the account is shown at; empty where it has none.
+        pub json: String,
+        pub host: String,
+    }
+    /// That an account goes on under another key, as both keys signed it.
+    pub struct MoveIs {
+        pub old: String,
+        pub old_key: Vec<u8>,
+        pub to: String,
+        pub to_key: Vec<u8>,
+        pub at: i64,
+        /// The device it was made on, if the account lists it.
+        pub device: String,
+        pub json: String,
+    }
     /// Files on the card a friend sent.
     pub struct FilesSent {
         /// What the space they are kept in is made of: 64 hex digits.
@@ -57,6 +76,32 @@ wire! {
 
 calls! {
     now {
+        /// The record this is, as JSON, where it is signed and good at `now`: of the account `whose` and with this key in
+        /// base64, where they are known.
+        pub fn home_check(json: &str, now: i64, whose: Option<&str>, key: Option<&str>) -> Option<HomeIs> {
+            HomeRecord::check(&Json::read(json)?, now, whose, key).map(Into::into)
+        }
+        /// Whether the first of two records of an account is believed, and not the other.
+        pub fn home_is_newer(one: &str, other: &str) -> bool {
+            let read = |json| HomeRecord::read(&Json::read(json)?);
+            read(one).zip(read(other)).is_some_and(|(one, other)| one.is_newer_than(&other))
+        }
+        /// The move this is, as JSON, where both keys signed it: from the account `old`, where that is known.
+        pub fn move_check(json: &str, now: i64, old: Option<&str>) -> Option<MoveIs> {
+            Move::check(&Json::read(json)?, now, old).map(Into::into)
+        }
+        /// What the old key signs for a move to the new one; or with its signature, what the new key signs. None for what no
+        /// move can say.
+        pub fn move_to_sign(old: &[u8], to: &[u8], device: &str, at: i64, signed: Option<&[u8]>) -> Option<Vec<u8>> {
+            let it = Move::unsigned(old.try_into().ok()?, to.try_into().ok()?, device, at)?;
+            let Some(signed) = signed else { return Some(it.words_to_sign()) };
+            Some(Move { old_signature: signed.try_into().ok()?, ..it }.words_to_countersign())
+        }
+        /// The move with both signatures.
+        pub fn move_signed(old: &[u8], to: &[u8], device: &str, at: i64, by_old: &[u8], by_to: &[u8]) -> Option<MoveIs> {
+            let it = Move::unsigned(old.try_into().ok()?, to.try_into().ok()?, device, at)?;
+            Some(Move { old_signature: by_old.try_into().ok()?, new_signature: by_to.try_into().ok()?, ..it }.into())
+        }
         /// What a link says that adds someone. None for any other text.
         pub fn add_link_read(text: &str) -> Option<AddLink> {
             AddLink::read(text)
@@ -121,29 +166,22 @@ calls! {
         pub fn files_sent_seed(shared_key: &[u8]) -> String {
             file_card::seed_of_sent(shared_key)
         }
-        /// Whether it can be the relay in `maya@relay.example.com`.
-        pub fn relay_host_fits(host: &str) -> bool {
-            address::is_relay_host(host)
-        }
-        /// Whether a relay someone else named may be asked: one on the public internet, at the usual port.
-        pub fn relay_host_may_be_asked(host: &str) -> bool {
-            address::may_ask(host)
-        }
-        /// The address of the hub at a relay's host.
-        pub fn relay_hub_of_host(host: &str) -> Option<String> {
-            address::hub_of_host(host)
-        }
-        /// A hub's address in the one way it is kept and compared. None for what is none.
-        pub fn relay_hub(address: &str) -> Option<String> {
-            address::canonical(address)
-        }
-        /// The host an account is shown at, of one of its homes, with its port where that is not the usual one.
-        pub fn relay_host_of_home(address: &str) -> Option<String> {
-            address::host_of_home(address)
-        }
     }
 }
 
+impl From<HomeRecord> for HomeIs {
+    fn from(it: HomeRecord) -> Self {
+        let (json, host) = (it.to_json().to_string(), it.host().unwrap_or_default());
+        Self { name: it.name, key: it.key.into(), homes: it.homes, count: it.count, at: it.at, json, host }
+    }
+}
+
+impl From<Move> for MoveIs {
+    fn from(it: Move) -> Self {
+        let json = it.to_json().to_string();
+        Self { old: it.old, old_key: it.old_key.into(), to: it.new, to_key: it.new_key.into(), at: it.at, device: it.device, json }
+    }
+}
 impl From<FileCard> for FilesSent {
     fn from(card: FileCard) -> Self {
         Self { seed: card.seed, files: Json::List(card.files).to_string() }

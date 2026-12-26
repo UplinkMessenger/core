@@ -130,7 +130,7 @@ class Core {
   /// Takes in what a turn changed (`Parcel` in running.rs): every watch has it before anything that was waiting for the turn.
   void _take(In i) {
     for (final (name, value) in i.list(() => (i.text(), i.text()))) {
-      for (final part in _parts.where((part) => part._kept.containsKey(name))) {
+      for (final part in _parts.where((part) => part._has(name))) {
         part._kept[name] = value;
         part._keep(name, value);
       }
@@ -182,21 +182,29 @@ class CorePart {
   /// [kept] is what was kept last time under each name the part has, empty where nothing was. A new value is given to
   /// [keep]. [begin] is run each time the core is opened, to begin the part and tell it what is not kept.
   ///
+  /// A name that begins with one of [under] is the part's too, though nothing was kept under it yet: one for each room, or
+  /// for each person.
+  ///
   /// In a browser, which has no database, the larger things are kept as [blocks]. A changed one is given to [keepBlock], and
   /// null for one that is to go.
   CorePart({
     Map<String, String> kept = const {},
+    List<String> under = const [],
     void Function(String name, String value) keep = _nowhere,
     Map<String, Uint8List> blocks = const {},
     void Function(String name, Uint8List? bytes)? keepBlock,
     required void Function(Core) begin,
   }) : _kept = {...kept},
+      _under = under,
       _keep = keep,
       _blocks = {...blocks},
       _keepBlock = keepBlock,
       _begin = begin;
 
   final Map<String, String> _kept;
+  final List<String> _under;
+  bool _has(String name) => _kept.containsKey(name) || _under.any(name.startsWith);
+
   final void Function(String name, String value) _keep;
   final Map<String, Uint8List> _blocks;
   final void Function(String name, Uint8List? bytes)? _keepBlock;

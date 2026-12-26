@@ -42,6 +42,7 @@ What has to be remembered lives in a [`Core`](src/running.rs). An app has one, a
 
 So the same turns in the same order always end the same way, and a test can play days of them in a moment. A turn that fails takes with it all that core knew. The app opens it again from what was kept, and its watches go on.
 
+Five things live in one so far: the order of the app's rail ([src/rail.rs](src/rail.rs)), friends ([src/people](src/people/)), conversations with them ([src/chats](src/chats/)), how what is said in them goes between devices ([src/friends](src/friends/)), and the network ([src/net](src/net/)): the links to relays, the switchboard that finds the way to someone, where an account and its other devices are, who goes on under new keys, and which relay to use.
 Four things live in one so far: the order of the app's rail ([src/rail.rs](src/rail.rs)), friends ([src/people](src/people/)), conversations with them ([src/chats](src/chats/)), and circles with their rooms and keys ([src/circles](src/circles/)).
 Three things live in one so far: the order of the app's rail ([src/rail.rs](src/rail.rs)), conversations with friends ([src/chats](src/chats/)), and how what is said in them goes between devices ([src/friends](src/friends/)).
 Three things live in one so far: the order of the app's rail ([src/rail.rs](src/rail.rs)), friends ([src/people](src/people/)), and conversations with them ([src/chats](src/chats/)).

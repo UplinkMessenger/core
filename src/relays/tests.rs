@@ -1,14 +1,18 @@
 //! What the app's Dart did before the core had its relays (vectors/relays_v1.json), done again: whole conversations with a
 //! scripted relay, step by step. Then each rule that a recording does not show, in its own words.
 use super::address::{Hosted, bare_host, canonical, host_of, hub, tidy};
-use super::choice::{self, OFFICIAL, Reach, Relays, Shown, faster, for_links, is_behind, is_home, links, official, required, shared_hub};
-use super::link::{Do, Join, Link, Mode, News, Person, Sent, State, Trouble};
+use super::choice::{self, Measured, OFFICIAL, Reach, Relays, Shown, faster, for_links, is_behind, is_home, links, official, required, shared_hub};
+use super::link::{Do, Join, Link, LinkMode, LinkPhase, News, Person, Sent, Trouble};
 use super::visit::{Answer, Next, Visit, Why};
-use super::wire::{self, Card, Hello, How, Mark, No, NoRoom, Pass, Place, Said};
+use super::wire::{self, Hello, How, Mark, Pass, RelayAt, RelayIs, RelayNo, RoomNo, Said};
 use crate::crypto::{name_of, public_key, sign};
 use crate::files::{hex, unhex};
 use crate::json;
 use crate::json::{Json, Map};
+use crate::net::board::NotSent;
+use crate::net::links::*;
+use crate::net::tests::{Told, bytes as written, feed, shown, told};
+use crate::running::tests::Device;
 use std::collections::{BTreeMap, HashMap};
 use std::sync::LazyLock;
 
@@ -43,20 +47,20 @@ fn trouble(why: &Trouble) -> String {
         Trouble::Lost => "The connection to the relay server was lost".into(),
         Trouble::WrongRelay => "Another relay answered there, not the one this address names.".into(),
         Trouble::Refused(said) => format!("The relay server refused this app: {}", said.as_deref().unwrap_or("no reason given")),
-        Trouble::Pass(_) => ASKS_PASS.into(),
+        Trouble::Pass(_, said) => said.clone().unwrap_or(ASKS_PASS.into()),
         Trouble::StartedOver => "This account started over with new keys on another device.".into(),
     }
 }
 
-fn why_not(why: No) -> &'static str {
+fn why_not(why: RelayNo) -> &'static str {
     match why {
-        No::Full => "their relay, or yours, is holding too much for them already",
-        No::Far => "their relay can't be reached from yours",
-        No::Refused => "their relay would not take it",
-        No::Home => "your relay didn't know where you live yet; it has been told, and it goes again",
-        No::Busy => "you have sent a lot to other relays just now; it goes again in a while",
-        No::Moved => "they started over with new keys",
-        No::Other => "the relay server would not take it",
+        RelayNo::Full => "their relay, or yours, is holding too much for them already",
+        RelayNo::Far => "their relay can't be reached from yours",
+        RelayNo::Refused => "their relay would not take it",
+        RelayNo::Home => "your relay didn't know where you live yet; it has been told, and it goes again",
+        RelayNo::Busy => "you have sent a lot to other relays just now; it goes again in a while",
+        RelayNo::Moved => "they started over with new keys",
+        RelayNo::Other => "the relay server would not take it",
     }
 }
 
@@ -68,6 +72,10 @@ const GONE: [&str; 6] =
 /// One device in a conversation that was recorded.
 struct Talk {
     link: Link,
+    /// Or a core that has the link, and what it showed of it and of everyone there.
+    core: Option<Device>,
+    now_is: Option<LinkNow>,
+    people: HashMap<String, LinkPerson>,
     key: Vec<u8>,
     now: i64,
     dialled: u32,
@@ -98,6 +106,9 @@ impl Talk {
             talk.get("places").map(|it| it.map().unwrap().0.iter().map(|(name, at)| (name.clone(), at.int().unwrap())).collect()).unwrap_or_default();
         Self {
             link,
+            core: None,
+            now_is: None,
+            people: HashMap::new(),
             key,
             now: NOW,
             dialled: 0,
@@ -112,6 +123,28 @@ impl Talk {
             looks: Vec::new(),
             out: Vec::new(),
         }
+    }
+
+    /// The same in a core.
+    fn in_core(talk: &Json) -> Self {
+        let mut it = Self::new(talk);
+        let places: Vec<_> = it.link.places.iter().map(|(name, at)| (name.clone(), at.to_string())).collect();
+        let mut device = Device::new(places.iter().map(|(name, at)| (&**name, &**at)));
+        device.now = NOW;
+        let public = public_key(&it.key).unwrap();
+        let (url, id, device_id) = (it.link.url.clone(), name_of(&public).unwrap(), text(talk.get("device").unwrap()));
+        device.turn(|core| {
+            link_make(core, LinkAbout { link: 1, url: &url, id: &id, key: &public, device: device_id, keeps: true, pace: None });
+            core.net.links.one_mut(1).dice = Some(half);
+            core.net.links.one_mut(1).first.clone_from(&it.link.first);
+            if let Some(pass) = &it.link.pass {
+                link_pass(core, 1, pass);
+            }
+        });
+        device.feed(1, feed!(crate::net::links::links));
+        device.feed(2, feed!(link_people));
+        it.core = Some(device);
+        it
     }
 
     fn line(&self, line: u32) -> Json {
@@ -135,15 +168,7 @@ impl Talk {
                         self.dialled = line;
                         json!(["dial"])
                     }
-                    Do::Say(line, Said::Words(words)) => {
-                        let said = Json::read(&words).unwrap();
-                        if said.get("look").is_some() && !self.probe.is_empty() && text(said.get("look").unwrap()) == self.probe {
-                            json!(["say", self.line(line), r#"{"look":"probe","token":"probe"}"#])
-                        } else {
-                            let words = if self.probe.is_empty() { words } else { words.replace(&self.probe, "probe") };
-                            json!(["say", self.line(line), words])
-                        }
-                    }
+                    Do::Say(line, Said::Words(words)) => self.said(line, words),
                     Do::Say(line, Said::Bytes(bytes)) => json!(["say", self.line(line), json!({"x": hex(&bytes)})]),
                     // The Dart let a dial it had no more use for succeed first.
                     Do::Close(line) if !self.lines.contains(&line) => continue,
@@ -159,7 +184,7 @@ impl Talk {
                     Do::Sent { number, to, how } => {
                         match how {
                             Sent::Taken { here: false, crossed: false, .. } => self.out.push(json!(["kept here", to])),
-                            Sent::No(No::Home) => self.out.push(json!(["no home"])),
+                            Sent::No(RelayNo::Home) => self.out.push(json!(["no home"])),
                             _ => {}
                         }
                         let how = match how {
@@ -194,6 +219,195 @@ impl Talk {
         }
     }
 
+    fn said(&self, line: u32, words: String) -> Json {
+        let said = Json::read(&words).unwrap();
+        if said.get("look").is_some() && !self.probe.is_empty() && text(said.get("look").unwrap()) == self.probe {
+            return json!(["say", self.line(line), r#"{"look":"probe","token":"probe"}"#]);
+        }
+        let words = if self.probe.is_empty() { words } else { words.replace(&self.probe, "probe") };
+        json!(["say", self.line(line), words])
+    }
+
+    /// Does what the core asks, and writes it down as the recording has it.
+    fn take_from_core(&mut self) {
+        while let Some(device) = self.core.as_mut().filter(|it| !it.asked.is_empty()) {
+            for one in std::mem::take(&mut device.asked) {
+                let said = match told(one.question, &one.given) {
+                    Told::Dial(1, line, url) => {
+                        assert_eq!(url, self.link.url);
+                        self.dialled = line;
+                        json!(["dial"])
+                    }
+                    Told::Say(1, line, words) => self.said(line, words),
+                    Told::SayBytes(1, line, bytes) => json!(["say", self.line(line), json!({"x": hex(&bytes)})]),
+                    Told::Close(1, line) if !self.lines.contains(&line) => continue,
+                    Told::Close(1, line) => json!(["close", self.line(line)]),
+                    Told::Sign(1, message) => {
+                        let signature = sign(&self.key, &message).unwrap();
+                        self.core.as_mut().unwrap().answer(one.ticket, Some(&written(signature)));
+                        continue;
+                    }
+                    Told::Packet(1, from, device, bytes) => json!(["packet", from, or_null(device), hex(&bytes)]),
+                    Told::LinkSent(number, how) => {
+                        let why = |why| match why {
+                            NotSent::Full => why_not(RelayNo::Full),
+                            NotSent::Far => why_not(RelayNo::Far),
+                            NotSent::Refused => why_not(RelayNo::Refused),
+                            NotSent::NoHome => why_not(RelayNo::Home),
+                            NotSent::Busy => why_not(RelayNo::Busy),
+                            NotSent::StartedOver => why_not(RelayNo::Moved),
+                            NotSent::NotTaken => why_not(RelayNo::Other),
+                            NotSent::Silent => SILENT,
+                            NotSent::Lost => "lost",
+                            other => panic!("{other:?}"),
+                        };
+                        match how.why {
+                            Some(NotSent::NotConnected) => json!(["cannot"]),
+                            Some(no) => json!(["sent", i64::from(number), why(no)]),
+                            None => json!(["sent", i64::from(number), if how.here { "passed" } else { "held" }]),
+                        }
+                    }
+                    Told::Yes(number, yes) => json!([&*self.asks[number as usize], i64::from(number), yes]),
+                    Told::Names(1, words) => json!(["directory", Json::read(&words).unwrap().to_string()]),
+                    Told::News(1, room, news) => {
+                        let one = news.who.first().cloned().unwrap_or_default();
+                        let news = match news.what {
+                            RoomWord::Joined => News::Joined(news.who),
+                            RoomWord::Refused => News::Refused(news.why.unwrap()),
+                            RoomWord::Unanswered => News::Unanswered,
+                            RoomWord::Came => News::Came(one),
+                            RoomWord::Went => News::Went(one),
+                            RoomWord::CaughtUp => News::CaughtUp(news.tag),
+                            RoomWord::Out => News::Out,
+                            RoomWord::Gone => News::Gone { replaced: false },
+                            RoomWord::Replaced => News::Gone { replaced: true },
+                        };
+                        let Some(news) = self.news(room, news) else { continue };
+                        news
+                    }
+                    Told::Room(1, room, from, reaction, bytes) => json!([if reaction { "reaction" } else { "room" }, room, from, hex(&bytes)]),
+                    Told::Looked(1, room, members) => json!(["look", room, members]),
+                    other => panic!("{other:?}"),
+                };
+                self.out.push(said);
+            }
+        }
+        for seen in std::mem::take(&mut self.core.as_mut().unwrap().seen) {
+            if seen.watch == 1 {
+                self.now_is = shown::<Vec<LinkNow>>(&seen).pop();
+            } else {
+                self.people.extend(shown::<Vec<LinkPerson>>(&seen).into_iter().map(|it| (it.id.clone(), it)));
+            }
+        }
+    }
+
+    /// Does a step by the calls of the core.
+    fn step_in_core(&mut self, what: &[Json]) {
+        let word = |at: usize| text(&what[at]);
+        let number = |at: usize| what[at].int().unwrap();
+        let flag = |at: usize| what[at].bool().unwrap();
+        let ask = self.asks.len() as u32;
+        let (line, dialled) = (what.get(1).and_then(Json::int).and_then(|at| self.lines.get(at as usize)).copied().unwrap_or_default(), self.dialled);
+        let mut asks = None;
+        let mut cannot = false;
+        let device = self.core.as_mut().unwrap();
+        device.now = self.now;
+        match word(0) {
+            "wait" => {
+                let until = self.now + number(1);
+                while let Some(at) = self.core.as_ref().unwrap().wake.filter(|at| *at <= until) {
+                    let device = self.core.as_mut().unwrap();
+                    device.now = at.max(device.now);
+                    device.turn(|_| {});
+                    self.take_from_core();
+                }
+                self.now = until;
+            }
+            "start" => device.turn(|core| link_start(core, 1)),
+            "stop" => device.turn(|core| link_stop(core, 1)),
+            "nudge" => device.turn(|core| link_nudge(core, 1, number(1))),
+            "redial" => device.turn(|core| link_dial_again(core, 1)),
+            "pass" => device.turn(|core| link_pass(core, 1, word(1))),
+            "away" => device.turn(|core| link_away(core, 1, flag(1))),
+            "mode" => device.turn(|core| link_mode(core, 1, LinkMode::named(word(1)).unwrap_or_default())),
+            "push" => device.turn(|core| link_push(core, 1, (!what[1].is_null()).then(|| what[1].to_string()).as_deref())),
+            "watch" => {
+                let ids: Vec<String> = what[1].list().unwrap().iter().map(|it| text(it).into()).collect();
+                self.watched.extend(ids.iter().cloned());
+                device.turn(|core| link_watch(core, 1, ids));
+            }
+            "look" => {
+                device.turn(|core| link_look(core, 1, word(1), word(2)));
+                self.looks.extend((!self.looks.iter().any(|it| it == word(1))).then(|| word(1).into()));
+                self.looks.sort();
+            }
+            "look many" => {
+                (0..number(1)).for_each(|n| device.turn(|core| link_look(core, 1, &hex(&[n as u8; 16]), word(2))));
+                device.asked.clear();
+            }
+            "unlook" => device.turn(|core| link_unlook(core, 1, word(1))),
+            "directory" => drop(device.turn(|core| link_tell(core, 1, word(1)))),
+            "join" => {
+                let (is, says) = (|key| what[3].get(key).is_some(), |key| what[3].get(key).and_then(Json::str));
+                let ro = what[3].get("ro").map(Json::to_string);
+                let join =
+                    LinkJoin { room: word(1), token: word(2), ro: ro.as_deref(), circle: says("claim"), recover: is("recover"), own: is("own") };
+                device.turn(|core| link_join(core, 1, join));
+                *self.joining.entry(word(1).into()).or_default() += 1;
+                self.rooms.push(word(1).into());
+            }
+            "leave" => device.turn(|core| link_leave(core, 1, word(1))),
+            "anchor" => device.turn(|core| link_anchor(core, 1, word(1), &what[2].to_string())),
+            "forget" => device.turn(|core| link_room_afresh(core, 1, word(1))),
+            "kept" => {
+                let tag = self.caught.get(word(1)).copied().unwrap_or_default();
+                device.turn(|core| link_room_kept(core, 1, word(1), tag));
+            }
+            "send" => {
+                self.names.push(word(1).into());
+                asks = Some("packet");
+                device.turn(|core| link_send(core, 1, ask, word(1), &bytes(&what[2]), flag(3)));
+            }
+            "to room" => {
+                let (how, to) = match number(1) {
+                    2 => (RoomHow::Now, None),
+                    3 => (RoomHow::Kept, None),
+                    4 => (RoomHow::Reaction, None),
+                    _ => (RoomHow::ToOne, Some(word(4))),
+                };
+                cannot = !device.turn(|core| link_room_send(core, 1, word(2), &bytes(&what[3]), how, to));
+            }
+            "keep in room" => {
+                asks = Some("receipt");
+                device.turn(|core| link_room_keep(core, 1, ask, word(1), &bytes(&what[2]), number(3)));
+            }
+            "alive" => {
+                asks = Some("there");
+                device.turn(|core| link_ask(core, 1, ask, number(1), flag(2)));
+                let looks = |it: &crate::running::Asked| match told(it.question, &it.given) {
+                    Told::Say(_, _, words) => Some(text(Json::read(&words)?.get("look")?).to_owned()),
+                    _ => None,
+                };
+                self.probe = device.asked.iter().find_map(looks).unwrap_or(std::mem::take(&mut self.probe));
+            }
+            "open" => {
+                self.lines.push(dialled);
+                device.turn(|core| link_opened(core, 1, dialled, what.get(1).map(text)));
+            }
+            "refuse" => device.turn(|core| link_failed(core, 1, dialled, "nobody is there")),
+            "words" => {
+                let words = word(2).replace("probe", &self.probe);
+                device.turn(|core| link_heard(core, 1, line, vec![LinkHeard { words: true, what: words.as_bytes() }]));
+            }
+            "bytes" => device.turn(|core| link_heard(core, 1, line, vec![LinkHeard { words: false, what: &bytes(&what[2]) }])),
+            "end" => device.turn(|core| link_closed(core, 1, line, what[2].int().map(|code| code as u16))),
+            other => panic!("{other} is no step"),
+        }
+        self.asks.extend(asks.map(str::to_owned));
+        self.out.extend(cannot.then(|| json!(["cannot"])));
+        self.take_from_core();
+    }
+
     fn news(&mut self, room: String, news: News) -> Option<Json> {
         let waiting = |talk: &mut Self| talk.joining.remove(&room).is_some();
         Some(match news {
@@ -204,9 +418,9 @@ impl Talk {
             News::Refused(why) => {
                 // The Dart said so only to whoever waited for the join.
                 let why = match why {
-                    NoRoom::Full => "that room is full",
-                    NoRoom::AdminsOnly => "only the circle's admins can join this call",
-                    NoRoom::Other => "the room would not let this app in",
+                    RoomNo::Full => "that room is full",
+                    RoomNo::AdminsOnly => "only the circle's admins can join this call",
+                    RoomNo::Other => "the room would not let this app in",
                 };
                 return waiting(self).then(|| json!(["not in", room, why]));
             }
@@ -228,6 +442,9 @@ impl Talk {
     }
 
     fn step(&mut self, what: &[Json]) {
+        if self.core.is_some() {
+            return self.step_in_core(what);
+        }
         let (now, link) = (self.now, &mut self.link);
         let word = |at: usize| text(&what[at]);
         let number = |at: usize| what[at].int().unwrap();
@@ -250,10 +467,10 @@ impl Talk {
             "pass" => link.pass_is(word(1)),
             "away" => link.away_is(flag(1)),
             "mode" => link.mode_is(match word(1) {
-                "away" => Mode::Away,
-                "busy" => Mode::Busy,
-                "invisible" => Mode::Invisible,
-                _ => Mode::Online,
+                "away" => LinkMode::Away,
+                "busy" => LinkMode::Busy,
+                "invisible" => LinkMode::Invisible,
+                _ => LinkMode::Online,
             }),
             "push" => link.push_is(Some(what[1].clone()).filter(|it| !it.is_null())),
             "watch" => {
@@ -336,7 +553,7 @@ impl Talk {
 
     /// Everything of the link that is asked by name, as the recording has it.
     fn facts(&self) -> BTreeMap<&'static str, Json> {
-        let link = &self.link;
+        let link = self.core.as_ref().map_or(&self.link, |it| it.core.net.links.link(1).unwrap());
         let sorted = |names: &[String]| {
             let mut names: Vec<_> = names.to_vec();
             names.sort();
@@ -352,9 +569,9 @@ impl Talk {
         let (hello, welcome) = (&link.hello, &link.welcome);
         let takes = [hello.takes_reactions, hello.takes_admins_only, hello.takes_quiet, hello.takes_to_one, hello.hosted, hello.asks_pass];
         let pass = match link.trouble {
-            Some(Trouble::Pass(Pass::Needed)) => Some("needed"),
-            Some(Trouble::Pass(Pass::Wrong)) => Some("wrong"),
-            Some(Trouble::Pass(Pass::Busy)) => Some("busy"),
+            Some(Trouble::Pass(Pass::Needed, _)) => Some("needed"),
+            Some(Trouble::Pass(Pass::Wrong, _)) => Some("wrong"),
+            Some(Trouble::Pass(Pass::Busy, _)) => Some("busy"),
             _ => None,
         };
         let at = welcome.rooms.as_deref().map(|at| if at.is_empty() { &*link.url } else { at });
@@ -386,7 +603,7 @@ impl Talk {
     }
 }
 
-fn card(card: &Card) -> Json {
+fn card(card: &RelayIs) -> Json {
     json!([&*card.id, or_null(card.url.clone()), or_null(card.via.clone()), card.talks])
 }
 
@@ -420,17 +637,51 @@ fn recorded(step: &Json) -> Vec<Json> {
 
 #[test]
 fn whole_conversations_go_as_they_were_recorded() {
+    conversations_go_as_they_were_recorded(false);
+}
+
+#[test]
+fn and_so_they_do_in_a_core() {
+    conversations_go_as_they_were_recorded(true);
+}
+
+fn conversations_go_as_they_were_recorded(in_core: bool) {
     let mut steps = 0;
     for talk in list(&FILE, "talks") {
         let title = text(talk.get("title").unwrap());
-        let mut it = Talk::new(talk);
+        let mut it = if in_core { Talk::in_core(talk) } else { Talk::new(talk) };
         let mut facts = it.facts();
         for (at, step) in list(talk, "steps").iter().enumerate() {
             let what = list(step, "do");
             it.out.clear();
             it.step(what);
             let place = || format!("{title}, step {at}: {}", step.get("do").unwrap());
-            let expected = recorded(step);
+            let mut expected = recorded(step);
+            if let Some(device) = &it.core {
+                // How it stands, who is there and what is kept it says by its feeds and as what a turn changed. Where people
+                // live is for the core itself.
+                let elsewhere = ["state", "presence", "keep", "home", "no home", "kept here"];
+                for kept in expected.extract_if(.., |it| elsewhere.contains(&text(&it.list().unwrap()[0]))) {
+                    if let [Json::Text(what), Json::Text(name), at] = kept.list().unwrap()
+                        && what == "keep"
+                    {
+                        assert_eq!(device.kept(name), at.to_string(), "{}", place());
+                    }
+                }
+                let link = device.core.net.links.link(1).unwrap();
+                let now_is = it.now_is.as_ref().unwrap();
+                assert_eq!((now_is.phase, now_is.signed_in_at), (link.state, link.signed_in_at), "{}", place());
+                for id in link.people() {
+                    let (had, is) = (it.people.get(id), link.person(id).unwrap());
+                    let had = had.map(|it| (it.here, it.away, it.busy, it.seen, it.crossed, it.waiting, it.refused));
+                    assert_eq!(
+                        had.unwrap_or_default(),
+                        (is.here, is.away, is.busy, is.seen, is.crossed, is.waiting, is.refused.map(crate::net::links::no)),
+                        "{}",
+                        place()
+                    );
+                }
+            }
             assert_eq!(by_kind(&it.out), by_kind(&expected), "{}", place());
             for (name, fact) in &step.get("now").and_then(Json::map).cloned().unwrap_or_default().0 {
                 *facts.get_mut(&**name).unwrap() = fact.clone();
@@ -489,10 +740,10 @@ fn what_is_signed_and_shown_at_a_sign_in_is_as_it_was() {
 #[test]
 fn what_a_relay_says_of_itself_is_read_as_it_was() {
     for row in rows("cards") {
-        assert_eq!(or_null(Card::read(&row[0]).as_ref().map(card)), row[1], "{}", row[0]);
+        assert_eq!(or_null(RelayIs::read(&row[0]).as_ref().map(card)), row[1], "{}", row[0]);
     }
     for row in rows("places") {
-        let place = Place::read(&row[0]).map(|it| json!([it.city, it.lat, it.lon]));
+        let place = RelayAt::read(&row[0]).map(|it| json!([it.city, it.lat, it.lon]));
         let number = |it: &Json| it.real().map_or(it.clone(), Json::Real);
         let expected = row[1].list().map(|it| Json::List(it.iter().map(number).collect()));
         assert_eq!(or_null(place), or_null(expected), "{}", row[0]);
@@ -674,7 +925,7 @@ fn where_people_live_is_said_before_the_route_counts_as_up() {
     let all = link.todo();
     let at = |what: &Do| all.iter().position(|it| it == what).unwrap();
     let home = at(&Do::Say(1, words(r#"{"dir":"home","rec":1}"#)));
-    let up = at(&Do::State(State::Up));
+    let up = at(&Do::State(LinkPhase::Up));
     assert!(home < up && up < at(&Do::Say(1, words(&format!(r#"{{"watch":["{ANA}"]}}"#)))));
 }
 
@@ -685,10 +936,10 @@ fn nothing_goes_or_counts_before_the_sign_in() {
     link.opened(1, None);
     link.heard(NOW, 1, &words(r#"{"ok":true}"#));
     link.heard(NOW, 1, &room_packet(1));
-    assert!(link.state == State::Connecting && link.send(NOW, ANA, b"hi", false).is_none() && !link.tell("{}"));
+    assert!(link.state == LinkPhase::Connecting && link.send(NOW, ANA, b"hi", false).is_none() && !link.tell("{}"));
     link.heard(NOW, 1, &words(&hello()));
     link.heard(NOW, 1, &words(r#"{"ok":true}"#));
-    assert_eq!(link.state, State::Connecting);
+    assert_eq!(link.state, LinkPhase::Connecting);
     assert!(!link.todo().iter().any(|it| matches!(it, Do::Packet { .. })));
     // And a second hello on the same connection is not signed again.
     link.heard(NOW, 1, &words(&hello()));
@@ -759,6 +1010,13 @@ fn a_dial_that_is_given_up_leaves_no_second_connection() {
     link.opened(2, None);
     assert_eq!(done(&mut link), [Do::Close(2), Do::Close(2)]);
     assert_eq!(link.wake(), None);
+    // A room that waits for the first connection goes on waiting, until the link is stopped.
+    link.join(NOW, Join { room: ROOM.into(), token: TOKEN.into(), ..Join::default() });
+    link.start();
+    link.dial_now();
+    assert_eq!(done(&mut link), [Do::Dial(3), Do::Close(3), Do::Dial(4)]);
+    link.stop();
+    assert_eq!(done(&mut link), [Do::Close(4), Do::Room(ROOM.into(), News::Gone { replaced: false })]);
 }
 
 #[test]
@@ -770,10 +1028,10 @@ fn a_connection_that_died_while_the_app_was_away_is_made_again() {
     link.nudge(NOW, 45_000);
     assert_eq!(said(&mut link), [r#"{"ping":1}"#]);
     link.heard(NOW + 10, 1, &words(r#"{"pong":1}"#));
-    assert_eq!((link.wake(), link.state), (None, State::Up));
+    assert_eq!((link.wake(), link.state), (None, LinkPhase::Up));
     link.nudge(NOW, 45_000);
     link.woke(NOW + 2_999);
-    assert_eq!(link.state, State::Up);
+    assert_eq!(link.state, LinkPhase::Up);
     link.woke(NOW + 3_000);
     assert_eq!(done(&mut link).last(), Some(&Do::Dial(2)));
     // One that is still signing in is let be.
@@ -813,7 +1071,7 @@ fn a_pass_phrase_that_is_wrong_is_not_tried_again() {
     };
     for pass in ["needed", "wrong"] {
         let mut link = refused(&format!(r#"{{"ok":false,"err":"pass","pass":"{pass}"}}"#));
-        assert_eq!((link.wake(), link.state), (None, State::Down));
+        assert_eq!((link.wake(), link.state), (None, LinkPhase::Down));
         link.nudge(NOW, 60_000);
         link.dial_now();
         assert_eq!(link.todo(), []);
@@ -897,8 +1155,8 @@ fn a_room_stays_or_goes_by_what_the_relay_says() {
         (link.joins(ROOM), link.todo())
     };
     let news = |news| vec![Do::Room(ROOM.into(), news)];
-    assert_eq!(hear(r#"{"room":"ROOM","ok":false,"err":"full"}"#), (false, news(News::Refused(NoRoom::Full))));
-    assert_eq!(hear(r#"{"room":"ROOM","ok":false,"err":"full","retry":true}"#), (true, news(News::Refused(NoRoom::Full))));
+    assert_eq!(hear(r#"{"room":"ROOM","ok":false,"err":"full"}"#), (false, news(News::Refused(RoomNo::Full))));
+    assert_eq!(hear(r#"{"room":"ROOM","ok":false,"err":"full","retry":true}"#), (true, news(News::Refused(RoomNo::Full))));
     assert_eq!(hear(r#"{"room":"ROOM","ok":false,"replay":7}"#), (true, vec![]), "the answer to an older join");
     assert_eq!(hear(r#"{"room":"ROOM","out":"admins"}"#), (false, news(News::Out)));
     assert_eq!(hear(r#"{"room":"d1d1","came":"x"}"#), (true, vec![]), "no room of ours");
@@ -950,7 +1208,7 @@ fn someone_who_started_over_is_known_once_the_statement_holds() {
     assert_eq!(link.todo(), [Do::Moved { old: ANA.into(), statement: json!({"v": 1}) }]);
     assert_eq!(link.person(ANA).unwrap().refused, None);
     link.moved(ANA);
-    assert_eq!(link.person(ANA).unwrap().refused, Some(No::Moved));
+    assert_eq!(link.person(ANA).unwrap().refused, Some(RelayNo::Moved));
     // Of this account itself, it tries on until that is so, and then no more.
     let mut link = link_refused();
     let old = "0123456789abcdef0123456789abcdef";
@@ -995,7 +1253,7 @@ fn nothing_is_said_on_a_connection_that_is_not_signed_in_yet() {
     link.push_is(Some(json!({"kind": "none"})));
     link.push_is(None);
     link.away_is(true);
-    link.mode_is(Mode::Busy);
+    link.mode_is(LinkMode::Busy);
     link.watch(&[ANA.into()]);
     link.look(ROOM, TOKEN);
     link.join(NOW, Join { room: ROOM.into(), token: TOKEN.into(), ..Join::default() });
@@ -1138,7 +1396,7 @@ fn answer(relays: &mut Relays, far: i64, near: i64) -> Vec<choice::Do> {
     let mut rest = Vec::new();
     for one in relays.todo() {
         match one {
-            choice::Do::Measure(hub) => relays.measured(&hub, Some((if hub.contains("//yto.") { near } else { far }, &mesh))),
+            choice::Do::Measure(hub) => relays.measured(&hub, &Measured::Took(if hub.contains("//yto.") { near } else { far }, &mesh)),
             other => rest.push(other),
         }
     }
@@ -1147,50 +1405,45 @@ fn answer(relays: &mut Relays, far: i64, near: i64) -> Vec<choice::Do> {
 }
 
 #[test]
-fn the_app_looks_for_a_nearer_relay_by_itself() {
-    let using = |address: &str| {
-        let mut relays = Relays::new(NOW, "");
-        (relays.using, relays.picks) = (address.into(), true);
+fn a_nearer_relay_is_looked_for_now_and_then() {
+    let using = |address: &str, picks| {
+        let mut relays = Relays::new(NOW, "", picks);
+        relays.using = address.into();
         relays
     };
     let yto = official("wss://yto.deepspaceshipping.co/hub").unwrap();
-    let mut relays = using(choice::HOME);
+    let mut relays = using(choice::HOME, true);
     relays.woke(NOW + 7_999);
     assert_eq!((relays.wake(), relays.todo().len()), (Some(NOW + 8_000), 0));
     relays.woke(NOW + 8_000);
+    assert_eq!((relays.wake(), relays.todo()), (Some(NOW + 8_000 + 15 * 60_000), vec![choice::Do::Look]));
+    relays.look(NOW + 8_000);
     assert_eq!(answer(&mut relays, 200, 20), [choice::Do::Use(yto)]);
-    assert_eq!(relays.wake(), Some(NOW + 8_000 + 15 * 60_000));
     // What all of them said is good for a few seconds.
     relays.look(NOW + 15_999);
     assert_eq!(relays.todo(), [choice::Do::Use(yto)]);
     relays.look(NOW + 16_000);
     assert_eq!(answer(&mut relays, 40, 20), []);
-    // Not in a call, one that began meanwhile either; not where the person chose; and not from a relay of their own.
-    type Change = fn(&mut Relays);
-    let stays: [(&str, Change, Change); 5] = [
-        (choice::HOME, |it| it.in_call = true, |_| ()),
-        (choice::HOME, |_| (), |it| it.in_call = true),
-        (choice::HOME, |it| it.picks = false, |_| ()),
-        (choice::HOME, |_| (), |it| it.picks = false),
-        ("wss://my.relay/hub", |_| (), |_| ()),
-    ];
-    for (address, before, meanwhile) in stays {
-        let mut relays = using(address);
-        before(&mut relays);
-        relays.woke(NOW + 8_000);
-        meanwhile(&mut relays);
-        assert_eq!(answer(&mut relays, 200, 20), []);
-    }
+    // One that could not be asked is no nearer than one that said nothing.
+    relays.look(NOW + 30_000);
+    let hubs = relays.todo().into_iter().filter_map(|it| if let choice::Do::Measure(hub) = it { Some(hub) } else { None });
+    hubs.for_each(|hub| relays.measured(&hub, if hub.contains("//yto.") { &Measured::Unknown } else { &Measured::Silent }));
+    assert_eq!((relays.todo(), relays.reach("wss://yto.deepspaceshipping.co/hub"), relays.all_said()), (vec![], None, true));
+    // Not where nobody wants it, and not from a relay of the person's own.
+    assert_eq!(using(choice::HOME, false).wake(), None);
+    let mut relays = using("wss://my.relay/hub", true);
+    relays.look(NOW + 8_000);
+    assert_eq!(relays.todo(), []);
 }
 
 #[test]
 fn relays_are_asked_only_while_they_are_shown() {
     let mine = "wss://my.relay/hub";
-    let mut relays = Relays::new(NOW, &format!(r#"["{mine}"]"#));
+    let mut relays = Relays::new(NOW, &format!(r#"["{mine}"]"#), false);
     relays.using = choice::HOME.into();
     relays.show(NOW, Shown::InUse);
     assert_eq!(relays.todo(), [choice::Do::Measure(choice::HOME.into())]);
-    relays.measured(choice::HOME, None);
+    relays.measured(choice::HOME, &Measured::Silent);
     assert!(!relays.reach(choice::HOME).unwrap().up);
     relays.woke(NOW + 119_999);
     assert_eq!(relays.todo(), []);
@@ -1206,16 +1459,34 @@ fn relays_are_asked_only_while_they_are_shown() {
     relays.sight(NOW + 400_000, true);
     assert_eq!(relays.todo().len(), 21);
     // What was asked and has not answered is not asked twice.
-    relays.measured(choice::HOME, Some((5, "")));
+    relays.measured(choice::HOME, &Measured::Took(5, ""));
     relays.woke(NOW + 420_000);
     assert_eq!(relays.todo(), [choice::Do::Measure(choice::HOME.into())]);
 }
 
 #[test]
-fn a_relay_is_added_once_one_answers_there() {
-    let mut relays = Relays::new(NOW, "not a list");
+fn a_relay_of_ones_own_is_asked_while_it_is_the_one_in_use() {
     let mine = "wss://my.relay/hub";
-    let place = Place { city: "Oslo".into(), lat: 59.9, lon: 10.7 };
+    let mut relays = Relays::new(NOW, &format!(r#"["{mine}"]"#), false);
+    relays.using = mine.into();
+    relays.show(NOW, Shown::InUse);
+    assert_eq!(relays.todo(), [choice::Do::Check(mine.into())]);
+    relays.checked(mine, Ok((30, &Hello::default())));
+    relays.woke(NOW + 119_999);
+    assert_eq!(relays.todo(), []);
+    relays.woke(NOW + 120_000);
+    assert_eq!(relays.todo(), [choice::Do::Check(mine.into())]);
+    // One that was only typed in is not asked: nothing shows how it stands.
+    relays.using = "wss://other.test/hub".into();
+    relays.woke(NOW + 240_000);
+    assert_eq!(relays.todo(), []);
+}
+
+#[test]
+fn a_relay_is_added_once_one_answers_there() {
+    let mut relays = Relays::new(NOW, "not a list", true);
+    let mine = "wss://my.relay/hub";
+    let place = RelayAt { city: "Oslo".into(), lat: 59.9, lon: 10.7 };
     let hello = Hello { place: Some(place.clone()), ..Hello::default() };
     for (typed, why) in [("", choice::NotAdded::NoAddress), ("a b", choice::NotAdded::NoAddress), ("satellite.im", choice::NotAdded::Official)] {
         relays.add(typed);
@@ -1242,7 +1513,7 @@ fn a_relay_is_added_once_one_answers_there() {
     assert!(relays.added().is_empty() && relays.reach(mine).is_none());
     // Twenty are kept, also where more are asked at once.
     let asked: Vec<_> = (0..21).map(|i| format!("wss://r{i}.test/hub")).collect();
-    asked.iter().for_each(|it| relays.add(it));
+    asked.iter().for_each(|it| drop(relays.add(it)));
     asked.iter().for_each(|it| relays.checked(it, Ok((30, &hello))));
     assert_eq!(relays.added(), &asked[..20]);
     relays.todo();

@@ -97,13 +97,13 @@ pub struct Bundle {
     pub device: Name,
     prekey: KeyName,
     key: [u8; 33],
-    made: i64,
+    pub made: i64,
     /// Its ML-KEM key.
     pub kem: Option<Vec<u8>>,
     /// The keys of the other side's devices whose ML-KEM halves it holds.
     holds: Vec<KeyName>,
     /// Whether it is set to use post-quantum packets.
-    wants: bool,
+    pub wants: bool,
     /// The device of the same account whose place it says it took.
     replaces: Option<Name>,
     reads: i64,
