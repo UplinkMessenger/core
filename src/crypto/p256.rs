@@ -76,17 +76,17 @@ calls! {
     }
 }
 
-pub(super) fn new_secret() -> SecretKey {
+pub fn new_secret() -> SecretKey {
     // One draw in 2^32 is no key.
     std::iter::repeat_with(|| secret(&super::random::<32>())).flatten().next().expect("a key")
 }
 
 /// What `own` and the holder of `peer` both arrive at.
-pub(super) fn shared(own: &SecretKey, peer: &[u8]) -> Option<SharedSecret> {
+pub fn shared(own: &SecretKey, peer: &[u8]) -> Option<SharedSecret> {
     Some(diffie_hellman(own.to_nonzero_scalar(), public(peer)?.as_affine()))
 }
 
-pub(super) fn secret(own: &[u8]) -> Option<SecretKey> {
+pub fn secret(own: &[u8]) -> Option<SecretKey> {
     SecretKey::from_bytes(own.try_into().ok()?).ok()
 }
 
@@ -95,7 +95,7 @@ fn public(key: &[u8]) -> Option<PublicKey> {
     (key.len() == 33 && matches!(key[0], 2 | 3)).then(|| PublicKey::from_sec1_bytes(key).ok())?
 }
 
-pub(super) fn compressed(own: &SecretKey) -> Vec<u8> {
+pub fn compressed(own: &SecretKey) -> Vec<u8> {
     own.public_key().to_sec1_point(true).as_bytes().to_vec()
 }
 

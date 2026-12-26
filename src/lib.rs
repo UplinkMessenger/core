@@ -18,6 +18,7 @@ mod blocks;
 mod database;
 mod files;
 mod json;
+mod packets;
 mod pictures;
 mod rail;
 mod recording;
@@ -42,7 +43,7 @@ static PARTS: &[&[&[calls::Call]]] = &[
     recording::CALLS,
     files::CALLS,
     crypto::P256,
-    crypto::PACKETS,
+    packets::SEALED,
     crypto::SEALS,
     crypto::STRETCH,
     crypto::CHAIN,

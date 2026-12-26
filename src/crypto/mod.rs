@@ -3,10 +3,9 @@
 mod boxes;
 mod chain;
 #[allow(unsafe_code)]
-mod kem;
-mod p256;
-mod packets;
-mod seals;
+pub mod kem;
+pub mod p256;
+pub mod seals;
 mod stretch;
 
 pub use boxes::CALLS as BOXES;
@@ -18,7 +17,6 @@ pub use p256::CALLS as P256;
 #[cfg(test)]
 pub use p256::sign;
 pub use p256::{key_fits, new_key, public_key, verify};
-pub use packets::CALLS as PACKETS;
 pub use seals::CALLS as SEALS;
 pub use seals::{hkdf, hmac, seal, sha256, unseal};
 pub use stretch::CALLS as STRETCH;
@@ -29,9 +27,37 @@ pub fn name_of(key: &[u8]) -> Option<String> {
     (key.len() == 33).then(|| crate::files::hex(&sha256(key)[..16]))
 }
 
-/// Random bytes that were never anyone else's.
+/// Random bytes that were never anyone else's. A test may say what they are ([`tests::fix`]).
 pub fn random<const N: usize>() -> [u8; N] {
     let mut bytes = [0; N];
+    #[cfg(test)]
+    if tests::fixed(&mut bytes) {
+        return bytes;
+    }
     crate::door::random(&mut bytes);
     bytes
+}
+
+#[cfg(test)]
+pub mod tests {
+    use std::cell::RefCell;
+
+    thread_local! {
+        static FIXED: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
+    }
+
+    /// The next random bytes this thread is given, one after another. Past them they are the system's again.
+    pub fn fix(bytes: &[u8]) {
+        FIXED.with_borrow_mut(|fixed| fixed.extend(bytes));
+    }
+
+    pub fn fixed(bytes: &mut [u8]) -> bool {
+        FIXED.with_borrow_mut(|fixed| {
+            let enough = fixed.len() >= bytes.len();
+            if enough {
+                fixed.drain(..bytes.len()).zip(bytes).for_each(|(from, to)| *to = from);
+            }
+            enough
+        })
+    }
 }

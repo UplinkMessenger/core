@@ -1,6 +1,9 @@
-//! A forward-secret packet: sealed to keys its readers will soon have deleted, by one that was never kept, so that
-//! whoever has it and later learns everybody's lasting keys still can't open it. How the short-lived keys are made,
-//! offered and deleted is packages/crypto/lib/forward_secrecy.dart; docs/security/forward-secrecy.md is the design.
+//! How what goes between two people is sealed. With the key they share it is `seal_pair`, which reads the same from either
+//! end, or `seal_one_way`, which only the other can open.
+//!
+//! All else is sealed for devices, and forward secret: to keys its readers will soon have deleted, by one that was never
+//! kept, so that whoever has it and later learns everybody's lasting keys still can't open it. How the short-lived keys
+//! are made, offered and deleted is prekeys.rs; docs/security/forward-secrecy.md is the design.
 //!
 //! ```text
 //! [n: for how many devices][33: the key made for this packet]
@@ -12,10 +15,13 @@
 //! ML-KEM key (1,088) before its content key. Either way each content key is sealed under HKDF of what the packet's key
 //! and the device's agree on, and in the second also of the ML-KEM secret, salted with the key the two people share:
 //! that is what says who it is from. Scheme 2 says in the HKDF's info which two keys of the device's it was made for.
-use super::p256::{compressed, new_secret, secret, shared};
-use super::seals::{hkdf, seal, sha256, unseal};
-use super::{kem, random};
+use crate::crypto::kem::{kem_public, kem_unwrap, kem_wrap};
+use crate::crypto::p256::{compressed, new_secret, secret, shared};
+use crate::crypto::random;
+use crate::crypto::seals::{hkdf, hmac, seal, sha256, unseal};
 use crate::{calls, wire};
+use p256::SecretKey;
+use std::cell::OnceCell;
 use zeroize::Zeroizing;
 
 const KEY: usize = 33;
@@ -71,7 +77,7 @@ calls! {
                 let mut secret = Zeroizing::new(shared(&own, key)?.raw_secret_bytes().to_vec());
                 let mut sent = vec![];
                 if let Some(kem) = kem.filter(|_| scheme != Scheme::Plain) {
-                    let wrapped = kem::kem_wrap(kem)?;
+                    let wrapped = kem_wrap(kem)?;
                     secret.extend(Zeroizing::new(wrapped.secret).iter());
                     sent = wrapped.sent;
                 }
@@ -85,24 +91,11 @@ calls! {
         /// What was said in a packet, to the holder of the private key `own` and the seed of an ML-KEM key, which are
         /// those its entry for `device` names. None where anything does not fit.
         pub fn packet_open(from: &[u8], to: &[u8], pair: &[u8], packet: &[u8], device: &[u8], own: &[u8], seed: Option<&[u8]>) -> Option<Vec<u8>> {
-            let ends = Ends { from, to, pair };
-            let packet = Packet::of(packet)?;
-            let (scheme, once) = (packet.scheme, packet.once);
-            let (entry, rest) = packet.entries().find(|(entry, _)| entry.device == device)?;
-            let own = secret(own)?;
-            let mut secret = Zeroizing::new(shared(&own, once)?.raw_secret_bytes().to_vec());
-            let (sent, sealed) = rest.split_at(rest.len() - SEALED);
-            if scheme != Scheme::Plain {
-                secret.extend(Zeroizing::new(kem::kem_unwrap(seed?, sent)?).iter());
-            }
-            let keys = || [compressed(&own), seed.map(kem::kem_public).unwrap_or_default()];
-            let content_key = ends.key(scheme, &secret, &[device, entry.prekey, once], sent, keys);
-            let content = Zeroizing::new(unseal(&content_key, scheme.key_words(), sealed)?);
-            unseal(&content, &ends.words(scheme, packet.head), packet.body)
+            open(&Ends { from, to, pair }, packet, device, &Keys::of(own, seed)?)
         }
         /// A packet's outside; none for what is no packet, or of a scheme from after this build.
         pub fn packet_outside(packet: &[u8]) -> Option<Outside<'_>> {
-            let packet = Packet::of(packet)?;
+            let packet = Layout::of(packet)?;
             let entries = packet.entries().map(|(entry, _)| entry).collect();
             Some(Outside { once: packet.once, post_quantum: packet.scheme != Scheme::Plain, entries })
         }
@@ -143,14 +136,100 @@ impl Scheme {
     }
 }
 
+/// The private keys a device opens packets with, and their public halves, each worked out when it is first asked for.
+#[derive(Clone)]
+pub struct Keys {
+    pub own: SecretKey,
+    /// Of its ML-KEM key.
+    pub seed: Option<Zeroizing<[u8; 64]>>,
+    key: OnceCell<Vec<u8>>,
+    kem: OnceCell<Vec<u8>>,
+}
+
+impl Keys {
+    /// With a new ML-KEM key beside it.
+    pub fn new(own: SecretKey) -> Self {
+        Self { own, seed: Some(Zeroizing::new(random())), key: OnceCell::new(), kem: OnceCell::new() }
+    }
+
+    pub fn of(own: &[u8], seed: Option<&[u8]>) -> Option<Self> {
+        let seed = match seed {
+            Some(seed) => Some(Zeroizing::new(seed.try_into().ok()?)),
+            None => None,
+        };
+        Some(Self { own: secret(own)?, seed, key: OnceCell::new(), kem: OnceCell::new() })
+    }
+
+    pub fn key(&self) -> &[u8] {
+        self.key.get_or_init(|| compressed(&self.own))
+    }
+
+    /// None where it has no such key.
+    pub fn kem(&self) -> Option<&[u8]> {
+        let seed = self.seed.as_ref()?;
+        Some(self.kem.get_or_init(|| kem_public(&seed[..])))
+    }
+}
+
+/// `packet_open`, by keys that are kept for the next packet too.
+pub fn open(ends: &Ends, packet: &[u8], device: &[u8], keys: &Keys) -> Option<Vec<u8>> {
+    let packet = Layout::of(packet)?;
+    let (scheme, once) = (packet.scheme, packet.once);
+    let (entry, rest) = packet.entries().find(|(entry, _)| entry.device == device)?;
+    let mut secret = Zeroizing::new(shared(&keys.own, once)?.raw_secret_bytes().to_vec());
+    let (sent, sealed) = rest.split_at(rest.len() - SEALED);
+    if scheme != Scheme::Plain {
+        secret.extend(Zeroizing::new(kem_unwrap(&keys.seed.as_ref()?[..], sent)?).iter());
+    }
+    let halves = || [keys.key().to_vec(), keys.kem().unwrap_or_default().to_vec()];
+    let content_key = ends.key(scheme, &secret, &[device, entry.prekey, once], sent, halves);
+    let content = Zeroizing::new(unseal(&content_key, scheme.key_words(), sealed)?);
+    unseal(&content, &ends.words(scheme, packet.head), packet.body)
+}
+
+/// How long a post-quantum packet is for so many devices and bytes.
+pub fn length(devices: usize, clear: usize) -> usize {
+    Scheme::Bound.mark().len() + 1 + KEY + devices * Layout::entry(Scheme::Bound) + 12 + clear + 16
+}
+
+/// Sealed with the key two people share, for either of them.
+pub fn seal_pair(pair: &[u8], clear: &[u8]) -> Vec<u8> {
+    seal(pair, PAIR, clear)
+}
+
+pub fn open_pair(pair: &[u8], sealed: &[u8]) -> Option<Vec<u8>> {
+    unseal(pair, PAIR, sealed)
+}
+
+/// Sealed by one end for the other, under a key for that direction alone: whoever carries it can't hand it back to its
+/// sender as the other's.
+pub fn seal_one_way(ends: &Ends, clear: &[u8]) -> Vec<u8> {
+    let (key, bound) = ends.one_way();
+    seal(&key, &bound, clear)
+}
+
+pub fn open_one_way(ends: &Ends, sealed: &[u8]) -> Option<Vec<u8>> {
+    let (key, bound) = ends.one_way();
+    unseal(&key, &bound, sealed)
+}
+
+/// What a seal with the pair's own key is bound to.
+const PAIR: &[u8] = b"ghost-net-v1";
+
 /// Who a packet is from and to, and the key the two of them share.
-struct Ends<'a> {
-    from: &'a [u8],
-    to: &'a [u8],
-    pair: &'a [u8],
+pub struct Ends<'a> {
+    pub from: &'a [u8],
+    pub to: &'a [u8],
+    pub pair: &'a [u8],
 }
 
 impl Ends<'_> {
+    /// The key for this direction, and what is bound to it.
+    fn one_way(&self) -> (Zeroizing<Vec<u8>>, Vec<u8>) {
+        let key = hmac(self.pair, &[b"ghost-net dir v2", self.from, self.to, &[1]].concat());
+        (Zeroizing::new(key), [b"ghost-net-v2", self.from, self.to].concat())
+    }
+
     /// The key one device's content key is sealed under. `keys` are the two of the device's.
     fn key(&self, scheme: Scheme, secret: &[u8], entry: &[&[u8]], sent: &[u8], keys: impl FnOnce() -> [Vec<u8>; 2]) -> Zeroizing<Vec<u8>> {
         let mut info = [&[scheme.info(), self.from, self.to], entry].concat().concat();
@@ -169,7 +248,7 @@ impl Ends<'_> {
     }
 }
 
-struct Packet<'a> {
+struct Layout<'a> {
     scheme: Scheme,
     once: &'a [u8],
     /// All before what was said.
@@ -178,7 +257,7 @@ struct Packet<'a> {
     body: &'a [u8],
 }
 
-impl<'a> Packet<'a> {
+impl<'a> Layout<'a> {
     fn of(packet: &'a [u8]) -> Option<Self> {
         let scheme = match packet {
             [0, 1, ..] => Scheme::PostQuantum,
@@ -215,9 +294,11 @@ impl<'a> Packet<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::crypto::kem::kem_public;
     use crate::crypto::p256::public_key;
-    use crate::crypto::seals::unhex;
+
+    fn unhex(text: &str) -> Vec<u8> {
+        crate::files::unhex(text).unwrap()
+    }
 
     const FROM: [u8; 16] = [1; 16];
     const TO: [u8; 16] = [2; 16];
@@ -268,7 +349,7 @@ mod tests {
     fn a_changed_byte_or_a_missing_one_opens_nothing() {
         for (kem, bound) in [(false, false), (true, false), (true, true)] {
             let mut packet = sealed(2, kem, bound);
-            let entry = Packet::entry(if kem { Scheme::PostQuantum } else { Scheme::Plain });
+            let entry = Layout::entry(if kem { Scheme::PostQuantum } else { Scheme::Plain });
             // One byte of each part, the other device's among them: it is all bound to what was said.
             let first = if kem { 36 } else { 34 };
             for at in [0, 1, first - 1, first, first + 17, first + 30, first + entry - 1, first + entry + 40, first + 2 * entry + 3, packet.len() - 1]
