@@ -22,6 +22,7 @@ mod crypto;
 mod database;
 mod files;
 mod friends;
+mod helpers;
 mod json;
 mod linked;
 mod list;

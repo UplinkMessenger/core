@@ -22,6 +22,7 @@ fn kind_word(kind: Option<MediaKind>) -> &'static str {
         Some(MediaKind::Video) => "Video",
         Some(MediaKind::Audio) => "Voice message",
         Some(MediaKind::File) => "File",
+        Some(MediaKind::Locked) => unreachable!("none of these seals its messages"),
         None => "",
     }
 }
@@ -216,6 +217,7 @@ impl Run {
             mentions: Vec::new(),
             notify: false,
             broadcast: false,
+            thread: None,
         };
         let went = match text(0) {
             "hear" => return n.heard(now, it.at(1)),
@@ -246,7 +248,12 @@ impl Run {
             "watch" => return n.watching = target(1).map(Into::into),
             "files" => {
                 let files = it.at(2).list().unwrap().iter().filter_map(Json::str);
-                let files = files.map(|path| LinkedFile { path: path.into(), kept: path.into(), name: path.rsplit('/').next().unwrap().into() });
+                let files = files.map(|path| LinkedFile {
+                    path: path.into(),
+                    kept: path.into(),
+                    name: path.rsplit('/').next().unwrap().into(),
+                    voice: false,
+                });
                 n.send_files(chat, files.collect(), words(text(3), target(4)), it.is(5))
             }
             "forget" => {

@@ -17,9 +17,6 @@ use std::borrow::Cow;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-/// The most messages kept of a chat. The service has the older ones.
-pub(super) const MOST: usize = 400;
-
 /// Something to be asked of the helper. Its answer goes to [`Account::answered`] by its ticket.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Ask {
@@ -127,6 +124,9 @@ pub struct Account {
     pub(super) shelf: Box<dyn Shelf>,
     pub(super) chats: BTreeMap<String, Chat>,
     pub(super) people: People,
+    /// Those of them in the account's own list of contacts, and whether that has yet to be kept as it is now.
+    pub(super) contacts: BTreeSet<String>,
+    pub(super) has_new_contacts: bool,
     pub(super) workspaces: Vec<LinkedWorkspace>,
     pub(super) channels: BTreeMap<String, Listed>,
     /// The workspaces the person switched off, and those only taken off the rail.
@@ -164,6 +164,8 @@ impl Account {
             me: shelf.note("me"),
             chats: shelf.chats(),
             people: People { all: shelf.people(), changed: BTreeSet::new() },
+            contacts: BTreeSet::new(),
+            has_new_contacts: false,
             workspaces: Vec::new(),
             channels: BTreeMap::new(),
             off: BTreeSet::new(),
@@ -181,6 +183,8 @@ impl Account {
         };
         let workspaces = it.shelf.note("workspaces").and_then(|it| Json::read(&it)).unwrap_or(Json::Null);
         it.workspaces = workspaces.list().unwrap_or_default().iter().filter_map(carry::workspace).collect();
+        let contacts = it.shelf.note("contacts").and_then(|it| Json::read(&it)).unwrap_or(Json::Null);
+        it.contacts = contacts.list().unwrap_or_default().iter().filter_map(|it| Some(it.str()?.into())).collect();
         it
     }
 
@@ -226,7 +230,7 @@ impl Account {
         self.chats.entry(chat.into()).or_insert_with(Chat::fresh)
     }
     /// A chat's messages, read for this alone where nothing needed them yet.
-    pub(super) fn messages_of(&self, chat: &str) -> Cow<'_, [Message]> {
+    pub fn messages_of(&self, chat: &str) -> Cow<'_, [Message]> {
         match self.chats.get(chat).map(|it| &it.messages) {
             Some(Some(all)) => Cow::Borrowed(all),
             Some(None) => Cow::Owned(kept_messages(self.shelf.as_ref(), chat)),
@@ -238,7 +242,7 @@ impl Account {
     pub(super) fn settle(&mut self, chat: &str) {
         let me = self.me_in(chat).map(str::to_owned);
         if let Some(it) = self.chats.get_mut(chat) {
-            it.settle(self.service, me.as_deref());
+            it.settle(self.service, me.as_deref(), &|who| named(&self.people, self.me.as_deref(), who));
             self.news.chats.insert(chat.into());
         }
     }
@@ -259,20 +263,29 @@ impl Account {
 
     /// What the helper answered: a result, or its own words for why not. One that is for nothing any more is let go.
     pub fn answered(&mut self, now: i64, ticket: i64, answer: Result<&Json, &str>) {
+        let answer = match answer {
+            Ok(answer) => answer,
+            Err(words) => return self.refused(ticket, LinkedRefusal::Told, words),
+        };
         let Some(waiting) = self.waiting.remove(&ticket) else { return };
         let mut end = LinkedEnd::of(ticket);
-        match answer {
-            Ok(answer) => self.done(now, waiting, answer, &mut end),
-            Err(words) => {
-                end.refusal = Some(LinkedRefusal::Told);
-                end.words = words.into();
-                self.failed(waiting, &mut end);
-            }
-        }
+        self.done(now, waiting, answer, &mut end);
         // More of the same may be on its way.
         if !self.waiting.contains_key(&ticket) {
             self.ended.push(end);
         }
+    }
+    /// It was not done, for `refusal`, with whatever words there are for that.
+    pub fn refused(&mut self, ticket: i64, refusal: LinkedRefusal, words: &str) {
+        let Some(waiting) = self.waiting.remove(&ticket) else { return };
+        let mut end = LinkedEnd { refusal: Some(refusal), words: words.into(), ..LinkedEnd::of(ticket) };
+        self.failed(waiting, &mut end);
+        self.ended.push(end);
+    }
+    /// The number for something asked of the network that the account has no part in.
+    pub fn ticket(&mut self) -> i64 {
+        self.tickets += 1;
+        self.tickets
     }
 
     /// The helper ended. Nothing it was asked will be answered.
@@ -335,7 +348,7 @@ impl Account {
             for place in std::mem::take(&mut chat.gone) {
                 self.shelf.drop_message(id, place);
             }
-            let older = chat.all().len().saturating_sub(MOST);
+            let older = chat.all().len().saturating_sub(self.service.keeps());
             for (at, it) in chat.messages.iter_mut().flatten().enumerate() {
                 if at >= older {
                     if std::mem::take(&mut it.changed) {
@@ -352,6 +365,10 @@ impl Account {
         for who in std::mem::take(&mut self.people.changed) {
             self.shelf.put_person(&who, &self.people.all[&who]);
         }
+        if std::mem::take(&mut self.has_new_contacts) {
+            let all: Vec<Json> = self.contacts.iter().map(|it| it.as_str().into()).collect();
+            self.shelf.set_note("contacts", Some(&Json::List(all).to_string()));
+        }
         self.shelf.commit()
     }
 
@@ -359,7 +376,7 @@ impl Account {
 
     /// The rows of the list, the newest first, without those of the workspaces that are switched off.
     pub fn list(&self, now: i64) -> Vec<LinkedChat> {
-        let mut all: Vec<_> = self.chats.keys().filter_map(|id| self.row(now, id)).collect();
+        let mut all: Vec<_> = self.chats.iter().filter(|it| !it.1.flag("unlisted")).filter_map(|it| self.row(now, it.0)).collect();
         all.sort_by_key(|it| std::cmp::Reverse(it.at));
         all
     }
@@ -369,8 +386,12 @@ impl Account {
         let it = self.chats.get(id).filter(|_| !self.is_off(id))?;
         let tail = &it.tail;
         // The service's own line for it is newer than what is held, or all there is.
-        let is_theirs = tail.at == 0 || (it.number("snippet_at") > tail.at && !it.word("snippet").is_empty());
-        let (said, kind) = if is_theirs { (it.word("snippet"), None) } else { (tail.said.clone(), tail.kind) };
+        let theirs = (it.word("snippet"), MediaKind::named(&it.word("snippet_kind")));
+        // Telegram says its newest line itself, also of a kind of message that can't be shown.
+        let is_exact = self.service == LinkedService::Telegram;
+        let is_later = it.number("snippet_at") > tail.at || (is_exact && it.number("snippet_at") == tail.at);
+        let is_theirs = tail.at == 0 || (is_later && theirs != (String::new(), None));
+        let (said, kind) = if is_theirs { theirs } else { (tail.said.clone(), tail.kind) };
         // A thread's reply moved the chat before its replies were told apart, so only what is the chat's own counts.
         let at = Some(tail.at.max(it.number("listed_at"))).filter(|at| self.service.has_threads() && *at > 0);
         Some(LinkedChat {
@@ -379,14 +400,19 @@ impl Account {
             at: at.unwrap_or(it.number("last")),
             said,
             kind,
-            unread: message::count(it.is.get("unread")).saturating_add(tail.unread),
+            // An invitation is one until it is answered.
+            unread: message::count(it.is.get("unread")).saturating_add(tail.unread).max(u32::from(it.flag("invite"))),
             group: it.flag("group"),
-            picture: it.other().and_then(|who| self.people.face(who)).map(Into::into).or_else(|| Some(it.is.get("avatar")?.str()?.into())),
+            picture: it.other().or(Some(id)).and_then(|who| self.people.face(who)).or_else(|| it.is.get("avatar")?.str()).map(Into::into),
             from_me: if is_theirs { it.flag("snippet_mine") } else { tail.mine },
             muted: self.is_muted(now, id, it),
-            service: false,
-            stranger: false,
-            flag: None,
+            pinned: it.flag("pinned"),
+            archived: it.flag("put_away"),
+            invite: it.flag("invite"),
+            service: it.flag("official"),
+            stranger: it.flag("stranger") || it.flag("invite"),
+            cold: it.flag("cold"),
+            flag: Some(it.word("mark")).filter(|it| !it.is_empty()),
         })
     }
 
@@ -422,10 +448,11 @@ impl Account {
     pub(super) fn drawn<'a>(&self, chat: &str, it: &Message, find: impl Fn(&str) -> Option<&'a Message>) -> LinkedMessage {
         let list = |key: &str| it.is.get(key).and_then(Json::list).unwrap_or_default();
         let me = self.me_in(chat);
+        let (text, mentions) = it.words(&|who| self.named(who));
         LinkedMessage {
             id: it.id.clone(),
             row: it.is.get("local_id").and_then(Json::str).unwrap_or(&it.id).into(),
-            text: it.text(),
+            text,
             at: it.at,
             mine: it.mine(),
             name: if it.mine() { String::new() } else { self.people.name(it.from()).into() },
@@ -436,11 +463,14 @@ impl Account {
             reactions: reactions(it.is.get("reactions"), me),
             quote: it.is.get("quote").and_then(Json::map).map(|quote| self.quoted(quote, me, find)),
             edited: flag(it.is.get("edited")),
+            versions: list("versions").iter().map(super::said).collect(),
+            event: flag(it.is.get("event")),
+            locked: flag(it.is.get("locked")),
             pinned: flag(it.is.get("pinned")),
             broadcast: it.is_broadcast(),
             unread: flag(it.is.get("unread_reply")),
             names_me: self.service.has_workspaces() && me.is_some_and(|me| it.names(me)),
-            mentions: it.mentions(),
+            mentions,
             thread: it.root().filter(|_| self.service.has_threads()).map(Into::into),
             replies: message::count(it.is.get("replies")),
             repliers: list("reply_users").iter().filter_map(|it| Some(it.str()?.into())).collect(),
@@ -455,7 +485,7 @@ impl Account {
     fn quoted<'a>(&self, quote: &Map, me: Option<&str>, find: impl Fn(&str) -> Option<&'a Message>) -> LinkedQuote {
         let id = word(quote.get("id"));
         let held = find(&id);
-        let (said, kind) = quoted_line(quote, held);
+        let (said, kind) = quoted_line(quote, held, &|who| self.named(who));
         let first = |keys: [&str; 2]| keys.iter().find_map(|key| quote.get(key).filter(|it| !it.is_null()));
         let who = held.map_or_else(|| word(first(["from", "author"])), |it| it.from().into());
         let name = Some(self.people.name(&who)).filter(|it| !it.is_empty()).map(Into::into);
@@ -471,8 +501,12 @@ impl Account {
 
     fn media(&self, it: &Json) -> Option<LinkedMedia> {
         it.map()?;
-        let file = message::file_number(it.get("pointer").unwrap_or(&Json::Null));
-        self.shown.borrow_mut().entry(file).or_insert_with(|| it.clone());
+        let seen = |it: &Json| {
+            let file = message::file_number(it.get("pointer").unwrap_or(&Json::Null));
+            self.shown.borrow_mut().entry(file).or_insert_with(|| it.clone());
+            file
+        };
+        let (file, still) = (seen(it), it.get("still").map(seen));
         let mime = word(it.get("mime"));
         let number = |key: &str| whole(it.get(key)).unwrap_or(0);
         Some(LinkedMedia {
@@ -484,7 +518,39 @@ impl Account {
             size: number("size"),
             width: number("width"),
             height: number("height"),
+            seconds: number("seconds"),
+            still,
+            still_path: still.and_then(|it| self.files.get(&it).cloned()),
         })
+    }
+
+    /// What someone is called in words that leave a place for their name.
+    pub(super) fn named(&self, who: &str) -> String {
+        named(&self.people, self.me.as_deref(), who)
+    }
+    /// Someone, by what the account's service said of them.
+    pub fn someone(&self, who: &str) -> LinkedPerson {
+        let (name, face) = (self.people.name(who).to_owned(), self.people.face(who).map(Into::into));
+        let handle = self.people.all.get(who).map(|it| it.handle.as_str()).unwrap_or_default();
+        let (phone, handle) = if handle.starts_with('+') { (handle, "") } else { ("", handle) };
+        LinkedPerson { name, handle: handle.into(), phone: phone.into(), picture: face, ..LinkedPerson::of(who) }
+    }
+    /// The account's own contacts there, without itself. Those with no name at all stand last.
+    pub fn contacts(&self) -> Vec<LinkedPerson> {
+        let mut all: Vec<_> = self.contacts.iter().filter(|it| self.me.as_ref() != Some(it)).map(|it| self.someone(it)).collect();
+        all.sort_by_cached_key(|it| (it.name.is_empty(), it.name.to_lowercase()));
+        all
+    }
+    /// A message that is held.
+    pub fn held(&mut self, chat: &str, id: &str) -> Option<&Message> {
+        self.opened(chat)?.find(id).map(|it| &*it)
+    }
+    /// What it said of a chat.
+    pub fn chat(&self, chat: &str) -> Option<&Map> {
+        self.chats.get(chat).map(|it| &it.is)
+    }
+    pub fn chat_ids(&self) -> Vec<String> {
+        self.chats.keys().cloned().collect()
     }
 
     // --- files
@@ -494,7 +560,7 @@ impl Account {
     pub fn file_place(&self, file: u32) -> Option<(Option<String>, String)> {
         let shown = self.shown.borrow();
         let it = shown.get(&file)?;
-        Some((it.get("local").and_then(Json::str).map(Into::into), message::file_name(file, it)))
+        Some((it.get("local").and_then(Json::str).map(Into::into), message::file_name(self.service, file, it)))
     }
     /// A file is on this device, at `path`.
     pub fn file_is_here(&mut self, file: u32, path: &str) {
@@ -513,15 +579,33 @@ impl Account {
     }
 }
 
+/// What someone is called where a message names them.
+fn named(people: &People, me: Option<&str>, who: &str) -> String {
+    let other = if me == Some(who) { "You" } else { "Someone" };
+    Some(people.name(who)).filter(|it| !it.is_empty()).unwrap_or(other).into()
+}
+
 /// A chat's messages as they were kept.
 fn kept_messages(shelf: &dyn Shelf, chat: &str) -> Vec<Message> {
     let mut all = shelf.messages(chat);
     all.iter_mut().for_each(Message::give_up);
+    all.sort_by_key(Message::stands);
     all
 }
 
+impl LinkedPerson {
+    pub fn of(id: &str) -> Self {
+        let none = String::new;
+        let (presence, status, status_emoji, time_zone) = (none(), none(), none(), none());
+        let (name, handle, title, email, phone) = (none(), none(), none(), none(), none());
+        let (bot, admin, owner, picture) = (false, false, false, None);
+        Self { id: id.into(), name, handle, picture, title, status, status_emoji, time_zone, presence, bot, admin, owner, email, phone }
+    }
+}
+
 impl LinkedEnd {
-    pub(super) fn of(ticket: i64) -> Self {
-        Self { ticket, refusal: None, words: String::new(), chat: None, found: Vec::new(), people: Vec::new(), next: String::new(), sent: 0 }
+    pub fn of(ticket: i64) -> Self {
+        let (found, people) = (Vec::new(), Vec::new());
+        Self { ticket, refusal: None, words: String::new(), chat: None, found, people, group: None, next: String::new(), sent: 0 }
     }
 }

@@ -17,20 +17,20 @@ pub(super) fn recorded() -> Json {
 }
 
 impl Json {
-    pub(super) fn at(&self, place: usize) -> &Self {
+    pub(crate) fn at(&self, place: usize) -> &Self {
         &self.list().unwrap()[place]
     }
-    pub(super) fn all(&self, key: &str) -> &[Self] {
+    pub(crate) fn all(&self, key: &str) -> &[Self] {
         self.get(key).unwrap().list().unwrap()
     }
     /// A text at a place of a list; empty for none.
-    pub(super) fn says(&self, place: usize) -> &str {
+    pub(crate) fn says(&self, place: usize) -> &str {
         self.at(place).str().unwrap_or_default()
     }
-    pub(super) fn number(&self, place: usize) -> i64 {
+    pub(crate) fn number(&self, place: usize) -> i64 {
         self.at(place).int().unwrap()
     }
-    pub(super) fn is(&self, place: usize) -> bool {
+    pub(crate) fn is(&self, place: usize) -> bool {
         self.at(place) == &Json::Bool(true)
     }
 }
@@ -384,8 +384,12 @@ fn chat(id: &str) -> LinkedChat {
         picture: None,
         from_me: false,
         muted: false,
+        pinned: false,
+        archived: false,
+        invite: false,
         service: false,
         stranger: false,
+        cold: false,
         flag: None,
     }
 }

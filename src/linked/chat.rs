@@ -55,10 +55,10 @@ pub struct Tail {
 }
 
 impl Tail {
-    fn of(all: &[Message], service: LinkedService, me: Option<&str>) -> Self {
+    fn of(all: &[Message], service: LinkedService, me: Option<&str>, name: &dyn Fn(&str) -> String) -> Self {
         let own = || all.iter().rev().filter(|it| !in_thread(service, it));
         let last = own().next();
-        let (said, kind) = last.map(Message::line).unwrap_or_default();
+        let (said, kind) = last.map(|it| it.line(name)).unwrap_or_default();
         let unread = || all.iter().filter(|it| flag(it.is.get("unread_reply")));
         Self {
             at: last.map_or(0, |it| it.at),
@@ -155,10 +155,10 @@ impl Chat {
     pub fn find(&mut self, id: &str) -> Option<&mut Message> {
         self.messages.as_mut()?.iter_mut().find(|it| it.id == id)
     }
-    /// Puts a message where its time has it. Those of one moment stand as they came.
+    /// Puts a message where its time has it.
     pub fn place(&mut self, it: Message) {
         let all = self.messages.get_or_insert_default();
-        let at = all.partition_point(|had| (had.at, had.place) < (it.at, it.place));
+        let at = all.partition_point(|had| had.stands() < it.stands());
         all.insert(at, it);
     }
     /// Takes a message out, to be put back as it has become.
@@ -175,8 +175,8 @@ impl Chat {
     }
 
     /// Works out anew what its row shows of its messages.
-    pub fn settle(&mut self, service: LinkedService, me: Option<&str>) {
-        let tail = Tail::of(self.all(), service, me);
+    pub fn settle(&mut self, service: LinkedService, me: Option<&str>, name: &dyn Fn(&str) -> String) {
+        let tail = Tail::of(self.all(), service, me, name);
         self.changed |= tail != self.tail;
         self.tail = tail;
     }
@@ -196,7 +196,7 @@ impl Chat {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Person {
     pub name: String,
-    /// With its `@`.
+    /// With its `@`, or their number with its `+` on a network that knows people by that.
     pub handle: String,
     /// The file of their picture.
     pub face: String,
@@ -211,8 +211,9 @@ pub struct People {
 }
 
 impl People {
+    /// What someone is called: a number stands in for a name.
     pub fn name(&self, who: &str) -> &str {
-        self.all.get(who).map_or("", |it| &it.name)
+        self.all.get(who).map_or("", |it| if it.name.is_empty() && it.handle.starts_with('+') { &it.handle } else { &it.name })
     }
     pub fn face(&self, who: &str) -> Option<&str> {
         self.all.get(who).map(|it| it.face.as_str()).filter(|it| !it.is_empty())
@@ -235,16 +236,22 @@ impl People {
         }
         is_news
     }
+    /// Someone took their picture away.
+    pub fn lose_face(&mut self, who: &str) -> bool {
+        let Some(it) = self.all.get_mut(who).filter(|it| !it.face.is_empty()) else { return false };
+        it.face.clear();
+        self.changed.insert(who.into())
+    }
     /// Takes a name for someone who has none. A message says it as it was then.
     pub fn learn_first(&mut self, who: &str, name: &str) -> bool {
-        self.name(who).is_empty() && self.learn(who, name, "", "")
+        self.all.get(who).is_none_or(|it| it.name.is_empty()) && self.learn(who, name, "", "")
     }
 }
 
-/// Someone's username, with its `@`; empty for none.
+/// Someone's username with its `@`, or their number; empty for none.
 pub fn handle(of: Option<&Json>) -> String {
     let handle = of.and_then(Json::text).map(|it| crate::text::units::trim(&it).to_owned()).unwrap_or_default();
-    if handle.is_empty() || handle.starts_with('@') { handle } else { format!("@{handle}") }
+    if handle.is_empty() || handle.starts_with(['@', '+']) { handle } else { format!("@{handle}") }
 }
 
 /// The workspace a chat is of: the one it is said to be of, or else the one its id begins with (`T…-C…` on Slack,

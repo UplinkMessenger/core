@@ -19,8 +19,28 @@ pub struct Message {
     pub changed: bool,
 }
 
+/// Where Signal has someone's name in a message's words.
+const PLACE: u16 = 0xfffc;
+pub const PLACE_IN_TEXT: char = '\u{fffc}';
+
 /// What is said of a message by the service and may come to be other than it was.
-pub const TOLD: [&str; 10] = ["thread", "replies", "reply_users", "last_reply", "broadcast", "mentions", "entities", "edited", "pinned", "bot"];
+pub const TOLD: [&str; 15] = [
+    "thread",
+    "replies",
+    "reply_users",
+    "last_reply",
+    "broadcast",
+    "mentions",
+    "entities",
+    "edited",
+    "pinned",
+    "bot",
+    "event",
+    "locked",
+    "durable_text",
+    "versions",
+    "for_all",
+];
 
 impl Message {
     /// One as it was kept: the same as it was written.
@@ -31,6 +51,11 @@ impl Message {
         Json::Map(self.is.clone()).to_string()
     }
 
+    /// Where it stands among the others of its chat: by its time, and by its number where its service counts them, as some
+    /// say only the second a message was written in. The rest of one moment stand as they came.
+    pub fn stands(&self) -> (i64, u64, i64) {
+        (self.at, self.id.parse().unwrap_or(u64::MAX), self.place)
+    }
     pub fn mine(&self) -> bool {
         flag(self.is.get("mine"))
     }
@@ -56,6 +81,16 @@ impl Message {
     pub fn remove(&mut self, key: &str) {
         self.changed |= self.is.remove(key).is_some();
     }
+    /// What the service said of a file before it answered does not have to say that it was sent as a sticker.
+    pub fn sent_as_sticker(&mut self) {
+        let Some(Json::List(mut media)) = self.is.remove("media") else { return };
+        for it in &mut media {
+            if let Json::Map(it) = it {
+                it.set("sticker", true);
+            }
+        }
+        self.set("media", media);
+    }
 
     /// Whether the service itself gave it its id.
     pub fn is_named(&self) -> bool {
@@ -68,8 +103,11 @@ impl Message {
     }
 
     /// It as one line: its words, or what it has in place of them.
-    pub fn line(&self) -> (String, Option<MediaKind>) {
-        let text = units::trim(&self.text()).to_owned();
+    pub fn line(&self, name: &dyn Fn(&str) -> String) -> (String, Option<MediaKind>) {
+        if flag(self.is.get("locked")) {
+            return (String::new(), Some(MediaKind::Locked));
+        }
+        let text = units::trim(&self.words(name).0).to_owned();
         let kind = self.media().filter(|_| text.is_empty()).map(|it| MediaKind::of(&word(it.get("mime")), false));
         (text, kind)
     }
@@ -80,23 +118,38 @@ impl Message {
         list("mentions").iter().any(|it| it.str() == Some(who)) || list("entities").iter().any(|it| it.get("user").and_then(Json::str) == Some(who))
     }
 
-    /// Those its words name, in order. A place that is not of an `@` or a `#` in them, or lies over the one before, is left
-    /// out.
-    pub fn mentions(&self) -> Vec<LinkedMention> {
-        let text: Vec<u16> = self.text().encode_utf16().collect();
-        let mut end = 0;
-        let mention = |it: &Json| {
-            let (start, length) = (it.get("start")?.int()?, it.get("length")?.int()?);
-            let user = it.get("user")?.str().filter(|it| !it.is_empty())?;
-            let past = start.checked_add(length)?;
-            let fits = start >= end && length >= 2 && past <= text.len() as i64;
-            if !fits || ![u16::from(b'@'), u16::from(b'#')].contains(&text[start as usize]) {
-                return None;
+    /// Its words, and those they name in order. A place that is not of an `@` or a `#` in them, or lies over the one before,
+    /// is left out, unless the service `named` someone there in other words. Signal leaves the place of a name to be filled
+    /// in (U+FFFC), with what `name` has them called now.
+    pub fn words(&self, name: &dyn Fn(&str) -> String) -> (String, Vec<LinkedMention>) {
+        let text = self.text();
+        let Some(all) = self.is.get("entities").and_then(Json::list).filter(|it| !it.is_empty()) else { return (text, Vec::new()) };
+        let units: Vec<u16> = text.encode_utf16().collect();
+        let (mut out, mut mentions, mut end) = (Vec::with_capacity(units.len()), Vec::new(), 0);
+        for it in all {
+            let number = |key: &str| usize::try_from(whole(it.get(key))?).ok();
+            let (Some(start), Some(length)) = (number("start"), number("length")) else { continue };
+            let Some(over) = start.checked_add(length).and_then(|past| units.get(start..past)).filter(|_| length > 0 && start >= end) else {
+                continue;
+            };
+            let is_place = over.iter().all(|it| *it == PLACE);
+            let is_marked = length >= 2 && [u16::from(b'@'), u16::from(b'#')].contains(&over[0]);
+            let Some(user) = it.get("user").and_then(Json::str).filter(|it| !it.is_empty()) else { continue };
+            if !(is_place || is_marked || flag(it.get("named"))) {
+                continue;
             }
-            end = past;
-            Some(LinkedMention { start: start as u32, length: length as u32, user: user.into() })
-        };
-        self.is.get("entities").and_then(Json::list).unwrap_or_default().iter().filter_map(mention).collect()
+            out.extend_from_slice(&units[end..start]);
+            let at = out.len();
+            if is_place {
+                out.extend(format!("@{}", name(user)).encode_utf16());
+            } else {
+                out.extend_from_slice(over);
+            }
+            mentions.push(LinkedMention { start: at as u32, length: (out.len() - at) as u32, user: user.into() });
+            end = start + length;
+        }
+        out.extend_from_slice(&units[end..]);
+        (String::from_utf16_lossy(&out), mentions)
     }
 }
 
@@ -295,14 +348,15 @@ pub fn cards(of: &Map) -> Vec<LinkedCard> {
 }
 
 /// The number a file is known by, which its name on this device is made of: what Dart's own hash of the pointer's text
-/// gives, in 30 bits. Files brought down by every version there was are found by it.
+/// gives, in 30 bits. Files brought down by every version there was are found by it. On Matrix it is of the address alone.
 pub fn file_number(pointer: &Json) -> u32 {
     let mix = |hash: u32, unit: u16| {
         let hash = hash.wrapping_add(u32::from(unit));
         let hash = hash.wrapping_add(hash << 10);
         hash ^ (hash >> 6)
     };
-    let hash = pointer.to_string().encode_utf16().fold(0, mix);
+    let text = pointer.get_str("mxc").map_or_else(|| pointer.to_string(), Into::into);
+    let hash = text.encode_utf16().fold(0, mix);
     let hash = hash.wrapping_add(hash << 3);
     let hash = hash ^ (hash >> 11);
     (hash.wrapping_add(hash << 15) & 0x3fff_ffff).max(1)
@@ -328,13 +382,15 @@ pub fn mime_of(name: &str) -> &'static str {
 
 /// The name a file is kept under: its number, and an ending that says what it is. That comes from what the service calls
 /// it where it is no kind of ours, and is letters and digits alone, as whoever sent it wrote the name.
-pub fn file_name(number: u32, media: &Json) -> String {
+/// Signal's and Matrix's files were always kept by what they are called alone.
+pub fn file_name(service: LinkedService, number: u32, media: &Json) -> String {
     let mime = word(media.get("mime"));
-    let ending = match mime.split(';').next().unwrap_or_default() {
+    let goes_by_name = matches!(service, LinkedService::Signal | LinkedService::Matrix);
+    let ending = match mime.split(';').next().filter(|_| !goes_by_name).unwrap_or_default() {
         "image/jpeg" => ".jpg",
         "image/png" => ".png",
         "image/webp" => ".webp",
-        "image/gif" => ".gif",
+        "image/gif" if service != LinkedService::WhatsApp => ".gif",
         "video/mp4" => ".mp4",
         "audio/ogg" => ".ogg",
         "audio/mp4" => ".m4a",
@@ -351,14 +407,14 @@ pub fn ending(name: &str) -> &str {
 }
 
 /// What a quote has for the words of its message: those that came along with it, or else what the message itself has.
-pub fn quoted_line(quote: &Map, held: Option<&Message>) -> (String, Option<MediaKind>) {
+pub fn quoted_line(quote: &Map, held: Option<&Message>, name: &dyn Fn(&str) -> String) -> (String, Option<MediaKind>) {
     let text = units::trim(&word(quote.get("text"))).to_owned();
     if !text.is_empty() {
         return (text, None);
     }
     let mime = Some(word(quote.get("mime"))).filter(|it| !it.is_empty());
     let theirs = || (String::new(), mime.map(|it| MediaKind::of(&it, false)));
-    held.map(Message::line).filter(|(text, kind)| !text.is_empty() || kind.is_some()).unwrap_or_else(theirs)
+    held.map(|it| it.line(name)).filter(|(text, kind)| !text.is_empty() || kind.is_some()).unwrap_or_else(theirs)
 }
 
 /// A quote that says a message's words, to be sent with an answer to it.

@@ -1,6 +1,6 @@
 //! The form a linked account was kept in before it had rows of its own: `chats.json`, one text with all of it. It is read
 //! once, and still written now and then, so that the version before this one finds it where it looks.
-use super::account::{Account, MOST};
+use super::account::Account;
 use super::chat::{Chat, Person};
 use super::message::Message;
 use super::shown::LinkedWorkspace;
@@ -96,7 +96,7 @@ impl Account {
         };
         let messages = self.chats.keys().map(|id| {
             let all = self.messages_of(id);
-            let newest = &all[all.len().saturating_sub(MOST)..];
+            let newest = &all[all.len().saturating_sub(self.service.keeps())..];
             (id.clone(), Json::List(newest.iter().map(message).collect()))
         });
         let messages = messages.filter(|it| it.1 != Json::List(Vec::new())).collect();

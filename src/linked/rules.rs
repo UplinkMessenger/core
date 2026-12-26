@@ -1,5 +1,5 @@
 //! What must hold of a linked account, a rule at a time.
-use super::account::{Account, MOST};
+use super::account::Account;
 use super::alerts::{Alert, Alerts, Screen, alert_place};
 use super::database::Shelved;
 use super::links::Links;
@@ -38,8 +38,11 @@ fn signs_in(it: &mut Account, me: &str) {
 fn said(chat: &str, id: &str, at: i64, text: &str) -> Json {
     json!({"ev": "message", "chat": chat, "id": id, "ts": NOW + at, "from": "ann", "name": "Ann", "text": text})
 }
+/// The most that is kept of a chat of the network these are tried on.
+const MOST: usize = 400;
+
 fn words(text: &str) -> LinkedWords {
-    LinkedWords { text: text.into(), target: None, mentions: Vec::new(), notify: false, broadcast: false }
+    LinkedWords { text: text.into(), target: None, thread: None, mentions: Vec::new(), notify: false, broadcast: false }
 }
 /// A chat's messages, by their words.
 fn shows(it: &Account, chat: &str) -> Vec<String> {
@@ -86,6 +89,38 @@ fn what_comes_in_the_chat_on_screen_is_not_unread_but_is_told_as_read() {
     assert_eq!(asked(&mut it, "read"), [(2, json!({"to": "t", "upto": "1"}))]);
     it.read("t");
     assert_eq!(asked(&mut it, "read"), [], "once is enough");
+}
+
+/// Where the service counts itself, what came to a chat on screen is told as read too, and so is a thread's reply.
+#[test]
+fn a_chat_is_told_as_read_as_far_as_its_newest_message_wherever_that_stands() {
+    let mut it = account(LinkedService::Matrix);
+    it.watching = Some("7".into());
+    it.heard(NOW, &said("7", "a", 0, "hi"));
+    let Json::Map(mut reply) = said("7", "b", 1, "in the thread") else { unreachable!() };
+    reply.set("thread", "a");
+    it.heard(NOW, &reply.into());
+    it.read("7");
+    assert_eq!(asked(&mut it, "read"), [(2, json!({"to": "7", "upto": "b"}))]);
+}
+
+/// Matrix and Telegram say only when asked what came while the account was away.
+#[test]
+fn the_newest_messages_are_brought_each_time_where_some_may_be_missing() {
+    for (service, is_brought) in [(LinkedService::Matrix, true), (LinkedService::Telegram, true), (LinkedService::Twitter, false)] {
+        let mut it = account(service);
+        (1..=20).for_each(|at| it.heard(NOW, &said("7", &at.to_string(), at, "hi")));
+        assert_eq!(it.load("7", false).is_some(), is_brought, "{service:?}");
+    }
+}
+
+#[test]
+fn a_number_stands_in_for_a_name_until_a_message_says_one() {
+    let mut it = account(LinkedService::WhatsApp);
+    it.heard(NOW, &json!({"ev": "name", "id": "ann", "handle": "+15550102"}));
+    assert_eq!(it.someone("ann").name, "+15550102");
+    it.heard(NOW, &said("7", "1", 0, "hi"));
+    assert_eq!(it.someone("ann").name, "Ann");
 }
 
 /// The service counts what was read here until it is told, and may count it still as it connects again.
@@ -250,10 +285,32 @@ fn a_message_shows_at_once_and_takes_its_id_from_the_answer() {
     }
 }
 
-/// The service says a message back before it has answered.
+#[test]
+fn those_of_one_second_on_telegram_stand_by_its_own_numbers() {
+    let mut it = account(LinkedService::Telegram);
+    for (id, at) in [("20", 5), ("9", 5), ("100", 5), ("300", 1)] {
+        it.heard(NOW, &said("7", id, at, id));
+    }
+    assert_eq!(shows(&it, "7"), ["300", "9", "20", "100"]);
+}
+
+#[test]
+fn a_sticker_that_is_said_back_before_it_is_answered_is_one() {
+    let mut it = account(LinkedService::Matrix);
+    let file = LinkedFile { path: "/tmp/a.webp".into(), kept: "/kept/a.webp".into(), name: "a.webp".into(), voice: false };
+    let ticket = it.send_files("7", vec![file], words(" "), true).unwrap();
+    assert_eq!(asked(&mut it, "send_media")[0].1.get_str("text"), Some(""), "gaps are no words");
+    let media = json!([json!({"mime": "image/webp", "pointer": json!({"mxc": "made"})})]);
+    it.heard(NOW, &json!({"ev": "message", "chat": "7", "id": "1", "ts": NOW, "from": "me", "mine": true, "text": "", "media": media}));
+    it.answered(NOW, ticket, Ok(&json!({"id": "1"})));
+    let all = it.messages("7");
+    assert_eq!((all.len(), all[0].media[0].kind), (1, MediaKind::Sticker));
+}
+
+/// The service says a message back before it has answered. Telegram's is told from others by its id alone.
 #[test]
 fn an_echo_is_never_a_second_message() {
-    for service in LinkedService::ALL.iter().copied() {
+    for service in LinkedService::ALL.iter().copied().filter(|it| *it != LinkedService::Telegram) {
         let chat = if service == LinkedService::Slack { "T1-D1" } else { "7" };
         let mut it = account(service);
         let tickets = [0, 1].map(|at| it.send(NOW + at, chat, &words("hi")).unwrap());
@@ -319,7 +376,7 @@ fn nothing_is_written_where_the_account_may_not() {
 #[test]
 fn files_go_one_after_another_with_the_words_on_the_last() {
     let mut it = account(LinkedService::Twitter);
-    let file = |name: &str| LinkedFile { path: format!("/tmp/{name}"), kept: format!("/kept/{name}"), name: name.into() };
+    let file = |name: &str| LinkedFile { path: format!("/tmp/{name}"), kept: format!("/kept/{name}"), name: name.into(), voice: false };
     let ticket = it.send_files("t", vec![file("a.png"), file("b.pdf"), file("c.png")], words("see"), false).unwrap();
     let first = asked(&mut it, "send_media");
     assert_eq!(first, [(ticket, json!({"to": "t", "path": "/tmp/a.png", "mime": "image/png", "name": "a.png", "text": ""}))]);

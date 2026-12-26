@@ -5,7 +5,7 @@ use crate::{names, wire};
 
 names! {
     /// The apps whose accounts are linked through a helper.
-    pub enum LinkedService { Messenger, Instagram, Twitter, Slack, Discord }
+    pub enum LinkedService { Messenger, Instagram, Twitter, Slack, Discord, Signal, WhatsApp, Matrix, Telegram }
 
     /// What a file in a message is shown as.
     pub enum MediaKind {
@@ -15,6 +15,8 @@ names! {
         Video,
         Audio,
         File,
+        /// Nothing can be: the message is sealed, and this device has no key for it.
+        Locked,
     }
 
     /// Whether an account's helper is there, and is signed in.
@@ -22,6 +24,9 @@ names! {
 
     /// What a chat of a workspace is.
     pub enum LinkedKind { Channel, Private, Direct, Group }
+
+    /// What of a group can be changed from here.
+    pub enum LinkedChanges { Nothing, Leaving, All }
 
     /// Why something a person asked for was not done.
     pub enum LinkedRefusal {
@@ -61,10 +66,17 @@ wire! {
         /// Whether the account wrote what is newest.
         pub from_me: bool,
         pub muted: bool,
+        /// Pinned, and put away in the archive, at the network itself.
+        pub pinned: bool,
+        pub archived: bool,
+        /// The account was asked into it and has not answered. Writing in it is an answer.
+        pub invite: bool,
         /// The network's own account or a bot, and no person.
         pub service: bool,
         /// Someone who isn't one of the account's contacts wrote first, on a network that says so.
         pub stranger: bool,
+        /// The network asks what is to become of them: whether they are blocked, or added.
+        pub cold: bool,
         /// What the network itself says of who it is with, where it marks them as a scam or a fake.
         pub flag: Option<String>,
     }
@@ -80,6 +92,11 @@ wire! {
         pub size: i64,
         pub width: i64,
         pub height: i64,
+        /// How long it plays.
+        pub seconds: i64,
+        /// The file of a still picture of it, and where that is on this device.
+        pub still: Option<u32>,
+        pub still_path: Option<String>,
     }
 
     /// One kind of reaction on a message.
@@ -97,6 +114,7 @@ wire! {
     pub struct LinkedMention {
         pub start: u32,
         pub length: u32,
+        /// Their id, or their username with its `@` where the network says no more.
         pub user: String,
     }
 
@@ -159,6 +177,12 @@ wire! {
         pub reactions: Vec<LinkedReaction>,
         pub quote: Option<LinkedQuote>,
         pub edited: bool,
+        /// Its earlier words, the first of them first, where they are known.
+        pub versions: Vec<String>,
+        /// Something that happened in the chat, and nothing anyone said.
+        pub event: bool,
+        /// Sealed with a key this device doesn't have.
+        pub locked: bool,
         pub pinned: bool,
         /// A reply in a thread that was said in the channel too.
         pub broadcast: bool,
@@ -241,8 +265,10 @@ wire! {
     /// Words to be sent.
     pub struct LinkedWords {
         pub text: String,
-        /// The message they answer. In a chat with threads they go into its thread.
+        /// The message they answer. On Slack they go into its thread.
         pub target: Option<String>,
+        /// The first message of the thread they go into, on Matrix, which has both.
+        pub thread: Option<String>,
         pub mentions: Vec<LinkedMention>,
         /// Whether who wrote the message is told of the answer, on Discord.
         pub notify: bool,
@@ -256,6 +282,8 @@ wire! {
         /// A copy of it for the chat to show, or the file itself where none could be made.
         pub kept: String,
         pub name: String,
+        /// Spoken into the app.
+        pub voice: bool,
     }
 
     /// A message a search found, with the chat it is in.
@@ -275,10 +303,60 @@ wire! {
         pub chat: Option<String>,
         pub found: Vec<LinkedFound>,
         pub people: Vec<LinkedPerson>,
+        pub group: Option<LinkedGroup>,
         /// What the page after this one is asked for by; empty after the last.
         pub next: String,
         /// How many of the files went.
         pub sent: u32,
+    }
+
+    /// A group as its network has it, with what the account may do there.
+    pub struct LinkedGroup {
+        /// Empty where it has none.
+        pub title: String,
+        pub description: String,
+        /// The file of its picture.
+        pub picture: Option<String>,
+        /// After how many seconds its messages go; nought for never.
+        pub timer: i64,
+        pub people: Vec<LinkedPerson>,
+        /// Those asked in who have not answered, and those who ask to be let in.
+        pub pending: Vec<LinkedPerson>,
+        pub requesting: Vec<LinkedPerson>,
+        /// The account's id among them.
+        pub me: String,
+        pub admin: bool,
+        /// Whether only admins change what it is called, add people, and write.
+        pub admins_edit: bool,
+        pub admins_add: bool,
+        pub admins_write: bool,
+        pub invite_link: Option<String>,
+        /// How much of it can be changed here.
+        pub changes: LinkedChanges,
+        pub can_edit: bool,
+        pub can_add: bool,
+        pub can_remove: bool,
+        pub can_set_admins: bool,
+        pub can_set_rules: bool,
+        /// How many are in it, where the network lists fewer.
+        pub members: Option<u32>,
+    }
+
+    /// What is to be another in a group. None and empty for what stays.
+    pub struct LinkedGroupChange {
+        pub title: Option<String>,
+        pub description: Option<String>,
+        /// The path of its new picture; empty to take it away.
+        pub picture: Option<String>,
+        pub timer: Option<i64>,
+        pub add: Vec<String>,
+        pub remove: Vec<String>,
+        pub admin: Vec<String>,
+        pub unadmin: Vec<String>,
+        pub admins_write: Option<bool>,
+        pub admins_edit: Option<bool>,
+        pub admins_add: Option<bool>,
+        pub leave: bool,
     }
 
     /// An alert of a chat on another network.
@@ -325,13 +403,37 @@ impl LinkedService {
             Self::Twitter => "twitter",
             Self::Slack => "slack",
             Self::Discord => "discord",
+            Self::Signal => "signal",
+            Self::WhatsApp => "whatsapp",
+            Self::Matrix => "matrix",
+            Self::Telegram => "telegram",
         }
     }
 
-    /// Whether it keeps a thread's replies apart from the chat. There a message quotes nothing but what its thread hangs
-    /// from.
+    /// Whether it keeps a thread's replies apart from the chat. On Slack a message quotes nothing but what its thread hangs
+    /// from; on Matrix each message says which thread it is in, if any, and may quote another besides.
     pub fn has_threads(self) -> bool {
-        self == Self::Slack
+        matches!(self, Self::Slack | Self::Matrix)
+    }
+
+    /// Whether one person can give a message several reactions.
+    pub fn takes_many(self) -> bool {
+        self.has_workspaces() || matches!(self, Self::Matrix | Self::Telegram)
+    }
+
+    /// Whether the service itself says how many messages weren't read, each time that changes. Then none are counted here,
+    /// and what came while the account was away is only said when it is asked for.
+    pub fn counts(self) -> bool {
+        matches!(self, Self::Matrix | Self::Telegram)
+    }
+
+    /// The most messages kept of a chat. The service has the older ones; Signal and WhatsApp have none, so all are kept.
+    pub fn keeps(self) -> usize {
+        match self {
+            Self::Signal | Self::WhatsApp => usize::MAX,
+            Self::Matrix => 200,
+            _ => 400,
+        }
     }
 
     /// Whether its chats are of workspaces: Slack's own, and Discord's servers.
@@ -347,6 +449,7 @@ impl LinkedService {
             Self::Twitter => (&["auth_token", "ct0"], &["twid"]),
             Self::Slack => (&["d", "token"], &["d-s", "b"]),
             Self::Discord => (&["token"], &[]),
+            Self::Signal | Self::WhatsApp | Self::Matrix | Self::Telegram => (&[], &[]),
         }
     }
 }
