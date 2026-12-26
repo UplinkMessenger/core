@@ -210,6 +210,11 @@ fn first_link(text: &str, mark: &str, good: impl Fn(&str) -> bool) -> Option<(us
     })
 }
 
+/// Whether a link leads to a circle or space of the app, and nowhere else.
+pub(crate) fn is_join_link(link: &str) -> bool {
+    SITES.iter().any(|site| link.strip_prefix(site).is_some_and(|rest| rest.starts_with("/join/#")))
+}
+
 pub(crate) fn after_hash(link: &str) -> &str {
     let link = split_relay(link).0;
     link.split_once('#').map_or(link, |(_, rest)| rest)

@@ -1,6 +1,7 @@
 //! What is taken back from the copy a satellite has of the things kept for an account, where the relay's own is the word on
 //! everything else: only what the person chose and when, never a sign-in.
 use super::kept::{Not, Thing, opened, read_first};
+use super::profile::is_notes;
 use crate::json;
 use crate::json::{Json, Map};
 use crate::packs::switched::{Line, is_told};
@@ -43,7 +44,11 @@ pub fn recovered(home: Option<&Map>, edge: &Map, plugins: bool, changed: impl Fn
     }
     let mut profile = home.and_then(|home| home.get("profile")).and_then(Json::map).cloned().unwrap_or_default();
     for part in ["words", "callsign"] {
-        let Some(there) = edge.get("profile").and_then(|profile| profile.get(part)).filter(|there| part != "callsign" || is_callsign(there)) else {
+        let Some(there) = edge
+            .get("profile")
+            .and_then(|profile| profile.get(part))
+            .filter(|there| part != "callsign" || there.get_str("key").is_some_and(is_notes))
+        else {
             continue;
         };
         let at = |it: Option<&Json>| it?.get("t")?.int();
@@ -54,12 +59,6 @@ pub fn recovered(home: Option<&Map>, edge: &Map, plugins: bool, changed: impl Fn
         }
     }
     Ok(any.then_some(next))
-}
-
-/// A callsign's key: the one everybody starts with, or another by its number.
-fn is_callsign(it: &Json) -> bool {
-    let number = |key: &str| key.strip_prefix("orbit-").is_some_and(|n| matches!(n.len(), 1..=10) && n.bytes().all(|c| c.is_ascii_digit()));
-    it.get("key").and_then(Json::str).is_some_and(|key| key.is_empty() || number(key))
 }
 
 /// The list of plugins with the lines of `edge` that are newer; none where none is.

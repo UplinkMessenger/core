@@ -12,9 +12,7 @@ mod stretch;
 pub use boxes::CALLS as BOXES;
 pub use boxes::{BOUND, Inbox as BoxTo, box_for, unbox};
 pub use chain::CALLS as CHAIN;
-#[cfg(test)]
-pub use chain::chain_sign;
-pub use chain::{chain_signer, checksummed};
+pub use chain::{chain_key, chain_public, chain_sign, chain_signer, checksummed};
 pub use kem::CALLS as KEM;
 pub use kem::{kem_fits, kem_public};
 pub use p256::CALLS as P256;
@@ -22,9 +20,7 @@ pub use p256::{key_fits, new_key, public_key, sign, verify};
 pub use seals::CALLS as SEALS;
 pub use seals::{hkdf, hmac, keccak256, seal, seal_at, sha256, unseal};
 pub use stretch::CALLS as STRETCH;
-#[cfg(test)]
-pub use stretch::words_seed;
-pub use stretch::{argon2id, pbkdf2};
+pub use stretch::{argon2id, pbkdf2, scrypt, words_seed};
 use zeroize::Zeroizing;
 
 /// The name an account or a device goes by: the start of its key's hash, 32 hex digits. None for what can be no key of one.

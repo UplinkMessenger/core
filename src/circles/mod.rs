@@ -19,5 +19,5 @@ mod tests;
 pub(crate) mod welcome;
 
 pub use blend::Tag;
-pub use record::{HUES, Kind, Record, Space, Writers};
+pub use record::{HUES, Kind, Record, Space, Writers, owner_move_words};
 pub use rights::Right;

@@ -83,7 +83,7 @@ pub fn open(letter: &str, key: Option<&[u8; 32]>, own: Option<&[u8; 32]>) -> Opt
     String::from_utf8(chacha_unseal(&key, nonce, &[], sealed)?).ok()
 }
 
-pub(super) fn base58(bytes: &[u8]) -> String {
+pub(crate) fn base58(bytes: &[u8]) -> String {
     const LETTERS: &[u8; 58] = b"123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
     let mut digits: Vec<u32> = Vec::new();
     for byte in bytes {
