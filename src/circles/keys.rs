@@ -363,8 +363,8 @@ impl Held {
         let mut rest = kept.clone();
         let (epochs, keys) = (rest.remove("h"), rest.remove("k"));
         let epochs = epochs.as_ref().and_then(Json::list).unwrap_or_default().iter().filter_map(Epoch::read).collect();
-        let keys = keys.as_ref().and_then(Json::map).map(|keys| keys.0.iter().filter_map(|(name, key)| Some((name.clone(), secret(key)?))).collect());
-        Self { epochs, keys: keys.unwrap_or_default(), rest, ..Self::default() }
+        let keys = keys.iter().flat_map(Json::members).filter_map(|(name, key)| Some((name.clone(), secret(key)?))).collect();
+        Self { epochs, keys, rest, ..Self::default() }
     }
     fn json(&self) -> Json {
         let keys = self.keys.iter().map(|(name, key)| (name.clone(), hex(&key[..]).into())).collect();
@@ -464,21 +464,21 @@ impl CircleKeys {
         let old = old.as_ref().and_then(Json::list).unwrap_or_default().iter();
         keys.old = old.filter_map(|one| Own::read(one.get("s"), one.get("q"), one.get("r")?.int()?)).collect();
         keys.drop_old(now);
-        for (seed, kept) in entries(&circles) {
+        for (seed, kept) in circles.iter().flat_map(Json::members) {
             if let Some(kept) = kept.map() {
                 keys.circles.insert(seed.clone(), Held::read(kept));
             }
         }
-        let ints = |of| entries(of).filter_map(|(seed, it)| Some((seed.as_str(), it.int()?)));
-        for (seed, at) in ints(&inboxes) {
-            keys.held(seed).inbox_said = Some(at);
+        let ints = |of: Option<Json>| of.map(Json::into_map).unwrap_or_default().0.into_iter().filter_map(|(seed, it)| Some((seed, it.int()?)));
+        for (seed, at) in ints(inboxes) {
+            keys.held(&seed).inbox_said = Some(at);
         }
-        for (seed, at) in ints(&said) {
-            let held = keys.held(seed);
+        for (seed, at) in ints(said) {
+            let held = keys.held(&seed);
             (held.said, held.said_kept) = (Some(at), at);
         }
-        for (seed, number) in ints(&hints) {
-            keys.held(seed).hinted = epoch(number).unwrap_or(0);
+        for (seed, number) in ints(hints) {
+            keys.held(&seed).hinted = epoch(number).unwrap_or(0);
         }
         Some(keys)
     }
@@ -663,7 +663,7 @@ impl CircleKeys {
     /// the new one.
     fn unboxed(&self, circle: &Circle, me: &str, epoch: &Epoch, said: &Json, now: i64) -> Option<Key> {
         let about = about(epoch, me, &self.device);
-        let mine = |one: &&Json| one.get("i").and_then(Json::str) == Some(me) && one.get("d").and_then(Json::str) == Some(&self.device);
+        let mine = |one: &&Json| one.get_str("i") == Some(me) && one.get_str("d") == Some(&self.device);
         said.get("x")?.list()?.iter().filter(mine).take(MOST_TRIED).find_map(|one| {
             let (once, sealed) = (unhex(one.get_str("o")?)?, base64::decode(one.get_str("s")?)?);
             let sent = match one.get_str("c") {
@@ -779,10 +779,6 @@ impl CircleKeys {
     }
 }
 
-fn entries(kept: &Option<Json>) -> impl Iterator<Item = &(String, Json)> {
-    kept.iter().flat_map(Json::members)
-}
-
 #[derive(Default)]
 struct Blend {
     keys: BTreeMap<u32, Key>,
@@ -801,9 +797,8 @@ impl BlendKeys {
     /// From what was kept, whatever can't be read left out.
     pub fn read(kept: &Json) -> Self {
         let mut blends = Self::default();
-        for (name, kept) in kept.map().map(|map| &map.0[..]).unwrap_or_default().iter().filter(|(name, _)| is_hex(name, 64)) {
-            let keys = kept.map().map(|keys| &keys.0[..]).unwrap_or_default().iter();
-            let keys = keys.filter_map(|(epoch, key)| Some((epoch.parse().ok().filter(|it| *it > 0)?, secret(key)?))).collect();
+        for (name, kept) in kept.members().iter().filter(|(name, _)| is_hex(name, 64)) {
+            let keys = kept.members().iter().filter_map(|(epoch, key)| Some((epoch.parse().ok().filter(|it| *it > 0)?, secret(key)?))).collect();
             blends.0.insert(name.clone(), Blend { keys, ..Blend::default() });
         }
         for name in kept.get("settled").and_then(Json::list).unwrap_or_default().iter().filter_map(Json::str).filter(|it| is_hex(it, 64)) {

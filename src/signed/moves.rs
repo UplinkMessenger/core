@@ -1,7 +1,7 @@
 //! That an account goes on under another key: signed by the old key, and by the new one over what the old one signed. It
 //! never runs out.
 use super::{Key, MINUTE, NAME, Signature, bytes, is_hex, name, name_bytes, time};
-use crate::crypto::verify;
+use crate::crypto::signed_by;
 use crate::json;
 use crate::json::Json;
 use crate::text::base64;
@@ -42,10 +42,12 @@ impl Move {
             old_signature: bytes(json, "so")?,
             new_signature: bytes(json, "sn")?,
         };
-        let theirs = name(&it.old_key) == it.old && name(&it.new_key) == it.new && old.is_none_or(|old| old == it.old);
+        let theirs = old.is_none_or(|old| old == it.old);
         let good = json.get("v").is_some_and(Json::is_one) && theirs && it.fits() && it.at <= now.saturating_add(AHEAD);
-        let signed =
-            || verify(&it.old_key, &it.words_to_sign(), &it.old_signature) && verify(&it.new_key, &it.words_to_countersign(), &it.new_signature);
+        let signed = || {
+            signed_by(&it.old, &it.old_key, &it.words_to_sign(), &it.old_signature)
+                && signed_by(&it.new, &it.new_key, &it.words_to_countersign(), &it.new_signature)
+        };
         (good && signed()).then_some(it)
     }
 

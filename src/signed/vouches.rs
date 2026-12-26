@@ -102,7 +102,7 @@ impl<T> Named<T> {
     }
     /// Reads each that a map holds under a name, but those that are no such thing.
     fn read(json: Option<Json>, one: impl Fn(&str, &Json) -> Option<T>) -> Self {
-        let map = if let Some(Json::Map(map)) = json { map } else { Map::default() };
+        let map = json.map(Json::into_map).unwrap_or_default();
         Self(map.0.into_iter().filter_map(|(name, it)| one(&name, &it).map(|it| (name, it))).collect())
     }
     fn write(&self, one: impl Fn(&T) -> Json) -> Json {
@@ -152,7 +152,7 @@ pub struct Vouches {
 impl Vouches {
     /// The vouches of the account `me`, whose key is `key` in base64, from what was kept of them.
     pub fn read(me: &str, key: &str, kept: &str) -> Self {
-        let mut kept = if let Some(Json::Map(kept)) = Json::read(kept) { kept } else { Map::default() };
+        let mut kept = Json::read(kept).map(Json::into_map).unwrap_or_default();
         let mut take = |name: &str| kept.remove(name);
         let words = |json: Option<&Json>, of: Option<&str>, by_whom: bool| {
             let mut all = Named::default();

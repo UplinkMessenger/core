@@ -1,7 +1,7 @@
 //! Where an account can be reached, as it signed it itself: the addresses of its homes, the first the one it is best
 //! asked at. The newest record of an account is believed, for thirty days.
 use super::{DAY, Key, MINUTE, Signature, bytes, name, name_bytes, time};
-use crate::crypto::verify;
+use crate::crypto::signed_by;
 use crate::json;
 use crate::json::Json;
 use crate::relays::address::{canonical, host_of_home};
@@ -43,12 +43,10 @@ impl HomeRecord {
             at: time(json, "t")?,
             signature: bytes(json, "s")?,
         };
-        let theirs = name(&record.key) == record.name
-            && whose.is_none_or(|whose| whose == record.name)
-            && key.is_none_or(|key| key == base64::encode(&record.key));
+        let theirs = whose.is_none_or(|whose| whose == record.name) && key.is_none_or(|key| key == base64::encode(&record.key));
         let good = record.at <= now.saturating_add(AHEAD) && now < record.at + GOOD_FOR;
         let good = json.get("v").is_some_and(Json::is_one) && theirs && good && record.fits();
-        (good && verify(&record.key, &record.words_to_sign(), &record.signature)).then_some(record)
+        (good && signed_by(&record.name, &record.key, &record.words_to_sign(), &record.signature)).then_some(record)
     }
 
     fn fits(&self) -> bool {

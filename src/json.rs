@@ -78,6 +78,10 @@ impl Json {
     pub fn map(&self) -> Option<&Map> {
         if let Self::Map(it) = self { Some(it) } else { None }
     }
+    /// The map it is, or an empty one for anything else.
+    pub fn into_map(self) -> Map {
+        if let Self::Map(it) = self { it } else { Map::default() }
+    }
     /// What a map holds, each under its name, in order; nothing for anything but a map.
     pub fn members(&self) -> &[(String, Self)] {
         self.map().map_or(&[], |it| &it.0)
@@ -93,6 +97,13 @@ impl Json {
     /// The text there, with � for half a letter.
     pub fn get_text(&self, key: &str) -> Option<String> {
         Some(self.get(key)?.text()?.into_owned())
+    }
+    /// The text there, or that nothing is said there. None at all where something else is.
+    pub fn maybe_str(&self, key: &str) -> Option<Option<String>> {
+        match self.get(key) {
+            None | Some(Self::Null) => Some(None),
+            Some(one) => Some(Some(one.str()?.into())),
+        }
     }
 
     /// As Dart's `jsonEncode` writes it, letter for letter.

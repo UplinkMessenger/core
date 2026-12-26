@@ -162,13 +162,10 @@ impl What {
     fn read(j: &Json, from: &str) -> Option<Self> {
         let on = |key| j.get(key).and_then(Json::bool) == Some(true);
         let int = |key| j.get(key).and_then(Json::int);
-        let part = |key| j.get(key).cloned().unwrap_or(Json::Null);
+        let part = |key| Json::from(j.get(key).cloned());
         let first = |key, most| Some(j.get(key)?.list()?.iter().take(most));
         // None at all for a seal that is there and can be none: what it is on was not said by who it says.
-        let seal = || match j.get("sl") {
-            None | Some(Json::Null) => Some(None),
-            Some(it) => Some(Some(it.str()?.to_string())),
-        };
+        let seal = || j.maybe_str("sl");
         Some(match j.get("t")?.str()? {
             "typing" => Self::Typing(on("on")),
             "hi" => Self::Hi(Hi::read(j).into()),

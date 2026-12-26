@@ -284,8 +284,7 @@ impl Unsigned {
 }
 
 fn given(own: &Offered) -> [Json; 5] {
-    let direct = own.direct.as_deref().map_or(Json::Null, Into::into);
-    [own.address.as_str().into(), direct, own.limits.disk.into(), own.limits.up.into(), own.limits.down.into()]
+    [own.address.as_str().into(), own.direct.as_deref().into(), own.limits.disk.into(), own.limits.up.into(), own.limits.down.into()]
 }
 
 pub fn offer(circle: &Circle, own: &Offered, key: &[u8], now: i64) -> Unsigned {

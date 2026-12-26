@@ -584,7 +584,7 @@ impl Record {
         }
     }
     fn put_direct(&mut self, id: &str, seed: &str, right: Right, on: bool) {
-        let own = |one: Option<Json>| if let Some(Json::Map(it)) = one { it } else { Map::default() };
+        let own = |one: Option<Json>| one.map(Json::into_map).unwrap_or_default();
         let mut all = own(self.rest.remove("mg1"));
         let mut per = own(all.remove(seed));
         let had = per.remove(id);

@@ -151,7 +151,7 @@ pub struct Offer {
 impl Offer {
     pub fn read(j: &Json) -> Option<Self> {
         let link = j.get("l")?.str()?;
-        let from = j.get("f").and_then(Json::text).unwrap_or_default().into();
+        let from = j.get_text("f").unwrap_or_default();
         let at = j.get("at").and_then(Json::int).unwrap_or(0);
         Some(Self { link: link.into(), invite: Invite::from_link(link)?, from, at, later: j.get("lt") == Some(&Json::Int(1)) })
     }

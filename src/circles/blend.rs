@@ -373,10 +373,6 @@ impl Roster {
 
     pub fn read(j: &Json) -> Option<Self> {
         let text = j.get("b")?.str().filter(|text| units::length(text) <= 30_000)?;
-        let said = |key| match j.get(key) {
-            None | Some(Json::Null) => Some(None),
-            Some(one) => Some(Some(one.str()?.to_owned())),
-        };
         let body = Json::read(text)?;
         let seed = body.get("s")?.str().filter(|seed| is_hex(seed, 64))?.into();
         let epoch = body.get("e")?.int().filter(|epoch| *epoch > 0)?;
@@ -391,10 +387,10 @@ impl Roster {
             places,
             boxes: boxes.filter_map(|(id, one)| Some((id.clone(), one.str()?.to_owned()))).collect(),
             text: text.into(),
-            by: said("by")?,
-            key: said("k")?,
-            grant: said("g")?,
-            signature: said("s")?,
+            by: j.maybe_str("by")?,
+            key: j.maybe_str("k")?,
+            grant: j.maybe_str("g")?,
+            signature: j.maybe_str("s")?,
         })
     }
     pub fn write(&self) -> Json {

@@ -192,7 +192,7 @@ impl Roster {
 
     pub fn write(&self) -> Map {
         let mut out = self.unsigned();
-        out.set("s", self.signature.as_deref().map_or(Json::Null, Into::into));
+        out.set("s", self.signature.as_deref());
         out
     }
 

@@ -120,7 +120,7 @@ impl Draft {
         json.set("v", if version >= MOST { 1 } else { version + 1 });
         json.set("roles", roles.iter().map(Role::write).collect::<Vec<_>>());
         json.set("a", Map(assigned.iter().map(|(id, role)| (id.clone(), (&**role).into())).collect()));
-        json.set("g", Map(admins().map(|id| (id.clone(), had(&id).unwrap_or(Json::Null))).collect()));
+        json.set("g", Map(admins().map(|id| (id.clone(), had(&id).into())).collect()));
         json.set("b", list(named.removed));
         json.set("m", Vec::<Json>::new());
         json.set("n", MEMBER);
@@ -183,7 +183,7 @@ impl Draft {
 
 /// What is signed of one, `null` for what it doesn't have.
 fn whole(json: &Map) -> Map {
-    Map(FIELDS.iter().map(|key| ((*key).into(), json.get(key).cloned().unwrap_or(Json::Null))).collect())
+    Map(FIELDS.iter().map(|key| ((*key).into(), json.get(key).cloned().into())).collect())
 }
 
 fn words(json: &Map) -> Vec<u8> {

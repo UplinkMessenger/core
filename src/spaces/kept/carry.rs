@@ -250,7 +250,7 @@ impl Shelves {
         if !parts.map(|part| self.is_news(room, part, text(part).as_bytes(), b"")).contains(&true) {
             return (Json::Null, Json::Null);
         }
-        let [said, seals] = parts.map(|part| Json::read(text(part)).unwrap_or(Json::Null));
+        let [said, seals] = parts.map(|part| Json::read(text(part)).into());
         (said, seals)
     }
 }

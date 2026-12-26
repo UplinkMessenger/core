@@ -223,7 +223,7 @@ fn of<'a, T: Default>(all: &'a mut Vec<(Name, T)>, who: &Name) -> &'a mut T {
 
 /// A map that is kept, as its names and what each has.
 fn entries(text: &str) -> Vec<(String, Json)> {
-    if let Some(Json::Map(it)) = Json::read(text) { it.0 } else { Vec::new() }
+    Json::read(text).map(Json::into_map).unwrap_or_default().0
 }
 
 fn seen_list(text: &str) -> Vec<(u64, KeyName)> {

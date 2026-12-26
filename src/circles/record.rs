@@ -216,10 +216,6 @@ impl Record {
     /// A record as it is kept and sent: its text, and who signed it.
     pub fn read(j: &Json) -> Option<Self> {
         let text = j.get("b")?.str().filter(|text| units::length(text) <= LONGEST)?;
-        let said = |key| match j.get(key) {
-            None | Some(Json::Null) => Some(None),
-            Some(one) => Some(Some(one.str()?.to_owned())),
-        };
         let Json::Map(mut rest) = Json::read(text)? else { return None };
         let mut take = |key: &str| rest.remove(key);
         let (owner, version, name) = (take("o")?, take("v")?.int()?, take("n")?);
@@ -229,7 +225,7 @@ impl Record {
         let (hue, icon, picture, spaces, admins, list_signature) = (take("h"), take("i"), take("p"), take("sp"), take("g"), take("gs"));
 
         let mut it = Self::of(owner.str()?.into(), rest);
-        (it.version, it.list, it.by, it.key, it.signature) = (version, list, said("by")?, said("k")?, said("s")?);
+        (it.version, it.list, it.by, it.key, it.signature) = (version, list, j.maybe_str("by")?, j.maybe_str("k")?, j.maybe_str("s")?);
         it.name = words(Some(name), usize::MAX).unwrap_or(it.name);
         it.hue = known_hue(hue.as_ref()).unwrap_or(&it.hue).into();
         it.icon = icon.as_ref().and_then(Json::text).map_or(it.icon, Into::into);

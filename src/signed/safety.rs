@@ -2,7 +2,7 @@
 //! real keys, and nobody is between them.
 use super::Key;
 use crate::files::unhex;
-use crate::json::{Json, Map};
+use crate::json::Json;
 use crate::text::{base64, units};
 use sha2::{Digest, Sha512};
 
@@ -60,7 +60,7 @@ pub fn was_compared(kept: &str, name: &str, key: &str) -> bool {
 
 /// The friends who were compared, with this one under `key`, or without them.
 pub fn mark_compared(kept: &str, name: &str, key: Option<&str>) -> String {
-    let mut all = if let Some(Json::Map(all)) = Json::read(kept) { all } else { Map::default() };
+    let mut all = Json::read(kept).map(Json::into_map).unwrap_or_default();
     all.0.retain(|(_, key)| key.str().is_some());
     match key {
         Some(key) => all.set(name, key),
