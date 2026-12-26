@@ -84,7 +84,7 @@ impl Thing {
 
 /// The key of a slot, of the blob's.
 pub fn slot_key(blob_key: &[u8], slot: u8) -> Vec<u8> {
-    derive(blob_key, &format!("uplink sync slot v1 {slot}"))
+    derive(blob_key, &format!("uplink sync slot v1 {slot}")).to_vec()
 }
 
 /// Something as the relay is given it.
@@ -326,5 +326,5 @@ impl ListsKey {
 }
 
 pub(super) fn lists_key(own: &str) -> Option<Vec<u8>> {
-    Some(derive(&unhex(own).filter(|key| key.len() == 32)?, "kept lists"))
+    Some(derive(&unhex(own).filter(|key| key.len() == 32)?, "kept lists").to_vec())
 }

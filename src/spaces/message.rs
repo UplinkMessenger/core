@@ -6,8 +6,8 @@ use super::file::File;
 use super::polls::{self, Poll};
 use super::seals::{self, Check};
 use super::{bare_name, filled, is_hex, is_word, put, start};
-use crate::circles::{HUES, Tag};
-use crate::crypto::is_key;
+use crate::agents::Proof;
+use crate::circles::Tag;
 use crate::json::{Json, Map};
 use crate::text::{is_gap, units};
 
@@ -100,7 +100,7 @@ impl Message {
                 .and_then(Json::map)
                 .filter(|it| it.0.len() <= 4)
                 .map(|it| Map(it.0.iter().filter(|one| !one.1.is_null()).cloned().collect())),
-            agent: j.get("ag").and_then(agent),
+            agent: j.get("ag").and_then(Proof::read).map(|it| it.to_json()),
             seal: seal("sl", 200),
             sealed_words: seal("sh", 64),
             edit_seal: seal("se", 200),
@@ -424,49 +424,4 @@ fn is_sticker(name: &str) -> bool {
 fn shape(said: &str) -> Option<String> {
     let (seconds, levels) = said.split_once(':').filter(|(seconds, levels)| is_word(seconds, 4, |c| c.is_ascii_digit()) && is_hex(levels, 48))?;
     Some(format!("{}:{levels}", seconds.parse::<u16>().ok()?))
-}
-
-/// Who an agent's message was written for, with only what is known of it. None at all where any of it doesn't hold.
-fn agent(j: &Json) -> Option<Json> {
-    let of = j.get("d")?;
-    let there = |from: &Json, key: &str| from.get(key).filter(|it| !it.is_null()).cloned();
-    let key = |key| of.get_text(key).filter(|it| is_key(it));
-    let name = |key, most| of.get_text(key).map(|it| units::trim(&it).to_string()).filter(|it| (1..=most).contains(&units::length(it)));
-    // What is said and doesn't hold is refused; what isn't said is as usual, and what is as usual isn't said.
-    let word = |key, usual: &str, holds: &dyn Fn(&str) -> bool| match there(of, key) {
-        Some(it) => it.str().filter(|it| holds(it)).map(|it| (it != usual).then(|| it.to_string())),
-        None => Some(None),
-    };
-    let handles = |key| match there(of, key) {
-        Some(Json::List(all)) => (all.len() <= 32 && all.iter().all(|it| it.str().is_some_and(|it| is_hex(it, 32)))).then_some(all),
-        Some(_) => None,
-        None => Some(Vec::new()),
-    };
-    let (circles, spaces) = (handles("c")?, handles("sp")?);
-    let everywhere = of.get("all").and_then(Json::bool) == Some(true);
-    if everywhere != (circles.is_empty() && spaces.is_empty()) {
-        return None;
-    }
-    let mut out = Map::default();
-    out.set("aid", of.get_text("aid")?);
-    out.set("ak", key("ak")?);
-    out.set("an", name("an", 40)?);
-    put(&mut out, "k", word("k", "custom", &|it| is_word(it, 24, |c| c.is_ascii_lowercase() || c.is_ascii_digit() || b"_-".contains(&c)))?);
-    put(&mut out, "h", word("h", "purple", &|it| HUES.contains(&it))?);
-    out.set("pid", of.get_text("pid")?);
-    out.set("pk", key("pk")?);
-    out.set("pn", name("pn", 60)?);
-    put(&mut out, "all", everywhere.then_some(true));
-    put(&mut out, "c", filled(&circles).cloned());
-    put(&mut out, "sp", filled(&spaces).cloned());
-    out.set("at", of.get("at")?.int()?);
-    if let Some(ends) = there(of, "ex") {
-        out.set("ex", ends.int()?);
-    }
-    out.set("s", of.get_text("s").filter(|it| is_hex(it, 128))?);
-    let mut out = Map(vec![("d".into(), out.into())]);
-    if let Some(over) = there(j, "ms") {
-        out.set("ms", over.str().filter(|it| is_hex(it, 128))?);
-    }
-    Some(out.into())
 }

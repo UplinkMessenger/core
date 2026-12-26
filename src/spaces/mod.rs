@@ -55,6 +55,6 @@ pub(crate) fn unhex(text: &str) -> Option<Vec<u8>> {
 }
 
 /// Whether `signature` is over `words` by the holder of `key`, both in hex, and `by` is the name that key goes by.
-fn holds(by: &str, key: &str, signature: &str, words: &[u8]) -> bool {
+pub(crate) fn holds(by: &str, key: &str, signature: &str, words: &[u8]) -> bool {
     unhex(key).zip(unhex(signature)).is_some_and(|(key, signature)| signed_by(by, &key, words, &signature))
 }

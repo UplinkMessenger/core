@@ -325,7 +325,7 @@ fn key_of(packet: &Json) -> Option<&str> {
 
 /// The key for one box, which only the two devices can make: from both their fresh keys, and bound to who they are, to the
 /// exchange and to which way it goes.
-fn shared(location: bool, session: &Session, other: &str, bound: &str) -> Option<Vec<u8>> {
+fn shared(location: bool, session: &Session, other: &str, bound: &str) -> Option<zeroize::Zeroizing<Vec<u8>>> {
     let secret = zeroize::Zeroizing::new(conversation_key(&session.key, &base64::exactly::<33>(other)?)?);
     let kind = if location { "pin" } else { "drop" };
     Some(derive(&secret, &format!("{kind}/v1/{bound}")))

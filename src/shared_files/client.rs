@@ -5,7 +5,8 @@ use crate::crypto::sha256;
 use crate::files::hex;
 use crate::json;
 use crate::json::{Json, Map};
-use crate::relays::address::canonical;
+pub use crate::relays::request::Base;
+use crate::relays::request::{headers, words_to_sign};
 use crate::spaces::put;
 use crate::text::{base64, units};
 
@@ -15,32 +16,6 @@ const BYTES_A_SECOND: i64 = 16_384;
 /// The most of an answer that is read: a page of the log, and any other that says something.
 const PAGE_MOST: i64 = 32 << 20;
 const WORDS_MOST: i64 = 1 << 20;
-
-/// Where a relay answers for files.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Base {
-    /// Such as `https://satellite.im`.
-    pub origin: String,
-    /// `/files`, after what the relay's own address has before `/hub`.
-    pub path: String,
-}
-
-impl Base {
-    /// The files of the relay at `hub`; none for what is no hub's address.
-    pub fn of(hub: &str) -> Option<Self> {
-        let hub = canonical(units::trim(hub))?;
-        let address = hub.strip_suffix("/hub").unwrap_or(&hub).replacen("ws", "http", 1);
-        let host = address.find("://")? + 3;
-        let (origin, path) = address.split_at(address[host..].find('/').map_or(address.len(), |at| host + at));
-        Some(Self { origin: origin.into(), path: format!("{path}/files") })
-    }
-
-    /// Where the same relay answers for links to files.
-    pub fn links(&self) -> Self {
-        let path = self.path.strip_suffix("/files").unwrap_or(&self.path);
-        Self { origin: self.origin.clone(), path: format!("{path}/share") }
-    }
-}
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Body {
@@ -136,7 +111,7 @@ impl Request {
             Body::Bytes(it) => hex(&sha256(it)),
             Body::Piece { sha, .. } => sha.clone(),
         };
-        format!("ghost-files v1\n{}\n{}\n{time}\n{sha}", self.method, self.full_path(base, room)).into_bytes()
+        words_to_sign("files", self.method, &self.full_path(base, room), time, &sha)
     }
 
     /// With no room, for a link to files, right under the base.
@@ -148,7 +123,7 @@ impl Request {
     pub fn headers(&self, token: Option<&str>, signature: Option<(&[u8], i64, &[u8])>) -> Vec<(&'static str, String)> {
         let mut out: Vec<_> = token.map(|it| ("authorization", format!("Ghost {it}"))).into_iter().collect();
         if let Some((key, time, signature)) = signature {
-            out.extend([("x-ghost-key", base64::encode(key)), ("x-ghost-time", time.to_string()), ("x-ghost-sig", base64::encode(signature))]);
+            out.extend(headers(key, time, signature));
             if let Body::Piece { sha, length, .. } = &self.body {
                 out.extend([("x-ghost-body-sha256", sha.clone()), ("x-ghost-body-length", length.to_string())]);
             }

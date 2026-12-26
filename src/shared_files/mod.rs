@@ -45,7 +45,7 @@ impl Place {
     pub fn of(seed: &str) -> Option<Self> {
         let seed = unhex(seed).filter(|it| it.len() == 32)?;
         let made = |what| derive(&seed, what);
-        Some(Self { room: hex(&made("files room")[..16]), token: hex(&made("files token")), key: made("files key") })
+        Some(Self { room: hex(&made("files room")[..16]), token: hex(&made("files token")), key: made("files key").to_vec() })
     }
 }
 
@@ -60,7 +60,7 @@ pub fn seed_of_own(shared_key: &[u8]) -> String {
 pub fn key_of_own(seed: &str) -> Option<Vec<u8>> {
     // One under the curve's order. What is made is brought under it and never refused.
     const MOST: [u128; 2] = [0xffff_ffff_0000_0000_ffff_ffff_ffff_ffff, 0xbce6_faad_a717_9e84_f3b9_cac2_fc63_2550];
-    let made: [u8; 32] = derive(&unhex(seed)?, "my files signer").try_into().ok()?;
+    let made: [u8; 32] = derive(&unhex(seed)?, "my files signer").as_slice().try_into().ok()?;
     let [mut high, mut low] = [&made[..16], &made[16..]].map(|it| u128::from_be_bytes(it.try_into().expect("half of it")));
     if [high, low] >= MOST {
         let (rest, less) = low.overflowing_sub(MOST[1]);

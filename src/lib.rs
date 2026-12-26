@@ -11,6 +11,7 @@ mod door;
 pub mod wire;
 
 mod account;
+mod agents;
 mod automod;
 mod blocks;
 mod chats;
@@ -22,6 +23,7 @@ mod files;
 mod json;
 mod linked;
 mod list;
+mod locks;
 mod open_chat;
 mod packets;
 mod pictures;

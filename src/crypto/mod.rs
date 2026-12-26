@@ -21,9 +21,10 @@ pub use p256::{key_fits, new_key, public_key, sign, verify};
 pub use seals::CALLS as SEALS;
 pub use seals::{hkdf, hmac, keccak256, seal, seal_at, sha256, unseal};
 pub use stretch::CALLS as STRETCH;
-pub use stretch::pbkdf2;
 #[cfg(test)]
 pub use stretch::words_seed;
+pub use stretch::{argon2id, pbkdf2};
+use zeroize::Zeroizing;
 
 /// The name an account or a device goes by: the start of its key's hash, 32 hex digits. None for what can be no key of one.
 pub fn name_of(key: &[u8]) -> Option<String> {
@@ -40,9 +41,14 @@ pub fn signed_by(name: &str, key: &[u8], words: &[u8], signature: &[u8]) -> bool
     name_of(key).as_deref() == Some(name) && verify(key, words, signature)
 }
 
-/// A key for one purpose, named, out of a key that has others.
-pub fn derive(key: &[u8], purpose: &str) -> Vec<u8> {
-    hmac(key, format!("ghost-net {purpose}\u{1}").as_bytes())
+/// Whether two secrets are the same, told in the same time wherever they differ.
+pub fn same(a: &[u8], b: &[u8]) -> bool {
+    a.len() == b.len() && std::hint::black_box(a.iter().zip(b).fold(0, |all, (a, b)| all | (a ^ b))) == 0
+}
+
+/// A key for one purpose, named, out of a key that has others. Wiped once it is let go of.
+pub fn derive(key: &[u8], purpose: &str) -> Zeroizing<Vec<u8>> {
+    Zeroizing::new(hmac(key, format!("ghost-net {purpose}\u{1}").as_bytes()))
 }
 
 /// Random bytes that were never anyone else's. A test may say what they are ([`tests::fix`]).

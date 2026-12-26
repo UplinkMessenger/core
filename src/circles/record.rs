@@ -593,5 +593,5 @@ pub struct Channel {
 
 /// One of the things a seed comes to.
 pub(crate) fn derived(seed: &str, what: &str) -> Vec<u8> {
-    derive(&unhex(seed).unwrap_or_default(), what)
+    derive(&unhex(seed).unwrap_or_default(), what).to_vec()
 }

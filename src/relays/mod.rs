@@ -4,6 +4,7 @@
 pub mod address;
 pub mod choice;
 pub mod link;
+pub mod request;
 pub mod visit;
 pub mod wire;
 

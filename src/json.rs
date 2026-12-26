@@ -5,6 +5,7 @@ use crate::text::units;
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::fmt::Write;
+use zeroize::{Zeroize, Zeroizing};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Json {
@@ -138,6 +139,27 @@ impl Json {
         }
     }
 
+    /// The text of it where it holds a secret: wiped once it was used, and given its whole room at once, since a text that
+    /// grows leaves what it had so far behind in memory.
+    pub fn secret(&self) -> Zeroizing<String> {
+        let mut to = Zeroizing::new(String::with_capacity(self.room()));
+        self.write(&mut to);
+        to
+    }
+
+    /// How long its text is at the most.
+    fn room(&self) -> usize {
+        let of = |text: &str| 2 + text.bytes().map(|c| if c < b' ' || c == b'"' || c == b'\\' { 6 } else { 1 }).sum::<usize>();
+        match self {
+            Self::Null | Self::Bool(_) => 5,
+            Self::Int(_) | Self::Real(_) => 32,
+            Self::Text(it) => of(it),
+            Self::Halves(it) => 2 + 6 * it.len(),
+            Self::List(all) => 2 + all.iter().map(|one| one.room() + 1).sum::<usize>(),
+            Self::Map(it) => 2 + it.0.iter().map(|(key, one)| of(key) + one.room() + 2).sum::<usize>(),
+        }
+    }
+
     /// The same with every map in it sorted by its keys, as what is signed is written.
     #[must_use]
     pub fn sorted(&self) -> Self {
@@ -149,6 +171,19 @@ impl Json {
                 Self::Map(Map(all))
             }
             _ => self.clone(),
+        }
+    }
+}
+
+/// Every text in it is overwritten, before the memory it was in is given back.
+impl Zeroize for Json {
+    fn zeroize(&mut self) {
+        match self {
+            Self::Text(it) => it.zeroize(),
+            Self::Halves(it) => it.zeroize(),
+            Self::List(all) => all.iter_mut().for_each(Zeroize::zeroize),
+            Self::Map(it) => it.0.iter_mut().for_each(|(_, one)| one.zeroize()),
+            Self::Null | Self::Bool(_) | Self::Int(_) | Self::Real(_) => {}
         }
     }
 }
