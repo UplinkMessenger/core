@@ -481,10 +481,11 @@ impl Session {
         self.interrupt(now);
         let was = std::mem::replace(&mut self.stage, Stage::Left);
         self.leave_whispers();
-        if was == Stage::In {
-            if !quiet {
-                self.play_end();
-            }
+        if was == Stage::In && !quiet {
+            self.play_end();
+        }
+        // The relay also holds a room while it waits for an answer to the join.
+        if matches!(was, Stage::Relay(_) | Stage::In) {
             self.out.push(Do::Exit);
         }
         for at in 0..self.people.len() {
