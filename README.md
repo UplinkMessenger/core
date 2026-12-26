@@ -85,6 +85,8 @@ The files in [vectors](vectors/) are what other implementations made, for the co
 
 [Work addresses](vectors/work_v1.json) are hand-written examples for the Dart and Rust readers. Each row gives an address and its service, kind, identifier, account, part, uncertainty and lookup key, or null. Message rows give the text, limit and ordered keys.
 
+[Work accounts and replies](vectors/work_reads_v1.json) cover the vault's field order, HTTP status and retry counts, and how a GraphQL answer is read. These examples also await replay.
+
 ## In a browser
 
 A page has to fetch the core before it can ask it anything, so an app does three things:
