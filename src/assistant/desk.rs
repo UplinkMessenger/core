@@ -67,11 +67,15 @@ pub struct Desk {
     pub setup: Setup,
     /// Whether there is a key to the service here.
     pub has_key: bool,
-    is_on: bool,
+    pub(super) is_on: bool,
     work: BTreeMap<String, Work>,
     /// The tasks it is about to take: when, and how old the state is that it saw.
     claims: BTreeMap<String, (i64, i64)>,
     ready_at: i64,
+    pub(super) claim_wait: i64,
+    pub(super) beat: i64,
+    pub(super) doing_every: i64,
+    pub(super) ready_every: Option<i64>,
     pub jobs: Vec<(String, Job)>,
 }
 
@@ -94,7 +98,26 @@ struct Work {
 impl Desk {
     pub fn new(device: &str, setup: Setup) -> Self {
         let (work, claims) = (BTreeMap::new(), BTreeMap::new());
-        Self { device: device.into(), setup, has_key: false, is_on: false, work, claims, ready_at: 0, jobs: Vec::new() }
+        Self {
+            device: device.into(),
+            setup,
+            has_key: false,
+            is_on: false,
+            work,
+            claims,
+            ready_at: 0,
+            claim_wait: CLAIM,
+            beat: BEAT,
+            doing_every: DOING,
+            ready_every: Some(READY),
+            jobs: Vec::new(),
+        }
+    }
+
+    /// Whether this computer has a key, just checked by the host.
+    pub fn ready(&mut self, has_key: bool, now: i64) {
+        self.has_key = has_key;
+        self.ready_at = now;
     }
 
     /// The tasks that are worked on here.
@@ -131,7 +154,7 @@ impl Desk {
             return self.settle(chat, now);
         }
         if self.ready_at <= now {
-            self.ready_at = now.saturating_add(READY);
+            self.ready_at = self.ready_every.map_or(i64::MAX, |ms| now.saturating_add(ms));
             let is_ready = self.has_key && self.setup.runs_here;
             chat.set_here(is_ready.then_some(self.device.as_str()));
             chat.retry();
@@ -145,9 +168,12 @@ impl Desk {
             // A task goes to a computer that has a key, where there is one. Else it is taken, to say what is missing.
             let is_for_another = !self.has_key && chat.ready(now).iter().any(|it| *it != self.device);
             if self.setup.runs_here && !is_full && !is_for_another && !self.work.contains_key(&task) {
-                let wait = i64::from(u16::from_le_bytes(crate::crypto::random())) * CLAIM / 65_536;
-                self.claims.entry(task).or_insert_with_key(|task| (now + wait, chat.state(task).at));
+                let wait = i64::from(u16::from_le_bytes(crate::crypto::random())) * self.claim_wait / 65_536;
+                self.claims.entry(task).or_insert_with_key(|task| (now.saturating_add(wait), chat.state(task).at));
             }
+        }
+        if self.claim_wait == 0 {
+            self.claim(chat, now);
         }
         self.settle(chat, now);
     }
@@ -156,10 +182,10 @@ impl Desk {
     pub fn next(&self, chat: &Chat, now: i64) -> Option<i64> {
         let work = self.work.values().filter(|it| !it.is_stopped);
         let work = work.map(|it| {
-            let says = it.said_at.saturating_add(if it.is_new { DOING } else { BEAT });
+            let says = it.said_at.saturating_add(if it.is_new { self.doing_every } else { self.beat });
             it.run.as_ref().and_then(Run::next).map_or(says, |at| at.min(says))
         });
-        let all = work.chain(self.claims.values().map(|it| it.0)).chain([self.ready_at]).chain(chat.wake(now));
+        let all = work.chain(self.claims.values().map(|it| it.0)).chain(self.ready_every.map(|_| self.ready_at)).chain(chat.wake(now));
         all.min().filter(|_| self.is_on)
     }
 
@@ -171,6 +197,11 @@ impl Desk {
     fn look_at(&mut self, task: &str, chat: &mut Chat, now: i64) {
         let state = chat.state(task);
         let Some(work) = self.work.get_mut(task).filter(|it| !it.is_stopped) else { return };
+        // A cleared chat must stay empty when its last question finishes.
+        if chat.message(task).is_none() {
+            work.is_yielded = true;
+            return self.kill(task);
+        }
         match state.status {
             TaskStatus::Stopped => return self.kill(task),
             TaskStatus::Running if !state.runner.is_empty() && state.runner != self.device => {
@@ -182,7 +213,7 @@ impl Desk {
             _ => {}
         }
         let Some(work) = self.work.get_mut(task) else { return };
-        if now >= work.said_at.saturating_add(if work.is_new { DOING } else { BEAT }) {
+        if now >= work.said_at.saturating_add(if work.is_new { self.doing_every } else { self.beat }) {
             self.tell(task, chat, now);
         }
         if let Some(run) = self.work.get_mut(task).and_then(|it| it.run.as_mut()) {
@@ -231,7 +262,12 @@ impl Desk {
         for (task, (_, at)) in due {
             let mut state = chat.state(&task);
             // Another computer took it meanwhile, or it was stopped.
-            if state.status == TaskStatus::Waiting && state.at == at && chat.message(&task).is_some() {
+            if self.setup.runs_here
+                && state.status == TaskStatus::Waiting
+                && state.at == at
+                && chat.message(&task).is_some()
+                && (self.has_key || !chat.ready(now).iter().any(|it| *it != self.device))
+            {
                 (state.status, state.runner, state.doing) = (TaskStatus::Running, self.device.clone(), "Starting".into());
                 chat.say(state, now);
                 let mut work = Work { said_at: now, ..Work::default() };
@@ -343,7 +379,7 @@ impl Desk {
             Do::Doing(_) | Do::Said(_) if work.is_stopped => {}
             Do::Doing(doing) => {
                 (work.doing, work.is_new) = (doing, true);
-                if now >= work.said_at.saturating_add(DOING) {
+                if work.doing == "Thinking" && chat.state(task).doing == "Starting" || now >= work.said_at.saturating_add(self.doing_every) {
                     self.tell(task, chat, now);
                 }
             }
@@ -687,6 +723,18 @@ mod tests {
         it.hears(&state(&third, "waiting", "", it.now + 5));
         assert_eq!((it.status(&third), it.chat.state(&third).runner), (TaskStatus::Running, "desk".into()));
         assert_eq!(it.desk.at_work().collect::<Vec<_>>(), [&third]);
+    }
+
+    #[test]
+    fn clearing_a_chat_while_a_task_runs_drops_its_answer() {
+        let mut it = Bench::new();
+        let task = it.write("Do it", None);
+        it.begin(&task, Kept::default());
+        it.chat.clear();
+        assert_eq!(it.done(&task), [Job::Close, Job::Do(Do::LetGo), Job::Do(Do::Over(End::Stopped))]);
+        assert!(it.chat.messages().is_empty());
+        assert!(it.chat.states.is_empty());
+        assert_eq!(it.desk.at_work().count(), 0);
     }
 
     #[test]

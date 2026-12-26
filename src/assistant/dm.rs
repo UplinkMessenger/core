@@ -10,7 +10,7 @@ use crate::json;
 use crate::json::{Json, Map};
 use crate::names;
 use crate::text::units;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 /// The most messages kept. Past it the oldest tasks go, with their threads.
 pub(super) const MOST: usize = 600;
@@ -209,7 +209,11 @@ pub struct Chat {
     /// Which tasks were put away or taken back, and when.
     pub(super) away: BTreeMap<String, (bool, i64)>,
     /// When each task's state was last said here, or heard of.
-    seen: HashMap<String, i64>,
+    pub(super) seen: HashMap<String, i64>,
+    pub(super) changed: BTreeSet<String>,
+    pub(super) changed_messages: BTreeSet<String>,
+    pub(super) written_rows: bool,
+    pub(super) reset: bool,
     /// The other computers that are ready for tasks, and when each last said so.
     ready: BTreeMap<String, i64>,
     /// This one's name, while it is.
@@ -241,6 +245,10 @@ impl Chat {
             states: BTreeMap::new(),
             away: BTreeMap::new(),
             seen: HashMap::new(),
+            changed: BTreeSet::new(),
+            changed_messages: BTreeSet::new(),
+            written_rows: false,
+            reset: false,
             ready: BTreeMap::new(),
             here: None,
             written: 0,
@@ -340,9 +348,9 @@ impl Chat {
     pub fn last_ready(&self) -> Option<i64> {
         self.ready.values().max().copied()
     }
-    /// When none of the others is ready any more, unless one says so again.
+    /// When the next computer expires, unless it says it is ready again.
     pub fn wake(&self, now: i64) -> Option<i64> {
-        self.last_ready().map(|at| at.saturating_add(READY)).filter(|at| *at > now)
+        self.ready.values().map(|at| at.saturating_add(READY)).filter(|at| *at > now).min()
     }
 
     // What happens in it.
@@ -394,6 +402,7 @@ impl Chat {
 
     fn set(&mut self, mut it: Standing, now: i64) {
         it.at = self.states.get(&it.task).map_or(now, |had| now.max(had.at.saturating_add(1)));
+        self.changed.insert(it.task.clone());
         self.seen.insert(it.task.clone(), now);
         self.states.insert(it.task.clone(), it);
     }
@@ -442,6 +451,7 @@ impl Chat {
             if had.is_none_or(|had| it.at > had.at) {
                 let is_kept = !had.is_some_and(|had| had.only_doing(&it));
                 let task = it.task.clone();
+                self.changed.insert(task.clone());
                 self.seen.insert(task.clone(), now);
                 self.states.insert(task.clone(), it);
                 if is_kept {
@@ -500,6 +510,12 @@ impl Chat {
         ] {
             ids.iter().for_each(|id| self.shelf.remove(kind, id));
         }
+        self.reset = true;
+        self.written_rows = true;
+        self.changed.clear();
+        self.changed_messages.clear();
+        self.going.clear();
+        self.again = None;
         self.seen.clear();
         self.owed.clear();
     }
@@ -515,6 +531,8 @@ impl Chat {
             // What is said of tasks that are not here goes the same way.
             while self.messages.len() > MOST {
                 let it = self.messages.remove(0);
+                self.changed_messages.insert(it.id.clone());
+                self.changed.insert(it.id.clone());
                 self.shelf.remove(MESSAGE, &it.id);
             }
         }
@@ -522,6 +540,8 @@ impl Chat {
 
     fn let_go(&mut self, task: &str) {
         for gone in self.messages.extract_if(.., |it| it.id == task || it.root.as_deref() == Some(task)) {
+            self.changed_messages.insert(gone.id.clone());
+            self.changed.insert(gone.id.clone());
             self.shelf.remove(MESSAGE, &gone.id);
         }
         self.forget(STATE, task);
@@ -531,6 +551,7 @@ impl Chat {
     fn forget(&mut self, kind: Kind, task: &str) {
         let had = if kind == STATE { self.states.remove(task).is_some() } else { self.away.remove(task).is_some() };
         if had {
+            self.changed.insert(task.into());
             self.shelf.remove(kind, task);
         }
         self.seen.remove(task);
@@ -570,6 +591,11 @@ impl Chat {
 
     pub(super) fn keep(&mut self, kind: Kind, id: &str) {
         if let Some(row) = self.row(kind, id) {
+            if kind == MESSAGE {
+                self.changed_messages.insert(id.into());
+            }
+            self.changed.insert(id.into());
+            self.written_rows = true;
             self.shelf.put(kind, id, &row.to_string());
         }
     }

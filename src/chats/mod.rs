@@ -145,6 +145,8 @@ calls! {
             chats_closed(core);
             *core.chats = Chats::default();
             *core.rooms = Rooms::default();
+            core.none_later("assistant/");
+            core.assistants.close();
             #[cfg(not(target_family = "wasm"))]
             drop(core.database.take());
         }

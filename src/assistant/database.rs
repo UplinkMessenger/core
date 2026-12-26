@@ -8,18 +8,18 @@ pub const TABLES: &str = "
 ";
 
 /// The chat of this name in it.
-pub struct Shelved(pub Database, pub &'static str);
+pub struct Shelved(pub Database, pub String);
 
 impl Shelf for Shelved {
     fn all(&self, kind: Kind) -> Vec<(String, String)> {
         let sql = "SELECT id, body FROM assistant_rows WHERE chat = ?1 AND kind = ?2";
-        self.0.find(sql, [self.1, kind], |row| Ok((row.get(0)?, row.get(1)?)))
+        self.0.find(sql, [self.1.as_str(), kind], |row| Ok((row.get(0)?, row.get(1)?)))
     }
     fn put(&mut self, kind: Kind, id: &str, body: &str) {
-        self.0.change("REPLACE INTO assistant_rows (chat, kind, id, body) VALUES (?1, ?2, ?3, ?4)", [self.1, kind, id, body]);
+        self.0.change("REPLACE INTO assistant_rows (chat, kind, id, body) VALUES (?1, ?2, ?3, ?4)", [self.1.as_str(), kind, id, body]);
     }
     fn remove(&mut self, kind: Kind, id: &str) {
-        self.0.change("DELETE FROM assistant_rows WHERE chat = ?1 AND kind = ?2 AND id = ?3", [self.1, kind, id]);
+        self.0.change("DELETE FROM assistant_rows WHERE chat = ?1 AND kind = ?2 AND id = ?3", [self.1.as_str(), kind, id]);
     }
 
     fn commit(&mut self) -> Vec<Block> {

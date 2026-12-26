@@ -5,6 +5,7 @@
 //!
 //! A turn that fails takes its core with it, half changed as it may be. Whoever runs it opens another from what was
 //! kept, which has everything but that turn.
+use crate::assistant::{Assistant, Assistants, TaskWay};
 use crate::blocks::Block;
 use crate::calls::Outcome;
 use crate::chats::{ChatState, Chats};
@@ -73,7 +74,12 @@ calls! {
         }
         /// What was kept by a part of it that begins next.
         pub fn _know(core: &mut Core, kept: Vec<Kept>, blocks: Vec<Block>) {
-            core.kept.extend(kept.into_iter().map(|one| (one.name, one.value)));
+            // A read mark can also arrive while the part is open.
+            for one in kept {
+                if !Assistants::read_changed(core, &one.name, &one.value) {
+                    core.kept.insert(one.name, one.value);
+                }
+            }
             core.blocks = blocks;
         }
         /// Ends, and lets go of the files it had open. The next that comes for it is a new beginning.
@@ -150,6 +156,12 @@ pub struct Question {
 }
 
 questions! {
+    /// A task for a local model. None ends the pending request.
+    pub fn assistant_local(number: u32, body: Option<&str>);
+    /// Work for a task on this computer. A command's answer carries its number, even where it took minutes.
+    pub fn assistant_job(who: Assistant, job: crate::assistant::jobs::TaskJob);
+    /// A sealed message for the other devices of this account.
+    pub fn assistant_send(who: Assistant, kind: &str, body: &str, way: TaskWay) -> bool;
     /// Sends `body`, a JSON object, to the account's own devices as a `kind` of envelope: kept for those that are away,
     /// or for those that are there alone. Whether it went.
     pub fn send_mine(kind: &str, body: &str, keep: bool) -> bool;
@@ -426,6 +438,8 @@ macro_rules! engines {
 }
 
 engines! {
+    /// The chats with assistants and the tasks taken here.
+    assistants: Assistants,
     /// The order of the rail.
     rail: rail::Order,
     /// Conversations with friends.
