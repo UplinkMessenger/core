@@ -25,6 +25,7 @@ mod recording;
 mod relays;
 mod running;
 pub mod search;
+mod signed;
 mod spaces;
 mod strangers;
 mod text;
