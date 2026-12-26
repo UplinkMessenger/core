@@ -31,6 +31,18 @@ fn begin_after(begins: u32) -> i64 {
     }
 }
 
+#[test]
+fn check_deadlines() {
+    let times = Json::read(include_str!("../../vectors/signin_timing_v1.json")).unwrap();
+    assert_eq!(times.get("slow").and_then(Json::int), Some(LONGER));
+    assert_eq!(times.get("visible").and_then(Json::int), Some(EVERY[0]));
+    assert_eq!(times.get("away").and_then(Json::int), Some(EVERY[1]));
+    for case in times.get("again").unwrap().list().unwrap() {
+        let row = case.list().unwrap();
+        assert_eq!(begin_after(row[0].int().unwrap() as u32), row[1].int().unwrap());
+    }
+}
+
 /// How a network's connection stands.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Stands {

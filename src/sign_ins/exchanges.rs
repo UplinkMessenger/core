@@ -268,6 +268,17 @@ const PATIENCE: i64 = 6 * SECOND;
 /// How many linkings whose code was closed are remembered.
 const CLOSED: usize = 32;
 
+#[test]
+fn sign_in_deadlines() {
+    let times = Json::read(include_str!("../../vectors/signin_timing_v1.json")).unwrap();
+    let ms = |key| times.get(key).unwrap().int().unwrap();
+    assert_eq!(PATIENCE, ms("codeWait"));
+    assert_eq!(FORGOTTEN, ms("codeForget"));
+    assert_eq!(Approval::AGAIN, ms("approvalRetry"));
+    assert_eq!(i64::from(Approval::TRIES), ms("approvalTries"));
+    assert_eq!(Approval::PATIENCE, ms("approvalWait"));
+}
+
 /// A phone's code, for this computer to draw.
 #[derive(Clone, PartialEq)]
 pub struct Code {

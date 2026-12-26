@@ -11,6 +11,7 @@
 #![allow(dead_code)] // until the app asks it
 pub mod checks;
 pub mod exchanges;
+mod help;
 pub mod kept;
 pub mod rules;
 pub mod switches;

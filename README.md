@@ -83,6 +83,8 @@ Eight things live in one so far: the order of the app's rail ([src/rail.rs](src/
 
 The files in [vectors](vectors/) are what other implementations made, for the core to be held to. A comment that names a file under `lib/` means the app's.
 
+[Sign-in timing](vectors/signin_timing_v1.json) gives hand-written deadlines in milliseconds and the manual checks accepted at each time. The app and core use the same cases.
+
 ## In a browser
 
 A page has to fetch the core before it can ask it anything, so an app does three things:
