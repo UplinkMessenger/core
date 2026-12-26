@@ -7,35 +7,74 @@
 use crate::json;
 use crate::json::{Json, Map};
 use crate::text::{fold, units};
+use crate::{calls, wire};
 use std::collections::{HashMap, HashSet};
 
-/// A channel where the service has it.
-#[derive(Clone, Debug, Default)]
-pub struct Placed {
-    pub id: String,
-    pub group: String,
-    pub group_name: String,
-    pub group_position: i64,
-    /// Among those of its group, with voice channels numbered apart from the rest.
-    pub position: i64,
-    pub name: String,
-    pub voice: bool,
+wire! {
+    /// A channel where the service has it.
+    pub struct PlacedChannel {
+        pub id: String,
+        pub group: String,
+        pub group_name: String,
+        pub group_position: i64,
+        /// Among those of its group, with voice channels numbered apart from the rest.
+        pub position: i64,
+        pub name: String,
+        pub voice: bool,
+    }
+
+    /// A group as it is drawn.
+    pub struct ChannelGroup {
+        pub id: String,
+        pub name: String,
+        /// Made by the person.
+        pub own: bool,
+        /// Its channels in order.
+        pub channels: Vec<String>,
+    }
 }
 
-/// A group as it is drawn.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Group {
-    pub id: String,
-    pub name: String,
-    /// Made by the person.
-    pub own: bool,
-    /// Its channels in order.
-    pub channels: Vec<String>,
+calls! {
+    now {
+        /// Channels in their groups, by what is kept of what the person changed.
+        pub fn channel_groups(kept: &str, channels: Vec<PlacedChannel>) -> Vec<ChannelGroup> {
+            Layout::read(kept).arrange(&channels)
+        }
+        /// What is to be kept once a channel was put into a group as drawn now, before another one or at its end.
+        pub fn channel_moved(kept: &str, drawn: Vec<ChannelGroup>, channel: &str, group: &str, before: Option<&str>) -> String {
+            changed(kept, |it| it.move_channel(&drawn, channel, group, before))
+        }
+        /// The same once a group was put at a place among those drawn now.
+        pub fn channel_group_moved(kept: &str, drawn: Vec<ChannelGroup>, group: &str, to: u32) -> String {
+            changed(kept, |it| it.move_group(&drawn, group, to as usize))
+        }
+        /// The same once a row was moved in the list as one column, with each group's heading over its channels.
+        pub fn channel_row_moved(kept: &str, drawn: Vec<ChannelGroup>, from: u32, to: u32) -> String {
+            changed(kept, |it| it.move_row(&drawn, from as usize, to as usize))
+        }
+        /// The same once the person made a group, the last of all.
+        pub fn channel_group_made(kept: &str, drawn: Vec<ChannelGroup>, id: &str, name: &str) -> String {
+            changed(kept, |it| it.add_group(&drawn, id, name))
+        }
+        pub fn channel_group_named(kept: &str, group: &str, name: &str) -> String {
+            changed(kept, |it| it.rename_group(group, name))
+        }
+        /// The same once the person took a group of theirs away.
+        pub fn channel_group_dropped(kept: &str, group: &str) -> String {
+            changed(kept, |it| it.remove_group(group))
+        }
+    }
+}
+
+fn changed(kept: &str, change: impl FnOnce(&mut Layout)) -> String {
+    let mut it = Layout::read(kept);
+    change(&mut it);
+    it.text()
 }
 
 /// What the person changed of one workspace's list.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct Layout {
+#[derive(Default, PartialEq)]
+struct Layout {
     /// The groups in the order they were left in.
     groups: Vec<String>,
     /// The group of each channel that was moved.
@@ -61,7 +100,7 @@ fn put<T>(all: &mut Pairs<T>, name: &str, one: T) {
 
 impl Layout {
     /// An empty one for what makes no sense.
-    pub fn read(text: &str) -> Self {
+    fn read(text: &str) -> Self {
         let json = Json::read(text).unwrap_or(Json::Null);
         let texts = |it: Option<&Json>| it.and_then(Json::list).unwrap_or_default().iter().filter_map(|it| Some(it.text()?.into())).collect();
         let pairs = |key: &str| json.get(key).and_then(Json::map).map(|it| it.0.as_slice()).unwrap_or_default();
@@ -75,7 +114,7 @@ impl Layout {
     }
 
     /// Empty where nothing was changed.
-    pub fn text(&self) -> String {
+    fn text(&self) -> String {
         if *self == Self::default() {
             return String::new();
         }
@@ -86,7 +125,7 @@ impl Layout {
 
     /// Channels in their groups: those the person placed first and as they were left, then the rest as the service has
     /// them. A group of the person's is there with nothing in it too, so that something can be put in it.
-    pub fn arrange(&self, channels: &[Placed]) -> Vec<Group> {
+    fn arrange(&self, channels: &[PlacedChannel]) -> Vec<ChannelGroup> {
         let mut service: Pairs<(i64, &str)> = Vec::new();
         for it in channels {
             if of(&service, &it.group).is_none() {
@@ -97,7 +136,7 @@ impl Layout {
         service.sort_by(|a, b| a.1.0.cmp(&b.1.0).then_with(|| units::order(&a.0, &b.0)));
         let exists = |group: &str| group.is_empty() || of(&service, group).is_some() || of(&self.own, group).is_some();
         let moved: HashMap<_, _> = self.placed.iter().map(|it| (it.0.as_str(), it.1.as_str())).collect();
-        let mut members: HashMap<&str, Vec<&Placed>> = HashMap::new();
+        let mut members: HashMap<&str, Vec<&PlacedChannel>> = HashMap::new();
         for it in channels {
             let group = moved.get(it.id.as_str()).copied().filter(|group| exists(group)).unwrap_or(&it.group);
             members.entry(group).or_default().push(it);
@@ -124,13 +163,13 @@ impl Layout {
             });
             let name = own.map(String::as_str).or_else(|| Some(of(&service, id)?.1)).unwrap_or_default();
             let channels = channels.into_iter().map(|it| it.id.clone()).collect();
-            drawn.push(Group { id: id.into(), name: name.into(), own: own.is_some(), channels });
+            drawn.push(ChannelGroup { id: id.into(), name: name.into(), own: own.is_some(), channels });
         }
         drawn
     }
 
     /// Puts a channel into a group as drawn now, before another one or at its end.
-    pub fn move_channel(&mut self, drawn: &[Group], channel: &str, group: &str, before: Option<&str>) {
+    fn move_channel(&mut self, drawn: &[ChannelGroup], channel: &str, group: &str, before: Option<&str>) {
         self.keep_groups(drawn);
         for it in drawn {
             put(&mut self.order, &it.id, it.channels.iter().filter(|it| *it != channel).cloned().collect());
@@ -143,7 +182,7 @@ impl Layout {
     }
 
     /// Puts a group at a place among those drawn now.
-    pub fn move_group(&mut self, drawn: &[Group], group: &str, to: usize) {
+    fn move_group(&mut self, drawn: &[ChannelGroup], group: &str, to: usize) {
         self.keep_groups(drawn);
         self.groups.retain(|it| it != group);
         self.groups.insert(to.min(self.groups.len()), group.into());
@@ -152,7 +191,7 @@ impl Layout {
     /// A move in the list as one column: each group's heading, and its channels under it. The row at `from` is put where
     /// `to` is once it is taken out. A heading takes its channels along, and a channel goes into the group whose heading
     /// is above it.
-    pub fn move_row(&mut self, drawn: &[Group], from: usize, to: usize) {
+    fn move_row(&mut self, drawn: &[ChannelGroup], from: usize, to: usize) {
         let mut rows: Vec<(&str, Option<&str>)> = Vec::new();
         for group in drawn {
             rows.push((&group.id, None));
@@ -174,20 +213,20 @@ impl Layout {
     }
 
     /// Makes a group of the person's, the last of all.
-    pub fn add_group(&mut self, drawn: &[Group], id: &str, name: &str) {
+    fn add_group(&mut self, drawn: &[ChannelGroup], id: &str, name: &str) {
         put(&mut self.own, id, name.into());
         self.keep_groups(drawn);
         self.groups.push(id.into());
     }
 
-    pub fn rename_group(&mut self, group: &str, name: &str) {
+    fn rename_group(&mut self, group: &str, name: &str) {
         if of(&self.own, group).is_some() {
             put(&mut self.own, group, name.into());
         }
     }
 
     /// Takes away a group the person made. Its channels go back to where the service has them.
-    pub fn remove_group(&mut self, group: &str) {
+    fn remove_group(&mut self, group: &str) {
         if of(&self.own, group).is_some() {
             self.own.retain(|it| it.0 != group);
             self.groups.retain(|it| it != group);
@@ -197,7 +236,7 @@ impl Layout {
     }
 
     /// The groups are kept in the order they are drawn in, all of them, so that moving one leaves the rest where they are.
-    fn keep_groups(&mut self, drawn: &[Group]) {
+    fn keep_groups(&mut self, drawn: &[ChannelGroup]) {
         let mut now: Vec<_> = drawn.iter().map(|it| it.id.clone()).collect();
         for group in std::mem::take(&mut self.groups) {
             if !now.contains(&group) {

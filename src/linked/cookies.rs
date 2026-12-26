@@ -3,9 +3,30 @@
 use super::said;
 use crate::json::Json;
 use crate::text::{is_gap, units};
+use crate::{calls, wire};
 
-/// The cookies in what was pasted, by name. Only those `wanted`; all of them where none is named.
-pub fn cookies_in(pasted: &str, wanted: &[&str]) -> Vec<(String, String)> {
+wire! {
+    pub struct Cookie {
+        pub name: String,
+        pub value: String,
+    }
+}
+
+calls! {
+    now {
+        /// The cookies in what was pasted. Only those `wanted`; all of them where none is named.
+        pub fn cookies_in(pasted: &str, wanted: Vec<&str>) -> Vec<Cookie> {
+            cookies(pasted, &wanted)
+        }
+        /// The token in what was pasted, for a service that signs in with one beside its cookies: Slack's wherever it is,
+        /// else what a copied request is authorized with, which is Discord's, else a token pasted alone.
+        pub fn token_in(pasted: &str) -> Option<String> {
+            token(pasted)
+        }
+    }
+}
+
+fn cookies(pasted: &str, wanted: &[&str]) -> Vec<Cookie> {
     let text = units::trim(pasted);
     let mut found = Found { wanted, all: Vec::new() };
     if let Some(Json::Map(all)) = text.starts_with('{').then(|| Json::read(text)).flatten() {
@@ -28,7 +49,7 @@ pub fn cookies_in(pasted: &str, wanted: &[&str]) -> Vec<(String, String)> {
 
 struct Found<'a> {
     wanted: &'a [&'a str],
-    all: Vec<(String, String)>,
+    all: Vec<Cookie>,
 }
 
 impl Found<'_> {
@@ -36,9 +57,9 @@ impl Found<'_> {
         if value.is_empty() || (!self.wanted.is_empty() && !self.wanted.contains(&name)) {
             return;
         }
-        match self.all.iter_mut().find(|had| had.0 == name) {
-            Some(had) => had.1 = value.into(),
-            None => self.all.push((name.into(), value.into())),
+        match self.all.iter_mut().find(|had| had.name == name) {
+            Some(had) => had.value = value.into(),
+            None => self.all.push(Cookie { name: name.into(), value: value.into() }),
         }
     }
     /// The cookies of `name=value; name=value`.
@@ -99,9 +120,7 @@ fn lines(text: &str) -> impl Iterator<Item = &str> {
     [text].into_iter().chain(text.match_indices(ends_line).map(|(at, end)| &text[at + end.len()..]))
 }
 
-/// The token in what was pasted, for a service that signs in with one beside its cookies: Slack's wherever it is, else
-/// what a copied request is authorized with, which is Discord's, else a token pasted alone.
-pub fn token_in(pasted: &str) -> Option<String> {
+fn token(pasted: &str) -> Option<String> {
     let text = units::trim(pasted);
     let of_slack = |c: char| c.is_ascii_alphanumeric() || c == '-';
     if let Some((at, _)) = text.match_indices("xoxc-").find(|(at, mark)| text[at + mark.len()..].starts_with(of_slack)) {

@@ -1,6 +1,5 @@
 //! What the screens are given of a linked account. Where one says something in words of its own ("Photo", "You"), it is
 //! given a code here, and has the words in the person's language.
-use crate::strangers::{ScamSign, scam_signs};
 use crate::{names, wire};
 
 names! {
@@ -46,6 +45,8 @@ names! {
         Already,
         /// The service did not say that it is done, though it did not say no.
         Unsure,
+        /// It took too long to answer. It may have been done.
+        Late,
     }
 }
 
@@ -69,6 +70,8 @@ wire! {
         /// Pinned, and put away in the archive, at the network itself.
         pub pinned: bool,
         pub archived: bool,
+        /// Whether it is in the network's own list of chats. One that isn't may still be looked at.
+        pub listed: bool,
         /// The account was asked into it and has not answered. Writing in it is an answer.
         pub invite: bool,
         /// The network's own account or a bot, and no person.
@@ -199,6 +202,10 @@ wire! {
         pub cards: Vec<LinkedCard>,
         /// Whether its words are only what the cards say.
         pub cards_only: bool,
+        /// Whether it stays where it is, as far as is known: nobody set it to go by itself.
+        pub stays: bool,
+        /// Whether the account can take it back for everyone.
+        pub unsends: bool,
     }
 
     /// A Slack workspace or a Discord server.
@@ -217,13 +224,6 @@ wire! {
         /// Muted at the service, for a while where that says until when.
         pub muted: bool,
         pub muted_until: Option<i64>,
-    }
-
-    /// How much waits in a workspace: chats not read, and how often they name the account.
-    pub struct LinkedWaiting {
-        pub workspace: String,
-        pub unread: u32,
-        pub mentions: u32,
     }
 
     /// A channel, or a thread or a forum's post on Discord, which stands under its `parent`.
@@ -286,6 +286,16 @@ wire! {
         pub voice: bool,
     }
 
+    /// Where a file that was shown may be on this device.
+    pub struct LinkedPlace {
+        /// Itself, or the copy of one that was sent from here.
+        pub local: Option<String>,
+        /// What one that was brought here is called in the folder of the account's files.
+        pub name: String,
+        /// How long it is; nought where that isn't known.
+        pub size: i64,
+    }
+
     /// A message a search found, with the chat it is in.
     pub struct LinkedFound {
         pub chat: String,
@@ -299,15 +309,13 @@ wire! {
         pub refusal: Option<LinkedRefusal>,
         /// The helper's own words for why not.
         pub words: String,
-        /// The chat it made, opened or found.
+        /// The chat it made, opened or found, or in which a file that was sent shows.
         pub chat: Option<String>,
         pub found: Vec<LinkedFound>,
         pub people: Vec<LinkedPerson>,
         pub group: Option<LinkedGroup>,
         /// What the page after this one is asked for by; empty after the last.
         pub next: String,
-        /// How many of the files went.
-        pub sent: u32,
     }
 
     /// A group as its network has it, with what the account may do there.
@@ -357,20 +365,6 @@ wire! {
         pub admins_edit: Option<bool>,
         pub admins_add: Option<bool>,
         pub leave: bool,
-    }
-
-    /// An alert of a chat on another network.
-    pub struct LinkedAlert {
-        /// Its own name, which also says what a press on it opens.
-        pub key: String,
-        pub network: String,
-        pub title: String,
-        /// What was said. Neither this nor a kind for a message with only a picture or a file.
-        pub said: String,
-        pub kind: Option<MediaKind>,
-        pub group: bool,
-        /// How many messages wait there.
-        pub count: u32,
     }
 
     /// Someone in a workspace.
@@ -464,35 +458,4 @@ impl MediaKind {
             _ => Self::File,
         }
     }
-}
-
-/// Why a chat is put with the scams.
-#[derive(Clone, Debug, PartialEq)]
-pub enum Scam {
-    /// The network itself says so of who it is with, in these words.
-    Marked(String),
-    /// It calls itself Telegram, there, and is not.
-    Pretends,
-    /// What a stranger's name and newest words show.
-    Signs(Vec<ScamSign>),
-}
-
-/// Whether a chat is a scam by all that is seen of it. A group is never one, nor a chat the account wrote in last.
-pub fn scam_of(network: &str, chat: &LinkedChat) -> Option<Scam> {
-    if chat.group {
-        return None;
-    }
-    if let Some(flag) = &chat.flag {
-        return Some(Scam::Marked(flag.clone()));
-    }
-    if chat.from_me {
-        return None;
-    }
-    let mut signs = scam_signs(&chat.title, &chat.said);
-    let had = signs.len();
-    signs.retain(|it| *it != ScamSign::Telegram);
-    if signs.len() < had && !chat.service && network == "telegram" {
-        return Some(Scam::Pretends);
-    }
-    (chat.stranger && !signs.is_empty()).then_some(Scam::Signs(signs))
 }

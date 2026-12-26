@@ -111,13 +111,13 @@ pub fn read(telegram: &Telegram, content: &Json, from: Option<i64>, mine: bool) 
     it
 }
 
-/// A message as the line of its chat: its words, or else what it has in place of them.
-pub fn line(telegram: &Telegram, message: &Json) -> (String, Option<MediaKind>) {
+/// A message as the line of its chat: its words, or else what it has in place of them; and whether it is Telegram's own.
+pub fn line(telegram: &Telegram, message: &Json) -> (String, Option<MediaKind>, bool) {
     let from = whole(at(message, &["sender_id", "user_id"]));
     let it = read(telegram, message.get("content").unwrap_or(&Json::Null), from, flag(message.get("is_outgoing")));
     let kind = it.media.first().filter(|_| it.text.is_empty());
     let kind = kind.map(|it| MediaKind::of(&word(it.get("mime")), flag(it.get("sticker"))));
-    (it.text, kind)
+    (it.text, kind, it.is_event)
 }
 
 fn caption(content: &Json) -> String {

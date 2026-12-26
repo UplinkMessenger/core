@@ -45,9 +45,18 @@ pub fn phone_number(written: &str) -> Option<String> {
 }
 
 /// A number as a service gives it, with its `+`.
-pub(super) fn plus(number: &str) -> String {
+pub fn plus(number: &str) -> String {
     let number = units::trim(number);
     if number.starts_with(|it: char| it.is_ascii_digit()) { format!("+{number}") } else { number.into() }
+}
+
+/// The files of a message on WhatsApp, which says of a sticker only that its file is one.
+pub fn with_stickers(media: Option<&Json>) -> Option<Json> {
+    let sticker = |it: &Json| {
+        let is_one = it.get("pointer").and_then(|it| it.get("kind")).and_then(Json::str) == Some("sticker");
+        if is_one { with(it.clone(), "sticker", true) } else { it.clone() }
+    };
+    media.and_then(Json::list).map(|it| Json::List(it.iter().map(sticker).collect()))
 }
 
 impl<N: Phone> Helper<N> {
@@ -69,7 +78,7 @@ impl<N: Phone> Helper<N> {
     pub(super) fn ask_who_is_in(&mut self) {
         self.ask("status", json!({}), |it, answer| match answer {
             Ok(said) if flag(said.get("linked")) => it.linked(&said),
-            _ => it.stands(LinkedStanding::SignedOut),
+            none => it.nobody_is_in(&none),
         });
     }
     /// The account is shown by its number, or else its name.
@@ -131,8 +140,11 @@ impl<N: Phone> Helper<N> {
         }
         let word = |key: &str| m.get(key).cloned().unwrap_or(Json::Null);
         self.hear(json!({"ev": "name", "id": id.clone(), "name": word("title"), "avatar": word("avatar")}));
-        self.network.book().groups.insert(id.clone());
-        self.mark_group(&id);
+        self.is_said_a_group(&id);
+    }
+    pub(super) fn is_said_a_group(&mut self, chat: &str) {
+        self.network.book().groups.insert(chat.into());
+        self.mark_group(chat);
     }
     /// Has a group's chat said to be one, once there is one: a group nobody has written in is in no list.
     pub(super) fn mark_group(&mut self, chat: &str) {

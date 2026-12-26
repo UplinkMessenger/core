@@ -12,6 +12,8 @@ pub struct Accounts {
     is_of_code: bool,
     /// The person is in this app.
     is_here: bool,
+    /// The last line said something new: a message that was held already is none.
+    pub is_news: bool,
     /// What the helper said of a call in a voice channel, or of a server that is being copied. Whoever takes it leaves none.
     pub other: Vec<Map>,
     /// What was answered to [`Helper::ask_for`], by its tickets: a result, or the helper's own words for why not.
@@ -30,31 +32,14 @@ impl Network for Accounts {
     fn begin(it: &mut Helper<Self>) {
         it.ask("status", json!({}), |it, answer| match answer {
             Ok(said) if flag(said.get("linked")) => it.is_in(said),
-            _ => it.stands(LinkedStanding::SignedOut),
+            none => it.nobody_is_in(&none),
         });
     }
     fn heard(it: &mut Helper<Self>, m: &Map) {
-        let line: Json = m.clone().into();
-        match word(m.get("ev")).as_str() {
-            "linked" => return it.is_in(line),
-            "qr" | "link_scanned" | "link_agreed" | "link_check" | "link_failed" => return it.code_is(m),
-            "disconnected" => it.up = Some(false),
-            "connected" => it.up = Some(true),
-            ev if ev == "clone_wait" || ev.starts_with("voice_") => {
-                // Whoever is in a call may have another picture by now.
-                let person = if ev == "voice_avatar" { Some(&line) } else { m.get("person").filter(|_| ev == "voice_member") };
-                if let Some(person) = person.filter(|_| it.account.is_ready()) {
-                    it.hear(json!({"ev": "name", "id": person.get("id").cloned(), "avatar": person.get("avatar").cloned()}));
-                }
-                return it.network.other.push(m.clone());
-            }
-            _ => {}
-        }
-        let was_in = it.account.is_ready();
-        it.hear(line);
-        if was_in && !it.account.is_ready() {
-            it.trouble = Some(LinkedTrouble::Removed);
-        }
+        let of = |key: &str| word(m.get(key));
+        let is_held = of("ev") == "message" && it.account.held(&of("chat"), &of("id")).is_some();
+        it.said(m);
+        it.network.is_news = !is_held && it.account.news != Default::default();
     }
     fn asked(it: &mut Helper<Self>, ask: Ask) {
         it.pass(ask.ticket, ask.op, ask.args.into());
@@ -69,7 +54,33 @@ pub fn missing(service: LinkedService, cookies: &[(String, String)]) -> Vec<&'st
     service.cookies().0.iter().filter(|name| !cookies.iter().any(|it| it.0 == **name)).copied().collect()
 }
 
+/// The workspace that was signed in to, as the helper lists them. It lists none of them otherwise until it is asked.
+fn added(said: &Json) -> Vec<Json> {
+    let of = |key: &str| said.get(key).cloned();
+    let one = json!({"id": of("team"), "name": of("team_name"), "domain": of("team_domain"), "me": of("me"), "my_name": of("name")});
+    Some(one).filter(|it| it.get_str("id").is_some()).into_iter().collect()
+}
+
 impl Helper<Accounts> {
+    fn said(&mut self, m: &Map) {
+        let line: Json = m.clone().into();
+        match word(m.get("ev")).as_str() {
+            "linked" => return self.is_in(line),
+            "qr" | "link_scanned" | "link_agreed" | "link_check" | "link_failed" => return self.code_is(m),
+            "disconnected" => self.up = Some(false),
+            "connected" => self.up = Some(true),
+            ev if ev == "clone_wait" || ev.starts_with("voice_") => {
+                self.network.other.push(m.clone());
+            }
+            _ => {}
+        }
+        let was_in = self.account.is_ready();
+        self.hear(line);
+        if was_in && !self.account.is_ready() {
+            self.trouble = Some(LinkedTrouble::Removed);
+        }
+    }
+
     fn is_in(&mut self, said: Json) {
         self.signed_in(with(said.clone(), "ev", "linked"), &said);
         self.tell_here();
@@ -92,13 +103,15 @@ impl Helper<Accounts> {
         }
         let mut args = Zeroizing::new(Json::Map(args));
         if self.account.is_ready() && service.has_workspaces() {
-            (self.trouble, self.account.trouble) = (None, None);
-            self.ask("sign_in", std::mem::replace(&mut *args, Json::Null), |it, answer| match answer {
-                Ok(_) => it.hear(json!({"ev": "connected"})),
-                Err(why) => {
-                    it.trouble = Some(LinkedTrouble::Refused);
-                    it.account.trouble = Some(why.refusal().1).filter(|it| !it.is_empty());
-                    it.account.news.list = true;
+            (self.trouble, self.account.trouble, self.signing) = (None, None, Some(LinkedSigning::begun()));
+            self.ask("sign_in", std::mem::replace(&mut *args, Json::Null), |it, answer| {
+                it.signing = None;
+                match answer {
+                    Ok(said) => it.hear(json!({"ev": "connected", "workspaces": added(&said)})),
+                    Err(why) => {
+                        it.trouble = Some(LinkedTrouble::Refused);
+                        it.account.trouble = Some(why.refusal().1).filter(|it| !it.is_empty());
+                    }
                 }
             });
         } else {
@@ -159,13 +172,13 @@ impl Helper<Accounts> {
         let had = std::mem::replace(signing, LinkedSigning::begun());
         match word(m.get("ev")).as_str() {
             "qr" => signing.link = word(m.get("url")),
-            "link_scanned" => signing.who = units::trim(&word(m.get("name"))).into(),
+            "link_scanned" => (signing.scanned, signing.who) = (true, units::trim(&word(m.get("name"))).into()),
             "link_failed" => {
                 // Another try may do harm: the service would only trust the account less.
                 let is_over = m.get("again") == Some(&Json::Bool(false));
                 self.no_code(if is_over { LinkedTrouble::Wait } else { LinkedTrouble::Refused }, units::trim(&word(m.get("error"))));
             }
-            _ => (signing.who, signing.agreed, signing.page) = (had.who, true, word(m.get("url"))),
+            _ => *signing = LinkedSigning { agreed: true, page: word(m.get("url")), link: String::new(), ..had },
         }
     }
 

@@ -4,11 +4,10 @@
 //!
 //! Until an account is signed in, what was kept of it can be read all the same.
 use super::chat::{Chat, People, team_of};
-use super::doing::Batch;
+use super::doing::Sending;
 use super::message::{self, Message, quoted_line, reactions};
 use super::shelf::Shelf;
 use super::shown::*;
-use super::threads::InThread;
 use super::{carry, flag, whole, word};
 use crate::blocks::Block;
 use crate::json::{Json, Map};
@@ -41,9 +40,9 @@ pub(super) enum Then {
     Thread(String, Map),
     /// The place of the message that was sent.
     Sent(i64),
-    Files(Batch),
+    File(Box<Sending>),
     /// The number of the file, and where it is put.
-    File(u32, String),
+    Brought(u32),
     /// The event it is the same as.
     Reacted(Json),
     /// The message, and what its words are now.
@@ -53,7 +52,10 @@ pub(super) enum Then {
     Read,
     /// It answers with a chat: one the account is in now, or whose person this is.
     Joined,
-    Direct(String),
+    /// Who that is, and by what name where it was given.
+    Direct(String, String),
+    /// Whose picture is asked for.
+    Face(String),
     /// A thread was made or opened again, by its message where it hangs from one. Its name, where it is new, and whether
     /// it is private.
     ThreadMade {
@@ -81,19 +83,35 @@ pub(super) struct Waiting {
 /// The channels of a workspace as they were last listed.
 pub(super) struct Listed {
     pub all: Vec<Map>,
+    /// Which of them has an id.
+    pub by_id: HashMap<String, usize>,
     /// Whether those the account isn't in are among them.
     pub is_whole: bool,
     /// None where it is to be listed again before it is gone by.
     pub at: Option<i64>,
 }
 
+impl Listed {
+    pub fn of(all: Vec<Map>, is_whole: bool, at: Option<i64>) -> Self {
+        let by_id = all.iter().enumerate().map(|(at, it)| (word(it.get("id")), at)).collect();
+        Self { all, by_id, is_whole, at }
+    }
+}
+
 /// What may read otherwise than it did.
 #[derive(Default, Debug, PartialEq)]
 pub struct News {
-    /// The list, the workspaces and what stands beside them.
+    /// All of it, as it is another account's now or nobody's.
+    pub whole: bool,
+    /// What went wrong last was a file that did not come. Whoever asked for it hears so with the answer.
+    pub heard: bool,
+    /// Any chat of the list, the workspaces, and which are lost.
     pub list: bool,
+    pub listings: bool,
     /// These chats, their messages or who writes in them.
     pub chats: BTreeSet<String>,
+    /// These files, which are on this device now.
+    pub files: BTreeSet<u32>,
     /// Who is active.
     pub presence: bool,
 }
@@ -118,6 +136,8 @@ pub struct Account {
     /// What became of what the person asked for.
     pub ended: Vec<LinkedEnd>,
     pub news: News,
+    /// Whether something was deleted that the form before still has.
+    pub erased: bool,
 
     /// The account's id at the service.
     pub(super) me: Option<String>,
@@ -138,7 +158,9 @@ pub struct Account {
     pub(super) waiting: BTreeMap<i64, Waiting>,
     /// What is to be told as read once less is on its way.
     pub(super) reads: Vec<(&'static str, Json, Waiting)>,
-    pub(super) typed_at: Option<i64>,
+    /// Whose picture is wanted, and in which workspace, once less is on its way; and when someone's was asked for last.
+    pub(super) faces: Vec<(String, Option<String>)>,
+    pub(super) faces_asked: HashMap<String, i64>,
     pub(super) tickets: i64,
     pub(super) places: i64,
     /// Where files are on this device, and what the service knows those by that were shown.
@@ -161,6 +183,7 @@ impl Account {
             asks: Vec::new(),
             ended: Vec::new(),
             news: News::default(),
+            erased: false,
             me: shelf.note("me"),
             chats: shelf.chats(),
             people: People { all: shelf.people(), changed: BTreeSet::new() },
@@ -174,7 +197,8 @@ impl Account {
             left: HashSet::new(),
             waiting: BTreeMap::new(),
             reads: Vec::new(),
-            typed_at: None,
+            faces: Vec::new(),
+            faces_asked: HashMap::new(),
             tickets: 0,
             places: shelf.last_place(),
             files: HashMap::new(),
@@ -188,6 +212,13 @@ impl Account {
         it
     }
 
+    /// Whose account it is, by the service's id for them.
+    pub fn is_of(&mut self, me: &str) {
+        if !me.is_empty() {
+            self.shelf.set_note("me", Some(me));
+            self.me = Some(me.into());
+        }
+    }
     pub fn is_ready(&self) -> bool {
         self.standing == LinkedStanding::Ready
     }
@@ -225,7 +256,7 @@ impl Account {
     /// The same, made where there is none.
     pub(super) fn made(&mut self, chat: &str) -> &mut Chat {
         if self.opened(chat).is_none() {
-            self.news.list = true;
+            self.news.chats.insert(chat.into());
         }
         self.chats.entry(chat.into()).or_insert_with(Chat::fresh)
     }
@@ -296,6 +327,7 @@ impl Account {
     }
     pub(super) fn fail_all(&mut self) {
         self.reads.clear();
+        self.faces.clear();
         self.asks.clear();
         for (ticket, waiting) in std::mem::take(&mut self.waiting) {
             let mut end = LinkedEnd { refusal: Some(LinkedRefusal::Away), ..LinkedEnd::of(ticket) };
@@ -338,8 +370,17 @@ impl Account {
         fresh.off = std::mem::take(&mut self.off);
         fresh.hidden = std::mem::take(&mut self.hidden);
         fresh.watching = self.watching.take();
-        fresh.news = News { list: true, chats: self.chats.keys().cloned().collect(), presence: true };
+        fresh.news = News { whole: true, list: true, ..News::default() };
         *self = fresh;
+    }
+
+    /// Nobody is signed in. What is held stays to be read, but for people an older version left here as it let go of their
+    /// chats.
+    pub fn clear_left(&mut self) {
+        if !self.has_something() && !self.people.all.is_empty() {
+            self.forget();
+            self.erased = true;
+        }
     }
 
     /// Has everything kept that changed. What a browser is to write of it.
@@ -374,16 +415,15 @@ impl Account {
 
     // --- what the screens are given
 
-    /// The rows of the list, the newest first, without those of the workspaces that are switched off.
-    pub fn list(&self, now: i64) -> Vec<LinkedChat> {
-        let mut all: Vec<_> = self.chats.iter().filter(|it| !it.1.flag("unlisted")).filter_map(|it| self.row(now, it.0)).collect();
-        all.sort_by_key(|it| std::cmp::Reverse(it.at));
-        all
-    }
-
     /// One chat's row.
     pub fn row(&self, now: i64, id: &str) -> Option<LinkedChat> {
-        let it = self.chats.get(id).filter(|_| !self.is_off(id))?;
+        self.chats.get(id).filter(|_| !self.is_off(id)).map(|it| self.row_of(now, id, it))
+    }
+    /// The row of a chat as a helper gives it, which is kept nowhere.
+    pub fn drawn_row(&self, now: i64, m: &Map) -> LinkedChat {
+        self.row_of(now, &word(m.get("id")), &Chat { is: m.clone(), ..Chat::default() })
+    }
+    fn row_of(&self, now: i64, id: &str, it: &Chat) -> LinkedChat {
         let tail = &it.tail;
         // The service's own line for it is newer than what is held, or all there is.
         let theirs = (it.word("snippet"), MediaKind::named(&it.word("snippet_kind")));
@@ -394,7 +434,7 @@ impl Account {
         let (said, kind) = if is_theirs { theirs } else { (tail.said.clone(), tail.kind) };
         // A thread's reply moved the chat before its replies were told apart, so only what is the chat's own counts.
         let at = Some(tail.at.max(it.number("listed_at"))).filter(|at| self.service.has_threads() && *at > 0);
-        Some(LinkedChat {
+        LinkedChat {
             id: id.into(),
             title: self.title_of(id, it),
             at: at.unwrap_or(it.number("last")),
@@ -408,12 +448,38 @@ impl Account {
             muted: self.is_muted(now, id, it),
             pinned: it.flag("pinned"),
             archived: it.flag("put_away"),
+            listed: !it.flag("unlisted"),
             invite: it.flag("invite"),
             service: it.flag("official"),
             stranger: it.flag("stranger") || it.flag("invite"),
             cold: it.flag("cold"),
             flag: Some(it.word("mark")).filter(|it| !it.is_empty()),
-        })
+        }
+    }
+
+    /// The person a chat is with, where it is with one.
+    pub fn other_in(&self, chat: &str) -> Option<String> {
+        self.chats.get(chat)?.other().map(Into::into)
+    }
+    /// Whether something waits in a chat's own line of messages, and it can be told how far that was read.
+    pub fn own_line_waits(&self, chat: &str) -> bool {
+        self.chats.get(chat).is_some_and(|it| (it.came_open || it.number("unread") > 0) && it.has_read_target())
+    }
+    /// When the next mute runs out, which its service says nothing of.
+    pub fn mute_ends(&self, now: i64) -> Option<i64> {
+        let chats = self.chats.values().filter(|it| it.flag("muted_there")).filter_map(|it| whole(it.is.get("muted_until")));
+        let all = self.workspaces.iter().filter(|it| it.muted).filter_map(|it| it.muted_until);
+        chats.chain(all).filter(|until| *until > now).min()
+    }
+    /// The messages of a chat that were deleted while the app ran.
+    pub fn deleted_in(&self, chat: &str) -> Vec<String> {
+        let mut all = self.chats.get(chat).map(|it| Vec::from_iter(it.deleted.iter().cloned())).unwrap_or_default();
+        all.sort_unstable();
+        all
+    }
+    /// Whether anything of an account is held.
+    pub fn has_something(&self) -> bool {
+        self.me.is_some() || !self.chats.is_empty()
     }
 
     /// The service's title for a chat, or else the names of those in it.
@@ -455,15 +521,15 @@ impl Account {
             text,
             at: it.at,
             mine: it.mine(),
-            name: if it.mine() { String::new() } else { self.people.name(it.from()).into() },
+            name: if it.mine() { String::new() } else { self.people.heads(it.from()).into() },
             from: it.from().into(),
             sending: it.state() == "sending",
             failed: it.state() == "failed",
             media: list("media").iter().filter_map(|it| self.media(it)).collect(),
             reactions: reactions(it.is.get("reactions"), me),
             quote: it.is.get("quote").and_then(Json::map).map(|quote| self.quoted(quote, me, find)),
-            edited: flag(it.is.get("edited")),
-            versions: list("versions").iter().map(super::said).collect(),
+            edited: flag(it.is.get("edited")) && !flag(it.is.get("event")),
+            versions: it.versions().iter().map(super::said).collect(),
             event: flag(it.is.get("event")),
             locked: flag(it.is.get("locked")),
             pinned: flag(it.is.get("pinned")),
@@ -477,6 +543,24 @@ impl Account {
             last_reply: whole(it.is.get("last_reply")),
             cards: message::cards(&it.is),
             cards_only: flag(it.is.get("cards_only")),
+            stays: self.stays(chat, it),
+            unsends: if self.service == LinkedService::Telegram { flag(it.is.get("for_all")) } else { it.mine() && it.is_named() },
+        }
+    }
+    /// Whether a message stays where it is, as far as is known.
+    fn stays(&self, chat: &str, it: &Message) -> bool {
+        let is_in = |key: &str| self.chats.get(chat).is_some_and(|it| it.flag(key));
+        let is_durable = flag(it.is.get("durable_text"));
+        match self.service {
+            // Helpers from before did not say. Then it is known only of plain words sent from here to one person.
+            LinkedService::Signal => {
+                let is_from_here = it.is.get("local_id").is_some() && it.is.get("media").and_then(Json::list) == Some(&[]);
+                is_durable || (is_from_here && !is_in("group"))
+            }
+            LinkedService::Matrix => !flag(it.is.get("locked")) && !is_in("invite"),
+            // One on its way has an id only until it went.
+            LinkedService::Telegram => is_durable && it.state() != "sending" && !is_in("fleeting"),
+            _ => is_durable,
         }
     }
 
@@ -535,7 +619,11 @@ impl Account {
         let (phone, handle) = if handle.starts_with('+') { (handle, "") } else { ("", handle) };
         LinkedPerson { name, handle: handle.into(), phone: phone.into(), picture: face, ..LinkedPerson::of(who) }
     }
-    /// The account's own contacts there, without itself. Those with no name at all stand last.
+    pub fn is_contact(&self, who: &str) -> bool {
+        self.contacts.contains(who) && self.me.as_deref() != Some(who)
+    }
+    /// The account's own contacts there, without itself.
+    #[cfg(test)]
     pub fn contacts(&self) -> Vec<LinkedPerson> {
         let mut all: Vec<_> = self.contacts.iter().filter(|it| self.me.as_ref() != Some(it)).map(|it| self.someone(it)).collect();
         all.sort_by_cached_key(|it| (it.name.is_empty(), it.name.to_lowercase()));
@@ -555,27 +643,31 @@ impl Account {
 
     // --- files
 
-    /// Where a file that was shown may be on this device: the path of the copy of one that was sent, or the name of one
-    /// that was brought down. The host looks there, and has it brought down ([`Account::bring`]) where it isn't.
-    pub fn file_place(&self, file: u32) -> Option<(Option<String>, String)> {
+    /// Where a file that was shown may be on this device. The host looks there, and has it brought down ([`Account::bring`])
+    /// where it isn't.
+    pub fn file_place(&self, file: u32) -> Option<LinkedPlace> {
         let shown = self.shown.borrow();
         let it = shown.get(&file)?;
-        Some((it.get("local").and_then(Json::str).map(Into::into), message::file_name(self.service, file, it)))
+        Some(LinkedPlace {
+            local: self.files.get(&file).map(String::as_str).or_else(|| it.get("local")?.str()).map(Into::into),
+            name: message::file_name(self.service, file, it),
+            size: whole(it.get("size")).unwrap_or(0),
+        })
     }
     /// A file is on this device, at `path`.
     pub fn file_is_here(&mut self, file: u32, path: &str) {
         if self.files.insert(file, path.into()).as_deref() != Some(path) {
-            self.news.list = true;
+            self.news.files.insert(file);
         }
     }
-    /// Has a file brought down to `path`. None where there is nothing to bring it down by, or it is on its way.
+    /// Has a file brought down to `path`, of which the host then says that it is here. None where there is nothing to bring it down by, or it is on its way.
     pub fn bring(&mut self, file: u32, path: &str) -> Option<i64> {
-        let is_coming = |it: &Waiting| matches!(it.then, Then::File(number, _) if number == file);
+        let is_coming = |it: &Waiting| matches!(it.then, Then::Brought(number) if number == file);
         let pointer = self.shown.borrow().get(&file)?.get("pointer").cloned()?;
         if !self.is_ready() || pointer.map()?.get("local").is_some() || self.waiting.values().any(is_coming) {
             return None;
         }
-        Some(self.ask("download", crate::json!({"pointer": pointer, "path": path}), "", Then::File(file, path.into())))
+        Some(self.ask("download", crate::json!({"pointer": pointer, "path": path}), "", Then::Brought(file)))
     }
 }
 
@@ -606,6 +698,6 @@ impl LinkedPerson {
 impl LinkedEnd {
     pub fn of(ticket: i64) -> Self {
         let (found, people) = (Vec::new(), Vec::new());
-        Self { ticket, refusal: None, words: String::new(), chat: None, found, people, group: None, next: String::new(), sent: 0 }
+        Self { ticket, refusal: None, words: String::new(), chat: None, found, people, group: None, next: String::new() }
     }
 }

@@ -5,6 +5,7 @@ use super::signal::Signal;
 use super::whatsapp::WhatsApp;
 use super::*;
 use crate::linked::file_number;
+use crate::linked::runs::Files;
 use std::collections::{BTreeMap, BTreeSet};
 
 fn recorded() -> Json {
@@ -33,9 +34,6 @@ fn id(id: &str) -> Json {
 }
 fn at(at: i64) -> Json {
     if at >= NOW { "now".into() } else { at.into() }
-}
-fn texts(all: impl Iterator<Item = String>) -> Json {
-    all.collect::<Vec<_>>().into()
 }
 
 fn row(it: &LinkedChat, stand_in: [&str; 2]) -> Json {
@@ -96,6 +94,7 @@ struct Run<N: Network> {
     messages: BTreeMap<String, Vec<Json>>,
     /// The latest a chat was ever at.
     latest: BTreeMap<String, i64>,
+    files: BTreeMap<i64, Files>,
     /// What the network calls a person and a group it has no name for.
     stand_in: [&'static str; 2],
 }
@@ -104,7 +103,8 @@ impl<N: Network> Run<N> {
     fn new(network: N, service: LinkedService, stand_in: [&'static str; 2]) -> Self {
         let account = Account::on(service, Box::new(Memory::default()));
         let it = Helper::new(network, account, "");
-        Self { it, now: NOW, step: String::new(), rows: BTreeMap::new(), messages: BTreeMap::new(), latest: BTreeMap::new(), stand_in }
+        let (rows, messages, latest, files) = (BTreeMap::new(), BTreeMap::new(), BTreeMap::new(), BTreeMap::new());
+        Self { it, now: NOW, step: String::new(), rows, messages, latest, files, stand_in }
     }
 
     /// Answers what was asked as it was answered then. Whatever was asked then is to be asked now, in any order.
@@ -134,6 +134,8 @@ impl<N: Network> Run<N> {
                 let (key, is_done) = (if was.is(2) { "result" } else { "error" }, was.is(2));
                 let answer = with(json!({"id": id, "ok": is_done}), key, was.at(3).clone());
                 self.it.came(self.now, format!("{answer}\n").as_bytes());
+                Files::go_on(&mut self.files, &mut self.it.account);
+                self.it.settle();
             }
         }
         asked.retain(|it| it.says(0) != "who");
@@ -179,7 +181,6 @@ impl<N: Network> Run<N> {
             assert_eq!(ids(&is), ids(was), "{}: the messages of {chat}", self.step);
             let all = was;
             for (is, was) in is.iter().zip(was) {
-                let was_name = was.says(5);
                 // What a quote came without is that of the message it is of, and who wrote that is known by itself.
                 let mut was = was.clone();
                 if let (Json::List(was), Some([_, said, name])) = (&mut was, is.at(9).list())
@@ -190,10 +191,6 @@ impl<N: Network> Run<N> {
                     if quote[2].is_null() || all.iter().any(|it| it.at(0) == &quote[0]) {
                         quote[2] = name.clone();
                     }
-                }
-                // Someone with a number and no name had none at all.
-                if let (Json::List(was), "", true) = (&mut was, was_name, is.says(5).starts_with('+')) {
-                    was[5] = is.at(5).clone();
                 }
                 // The words of a page took the place of what they were changed to.
                 if let (Json::List(was), "put otherwise") = (&mut was, is.says(1)) {
@@ -288,10 +285,13 @@ impl<N: Network> Run<N> {
                         voice: given.is(3),
                     };
                     let files = given.all_of(1).iter().enumerate().map(file).collect();
-                    _ = it.account.send_files(&chat, files, words(given.says(2)), given.is(4));
+                    let mut files = Files { chat: chat.clone(), files, words: words(given.says(2)), is_sticker: given.is(4) };
+                    if let Ok(ticket) = files.send(&mut it.account) {
+                        self.files.insert(ticket, files);
+                    }
                 }
                 "contacts" => {}
-                "sign_out" => it.sign_out(now),
+                "sign_out" => _ = it.sign_out(now),
                 what => own(it, now, (what, &chat, given)),
             }
             self.it.settle();

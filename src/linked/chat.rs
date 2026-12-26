@@ -1,7 +1,6 @@
 //! One chat of a linked account, and the people in all of them.
 use super::message::{Message, count};
 use super::shown::*;
-use super::threads::InThread;
 use super::{flag, whole, word};
 use crate::json;
 use crate::json::{Json, Map};
@@ -15,6 +14,8 @@ pub struct Chat {
     pub is: Map,
     /// Whether it has yet to be kept as it is now.
     pub changed: bool,
+    /// Whether it came in this run, and nothing was kept of it before.
+    pub is_new: bool,
     pub tail: Tail,
     /// Its messages, oldest first, once something needed them.
     pub messages: Option<Vec<Message>>,
@@ -110,6 +111,7 @@ impl Chat {
         Self {
             is: Map(vec![("unread".into(), Json::Int(0)), ("last".into(), Json::Int(0))]),
             changed: true,
+            is_new: true,
             messages: Some(Vec::new()),
             ..Self::default()
         }
@@ -214,6 +216,12 @@ impl People {
     /// What someone is called: a number stands in for a name.
     pub fn name(&self, who: &str) -> &str {
         self.all.get(who).map_or("", |it| if it.name.is_empty() && it.handle.starts_with('+') { &it.handle } else { &it.name })
+    }
+    /// What a line of theirs is headed by. A number is only where it is their id on the service, as on WhatsApp.
+    pub fn heads(&self, who: &str) -> &str {
+        let name = self.name(who);
+        let digits = who.split_once('@').map_or("", |it| it.0);
+        if self.all.get(who).is_none_or(|it| it.name.is_empty()) && name.strip_prefix('+') != Some(digits) { "" } else { name }
     }
     pub fn face(&self, who: &str) -> Option<&str> {
         self.all.get(who).map(|it| it.face.as_str()).filter(|it| !it.is_empty())

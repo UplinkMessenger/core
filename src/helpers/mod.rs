@@ -4,20 +4,25 @@
 //!
 //! Whoever runs this starts and ends the programs, hands their bytes to [`Helper::came`], writes what [`Helper::lines`]
 //! gives, and says the time. Nothing in here waits: a [`Helper`] is told what happened, and queues what is to be done.
-#![allow(dead_code)] // until the app asks it
 pub mod accounts;
+mod calls;
 mod content;
 pub mod kept;
 mod line;
 pub mod matrix;
 pub mod phone;
 pub mod signal;
-pub mod store;
+mod spoken;
 pub mod telegram;
 pub mod whatsapp;
 
 #[cfg(test)]
 mod tests;
+
+pub use calls::CALLS;
+#[cfg(test)]
+pub(crate) use calls::{linked_ask, linked_is_here};
+pub use spoken::Spoken;
 
 use crate::json::{Json, Map};
 use crate::linked::*;
@@ -28,6 +33,7 @@ use crate::time::MINUTE;
 use crate::{json, names, wire};
 use line::{Failure, Form, Line, Said};
 use std::collections::VecDeque;
+use telegram::{LinkedCodeWay, LinkedStep};
 use zeroize::{Zeroize, Zeroizing};
 
 const SECOND: i64 = 1_000;
@@ -64,13 +70,49 @@ names! {
 }
 
 wire! {
+    /// What an account's helper says of its service.
+    pub struct LinkedAnswer {
+        pub connected: bool,
+        /// The service answered lately, by any road, and when, and how long it took.
+        pub answered: bool,
+        pub heard: Option<i64>,
+        pub took: Option<i64>,
+        /// Why the service will not have this device for now, in its words.
+        pub held: Option<String>,
+        /// Its app on the phone has not been opened in a long while, after which it lets this device go.
+        pub phone_idle: bool,
+        /// The workspaces that are not connected, by their ids.
+        pub out: Vec<String>,
+    }
+
+    /// How an account stands in ways that only some networks have.
+    pub struct LinkedStage {
+        /// What a sign-in waits for on Telegram, how the code reaches the person, and the number a text of it goes to.
+        pub step: Option<LinkedStep>,
+        pub code_by: Option<LinkedCodeWay>,
+        pub code_to: String,
+        /// What the person wrote to remember their password by.
+        pub hint: String,
+        /// Something the person gave Telegram to sign in with has not been answered.
+        pub waits: bool,
+        /// The list of chats is still coming, and much with it.
+        pub lists: bool,
+        /// Telegram's client has closed. It is to be let go of, and another made where a sign-in is under way.
+        pub closed: bool,
+        /// The Matrix server a sign-in was about to go to without encryption. The person is asked first.
+        pub plain_server: Option<String>,
+        /// Whether the person's recovery key has signed this device on Matrix.
+        pub verified: bool,
+    }
+
     /// Signing in with another device: what is shown of it.
     pub struct LinkedSigning {
         /// What the other device scans; empty until the service has given it.
         pub link: String,
         /// What is typed there in its place.
         pub code: String,
-        /// Who scanned it, where the service says so, and whether they have agreed to it there.
+        /// Whether it was scanned, who did where the service says so, and whether they have agreed to it there.
+        pub scanned: bool,
         pub who: String,
         pub agreed: bool,
         /// A page they are to go through yet.
@@ -78,10 +120,17 @@ wire! {
     }
 }
 
+impl From<Answer> for LinkedAnswer {
+    fn from(it: Answer) -> Self {
+        let Answer { connected, answered, heard, took, held, phone_idle, out } = it;
+        Self { connected, answered, heard, took, held, phone_idle, out }
+    }
+}
+
 impl LinkedSigning {
     /// One that nothing has come of yet.
     fn begun() -> Self {
-        Self { link: String::new(), code: String::new(), who: String::new(), agreed: false, page: String::new() }
+        Self { link: String::new(), code: String::new(), scanned: false, who: String::new(), agreed: false, page: String::new() }
     }
 }
 
@@ -117,10 +166,6 @@ pub trait Network: Sized + Send + 'static {
     fn ping(it: &mut Helper<Self>, number: u32, by_hand: bool) {
         it.ping_by_line(number, by_hand);
     }
-    /// Whether a message stays where it is, as far as is known: nobody set it to go by itself.
-    fn lasts(_it: &mut Helper<Self>, _chat: &str, message: &Message) -> bool {
-        flag(message.is.get("durable_text"))
-    }
     /// Lets go of what is known of the account.
     fn forget(&mut self);
 }
@@ -154,7 +199,7 @@ impl Failure {
     fn refusal(self) -> (LinkedRefusal, String) {
         match self {
             Self::Told(words, _) => (LinkedRefusal::Told, words),
-            Self::Late => (LinkedRefusal::Unsure, String::new()),
+            Self::Late => (LinkedRefusal::Late, String::new()),
             Self::Ended => (LinkedRefusal::Away, String::new()),
             Self::TooLarge => (LinkedRefusal::Unfit, String::new()),
         }
@@ -258,39 +303,42 @@ impl<N: Network> Helper<N> {
     /// A helper that does not know that word is asked for its status.
     fn ping_by_line(&mut self, number: u32, by_hand: bool) {
         let args = if by_hand { json!({"now": true}) } else { json!({}) };
-        self.ask("ping", args, move |it, answer| {
-            let answer = match answer {
-                Err(Failure::Told(words, _)) if words.contains("\"ping\"") => {
-                    return it.ask("status", json!({}), move |it, answer| {
-                        it.pinged.push((number, answer.ok().filter(|it| it.map().is_some()).map(|it| Answer::read(&it, true))));
-                    });
-                }
-                Ok(said) if said.map().is_some() => Some(Answer::read(&said, false)),
-                _ => None,
-            };
-            it.pinged.push((number, answer));
+        self.ask("ping", args, move |it, answer| match answer {
+            Ok(said) if said.map().is_some() => it.pinged.push((number, Some(Answer::read(&said, false)))),
+            Err(why) if !matches!(&why, Failure::Told(words, _) if words.contains("\"ping\"")) => it.pinged.push((number, None)),
+            _ => it.ask("status", json!({}), move |it, answer| {
+                let said = answer.ok().filter(|it| it.map().is_some());
+                it.pinged.push((number, said.map(|it| Answer::read(&it, true))));
+            }),
         });
     }
 
     // --- leaving
 
     /// The person signed out. All that is held of the account goes at once, and the helper is told as soon as one can hear
-    /// it: [`checks::Helper::sign_out`] is to be kept until then.
-    pub fn sign_out(&mut self, now: i64) {
+    /// it: [`checks::Helper::sign_out`] is to be kept until then. The ticket ends once one was told, or could not be now.
+    pub fn sign_out(&mut self, now: i64) -> i64 {
         self.now = now;
         (self.trouble, self.up) = (None, None);
+        let ticket = self.account.ticket();
+        let out = move |it: &mut Self, is_out: bool| {
+            let refusal = (!is_out).then_some(LinkedRefusal::Away);
+            it.account.ended.push(LinkedEnd { refusal, ..LinkedEnd::of(ticket) });
+        };
         if !N::has_account(self) {
             self.let_go();
             self.stands(LinkedStanding::SignedOut);
-            return self.settle();
-        }
-        self.program.sign_out_waits = true;
-        // Told once at a time, so that none said late ends a sign-in made since.
-        if !self.is_telling {
-            self.let_go();
-            self.tell_leaving();
+            out(self, true);
+        } else {
+            self.program.sign_out_waits = true;
+            // Told once at a time, so that none said late ends a sign-in made since.
+            if !self.is_telling {
+                self.let_go();
+            }
+            self.once_out(out);
         }
         self.settle();
+        ticket
     }
 
     fn tell_leaving(&mut self) {
@@ -339,12 +387,15 @@ impl<N: Network> Helper<N> {
     // --- asking
 
     /// Asks the helper for something. `then` is told what became of it, at the latest once its time is over.
-    fn ask(&mut self, op: &str, mut args: Json, then: impl FnOnce(&mut Self, Result<Json, Failure>) + Send + 'static) {
+    fn ask(&mut self, op: &str, args: Json, then: impl FnOnce(&mut Self, Result<Json, Failure>) + Send + 'static) {
+        self.ask_within(N::limit(op), op, args, then);
+    }
+    fn ask_within(&mut self, limit: i64, op: &str, mut args: Json, then: impl FnOnce(&mut Self, Result<Json, Failure>) + Send + 'static) {
         if !self.is_running {
             args.zeroize();
             return self.failed.push_back((Box::new(then), Failure::Ended));
         }
-        match self.line.ask(op, args.into_map(), self.now + N::limit(op), Box::new(then)) {
+        match self.line.ask(op, args.into_map(), self.now + limit, Box::new(then)) {
             Ok(line) => self.lines.push(line),
             Err(then) => self.failed.push_back((then, Failure::TooLarge)),
         }
@@ -400,11 +451,6 @@ impl<N: Network> Helper<N> {
         Ok(ticket)
     }
 
-    /// Whether a topic may be made of a message: it is known to stay where it is.
-    pub fn is_lasting(&mut self, chat: &str, id: &str) -> bool {
-        self.account.held(chat, id).cloned().is_some_and(|it| N::lasts(self, chat, &it))
-    }
-
     /// Has what the account asks for asked, until there is no more of it.
     fn settle(&mut self) {
         loop {
@@ -444,6 +490,13 @@ impl<N: Network> Helper<N> {
         self.signing = None;
         self.trouble = Some(why);
         self.account.trouble = Some(words.to_owned()).filter(|it| !it.is_empty());
+        self.stands(LinkedStanding::SignedOut);
+    }
+    /// The helper was asked who is signed in, and has nobody.
+    fn nobody_is_in(&mut self, answer: &Result<Json, Failure>) {
+        if answer.is_ok() {
+            self.account.clear_left();
+        }
         self.stands(LinkedStanding::SignedOut);
     }
     /// The helper has the account signed in, as `linked` says it for [`Account::heard`].

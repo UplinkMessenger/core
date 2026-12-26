@@ -1,10 +1,8 @@
 //! What must hold of a linked account, a rule at a time.
 use super::account::Account;
-use super::alerts::{Alert, Alerts, Screen, alert_place};
 use super::database::Shelved;
-use super::links::Links;
 use super::shelf::{Memory, Shelf};
-use super::workspaces::channel_order;
+use super::workspaces::message_page;
 use super::*;
 use crate::blocks::Block;
 use crate::database::Database;
@@ -50,6 +48,10 @@ fn shows(it: &Account, chat: &str) -> Vec<String> {
 }
 fn line(it: &Account, chat: &str) -> LinkedChat {
     it.row(NOW, chat).unwrap()
+}
+/// The page of a message, where the person may see it.
+pub(super) fn link_to(it: &Account, chat: &str, id: &str) -> Option<String> {
+    message_page(&it.page_of(chat)?, id)
 }
 /// What the helper was asked, and the ticket of it.
 fn asked(it: &mut Account, op: &str) -> Vec<(i64, Json)> {
@@ -199,9 +201,17 @@ fn someone_writes_for_a_few_seconds() {
     assert_eq!((it.typing_in("t"), it.wake_at()), (vec!["Ann"], Some(NOW + 5001)));
     it.wake(NOW + 5001);
     assert!(it.typing_in("t").is_empty());
-    // The person's own is told once in three seconds.
-    (0..=3000).step_by(1000).for_each(|at| it.writing(NOW + at, "t"));
-    assert_eq!(asked(&mut it, "typing").len(), 2);
+    it.writing("t");
+    assert_eq!(asked(&mut it, "typing").len(), 1);
+}
+
+#[test]
+fn what_is_sent_while_the_helper_is_away_shows_as_failed() {
+    let mut it = account(LinkedService::Messenger);
+    it.heard(NOW, &said("t", "1", 0, "hi"));
+    it.lost();
+    assert_eq!(it.send(NOW, "t", &words("yes")), Err(LinkedRefusal::Away));
+    assert_eq!((it.messages("t")[1].text.as_str(), it.messages("t")[1].failed), ("yes", true));
 }
 
 #[test]
@@ -298,7 +308,7 @@ fn those_of_one_second_on_telegram_stand_by_its_own_numbers() {
 fn a_sticker_that_is_said_back_before_it_is_answered_is_one() {
     let mut it = account(LinkedService::Matrix);
     let file = LinkedFile { path: "/tmp/a.webp".into(), kept: "/kept/a.webp".into(), name: "a.webp".into(), voice: false };
-    let ticket = it.send_files("7", vec![file], words(" "), true).unwrap();
+    let ticket = it.send_file("7", file, &words(" "), true).unwrap();
     assert_eq!(asked(&mut it, "send_media")[0].1.get_str("text"), Some(""), "gaps are no words");
     let media = json!([json!({"mime": "image/webp", "pointer": json!({"mxc": "made"})})]);
     it.heard(NOW, &json!({"ev": "message", "chat": "7", "id": "1", "ts": NOW, "from": "me", "mine": true, "text": "", "media": media}));
@@ -374,18 +384,18 @@ fn nothing_is_written_where_the_account_may_not() {
 }
 
 #[test]
-fn files_go_one_after_another_with_the_words_on_the_last() {
+fn a_file_shows_once_it_has_gone() {
     let mut it = account(LinkedService::Twitter);
     let file = |name: &str| LinkedFile { path: format!("/tmp/{name}"), kept: format!("/kept/{name}"), name: name.into(), voice: false };
-    let ticket = it.send_files("t", vec![file("a.png"), file("b.pdf"), file("c.png")], words("see"), false).unwrap();
+    let ticket = it.send_file("t", file("a.png"), &words("see"), false).unwrap();
     let first = asked(&mut it, "send_media");
-    assert_eq!(first, [(ticket, json!({"to": "t", "path": "/tmp/a.png", "mime": "image/png", "name": "a.png", "text": ""}))]);
+    assert_eq!(first, [(ticket, json!({"to": "t", "path": "/tmp/a.png", "mime": "image/png", "name": "a.png", "text": "see"}))]);
+    assert!(it.messages("t").is_empty());
     it.answered(NOW, ticket, Ok(&json!({"id": "1", "ts": NOW})));
-    assert!(it.ended.is_empty() && asked(&mut it, "send_media")[0].1.get("name").unwrap().str() == Some("b.pdf"));
-    assert_eq!(it.messages("t")[0].media[0].path.as_deref(), Some("/kept/a.png"));
+    assert_eq!((it.ended.pop().unwrap().refusal, it.messages("t")[0].media[0].path.as_deref()), (None, Some("/kept/a.png")));
+    let ticket = it.send_file("t", file("b.pdf"), &words(""), false).unwrap();
     it.answered(NOW, ticket, Err("no"));
-    assert_eq!((it.ended[0].sent, it.ended[0].refusal), (1, Some(LinkedRefusal::Told)), "the third is not sent");
-    assert!(it.asks.is_empty());
+    assert_eq!((it.ended[0].refusal, it.trouble.as_deref(), it.messages("t").len()), (Some(LinkedRefusal::Told), Some("no"), 1));
 }
 
 #[test]
@@ -397,8 +407,9 @@ fn a_file_is_brought_down_once_and_only_where_it_is_not_here() {
         it.heard(NOW, &json!({"ev": "message", "chat": "t", "id": id, "ts": NOW, "from": "ann", "media": media}));
     }
     let [picture, other] = [file(&it, 0).file, file(&it, 1).file];
-    assert_eq!(it.file_place(picture), Some((None, format!("{picture}.jpg"))));
-    assert_eq!(it.file_place(other), Some((None, format!("{other}.tar"))));
+    let place = |name: String| Some(LinkedPlace { local: None, name, size: 0 });
+    assert_eq!(it.file_place(picture), place(format!("{picture}.jpg")));
+    assert_eq!(it.file_place(other), place(format!("{other}.tar")));
     assert_eq!((it.file_place(1), it.bring(1, "/1")), (None, None));
     assert_eq!(it.bring(other, "/2"), None, "it is a file of this device");
     let ticket = it.bring(picture, "/1").unwrap();
@@ -407,6 +418,8 @@ fn a_file_is_brought_down_once_and_only_where_it_is_not_here() {
     it.answered(NOW, ticket, Err("gone"));
     let again = it.bring(picture, "/1").unwrap();
     it.answered(NOW, again, Ok(&json!({})));
+    assert_eq!(file(&it, 0).path, None, "the host has yet to say so");
+    it.file_is_here(picture, "/1");
     assert_eq!(file(&it, 0).path.as_deref(), Some("/1"));
     it.file_is_here(other, "/2");
     assert_eq!(file(&it, 1).path.as_deref(), Some("/2"));
@@ -450,19 +463,6 @@ fn a_deleted_message_does_not_come_back() {
 }
 
 #[test]
-fn what_was_deleted_here_or_is_held_back_is_not_shown() {
-    let mut it = account(LinkedService::Slack);
-    for (chat, id) in [("a", "1"), ("a", "2"), ("b", "1"), ("c", "1")] {
-        it.heard(NOW, &said(chat, id, 0, id));
-    }
-    let shown = lists::shown_chats(it.list(NOW), &["", &lists::list_with("", "b", true)], |id| id == "c");
-    assert_eq!(shown.iter().map(|it| it.id.as_str()).collect::<Vec<_>>(), ["a"]);
-    let shown = lists::shown_messages(it.messages("a"), "2");
-    assert_eq!(shown.iter().map(|it| it.id.as_str()).collect::<Vec<_>>(), ["1"]);
-    assert_eq!(lists::list_key("slack", "archived"), "inbox_slack_archived");
-}
-
-#[test]
 fn an_account_has_its_own_chats_alone() {
     let mut it = account(LinkedService::Messenger);
     it.heard(NOW, &said("t", "1", 0, "hi"));
@@ -470,11 +470,11 @@ fn an_account_has_its_own_chats_alone() {
     assert_eq!((it.standing, shows(&it, "t").len()), (LinkedStanding::SignedOut, 1), "what is held can still be read");
     signs_in(&mut it, "me");
     assert_eq!(shows(&it, "t").len(), 1, "the same account carries on");
-    let old = it.old_form();
+    let old = it.old_form(true);
     it.commit();
     signs_in(&mut it, "other");
     assert_eq!((it.list(NOW), it.is_ready()), (Vec::new(), true));
-    assert!(it.read_old(&old) && it.list(NOW).is_empty());
+    assert!(!it.read_old(&old) && it.list(NOW).is_empty());
 }
 
 #[test]
@@ -550,45 +550,6 @@ fn a_mute_for_a_while_ends() {
 }
 
 #[test]
-fn channels_stand_by_their_category_with_their_threads_after_them() {
-    let of = |chat: &str, category: i64, position: i64, parent: &str| {
-        let mut it = account(LinkedService::Discord);
-        it.heard(
-            NOW,
-            &json!({
-                "ev": "chat", "id": chat, "kind": "channel", "name": chat, "category_position": category, "position": position,
-                "thread": !parent.is_empty(), "parent": parent,
-            }),
-        );
-        it.channel(NOW, chat).unwrap()
-    };
-    let mut all = [
-        of("guild:5:4", 1, 2, ""),
-        of("guild:5:9", 1, 1, "guild:5:3"),
-        of("guild:5:3", 1, 1, ""),
-        of("guild:5:2", 1, 1, ""),
-        of("guild:5:1", -1, 7, ""),
-    ];
-    all.sort_by(channel_order);
-    assert_eq!(all.map(|it| it.chat), ["guild:5:1", "guild:5:2", "guild:5:3", "guild:5:9", "guild:5:4"]);
-}
-
-#[test]
-fn only_talk_with_people_on_slack_stands_among_all_chats_too() {
-    let mut slack = account(LinkedService::Slack);
-    for (id, kind) in [("T1-D1", "dm"), ("T1-G1", "group"), ("T1-C1", "channel")] {
-        slack.heard(NOW, &json!({"ev": "chat", "id": id, "kind": kind}));
-        slack.heard(NOW, &said(id, "1.0", 0, "hi"));
-    }
-    assert_eq!(["T1-D1", "T1-G1", "T1-C1"].map(|chat| slack.is_workspace_only(chat)), [false, false, true]);
-    let mut discord = account(LinkedService::Discord);
-    for chat in ["guild:5:50", "9"] {
-        discord.heard(NOW, &said(chat, "1", 0, "hi"));
-    }
-    assert_eq!(["guild:5:50", "9"].map(|chat| discord.is_workspace_only(chat)), [true, false]);
-}
-
-#[test]
 fn what_is_asked_of_a_workspace_and_what_its_answer_brings() {
     let mut it = account(LinkedService::Slack);
     it.heard(NOW, &json!({"ev": "chat", "id": "T1-C1", "kind": "channel", "member": true}));
@@ -630,13 +591,13 @@ fn channels_are_asked_for_again_after_two_minutes() {
 fn a_link_leads_to_the_service_and_nowhere_else() {
     let mut slack = account(LinkedService::Slack);
     slack.heard(NOW, &said("T1-C1", "17.5", 0, "hi"));
-    assert_eq!(slack.link_to("T1-C1", "17.5").as_deref(), Some("https://acme.slack.com/archives/C1/p175"));
-    assert_eq!(slack.link_to("T1-C1", "local-1"), None);
+    assert_eq!(link_to(&slack, "T1-C1", "17.5").as_deref(), Some("https://acme.slack.com/archives/C1/p175"));
+    assert_eq!(link_to(&slack, "T1-C1", "local-1"), None);
     slack.heard(NOW, &json!({"ev": "linked", "workspaces": json!([json!({"id": "T1", "me": "U1", "domain": "evil.example/x?"})])}));
-    assert_eq!(slack.link_to("T1-C1", "17.5"), None);
+    assert_eq!(link_to(&slack, "T1-C1", "17.5"), None);
     let discord = account(LinkedService::Discord);
-    assert_eq!(discord.link_to("7", "8").as_deref(), Some("https://discord.com/channels/@me/7/8"));
-    assert_eq!((discord.link_to("7", "8/../9"), discord.link_to("guild:9:7", "8")), (None, None));
+    assert_eq!(link_to(&discord, "7", "8").as_deref(), Some("https://discord.com/channels/@me/7/8"));
+    assert_eq!((link_to(&discord, "7", "8/../9"), link_to(&discord, "guild:9:7", "8")), (None, None));
 }
 
 // --- what is kept
@@ -675,91 +636,31 @@ fn the_form_before_is_read_once_and_again_where_another_version_wrote_it() {
         "messages":{"t":[{"id":"1","ts":5,"from":"ann","text":"hi","new":true},3],"bad":{}},"names":{"ann":"Ann","bo":4}}"#;
     assert!(it.read_old(old));
     assert_eq!((shows(&it, "t"), line(&it, "t").unread, it.messages("t")[0].name.as_str()), (vec!["hi".to_owned()], 2, "Ann"));
-    let ours = it.old_form();
+    let ours = it.old_form(true);
     for kept in [r#""later":{"x":[1]}"#, r#""new":true"#, r#""localSources":[{"a":1}]"#] {
         assert!(ours.contains(kept), "{kept}");
     }
     signs_in(&mut it, "me");
     it.heard(NOW, &said("t", "2", 0, "newer"));
-    assert!(it.read_old(&ours) && shows(&it, "t").len() == 2, "what the core wrote itself tells it nothing");
+    assert!(!it.read_old(&ours) && shows(&it, "t").len() == 2, "what the core wrote itself tells it nothing");
     assert!(!it.read_old("[1]") && !it.read_old("{") && shows(&it, "t").len() == 2);
     assert!(it.read_old(old) && shows(&it, "t").len() == 1, "the version before ran since");
-}
-
-// --- alerts
-
-#[test]
-fn an_alert_is_told_once_for_what_is_new_and_goes_as_it_is_read() {
-    let (mut alerts, links) = (Alerts::default(), Links::read(""));
-    let mut it = account(LinkedService::Slack);
-    let away = Screen { is_front: false, chat: None, thread: None, links: &links };
-    let mut look = |it: &Account, now: i64, screen: &Screen| alerts.look(now, "slack", &it.list(now), screen, |chat| it.latest(chat), |_, _| false);
-    it.heard(NOW, &said("T1-C1", "1.0", 0, "before"));
-    assert_eq!(look(&it, NOW, &away), [], "what waited as it was signed in is not news");
-    it.heard(NOW, &said("T1-C1", "2.0", 1, "news"));
-    let all = look(&it, NOW, &away);
-    let [Alert::Tell(told)] = all.as_slice() else { panic!("{all:?}") };
-    assert_eq!((told.said.as_str(), told.count, alert_place(&told.key)), ("news", 2, ("slack:T1-C1", Some("2.0"), None)));
-    assert_eq!(look(&it, NOW, &away), []);
-    it.heard(NOW, &json!({"ev": "message", "chat": "T1-C1", "id": "3.0", "ts": NOW + 2, "from": "bo", "text": "in it", "thread": "1.0"}));
-    // The channel is on screen, but not the thread.
-    let all = look(&it, NOW, &Screen { is_front: true, chat: Some("slack:T1-C1"), thread: None, links: &links });
-    let [Alert::Drop(gone), Alert::Tell(new)] = all.as_slice() else { panic!("{all:?}") };
-    assert_eq!((gone, alert_place(&new.key)), (&told.key, ("slack:T1-C1", Some("3.0"), Some("1.0"))));
-    it.read_whole(&["T1-C1"]);
-    assert_eq!(look(&it, NOW, &away), [Alert::Drop(new.key.clone())]);
-    it.heard(NOW, &said("T1-C1", "4.0", 3, "seen"));
-    assert_eq!(look(&it, NOW, &Screen { is_front: true, chat: Some("slack:T1-C1"), thread: None, links: &links }), []);
-}
-
-#[test]
-fn what_the_person_saw_first_has_no_alert_and_a_sign_in_brings_no_news() {
-    let (mut alerts, links) = (Alerts::default(), Links::read(""));
-    let away = Screen { is_front: false, chat: None, thread: None, links: &links };
-    let mut it = account(LinkedService::Twitter);
-    let mut look = |alerts: &mut Alerts, id: &str| {
-        it.heard(NOW, &said("t", id, 1, id));
-        alerts.look(NOW, "twitter", &it.list(NOW), &away, |chat| it.latest(chat), |_, _| false).len()
-    };
-    assert_eq!((look(&mut alerts, "1"), look(&mut alerts, "2")), (0, 1));
-    alerts.saw("twitter", "t", 3);
-    assert_eq!(look(&mut alerts, "3"), 0);
-    alerts.is_away("twitter");
-    assert_eq!(look(&mut alerts, "4"), 0);
-    assert_eq!(look(&mut alerts, "5"), 1, "it takes the place of the one before, which has its name");
-}
-
-#[test]
-fn a_scam_has_no_alert() {
-    let links = Links::read("");
-    let mut it = account(LinkedService::Twitter);
-    it.heard(NOW, &said("t", "1", 1, "hi"));
-    let row = line(&it, "t");
-    let tells = |row: LinkedChat| {
-        let (mut alerts, away) = (Alerts::default(), Screen { is_front: false, chat: None, thread: None, links: &links });
-        alerts.look(NOW, "telegram", &[], &away, |_| None, |_, _| false);
-        alerts.look(NOW, "telegram", &[row], &away, |_| None, |_, _| false).len()
-    };
-    assert_eq!(tells(row.clone()), 1);
-    assert_eq!(tells(LinkedChat { flag: Some("scam".into()), ..row.clone() }), 0);
-    assert_eq!(tells(LinkedChat { title: "Telegram".into(), ..row.clone() }), 0);
-    assert_eq!(tells(LinkedChat { title: "Telegram".into(), group: true, ..row }), 1);
 }
 
 // --- what others write
 
 /// A small generator, so that a failure can be found again.
-struct Dice(u64);
+pub(super) struct Dice(pub u64);
 impl Dice {
-    fn below(&mut self, most: usize) -> usize {
+    pub fn below(&mut self, most: usize) -> usize {
         self.0 = self.0.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
         ((self.0 >> 33) % most as u64) as usize
     }
-    fn of<T: Copy>(&mut self, all: &[T]) -> T {
+    pub fn of<T: Copy>(&mut self, all: &[T]) -> T {
         all[self.below(all.len())]
     }
 
-    fn json(&mut self, deep: u32) -> Json {
+    pub fn json(&mut self, deep: u32) -> Json {
         const TEXTS: [&str; 16] = [
             "",
             " ",
@@ -789,7 +690,7 @@ impl Dice {
             _ => self.map(deep).into(),
         }
     }
-    fn map(&mut self, deep: u32) -> Map {
+    pub fn map(&mut self, deep: u32) -> Map {
         const KEYS: [&str; 44] = [
             "id",
             "chat",
@@ -845,28 +746,29 @@ impl Dice {
     }
 }
 
+pub(super) const EVENTS: [&str; 18] = [
+    "linked",
+    "unlinked",
+    "connected",
+    "workspaces",
+    "muted",
+    "chat",
+    "name",
+    "message",
+    "message",
+    "message",
+    "edited",
+    "cards",
+    "reaction",
+    "receipt",
+    "deleted",
+    "typing",
+    "thread_sync",
+    "left",
+];
+
 #[test]
 fn nothing_a_helper_or_a_kept_file_says_brings_it_down() {
-    const EVENTS: [&str; 18] = [
-        "linked",
-        "unlinked",
-        "connected",
-        "workspaces",
-        "muted",
-        "chat",
-        "name",
-        "message",
-        "message",
-        "message",
-        "edited",
-        "cards",
-        "reaction",
-        "receipt",
-        "deleted",
-        "typing",
-        "thread_sync",
-        "left",
-    ];
     for service in LinkedService::ALL.iter().copied() {
         for seed in 0..60 {
             let mut dice = Dice(seed * 77 + service as u64);
@@ -913,8 +815,8 @@ fn nothing_a_helper_or_a_kept_file_says_brings_it_down() {
                     it.messages(chat),
                     it.latest(chat),
                     it.channel(now, chat),
-                    it.waiting_in(now, |_| true),
-                    it.link_to(chat, "1"),
+                    it.waiting_in(now, |_| true).len(),
+                    link_to(&it, chat, "1"),
                     it.wake(now),
                 );
             }
@@ -923,14 +825,14 @@ fn nothing_a_helper_or_a_kept_file_says_brings_it_down() {
             let again = Account::on(service, Box::new(Memory::from(service.id(), &blocks).unwrap()));
             assert_eq!(again.list(NOW).len(), it.chats.len(), "{service:?} {seed}");
             let mut old = Account::on(service, Box::new(Memory::from(service.id(), &[]).unwrap()));
-            assert!(old.read_old(&it.old_form()));
+            assert!(old.read_old(&it.old_form(true)));
             assert!(old.read_old(&Json::Map(dice.map(5)).to_string()));
             let mut kept = Map::default();
             for key in ["chats", "messages", "names", "handles", "avatars", "workspaces", "localSources"] {
                 kept.set(key, dice.json(5));
             }
             assert!(old.read_old(&Json::Map(kept).to_string()));
-            let _ = (old.list(NOW), old.old_form());
+            let _ = (old.list(NOW), old.old_form(true));
         }
     }
 }

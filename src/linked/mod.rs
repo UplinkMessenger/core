@@ -1,9 +1,8 @@
 //! The chats of other apps' accounts, each through a helper program that talks to the service ([`crate::helpers`]). Here is
 //! what an account's chats hold and how that changes ([`account`]), and where it is kept ([`shelf`]), with the rules for
 //! what the screens show of it.
-#![allow(dead_code)] // until the app asks it
 mod account;
-mod alerts;
+mod accounts;
 mod carry;
 mod chat;
 mod check;
@@ -12,25 +11,30 @@ mod cookies;
 mod database;
 mod doing;
 mod heard;
+#[cfg(test)]
+mod joined;
 mod layout;
 mod links;
-mod lists;
 mod message;
 #[cfg(test)]
 mod rules;
 #[cfg(test)]
-mod runs;
+pub(crate) mod runs;
 pub mod shelf;
 mod shown;
 #[cfg(test)]
 mod tests;
-mod threads;
 mod workspaces;
 
 use crate::json::{Json, Map};
 pub use account::{Account, Ask};
+pub use accounts::{CALLS, Linked, asks, linked_closed, with_helper};
+pub use check::CALLS as CHECK;
+pub use cookies::{CALLS as COOKIES, Cookie};
 #[cfg(not(target_family = "wasm"))]
 pub use database::TABLES;
+pub use layout::CALLS as LAYOUT;
+pub use links::CALLS as LINKS;
 pub use message::Message;
 pub(crate) use message::{bare, file_number};
 pub use shelf::Shelf;

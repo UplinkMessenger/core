@@ -1,6 +1,5 @@
 //! One message of a linked account, and what is made of what its service says of it.
 use super::shown::*;
-use super::threads::InThread;
 use super::{flag, put, said, whole, word};
 use crate::json;
 use crate::json::{Json, Map};
@@ -92,6 +91,24 @@ impl Message {
         self.set("media", media);
     }
 
+    /// Its words before each time it was edited, the oldest first.
+    pub fn versions(&self) -> &[Json] {
+        self.is.get("versions").and_then(Json::list).unwrap_or_default()
+    }
+    /// It is said again in whole, as `now`. Whether that is another than it was. Its earlier words, and which row it is,
+    /// nobody says again.
+    pub fn becomes(&mut self, mut now: Map) -> bool {
+        put(&mut now, "local_id", self.is.get("local_id").cloned());
+        if !self.versions().is_empty() {
+            now.set("versions", self.versions().to_vec());
+            now.set("edited", true);
+        }
+        let is_news = self.is != now;
+        self.changed |= is_news;
+        self.is = now;
+        is_news
+    }
+
     /// Whether the service itself gave it its id.
     pub fn is_named(&self) -> bool {
         !self.id.starts_with("local-") && !self.id.starts_with("in-")
@@ -159,25 +176,14 @@ pub fn root<'a>(id: &str, of: &'a Map) -> Option<&'a str> {
     (!root.is_empty() && root != id).then_some(root)
 }
 
-impl InThread for Message {
-    fn id(&self) -> &str {
-        &self.id
-    }
-    fn at(&self) -> i64 {
-        self.at
-    }
-    fn from(&self) -> &str {
-        self.from()
-    }
-    fn root(&self) -> Option<&str> {
+impl Message {
+    /// The message its thread hangs from; none where that is itself.
+    pub fn root(&self) -> Option<&str> {
         root(&self.id, &self.is)
     }
-    fn is_broadcast(&self) -> bool {
+    /// Whether it is a reply that was said in the chat too.
+    pub fn is_broadcast(&self) -> bool {
         flag(self.is.get("broadcast"))
-    }
-    fn told(&self) -> (u32, Option<i64>, Option<&str>) {
-        let who = self.is.get("reply_users").and_then(Json::list).and_then(|it| it.iter().rev().find_map(Json::str));
-        (count(self.is.get("replies")), whole(self.is.get("last_reply")), who)
     }
 }
 

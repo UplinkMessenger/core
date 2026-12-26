@@ -15,6 +15,8 @@ use crate::database::Database;
 use crate::friends::Friends;
 use crate::friends::groups::Groups;
 use crate::friends::outside::{FriendRecords, GroupMember, GroupRecord, NetSent, SpaceRead, Stands};
+use crate::helpers::LinkedAnswer;
+use crate::linked::{Linked, LinkedEnd, LinkedService};
 use crate::net::Net;
 use crate::net::board::{NetCame, NetWent, RouteBy, RouteTo, RouteTook};
 use crate::net::fallback::CircleHop;
@@ -360,6 +362,22 @@ questions! {
     /// What a person did is done, by the ticket it was given: whether it went, why not, or which group it made.
     pub fn friends_did(ticket: u32, went: bool, said: Option<&str>);
 
+    /// A line for the helper of an account at another app.
+    pub fn linked_say(network: LinkedService, line: &str);
+    /// A line of that helper that the app has a part in: a call in a voice channel, or a server that is being copied.
+    pub fn linked_said(network: LinkedService, ev: &str, line: &str);
+    /// The account's connection to its service came, or went.
+    pub fn linked_up(network: LinkedService, up: bool);
+    /// What the helper says of its service, under the number that was given to [`linked_ping`]. None where it said nothing.
+    pub fn linked_pinged(network: LinkedService, number: u32, answer: Option<LinkedAnswer>);
+    /// Someone was blocked at the network itself by any of the account's devices, or no longer is.
+    pub fn linked_blocks(network: LinkedService, who: &str, name: &str, on: bool);
+    /// The answer to what the app asked it by a number, as JSON. None where there is none: `words` has the helper's own for
+    /// why not, or nothing where it ended.
+    pub fn linked_answered(network: LinkedService, number: i64, said: Option<&str>, words: &str);
+    /// What came of something a person did in such an account.
+    pub fn linked_did(network: LinkedService, end: LinkedEnd);
+
     /// The groups the phone keeps.
     pub fn groups_kept() -> Vec<GroupRecord>;
     /// A group of the person's making, with them as its admin, and a friend as a member of one.
@@ -456,6 +474,8 @@ engines! {
     friends: Friends,
     /// Groups of friends.
     groups: Groups,
+    /// Accounts at other apps.
+    linked: Linked,
     /// The chats that are open in front of the person.
     open_chats: OpenChats,
     /// Messages that go later, and what is put away until then.

@@ -7,17 +7,20 @@ use super::{carry, flag, whole, word};
 use crate::json;
 use crate::json::{Json, Map};
 use crate::text::units;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 /// How long a list of channels is gone by before it is asked for again.
 const LISTED_FOR: i64 = 2 * 60 * 1000;
 /// The most people whose presence is asked for at once.
 const PRESENCES: usize = 50;
+/// How many pictures of people are asked for at once, and how long after one is asked for again.
+const FACES: usize = 4;
+const FACE_AGAIN: i64 = 5 * 60 * 1000;
 /// The longest name of a thread, in letters.
 const TITLE_MOST: usize = 100;
 
 /// Whether a mute holds at `now`. One for a while has an end.
-fn holds(until: Option<i64>, now: i64) -> bool {
+pub(super) fn holds(until: Option<i64>, now: i64) -> bool {
     until.is_none_or(|until| until <= 0 || until > now)
 }
 
@@ -25,19 +28,29 @@ fn is_digits(text: &str) -> bool {
     !text.is_empty() && text.bytes().all(|c| c.is_ascii_digit())
 }
 
+/// The page of a message, by that of its chat. None for one the service has given no id yet.
+pub fn message_page(page: &str, id: &str) -> Option<String> {
+    let is_named = is_digits(id) || id.split_once('.').is_some_and(|(whole, part)| is_digits(whole) && is_digits(part));
+    is_named.then(|| page.to_owned() + &id.replace('.', ""))
+}
+
 /// The server and the channel in the id of a Discord channel's chat.
 fn guild_channel(chat: &str) -> Option<(&str, &str)> {
     chat.strip_prefix("guild:")?.split_once(':').filter(|(server, channel)| is_digits(server) && is_digits(channel))
 }
 
+impl Listed {
+    /// The channels in it, muted or not as it is `now`.
+    pub fn read(&self, now: i64) -> impl Iterator<Item = LinkedChannel> {
+        self.all.iter().map(move |it| {
+            let muted = flag(it.get("muted")) && holds(whole(it.get("muted_until")), now);
+            LinkedChannel { member: flag(it.get("member")), muted, ..read_channel(&word(it.get("id")), it, Some(it)) }
+        })
+    }
+}
+
 impl Account {
     // --- which there are
-
-    /// Those that are switched on, or with `all` every one.
-    pub fn workspaces(&self, now: i64, all: bool) -> Vec<LinkedWorkspace> {
-        let shown = self.workspaces.iter().filter(|it| self.is_ready() && (all || !self.off.contains(&it.id)));
-        shown.map(|it| LinkedWorkspace { muted: it.muted && holds(it.muted_until, now), ..it.clone() }).collect()
-    }
 
     /// The workspaces the person switched off, of which nothing is shown, and those only taken off the rail. Discord's
     /// one sign-in is of every server there is, so there they are chosen.
@@ -50,6 +63,7 @@ impl Account {
         let off = set(off);
         if self.off != off {
             self.channels.retain(|team, _| self.off.contains(team) == off.contains(team));
+            self.news.listings = true;
             self.off = off;
             self.tell_off();
         }
@@ -79,7 +93,16 @@ impl Account {
     pub(super) fn channels_again(&mut self, team: Option<&str>) {
         let listed: Vec<_> = self.channels.extract_if(.., |had, _| team.is_none_or(|team| team == had)).collect();
         for (team, had) in listed {
+            self.news.listings = true;
             self.list_channels(&team, had.is_whole);
+        }
+    }
+    /// The channels of a workspace are to be listed again before they are gone by.
+    pub(super) fn drop_listing(&mut self, team: Option<&str>) {
+        if team.is_some_and(|team| self.channels.remove(team).is_some()) {
+            // What a list says of a channel is in its row too.
+            self.news.list = true;
+            self.news.listings = true;
         }
     }
 
@@ -120,10 +143,10 @@ impl Account {
         let gone: Vec<_> = self.chats.extract_if(.., |id, it| is_of(id, it)).map(|it| it.0).collect();
         gone.iter().for_each(|id| self.shelf.remove(id));
         self.drop_waiting(|it| it.team.as_deref() == Some(team) || gone.contains(&it.chat));
-        self.news.chats.extend(gone);
         self.news.list = true;
+        self.erased = true;
         self.left.insert(team.into());
-        self.channels.remove(team);
+        self.drop_listing(Some(team));
         self.workspaces.retain(|it| it.id != team);
         self.keep_workspaces();
     }
@@ -171,33 +194,6 @@ impl Account {
         there || self.workspace_of(id).is_some_and(|it| it.muted && holds(it.muted_until, now))
     }
 
-    /// Whether a chat is shown in its workspace alone. Slack's direct messages stand among all others too.
-    pub fn is_workspace_only(&self, chat: &str) -> bool {
-        let is_talk = matches!(self.kind_of(chat), Some(LinkedKind::Direct | LinkedKind::Group));
-        self.workspace_of(chat).is_some() && (self.service != LinkedService::Slack || !is_talk)
-    }
-
-    /// What waits in each workspace that isn't muted, by the chats the list shows. All that is said in a direct message
-    /// is said to the account.
-    pub fn waiting_in(&self, now: i64, is_shown: impl Fn(&str) -> bool) -> Vec<LinkedWaiting> {
-        let mut all = BTreeMap::<&str, LinkedWaiting>::new();
-        for (id, it) in &self.chats {
-            let Some(team) = self.workspace_of(id).map(|it| it.id.as_str()).filter(|_| !self.is_off(id) && is_shown(id)) else { continue };
-            let unread = count(it.is.get("unread")).saturating_add(it.tail.unread);
-            if unread == 0 || self.is_muted(now, id, it) {
-                continue;
-            }
-            let mentions = match self.kind_of(id) {
-                Some(LinkedKind::Direct | LinkedKind::Group) => unread,
-                _ => mentions(it),
-            };
-            let had = all.entry(team).or_insert_with(|| LinkedWaiting { workspace: team.into(), unread: 0, mentions: 0 });
-            had.unread += 1;
-            had.mentions = had.mentions.saturating_add(mentions);
-        }
-        all.into_values().collect()
-    }
-
     // --- channels
 
     /// The channel a chat is, by what was said of it as a chat and what the list of channels has. None for a chat that is
@@ -212,7 +208,7 @@ impl Account {
     }
 
     fn listed(&self, chat: &str) -> Option<&Map> {
-        self.channels.values().flat_map(|it| &it.all).find(|it| it.get("id").and_then(Json::str) == Some(chat))
+        self.channels.values().find_map(|it| it.all.get(*it.by_id.get(chat)?))
     }
 
     /// The chat that a channel is, where it is one.
@@ -250,18 +246,17 @@ impl Account {
         }
         let is_fresh = |it: &&Listed| (it.is_whole || !all) && it.at.is_some_and(|at| (0..LISTED_FOR).contains(&(now - at)));
         let Some(listed) = self.channels.get(team).filter(is_fresh) else {
-            let is_it = |it: &super::account::Waiting| it.team.as_deref() == Some(team) && matches!(it.then, Then::Channels(whole) if whole || !all);
-            if self.is_ready() && !self.waiting.values().any(is_it) {
+            if self.is_ready() && self.listing(team, all).is_none() {
                 self.list_channels(team, all);
             }
             return None;
         };
-        let read = |it: &Map| {
-            let chat = word(it.get("id"));
-            let muted = flag(it.get("muted")) && holds(whole(it.get("muted_until")), now);
-            LinkedChannel { member: flag(it.get("member")), muted, ..read_channel(&chat, it, Some(it)) }
-        };
-        Some(listed.all.iter().map(read).filter(|it| all || it.member).collect())
+        Some(listed.read(now).filter(|it| all || it.member).collect())
+    }
+    /// The number under which a workspace's channels are being listed.
+    pub fn listing(&self, team: &str, all: bool) -> Option<i64> {
+        let is_it = |it: &super::account::Waiting| it.team.as_deref() == Some(team) && matches!(it.then, Then::Channels(whole) if whole || !all);
+        self.waiting.iter().find(|it| is_it(it.1)).map(|it| *it.0)
     }
     fn list_channels(&mut self, team: &str, all: bool) {
         self.ask("channels", json!({"team": team, "all": all}), "", Then::Channels(all));
@@ -288,16 +283,19 @@ impl Account {
             });
             said.map().into_iter().for_each(|it| self.take_chat(it));
         }
-        self.channels.insert(team.into(), Listed { all, is_whole, at: Some(now) });
+        self.channels.insert(team.into(), Listed::of(all, is_whole, Some(now)));
         self.news.list = true;
+        self.news.listings = true;
     }
 
     // --- doing something there
 
-    /// Opens the direct message with someone. Nothing is sent.
-    pub fn open_direct(&mut self, team: &str, who: &str) -> Result<i64, LinkedRefusal> {
+    /// Opens the direct message with someone, whose `name` may be known. Nothing is sent.
+    pub fn open_direct(&mut self, team: Option<&str>, who: &str, name: &str) -> Result<i64, LinkedRefusal> {
         self.may_ask()?;
-        Ok(self.ask("open", json!({"who": who, "team": team}), "", Then::Direct(who.into())))
+        let mut args = Map(vec![("who".into(), who.into())]);
+        super::put(&mut args, "team", team);
+        Ok(self.ask("open", args.into(), "", Then::Direct(who.into(), name.into())))
     }
     pub fn join(&mut self, chat: &str) -> Result<i64, LinkedRefusal> {
         self.may_ask()?;
@@ -362,6 +360,26 @@ impl Account {
         self.may_ask()?;
         let who: Vec<_> = who.iter().take(PRESENCES).copied().collect();
         Ok(self.ask("presence", json!({"team": team, "who": who}), "", Then::Presence))
+    }
+    /// Someone's picture is wanted. It is asked for once in a while, and only of the workspaces, whose lists of people are too
+    /// long to come with their pictures.
+    pub fn want_face(&mut self, now: i64, who: &str, team: Option<&str>) {
+        let is_out = !self.is_ready() || !self.service.has_workspaces() || team.is_some_and(|team| self.off.contains(team));
+        let was_asked = self.faces_asked.get(who).is_some_and(|at| (0..FACE_AGAIN).contains(&(now - at)));
+        if !is_out && !was_asked && !who.is_empty() && self.people.face(who).is_none() {
+            self.faces_asked.insert(who.into(), now);
+            self.faces.push((who.into(), team.map(Into::into)));
+            self.next_faces();
+        }
+    }
+    pub(super) fn next_faces(&mut self) {
+        let on_their_way = self.waiting.values().filter(|it| matches!(it.then, Then::Face(_))).count();
+        let next = FACES.saturating_sub(on_their_way).min(self.faces.len());
+        for (who, team) in self.faces.drain(..next).collect::<Vec<_>>() {
+            let mut args = Map(vec![("who".into(), who.as_str().into())]);
+            super::put(&mut args, "team", team);
+            self.ask("who", args.into(), "", Then::Face(who));
+        }
     }
     /// Signs out of one workspace of several.
     pub fn sign_out_of(&mut self, team: &str) -> Result<i64, LinkedRefusal> {
@@ -460,25 +478,24 @@ impl Account {
         self.thread_origin(&child).filter(|it| it.0 == chat && it.1 == message).map(|_| child)
     }
 
-    /// The page a message is at on the service. None where it has none that the person may see.
-    pub fn link_to(&self, chat: &str, id: &str) -> Option<String> {
+    /// The page a chat is at on the service, which the pages of its messages begin with. None where it has none that the
+    /// person may see.
+    pub fn page_of(&self, chat: &str) -> Option<String> {
         let team = self.workspace_of(chat);
         let is_out = team.is_some() && self.channel_of(chat).is_some_and(|it| !it.member);
-        let is_deleted = self.chats.get(chat).is_some_and(|it| it.deleted.contains(id));
-        if !self.is_ready() || self.is_lost(chat) || is_deleted || is_out || team.is_some_and(|it| !self.is_on(it)) {
+        if self.is_lost(chat) || is_out || team.is_some_and(|it| !self.is_on(it)) {
             return None;
         }
         if self.service == LinkedService::Discord {
             let channel = chat.rsplit(':').next()?;
             let place = team.map_or("@me", |it| &it.id);
-            let is_there = is_digits(id) && is_digits(channel) && (team.is_some() || !chat.starts_with("guild:"));
-            return is_there.then(|| format!("https://discord.com/channels/{place}/{channel}/{id}"));
+            let is_there = is_digits(channel) && (team.is_some() || !chat.starts_with("guild:"));
+            return is_there.then(|| format!("https://discord.com/channels/{place}/{channel}/"));
         }
         let domain = &team.filter(|_| self.service == LinkedService::Slack)?.domain;
         let is_domain = !domain.is_empty() && domain.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-');
-        let is_id = id.split_once('.').is_some_and(|(whole, part)| is_digits(whole) && is_digits(part));
         let channel = chat.rsplit('-').next()?;
-        (is_domain && is_id).then(|| format!("https://{domain}.slack.com/archives/{channel}/p{}", id.replace('.', "")))
+        is_domain.then(|| format!("https://{domain}.slack.com/archives/{channel}/p"))
     }
 
     // --- what became of it
@@ -486,28 +503,33 @@ impl Account {
     pub(super) fn workspace_done(&mut self, chat: &str, team: Option<&str>, then: Then, answer: &Json, end: &mut LinkedEnd) {
         let team_name = team.unwrap_or_default();
         match then {
-            Then::Joined | Then::Direct(_) => {
+            Then::Joined | Then::Direct(..) => {
                 let Some(mut it) = answer.map().cloned().filter(|it| !word(it.get("id")).is_empty()) else {
                     if chat.is_empty() {
                         end.refusal = Some(LinkedRefusal::Unsure);
                     } else {
                         // The chat of a channel that was there is said by itself.
-                        self.channels.remove(team_name);
+                        self.drop_listing(team);
                     }
                     return;
                 };
                 let id = word(it.get("id"));
-                if let Then::Direct(who) = &then {
+                if let Then::Direct(who, name) = &then {
+                    let name = if name.is_empty() { self.people.name(who).to_owned() } else { name.clone() };
+                    self.people.learn_first(&id, &name);
+                    if team.is_none() {
+                        // It is in the list once something is written in it.
+                        end.chat = Some(id);
+                        return;
+                    }
                     // One on Slack is the workspace's, and one on Discord the account's.
                     super::put(&mut it, "team", team.filter(|_| self.service == LinkedService::Slack));
                     if it.get("kind").is_none_or(Json::is_null) {
                         it.set("kind", "dm");
                     }
-                    let name = self.people.name(who).to_owned();
-                    self.people.learn_first(&id, &name);
                 } else {
                     it.set("member", true);
-                    self.channels.remove(team_name);
+                    self.drop_listing(team);
                 }
                 self.take_chat(&it);
                 end.chat = Some(id);
@@ -523,11 +545,13 @@ impl Account {
                     it.set("member", false);
                     it.typing.clear();
                 }
-                self.channels.remove(team_name);
+                self.news.chats.insert(chat.into());
+                self.drop_listing(team);
             }
             Then::Says(key, text) => {
                 self.chats.get_mut(chat).into_iter().for_each(|it| it.set(key, text.as_str()));
-                self.channels.remove(team_name);
+                self.news.chats.insert(chat.into());
+                self.drop_listing(team);
             }
             Then::People => {
                 let people = answer.list().or_else(|| answer.get("members")?.list());
@@ -541,9 +565,14 @@ impl Account {
                 }
             }
             Then::Unlinked => self.drop_workspace(team_name),
+            Then::Face(who) => {
+                if word(answer.get("id")) == who {
+                    self.people.learn(&who, "", "", answer.get("avatar").and_then(Json::str).unwrap_or_default());
+                }
+                self.next_faces();
+            }
             _ => {}
         }
-        self.news.list = true;
     }
 
     /// Takes the thread that was made, where the answer is the one that was asked for. Gives its chat.
@@ -563,7 +592,8 @@ impl Account {
             let mut it = had.map(|at| listed.all.remove(at)).unwrap_or_default();
             made.0.iter().for_each(|(key, one)| it.set(key, one.clone()));
             listed.all.push(it);
-            listed.at = None;
+            *listed = Listed::of(std::mem::take(&mut listed.all), listed.is_whole, None);
+            self.news.listings = true;
         }
         Some(id.into())
     }
@@ -599,7 +629,7 @@ impl Account {
 }
 
 /// How often a channel names the account in what wasn't read.
-fn mentions(it: &Chat) -> u32 {
+pub(super) fn mentions(it: &Chat) -> u32 {
     count(it.is.get("mentions")).saturating_add(it.tail.mentions)
 }
 
@@ -634,17 +664,4 @@ fn read_channel(chat: &str, said: &Map, listed: Option<&Map>) -> LinkedChannel {
         parent: word(of("parent")),
         parent_name: word(of("parent_name")),
     }
-}
-
-/// The order a service with categories has its channels in: those in none first, then each category's in its place, and a
-/// channel's threads right after it.
-pub fn channel_order(a: &LinkedChannel, b: &LinkedChannel) -> std::cmp::Ordering {
-    let base = |it: &LinkedChannel| if it.thread { it.parent.clone() } else { it.chat.clone() };
-    let name = |it: &LinkedChannel| it.name.to_lowercase();
-    (a.category_position.cmp(&b.category_position))
-        .then_with(|| units::order(&a.category_id, &b.category_id))
-        .then_with(|| a.position.cmp(&b.position))
-        .then_with(|| units::order(&base(a), &base(b)))
-        .then_with(|| a.thread.cmp(&b.thread))
-        .then_with(|| units::order(&name(a), &name(b)))
 }

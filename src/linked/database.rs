@@ -28,6 +28,9 @@ pub const TABLES: &str = "
 pub struct Shelved(pub Database, pub &'static str);
 
 impl Shelf for Shelved {
+    fn lasts(&self) -> bool {
+        true
+    }
     fn chats(&self) -> BTreeMap<String, Chat> {
         let sql = "SELECT id, body, tail FROM linked_chats WHERE network = ?1";
         let rows = self.0.find(sql, [self.1], |row| Ok((row.get(0)?, row.get::<_, String>(1)?, row.get::<_, String>(2)?)));

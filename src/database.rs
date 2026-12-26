@@ -1,6 +1,7 @@
 //! The database of a device: one file, in which every engine has tables of its own. All that a turn changes in it, by
 //! whichever engine, is kept together or not at all.
 use rusqlite::{Connection, ErrorCode, OptionalExtension, Params, Result, Row, ffi};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
@@ -117,6 +118,15 @@ fn put_aside(path: &Path, now: i64) -> std::io::Result<()> {
         }
     }
     Ok(())
+}
+
+/// Writes a file beside its place and then puts it there, so that there is always a whole one.
+pub fn put_file(path: &Path, what: &[u8]) -> std::io::Result<()> {
+    let new = beside(path, ".new");
+    let mut file = std::fs::File::create(&new)?;
+    file.write_all(what)?;
+    file.sync_all()?;
+    std::fs::rename(new, path)
 }
 
 /// The file whose name is that one's with `suffix` after it.

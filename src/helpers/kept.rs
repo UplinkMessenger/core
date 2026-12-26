@@ -10,10 +10,6 @@ const MARK: &str = "uplink-sealed-1\n";
 /// The longest a line of a log is kept.
 const LINE: usize = 300;
 
-/// Whether a file is sealed. While one is whose key can't be read, no new key is made: it would close it for good.
-pub fn is_sealed(file: &[u8]) -> bool {
-    file.starts_with(MARK.as_bytes())
-}
 /// The words of a file. One from before files were sealed is read as it is. None without the right key.
 pub(super) fn open(file: &[u8], name: &str, key: Option<&[u8]>) -> Option<Zeroizing<String>> {
     let clear = match file.strip_prefix(MARK.as_bytes()) {

@@ -1,6 +1,6 @@
 //! WhatsApp. A person's id says their number (`<number>@s.whatsapp.net`), and what was written before this device was let in
 //! comes a chat at a time.
-use super::phone::{Book, Phone, phone_number};
+use super::phone::{Book, Phone, phone_number, with_stickers};
 use super::*;
 use crate::linked::whole;
 
@@ -119,13 +119,6 @@ impl Phone for WhatsApp {
     }
 }
 
-impl WhatsApp {
-    /// The account's number, by which its other devices know which one it is: those have an id each, of the same number.
-    pub fn number(account: &Account) -> Option<&str> {
-        account.me_in("")?.split(['@', ':']).next()
-    }
-}
-
 impl Helper<WhatsApp> {
     /// Has a code to type on the phone in place of one to scan. It is of a round of linking of its own, so that it is
     /// good for as long as it can be.
@@ -165,17 +158,15 @@ impl Helper<WhatsApp> {
         self.meet(&from, "");
         self.meet(&word(m.get("quote").and_then(|it| it.get("author"))), "");
         if self.account.held(chat, &word(m.get("id"))).is_some() {
+            if flag(m.get("group")) {
+                self.is_said_a_group(chat);
+            }
             return None;
         }
         let mut line = m.clone();
         line.remove("name");
         line.set("chat", chat);
-        let sticker = |it: &Json| {
-            let is_one = it.get("pointer").and_then(|it| it.get("kind")).and_then(Json::str) == Some("sticker");
-            if is_one { with(it.clone(), "sticker", true) } else { it.clone() }
-        };
-        let media = m.get("media").and_then(Json::list).map(|it| Json::List(it.iter().map(sticker).collect()));
-        put(&mut line, "media", media);
+        put(&mut line, "media", with_stickers(m.get("media")));
         Some(line)
     }
 

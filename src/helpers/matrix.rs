@@ -52,7 +52,7 @@ impl Network for Matrix {
     fn begin(it: &mut Helper<Self>) {
         it.ask("status", json!({}), |it, answer| match answer {
             Ok(said) if flag(said.get("logged_in")) || flag(said.get("resuming")) => it.is_in(&said),
-            _ => it.stands(LinkedStanding::SignedOut),
+            none => it.nobody_is_in(&none),
         });
     }
     fn heard(it: &mut Helper<Self>, m: &Map) {
@@ -134,15 +134,42 @@ impl Network for Matrix {
             _ => it.account.refused(ticket, LinkedRefusal::Unknown, ""),
         }
     }
-    fn lasts(it: &mut Helper<Self>, chat: &str, message: &Message) -> bool {
-        !flag(message.is.get("locked")) && it.account.chat(chat).is_some_and(|it| !flag(it.get("invite")))
-    }
     fn forget(&mut self) {
         *self = Self::default();
     }
 }
 
 impl Helper<Matrix> {
+    /// Takes in what was kept before the core had it, in place of what is held: rooms and messages as the helper said
+    /// them. False where it is no such text at all.
+    pub fn read_old(&mut self, now: i64, text: &str) -> bool {
+        let Some(Json::Map(all)) = Json::read(text) else { return false };
+        self.now = now;
+        self.account.forget();
+        self.network.forget();
+        self.account.is_of(&word(all.get("me")));
+        let pairs = |key: &str| all.get(key).and_then(Json::map).map(|it| it.0.as_slice()).unwrap_or_default();
+        for room in pairs("rooms").iter().filter_map(|it| it.1.map()) {
+            let line = self.room(room);
+            self.hear(line);
+        }
+        for (room, messages) in pairs("messages") {
+            let one = |m: &Map| {
+                let mut line = self.line(room, m).into_map();
+                let given = m.get("reactions").and_then(Json::map).map(|it| it.0.as_slice()).unwrap_or_default();
+                let given = given.iter().map(|(key, it)| with(it.clone(), "key", key.as_str()));
+                line.set("reactions", given.collect::<Vec<_>>());
+                put(&mut line, "edited", m.get("edited").cloned());
+                put(&mut line, "state", m.get("state").and_then(Json::str).map(|it| if it == "sending" { "failed" } else { it }));
+                Json::Map(line)
+            };
+            let lines: Vec<Json> = messages.list().unwrap_or_default().iter().filter_map(Json::map).map(one).collect();
+            self.hear(json!({"ev": "page", "chat": room.as_str(), "messages": lines}));
+        }
+        self.network.ends = pairs("end").iter().map(|(room, end)| (room.clone(), word(Some(end)))).collect();
+        true
+    }
+
     // --- signing in
 
     /// The helper says who is signed in.
@@ -282,7 +309,9 @@ impl Helper<Matrix> {
             line.set(key, word(m.get(key)));
         }
         line.set("unread", whole(m.get("unread")).filter(|_| !is_invite).unwrap_or(0));
-        put(&mut line, "members", with.as_ref().map(|it: &String| Json::List(vec![json!({"id": it.as_str()})])));
+        // One that others are in too is with nobody alone.
+        let alone = with.as_ref().filter(|_| members.len() <= 1).map(|it: &String| Json::List(vec![json!({"id": it.as_str()})]));
+        put(&mut line, "members", alone);
         let kind = match () {
             () if flag(last.get("undecryptable")) => Some(MediaKind::Locked),
             () if flag(last.get("media")) && units::trim(&word(last.get("text"))).is_empty() => Some(MediaKind::File),
@@ -377,9 +406,10 @@ impl Helper<Matrix> {
     pub fn group_details(&mut self, chat: &str) -> Result<i64, LinkedRefusal> {
         let room = self.network.rooms.get(chat).filter(|it| !it.is_direct).ok_or(LinkedRefusal::ChatGone)?;
         let me = self.account.me_in("").unwrap_or_default();
+        // The app has a word for the person themself.
         let person = |who: &str| {
-            let it = self.account.someone(who);
-            LinkedPerson { name: if it.name.is_empty() { called(who).into() } else { it.name }, ..LinkedPerson::of(who) }
+            let name = Some(self.account.someone(who).name).filter(|_| who != me);
+            LinkedPerson { name: name.map(|it| if it.is_empty() { called(who).into() } else { it }).unwrap_or_default(), ..LinkedPerson::of(who) }
         };
         let mut group = LinkedGroup::read(self.account.chat(chat).unwrap_or(&Map::default()));
         group.people = [me].into_iter().filter(|it| !it.is_empty()).chain(room.members.iter().map(String::as_str)).map(person).collect();
