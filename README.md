@@ -87,6 +87,8 @@ The files in [vectors](vectors/) are what other implementations made, for the co
 
 [Work accounts and replies](vectors/work_reads_v1.json) cover the vault's field order, HTTP status and retry counts, and how a GraphQL answer is read. These examples also await replay.
 
+[Work cards](vectors/work_cards_v1.json) pair a post from a helper with the item a chat can show before the service answers. A null result keeps the original card.
+
 ## In a browser
 
 A page has to fetch the core before it can ask it anything, so an app does three things:

@@ -1,7 +1,9 @@
 //! Work links in a message. One identity for all the addresses of a thing, and the original address for a tap.
+#![allow(dead_code)] // until the app asks it
 mod accounts;
 mod address;
 mod answers;
+mod cards;
 mod links;
 mod reads;
 
