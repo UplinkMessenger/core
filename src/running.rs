@@ -20,6 +20,8 @@ use crate::net::links::{LinkSent, RoomNews};
 use crate::net::outside::{CirclesReach, MayMove};
 use crate::net::using::{RelayNotAdded, RelayUse};
 use crate::net::visits::{RelayMet, RelayWhy};
+use crate::open_chat::later::{Later, ScheduledMessage};
+use crate::open_chat::{self, OpenChats};
 use crate::people::outside::{FriendNews, Way, Went, WhoIs};
 use crate::people::{Did, NameChange, People};
 use crate::rail;
@@ -336,6 +338,12 @@ questions! {
     pub fn group_text_in(group: &str, from: &str, words: &str, at: i64);
     pub fn group_note(group: &str, words: &str);
     pub fn group_typing(group: &str, id: &str, on: bool, at: i64);
+
+    /// The time of a message has come that was to go later: it is sent, and the core told how that went
+    /// ([`crate::open_chat::later::schedule_went`]).
+    pub fn planned_due(message: ScheduledMessage);
+    /// A chat that was put away is back, or the message `id` of it with its words. The person is told.
+    pub fn snooze_over(chat: &str, id: Option<&str>, title: &str, words: &str);
 }
 
 /// What is asked of an engine at the end of a turn that changed it.
@@ -405,6 +413,10 @@ engines! {
     friends: Friends,
     /// Groups of friends.
     groups: Groups,
+    /// The chats that are open in front of the person.
+    open_chats: OpenChats,
+    /// Messages that go later, and what is put away until then.
+    waits: Later,
 }
 
 /// One engine of the core. It notes that it was read and that it was changed, so a watch is worked out again only when
@@ -525,6 +537,7 @@ impl Core {
     /// What this turn changed. A watch that was worked out from any of it is worked out again, and sent where it is another
     /// than it was.
     fn hand_over(&mut self) -> Parcel {
+        open_chat::follow(self);
         let blocks = self.commit();
         let mut seen = Vec::new();
         let mut watches = std::mem::take(&mut self.watches);

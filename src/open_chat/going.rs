@@ -3,8 +3,8 @@
 //!
 //! What was written to a friend by username is never handed to texting, whatever becomes of its own way: no carrier knows the
 //! name, and the words would lie unsealed among the phone's texts.
-use crate::names;
 use crate::text::units;
+use crate::{calls, names, wire};
 
 names! {
     pub enum Asks {
@@ -14,12 +14,12 @@ names! {
         Again,
         /// The time came that a message was to go at.
         Later,
-        /// The box of one person's chats shown together, for the one of them it goes to ([`next_chat`]).
+        /// The box of one person's chats shown together, for the one of them it goes to.
         Together,
     }
     /// What this device is: one that sends by itself, one that is paired with a phone, which sends for it, and one that has
     /// an account of its own besides.
-    pub enum Device { Own, Paired, PairedWithAccount }
+    pub enum Sender { Own, Paired, PairedWithAccount }
     /// Why a message does not go, or did not.
     pub enum NoWay {
         Empty,
@@ -33,13 +33,9 @@ names! {
         FromPhone,
         /// The same of files, which go to one friend and never to a group with a friend in it.
         FilesFromPhone,
-        /// Files don't go there, or the person may send none.
+        /// Files don't go there.
         NoFiles,
         NotAFriend,
-        /// The rules of the space block these words.
-        Blocked,
-        /// The person has to wait before they write in this space again.
-        Slow,
         /// The way to a friend or a group of friends did not take it: there is no connection, or their relay said why.
         NoRoute,
         /// What it was handed to refused it, and says why.
@@ -47,7 +43,7 @@ names! {
         /// The files went, and the words with them did not. Only the words are to be sent again.
         CaptionLeft,
     }
-    pub enum Step {
+    pub enum SendStep {
         /// The words, to a friend, by the app's own way.
         Friend,
         /// The files, sealed, to a friend by username.
@@ -58,11 +54,78 @@ names! {
         Resend,
         GoogleGroup,
         FriendGroup,
-        Network,
-        Space,
         /// The copy that had failed is taken away, once the message went. Where that fails it is told, and the message has
         /// gone all the same.
         DeleteOld,
+    }
+    /// What becomes of what was written, when it did not go: never is it put over anything written since.
+    pub enum GiveBack {
+        /// The words are put back, and the files with them.
+        All,
+        /// The files went, and only the words are put back.
+        Words,
+        /// Something else is in the box: the words are offered to be copied.
+        Offer,
+        Nothing,
+    }
+}
+
+wire! {
+    /// A message on its way, by the step that is to be done. Where there is none it has gone, or did not, and `why` says so.
+    pub struct Going {
+        pub step: Option<SendStep>,
+        pub why: Option<NoWay>,
+        /// It goes as a text where its own way does not take it.
+        pub or_text: bool,
+        /// Words go after the files.
+        pub caption: bool,
+        /// There is a copy that had failed.
+        pub old: bool,
+    }
+}
+
+calls! {
+    now {
+        /// How a message begins on its way to these numbers and usernames. `friend` is whether the one it is to is a friend. For
+        /// [`Asks::Again`], `files` is whether it was a picture message.
+        pub fn send_to_people(asks: Asks, to: Vec<&str>, friend: bool, words: bool, files: bool, from: Sender) -> Going {
+            way(asks, Chat::People { to: &to, friend }, What { words, files }, from)
+        }
+        /// The same in a group of friends, or one of Google Messages. `open`: it can be written in from here, or its people are
+        /// known.
+        pub fn send_to_group(asks: Asks, google: bool, open: bool, words: bool, files: bool) -> Going {
+            let chat = if google { Chat::GoogleGroup { known: open } } else { Chat::FriendGroup { closed: !open } };
+            way(asks, chat, What { words, files }, Sender::Own)
+        }
+        /// What follows now that the step was done, or failed. `went` is none where it broke off, so that nobody knows: it is not
+        /// tried another way then. `same` is whether the friend and the account are those it was written to.
+        pub fn send_on(going: Going, went: Option<bool>, same: bool) -> Going {
+            let Some(step) = going.step else { return going };
+            let (sent, caption) = (went == Some(true), going.caption && step == SendStep::Friend);
+            let failed = |why| Going { step: None, why: Some(why), ..going };
+            let step = match step {
+                SendStep::DeleteOld => None,
+                SendStep::Friend if went == Some(false) && going.or_text => Some(SendStep::Text),
+                SendStep::Files if sent && going.caption && same => Some(SendStep::Friend),
+                SendStep::Files if sent && going.caption => return failed(NoWay::CaptionLeft),
+                _ if caption && !sent => return failed(NoWay::CaptionLeft),
+                SendStep::Friend | SendStep::FriendGroup if went == Some(false) => return failed(NoWay::NoRoute),
+                _ if !sent => return failed(NoWay::Refused),
+                _ => going.old.then_some(SendStep::DeleteOld),
+            };
+            Going { step, ..going }
+        }
+        /// For the box `written` was sent from. `left` is what is in it now, `same_place` whether it is the box of the same chat
+        /// and account, and `in_use` whether a message is edited or answered in it, or there are files.
+        pub fn give_back(written: &str, why: NoWay, left: &str, same_place: bool, in_use: bool) -> GiveBack {
+            if same_place && !in_use && left.is_empty() {
+                if why == NoWay::CaptionLeft { GiveBack::Words } else { GiveBack::All }
+            } else if units::trim(written).is_empty() || units::trim(left) == units::trim(written) {
+                GiveBack::Nothing
+            } else {
+                GiveBack::Offer
+            }
+        }
     }
 }
 
@@ -75,10 +138,6 @@ pub enum Chat<'a> {
     GoogleGroup { known: bool },
     /// A group of friends, and whether nothing can be written in it, here or at all.
     FriendGroup { closed: bool },
-    /// A chat of a linked network, and whether files go where this is written: an answer takes none on some.
-    Network { files: bool },
-    /// A space, with what it holds against these words, this moment, and files of this person.
-    Space { blocked: bool, slow: bool, files: bool },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -91,55 +150,37 @@ fn is_username(address: &str) -> bool {
     address.starts_with('@')
 }
 
-/// A message on its way, by the step it is at.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Going {
-    pub step: Step,
-    /// It goes as a text where its own way does not take it.
-    or_text: bool,
-    /// Words go after the files.
-    caption: bool,
-    /// There is a copy that had failed.
-    old: bool,
+/// How a message goes, or why it does not.
+pub fn way(asks: Asks, chat: Chat<'_>, what: What, from: Sender) -> Going {
+    match first(asks, chat, what, from) {
+        Ok((step, or_text)) => {
+            let caption = step == SendStep::Files && what.words;
+            Going { step: Some(step), why: None, or_text, caption, old: asks == Asks::Again && step != SendStep::Resend }
+        }
+        Err(why) => Going { step: None, why: Some(why), or_text: false, caption: false, old: false },
+    }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Next {
-    Do(Step),
-    Done,
-    Failed(NoWay),
-}
-
-/// How a message goes, or why it does not. For [`Asks::Again`], `files` is whether it was a picture message, or had files.
-pub fn way(asks: Asks, chat: Chat<'_>, what: What, device: Device) -> Result<Going, NoWay> {
-    let going = |step| Going { step, or_text: false, caption: false, old: asks == Asks::Again && step != Step::Resend };
+/// The first step, and whether a text follows where that one fails.
+fn first(asks: Asks, chat: Chat<'_>, what: What, from: Sender) -> Result<(SendStep, bool), NoWay> {
     if !what.words && !what.files {
         return Err(NoWay::Empty);
     }
+    let going = |step| Ok((step, false));
     match chat {
-        Chat::People { to, friend } => people(asks, to, friend, what, device).map(|(step, or_text)| {
-            let caption = step == Step::Files && what.words;
-            Going { or_text, caption, ..going(step) }
-        }),
+        Chat::People { to, friend } => people(asks, to, friend, what, from),
         Chat::GoogleGroup { known } => {
             let here = asks == Asks::Written || asks == Asks::Again && !what.files;
-            if known && here { Ok(going(Step::GoogleGroup)) } else { Err(NoWay::Unverified) }
+            if known && here { going(SendStep::GoogleGroup) } else { Err(NoWay::Unverified) }
         }
         // One that was to go later is tried: the group may be open again.
         Chat::FriendGroup { closed: true } if asks != Asks::Later => Err(NoWay::Closed),
         Chat::FriendGroup { .. } if what.files => Err(NoWay::NoFiles),
-        Chat::FriendGroup { .. } => Ok(going(Step::FriendGroup)),
-        Chat::Network { files: false } if what.files => Err(NoWay::NoFiles),
-        Chat::Network { .. } => Ok(going(Step::Network)),
-        Chat::Space { blocked: true, .. } => Err(NoWay::Blocked),
-        Chat::Space { slow: true, .. } if asks == Asks::Written => Err(NoWay::Slow),
-        Chat::Space { files: false, .. } if what.files => Err(NoWay::NoFiles),
-        Chat::Space { .. } => Ok(going(Step::Space)),
+        Chat::FriendGroup { .. } => going(SendStep::FriendGroup),
     }
 }
 
-/// The first step to people, and whether a text follows where that one fails.
-fn people(asks: Asks, to: &[&str], friend: bool, what: What, device: Device) -> Result<(Step, bool), NoWay> {
+fn people(asks: Asks, to: &[&str], friend: bool, what: What, from: Sender) -> Result<(SendStep, bool), NoWay> {
     let names = to.iter().any(|it| is_username(it));
     let one = to.len() == 1;
     let by_name = one && names;
@@ -147,91 +188,25 @@ fn people(asks: Asks, to: &[&str], friend: bool, what: What, device: Device) -> 
         return Err(NoWay::Nobody);
     }
     if asks == Asks::Again && what.files {
-        return Ok((Step::Resend, false));
+        return Ok((SendStep::Resend, false));
     }
     if asks == Asks::Together {
         return match (names, what.files) {
             (true, _) if !friend => Err(NoWay::NotAFriend),
-            (true, true) => Ok((Step::Files, false)),
-            (_, false) if friend => Ok((Step::Friend, !names)),
-            _ => Ok((Step::Text, false)),
+            (true, true) => Ok((SendStep::Files, false)),
+            (_, false) if friend => Ok((SendStep::Friend, !names)),
+            _ => Ok((SendStep::Text, false)),
         };
     }
     // Whether the app's own way is tried from here.
-    let own = device == Device::Own || (device == Device::PairedWithAccount && by_name);
+    let own = from == Sender::Own || (from == Sender::PairedWithAccount && by_name);
     match (names, what.files) {
-        (true, true) if by_name && own => Ok((Step::Files, false)),
+        (true, true) if by_name && own => Ok((SendStep::Files, false)),
         (true, true) => Err(NoWay::FilesFromPhone),
-        (true, false) if by_name && own => Ok((Step::Friend, false)),
+        (true, false) if by_name && own => Ok((SendStep::Friend, false)),
         (true, false) if own && asks == Asks::Written => Err(NoWay::NoRoute),
         (true, false) => Err(NoWay::FromPhone),
-        (false, false) if one && own && asks != Asks::Again => Ok((Step::Friend, true)),
-        _ => Ok((Step::Text, false)),
+        (false, false) if one && own && asks != Asks::Again => Ok((SendStep::Friend, true)),
+        _ => Ok((SendStep::Text, false)),
     }
-}
-
-impl Going {
-    /// What follows now that the step was done, or failed. `same` is whether the friend and the account are those it was
-    /// written to.
-    pub fn went(&mut self, went: bool, same: bool) -> Next {
-        let caption = self.caption && self.step == Step::Friend;
-        self.step = match self.step {
-            Step::DeleteOld => return Next::Done,
-            Step::Friend if !went && self.or_text => Step::Text,
-            Step::Files if went && self.caption && same => Step::Friend,
-            Step::Files if went && self.caption => return Next::Failed(NoWay::CaptionLeft),
-            Step::Friend if caption && !went => return Next::Failed(NoWay::CaptionLeft),
-            Step::Friend | Step::FriendGroup if !went => return Next::Failed(NoWay::NoRoute),
-            _ if !went => return Next::Failed(NoWay::Refused),
-            _ if self.old => Step::DeleteOld,
-            _ => return Next::Done,
-        };
-        Next::Do(self.step)
-    }
-
-    /// Whether the box keeps what was written until it was taken. It is emptied then where nothing was changed in it since;
-    /// for the others it is emptied at once.
-    pub fn keeps_box(&self) -> bool {
-        matches!(self.step, Step::GoogleGroup | Step::Space)
-    }
-}
-
-/// The box a message was written in, as it is when that has failed.
-#[derive(Clone, Copy, Debug)]
-pub struct Left<'a> {
-    pub words: &'a str,
-    /// It is the box of the same chat, and of the same account.
-    pub same_place: bool,
-    /// A message is edited or answered in it, there are files, or something was written and taken out again since.
-    pub in_use: bool,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Back {
-    /// The words are put back, and the files with them where those did not go.
-    Put {
-        files: bool,
-    },
-    /// Something else is in the box: the words are offered to be copied.
-    Offer,
-    Nothing,
-}
-
-/// What becomes of what was written, when it did not go: never is it put over anything written since.
-pub fn give_back(written: &str, why: NoWay, left: Left<'_>) -> Back {
-    if left.same_place && !left.in_use && left.words.is_empty() {
-        Back::Put { files: why != NoWay::CaptionLeft }
-    } else if units::trim(written).is_empty() || units::trim(left.words) == units::trim(written) {
-        Back::Nothing
-    } else {
-        Back::Offer
-    }
-}
-
-/// Which of one person's chats the next message goes to, by when the last message in each was: the one with the newest, or
-/// the one that was chosen, and when, while nothing newer came in another.
-pub fn next_chat(newest: &[i64], chosen: Option<(usize, i64)>) -> Option<usize> {
-    let last = (0..newest.len()).rev().max_by_key(|it| newest[*it])?;
-    let kept = chosen.filter(|(it, at)| newest.len() > *it && (*it == last || newest[last] <= *at));
-    Some(kept.map_or(last, |it| it.0))
 }

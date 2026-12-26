@@ -1,4 +1,6 @@
 //! Lengths of time, in milliseconds as every time here is.
+use crate::wire;
+
 pub const SECOND: i64 = 1000;
 pub const MINUTE: i64 = 60 * SECOND;
 pub const HOUR: i64 = 60 * MINUTE;
@@ -17,9 +19,39 @@ pub fn day(at: i64) -> String {
     format!("{:04}-{month:02}-{day:02}", year + era * 400 + i64::from(late))
 }
 
+wire! {
+    /// From when on the calendar of a place is how far ahead of UTC, in milliseconds. Summer time changes it.
+    pub struct Ahead {
+        pub from: i64,
+        pub by: i64,
+    }
+}
+
+/// The calendar of the place where the core runs, which it is told: the oldest first.
+#[derive(Clone, Default)]
+pub struct Calendar(pub Vec<Ahead>);
+
+impl Calendar {
+    /// The day a time falls on there, by how many there were since 1970.
+    pub fn day(&self, at: i64) -> i64 {
+        let since = self.0.iter().rfind(|it| it.from <= at).or(self.0.first());
+        at.saturating_add(since.map_or(0, |it| it.by)).div_euclid(DAY)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_day_begins_at_midnight_there() {
+        let calendar = Calendar(vec![Ahead { from: 10 * DAY, by: HOUR }, Ahead { from: 20 * DAY, by: 2 * HOUR }]);
+        let days = [(5 * DAY - HOUR, 5), (15 * DAY - HOUR - 1, 14), (15 * DAY - HOUR, 15), (25 * DAY - 2 * HOUR, 25), (25 * DAY - 2 * HOUR - 1, 24)];
+        for (at, day) in days {
+            assert_eq!(calendar.day(at), day);
+        }
+        assert_eq!([Calendar::default().day(-1), calendar.day(i64::MAX)], [-1, i64::MAX / DAY]);
+    }
 
     #[test]
     fn a_day_is_the_calendars() {

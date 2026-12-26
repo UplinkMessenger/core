@@ -1,56 +1,181 @@
-//! What a chat keeps for later: messages that go at a time that was set, chats and messages put away until one, drafts, who is
-//! typing, and the reactions given most. It is told what happens and what time it is, says when it next wants to be woken
-//! ([`Later::wake`]), and queues what is to be done ([`Do`]).
+//! What waits for its time: messages that go at a time that was set, and chats and messages put away until one. The core
+//! wakes for the next of them, whichever that is.
 //!
-//! What it keeps is kept under the names and in the forms the app always had, which its other devices read too.
+//! Both are kept under the names and in the forms the app always had, which its other devices read too.
 use crate::json;
 use crate::json::{Json, Map};
-use crate::text::units;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use crate::running::{Core, Engine, planned_due, snooze_over};
+use crate::{calls, wire};
+use std::collections::{HashMap, HashSet};
 
 pub const PLANNED: &str = "scheduled_messages";
 pub const SNOOZED: &str = "snoozed";
-pub const GIVEN: &str = "reactions_used";
 
 /// How often a message is tried by itself before it waits for the person, and how long after each time.
 const TRIES: i64 = 3;
 const TRIED_AGAIN: i64 = 15_000;
-/// How long somebody is taken to be typing who said so once, how often it is said again, and how old by their clock what they
-/// say may be.
-const TYPING: i64 = 6_000;
-const TYPING_SAID: i64 = 3_000;
-const TYPING_LATE: u64 = 30_000;
-/// No more people are remembered as typing at once.
-const TYPERS: usize = 200;
-/// How long after the last key a draft is kept.
-const DRAFT: i64 = 500;
-/// How many reactions are remembered: those given least are forgotten first.
-const REACTIONS: usize = 40;
-/// What parts them where they are kept, and the parts of one.
-const NEXT: char = '\u{1f}';
-const PART: char = '\u{1e}';
+/// How often it is looked what is due, while anything waits.
+const LOOKS: i64 = 30_000;
+
+wire! {
+    /// A message that was written to go later.
+    pub struct ScheduledMessage {
+        pub id: String,
+        /// Where it goes, as whoever sends it reads that: a kind of chat, and which.
+        pub kind: String,
+        pub target: String,
+        pub text: String,
+        /// When it goes, in milliseconds since 1970.
+        pub at: i64,
+        /// Who or where that is, as the chat was called when it was written.
+        pub who: String,
+        /// It failed as often as it is tried by itself, and waits for the person.
+        pub stuck: bool,
+        /// Why it did not go when it was last tried.
+        pub problem: Option<String>,
+    }
+    /// A chat, or a message of one, that is put away or back, by its key: `text:` and the thread, or `space:` and the room, and
+    /// for a message `#` and its id behind that.
+    pub struct PutAway {
+        pub key: String,
+        /// Until when, or since when it is back.
+        pub at: i64,
+        /// The words of a message.
+        pub words: String,
+    }
+    pub struct Away {
+        pub chats: Vec<PutAway>,
+        pub messages: Vec<PutAway>,
+        /// Messages that are back, and stand at the top of their chat until they are shown or put away. The first to come back
+        /// is before the others.
+        pub back: Vec<PutAway>,
+        /// Chats that are back and were not opened since.
+        pub woken: Vec<String>,
+        /// What another device of the account put away, which tells the person itself.
+        pub mirrored: Vec<String>,
+    }
+}
+
+calls! {
+    now {
+        /// What is put away, read from the text it is kept in.
+        pub fn snoozed_in(kept: &str) -> Away {
+            Snoozed::read(kept).shown()
+        }
+    }
+    turn {
+        /// Begins with what was kept, and does what became due meanwhile.
+        pub fn later_begin(core: &mut Core) {
+            *core.waits = Later::new(core.kept(PLANNED), core.kept(SNOOZED));
+            look(core);
+        }
+
+        /// Keeps a message to go at a time, and answers what it is known by.
+        pub fn schedule(core: &mut Core, kind: &str, target: &str, who: &str, text: &str, at: i64) -> String {
+            let now = core.now;
+            does(core, |waits| waits.plan((kind, target, who), text, at, now))
+        }
+        pub fn schedule_cancel(core: &mut Core, id: &str) {
+            does(core, |waits| waits.cancel(id));
+        }
+        /// Sets another time for a message, which has another name from then on. False where it is being sent, or is no longer
+        /// there.
+        pub fn schedule_move(core: &mut Core, id: &str, at: i64) -> bool {
+            let now = core.now;
+            does(core, |waits| waits.move_to(id, at, now))
+        }
+        /// Sends one now, however often it failed, where it is still there and not on its way.
+        pub fn schedule_now(core: &mut Core, id: &str) {
+            does(core, |waits| waits.send_now(id));
+        }
+        /// One that was asked to be sent ([`planned_due`]) went, or `failed` says why it did not.
+        pub fn schedule_went(core: &mut Core, id: &str, failed: Option<&str>) {
+            let now = core.now;
+            does(core, |waits| waits.went(id, failed, now));
+        }
+
+        /// Puts a chat away until a time, or one of its messages with its words. `title` is what the chat is called.
+        pub fn snooze(core: &mut Core, key: &str, until: i64, title: &str, words: &str) {
+            does(core, |waits| waits.snooze(key, until, title, words));
+        }
+        /// Brings one back now, and nobody is told.
+        pub fn unsnooze(core: &mut Core, key: &str) {
+            does(core, |waits| waits.unsnooze(key));
+        }
+        /// A chat was opened: it goes back to its place.
+        pub fn snooze_opened(core: &mut Core, chat: &str) {
+            does(core, |waits| waits.opened(chat));
+        }
+        /// A message that is back was shown, or put away for good.
+        pub fn snooze_dismiss(core: &mut Core, key: &str) {
+            does(core, |waits| waits.dismiss(key));
+        }
+        /// Takes over what another device of the account has put away in spaces, and until when: all of it, so what it had before
+        /// and no longer has is back.
+        pub fn snooze_mirror(core: &mut Core, away: Vec<PutAway>) {
+            let now = core.now;
+            does(core, |waits| waits.mirror(&away, now));
+        }
+    }
+    feed {
+        /// The messages that wait, the soonest first.
+        pub fn scheduled(core: &Core, first: bool) -> Option<Vec<ScheduledMessage>> {
+            (first || core.waits.news.0).then(|| core.waits.planned.iter().map(as_message).collect())
+        }
+        pub fn snoozed(core: &Core, first: bool) -> Option<Away> {
+            (first || core.waits.news.1).then(|| core.waits.snoozed.shown())
+        }
+    }
+}
+
+/// When the next of all that waits is due.
+const DUE: &str = "waits";
+
+fn does<T>(core: &mut Core, what: impl FnOnce(&mut Later) -> T) -> T {
+    let said = what(&mut core.waits);
+    carry_out(core);
+    said
+}
+
+/// Does all that is due.
+fn look(core: &mut Core) {
+    let now = core.now;
+    does(core, |waits| waits.tick(now));
+}
+
+fn carry_out(core: &mut Core) {
+    for one in core.waits.todo() {
+        match one {
+            Do::Keep(name, text) => core.keep(name, text),
+            Do::Send(message) => planned_due(core, message),
+            Do::Woke { chat, message, title } => {
+                let (id, words) = message.unzip();
+                snooze_over(core, &chat, id.as_deref(), &title, &words.unwrap_or_default());
+            }
+        }
+    }
+    match core.waits.wake() {
+        // A device that sleeps stops its timers too, so it never waits for long at once.
+        Some(at) => core.later(DUE, at.saturating_sub(core.now).clamp(0, LOOKS), look),
+        None => core.not_later(DUE),
+    }
+}
 
 /// What is to be done, in order.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Do {
     /// Keep this text under this name.
     Keep(&'static str, String),
-    /// Send a message whose time came, as one [`super::going::Asks::Later`]. [`Later::went`] is told how it ended.
-    Send { id: String, kind: String, target: String, words: String },
+    /// Send a message whose time came, as one of [`super::going::Asks::Later`]. [`Later::went`] is told how it ended.
+    Send(ScheduledMessage),
     /// A chat that was put away is back, or a message of it, by its id and words: the person is told.
     Woke { chat: String, message: Option<(String, String)>, title: String },
-    /// Somebody else is typing in this chat, or nobody is any more.
-    Typing(String),
-    /// Tell the people of a chat that this person is typing, or stopped.
-    Say { chat: String, on: bool },
-    /// Keep a draft. An empty one is none.
-    Draft { chat: String, words: String },
 }
 
 #[derive(Default)]
 pub struct Later {
     /// The messages that wait, the soonest first, each as it is kept.
-    planned: Vec<Map>,
+    pub(super) planned: Vec<Map>,
     /// Those on their way, and how often each had failed.
     sending: HashMap<String, i64>,
     /// The one of them whose time came. Such ones go one after another.
@@ -58,43 +183,28 @@ pub struct Later {
     /// When those that failed are tried again.
     again: HashMap<String, i64>,
     made: u64,
-    snoozed: Snoozed,
-    given: Vec<Given>,
-    /// The chat, who is typing in it, and until when, in the order they began.
-    typing: Vec<(String, String, i64)>,
-    /// Where this person is typing, and when that was last said.
-    said: HashMap<String, i64>,
-    drafts: BTreeMap<String, (i64, String)>,
+    pub(super) snoozed: Snoozed,
+    /// Whether the messages that wait, and what is put away, are others than was told.
+    news: (bool, bool),
     out: Vec<Do>,
 }
 
-/// What is put away, by its key: `text:` and the thread, or `space:` and the room, for a chat, and that with `#` and an id for
-/// a message in it.
 #[derive(Default)]
-struct Snoozed {
+pub(super) struct Snoozed {
     chats: Map,
     messages: Map,
     /// Messages that are back, and stand at the top of their chat until they are shown or put away.
     reminders: Map,
     /// Chats that are back and were not opened since.
-    woken: Vec<String>,
+    pub(super) woken: Vec<String>,
     /// What another device of the account put away, which tells the person itself.
     mirrored: Vec<String>,
 }
 
-/// A reaction that was given, how often, and when last.
-struct Given {
-    emoji: String,
-    count: i64,
-    at: i64,
-}
-
-/// A message that is back, or put away: its key, its words, and since or until when.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Reminder {
-    pub key: String,
-    pub words: String,
-    pub at: i64,
+impl Engine for Later {
+    fn settle(&mut self) {
+        self.news = (false, false);
+    }
 }
 
 fn text(of: &Map, key: &str) -> String {
@@ -114,7 +224,7 @@ pub fn chat_of(key: &str) -> &str {
 
 impl Later {
     /// Out of what was kept under each name. What can't be read is left out.
-    pub fn new(planned: &str, snoozed: &str, given: &str) -> Self {
+    pub fn new(planned: &str, snoozed: &str) -> Self {
         let whole = |it: &Map| {
             ["id", "k", "t", "x"].iter().all(|key| it.get(key).is_some_and(|it| it.text().is_some()))
                 && it.get("at").is_some_and(|it| it.int().is_some())
@@ -122,7 +232,7 @@ impl Later {
         let list = Json::read(planned).and_then(|it| Some(it.list()?.to_vec())).unwrap_or_default();
         let mut planned: Vec<Map> = list.into_iter().map(Json::into_map).filter(whole).collect();
         planned.sort_by_key(|it| number(it, "at"));
-        Self { planned, snoozed: Snoozed::read(snoozed), given: read_given(given), ..Self::default() }
+        Self { planned, snoozed: Snoozed::read(snoozed), ..Self::default() }
     }
 
     pub fn todo(&mut self) -> Vec<Do> {
@@ -132,31 +242,18 @@ impl Later {
     /// When [`Later::tick`] is next of use.
     pub fn wake(&self) -> Option<i64> {
         let planned = self.waiting().map(|it| self.due_at(it)).min().filter(|_| self.due.is_none());
-        let typing = self.typing.iter().map(|it| it.2);
-        planned.into_iter().chain(typing).chain(self.drafts.values().map(|it| it.0)).chain(self.snoozed.away().map(|it| time(&it.1))).min()
+        planned.into_iter().chain(self.snoozed.away().map(|it| time(&it.1))).min()
     }
 
     /// Does all that is due.
     pub fn tick(&mut self, now: i64) {
-        let stopped: Vec<String> = self.typing.extract_if(.., |it| it.2 <= now).map(|it| it.0).collect();
-        self.out.extend(stopped.into_iter().map(Do::Typing));
         if self.snoozed.wake(now, &mut self.out) {
             self.keep_snoozed();
-        }
-        let drafts: Vec<String> = self.drafts.iter().filter(|it| it.1.0 <= now).map(|it| it.0.clone()).collect();
-        for chat in drafts {
-            self.keep_draft(&chat);
         }
         self.send_due(now);
     }
 
     // --- messages that go later
-
-    /// The messages that wait, the soonest first: `id`, `k` and `t` for where it goes, `x` its words, `at`, `w` who that is, `n`
-    /// how often it failed and `p` why.
-    pub fn planned(&self) -> &[Map] {
-        &self.planned
-    }
 
     /// Keeps a message to go at a time, and answers what it is known by.
     pub fn plan(&mut self, (kind, target, who): (&str, &str, &str), words: &str, at: i64, now: i64) -> String {
@@ -192,20 +289,21 @@ impl Later {
         true
     }
 
-    /// Sends one now, however often it failed. False where it is being sent, or is no longer there.
-    pub fn send_now(&mut self, id: &str) -> bool {
-        let Some(one) = self.planned.iter().find(|it| text(it, "id") == id).filter(|_| !self.sending.contains_key(id)) else {
-            return false;
-        };
-        let send = as_send(one);
-        self.sending.insert(id.into(), 0);
-        self.out.push(send);
-        true
+    /// Sends one now, however often it failed, where it is still there and not on its way.
+    pub fn send_now(&mut self, id: &str) {
+        if let Some(one) = self.planned.iter().find(|it| text(it, "id") == id).filter(|_| !self.sending.contains_key(id)) {
+            self.out.push(Do::Send(as_message(one)));
+            self.sending.insert(id.into(), 0);
+        }
     }
 
-    /// One that was being sent went, or did not, and why. Where it was cancelled meanwhile it stays gone.
+    /// One that was being sent went, or did not, and why. Where it was cancelled meanwhile it stays gone. One that went may
+    /// have been asked for by a core that failed since.
     pub fn went(&mut self, id: &str, failed: Option<&str>, now: i64) {
-        let Some(tries) = self.sending.remove(id) else { return };
+        let tries = self.sending.remove(id);
+        if tries.is_none() && failed.is_some() {
+            return;
+        }
         if self.due.as_deref() == Some(id) {
             self.due = None;
         }
@@ -214,7 +312,7 @@ impl Later {
             match failed {
                 None => drop(self.planned.remove(at)),
                 Some(why) => {
-                    self.planned[at].set("n", tries + 1);
+                    self.planned[at].set("n", tries.unwrap_or(0) + 1);
                     self.planned[at].set("p", why);
                     self.again.insert(id.into(), now + TRIED_AGAIN);
                 }
@@ -243,7 +341,7 @@ impl Later {
             return;
         }
         let Some(one) = self.waiting().find(|it| self.due_at(it) <= now) else { return };
-        let (id, tries, send) = (text(one, "id"), number(one, "n"), as_send(one));
+        let (id, tries, send) = (text(one, "id"), number(one, "n"), Do::Send(as_message(one)));
         self.sending.insert(id.clone(), tries);
         self.due = Some(id);
         self.out.push(send);
@@ -251,6 +349,7 @@ impl Later {
 
     fn keep_planned(&mut self) {
         self.planned.sort_by_key(|it| number(it, "at"));
+        self.news.0 = true;
         self.out.push(Do::Keep(PLANNED, Json::from(self.planned.clone()).to_string()));
     }
 
@@ -291,15 +390,15 @@ impl Later {
 
     /// Takes over what another device of the account has put away in spaces, and until when: all of it, so what it had before
     /// and no longer has is back.
-    pub fn mirror(&mut self, away: &[(String, i64)], now: i64) {
+    pub fn mirror(&mut self, away: &[PutAway], now: i64) {
         let it = &mut self.snoozed;
-        let gone: Vec<String> = it.mirrored.extract_if(.., |key| away.iter().all(|one| one.0 != *key)).collect();
+        let gone: Vec<String> = it.mirrored.extract_if(.., |key| away.iter().all(|one| one.key != *key)).collect();
         for key in &gone {
             it.chats.remove(key);
             it.messages.remove(key);
         }
         let mut changed = !gone.is_empty();
-        for (key, until) in away {
+        for PutAway { key, at: until, .. } in away {
             let had = it.chats.get(key).or(it.messages.get(key)).map(time);
             let same = had == Some(*until) && it.mirrored.contains(key);
             if !key.starts_with("space:") || *until <= now || same {
@@ -317,136 +416,23 @@ impl Later {
         }
     }
 
-    /// What is put away in spaces, for the account's other devices.
-    pub fn space_timers(&self) -> Vec<(String, i64)> {
-        self.snoozed.away().filter(|it| it.0.starts_with("space:")).map(|(key, it)| (key.clone(), time(it))).collect()
-    }
-
-    /// Whether a chat is out of the list now, and whether it came back and was not opened since.
-    pub fn is_away(&self, chat: &str) -> bool {
-        self.snoozed.chats.get(chat).is_some()
-    }
-    pub fn is_woken(&self, chat: &str) -> bool {
-        self.snoozed.woken.iter().any(|it| it == chat)
-    }
-
-    /// The messages of a chat that are back, the first to come back before the others.
-    pub fn reminders(&self, chat: &str) -> Vec<Reminder> {
-        let mut all: Vec<_> = self.snoozed.reminders.0.iter().filter(|it| it.0.contains('#') && chat_of(&it.0) == chat).map(as_reminder).collect();
-        all.sort_by_key(|it| it.at);
-        all
-    }
-
-    /// Every message that is put away or back.
-    pub fn follow_ups(&self) -> impl Iterator<Item = Reminder> {
-        self.snoozed.messages.0.iter().chain(&self.snoozed.reminders.0).filter(|it| it.0.contains('#')).map(as_reminder)
-    }
-
     fn keep_snoozed(&mut self) {
+        self.news.1 = true;
         self.out.push(Do::Keep(SNOOZED, self.snoozed.kept().to_string()));
     }
-
-    // --- reactions
-
-    /// A reaction was given. Taking one off counts for nothing.
-    pub fn gave(&mut self, emoji: &str, now: i64) {
-        if units::trim(emoji).is_empty() || emoji.contains([NEXT, PART]) {
-            return;
-        }
-        match self.given.iter_mut().find(|it| it.emoji == emoji) {
-            Some(it) => (it.count, it.at) = (it.count.saturating_add(1), now),
-            None => self.given.push(Given { emoji: emoji.into(), count: 1, at: now }),
-        }
-        sort_given(&mut self.given);
-        self.given.truncate(REACTIONS);
-        let kept: Vec<String> = self.given.iter().map(|it| format!("{}{PART}{}{PART}{}", it.emoji, it.count, it.at)).collect();
-        self.out.push(Do::Keep(GIVEN, kept.join(&NEXT.to_string())));
-    }
-
-    /// The reactions to offer, as many as `base`: those given most before the others of `base`. Where not `any` can be given,
-    /// only those of `base`.
-    pub fn offered<'a>(&'a self, base: &[&'a str], any: bool) -> Vec<&'a str> {
-        let given = self.given.iter().map(|it| it.emoji.as_str()).filter(|it| any || base.contains(it));
-        let mut all: Vec<&str> = Vec::new();
-        for it in given.take(base.len()).chain(base.iter().copied()) {
-            if all.len() < base.len() && !all.contains(&it) {
-                all.push(it);
-            }
-        }
-        all
-    }
-
-    // --- typing and drafts
-
-    /// Somebody said that they are typing in a chat, or stopped, and when by their own clock where that is known.
-    pub fn heard(&mut self, chat: &str, who: &str, on: bool, said: Option<i64>, now: i64) {
-        if on && said.is_some_and(|it| it.abs_diff(now) > TYPING_LATE) {
-            return;
-        }
-        let had = self.typing.iter().position(|it| (it.0.as_str(), it.1.as_str()) == (chat, who));
-        match had {
-            Some(at) if on => self.typing[at].2 = now + TYPING,
-            Some(at) => drop(self.typing.remove(at)),
-            None if on && self.typing.len() < TYPERS => self.typing.push((chat.into(), who.into(), now + TYPING)),
-            None => return,
-        }
-        if had.is_some() != on {
-            self.out.push(Do::Typing(chat.into()));
-        }
-    }
-
-    /// Who is typing in a chat, in the order they began.
-    pub fn typing(&self, chat: &str, now: i64) -> impl Iterator<Item = &str> {
-        self.typing.iter().filter(move |it| it.0 == chat && it.2 > now).map(|it| it.1.as_str())
-    }
-
-    /// What is in the box of a chat now that a key was pressed in it. A message that is edited there is no draft, and nobody is
-    /// told of it.
-    pub fn wrote(&mut self, chat: &str, words: &str, edits: bool, now: i64) {
-        let on = !edits && !units::trim(words).is_empty();
-        if on && self.said.get(chat).is_none_or(|it| now - it >= TYPING_SAID) {
-            self.said.insert(chat.into(), now);
-            self.out.push(Do::Say { chat: chat.into(), on });
-        } else if !on {
-            self.stopped(chat);
-        }
-        if !edits {
-            self.drafts.insert(chat.into(), (now + DRAFT, words.into()));
-        }
-    }
-
-    /// The box was sent, or its message set to go later: it is empty, and no draft stays.
-    pub fn emptied(&mut self, chat: &str) {
-        self.stopped(chat);
-        self.drafts.insert(chat.into(), (0, String::new()));
-        self.keep_draft(chat);
-    }
-
-    /// The chat is left: what is in its box is kept at once.
-    pub fn left(&mut self, chat: &str) {
-        self.stopped(chat);
-        self.keep_draft(chat);
-    }
-
-    fn stopped(&mut self, chat: &str) {
-        if self.said.remove(chat).is_some() {
-            self.out.push(Do::Say { chat: chat.into(), on: false });
-        }
-    }
-
-    fn keep_draft(&mut self, chat: &str) {
-        if let Some((_, words)) = self.drafts.remove(chat) {
-            self.out.push(Do::Draft { chat: chat.into(), words });
-        }
-    }
 }
 
-fn as_send(one: &Map) -> Do {
-    Do::Send { id: text(one, "id"), kind: text(one, "k"), target: text(one, "t"), words: text(one, "x") }
-}
-
-fn as_reminder((key, it): &(String, Json)) -> Reminder {
-    Reminder { key: key.clone(), words: it.get_text("x").unwrap_or_default(), at: time(it) }
+fn as_message(one: &Map) -> ScheduledMessage {
+    ScheduledMessage {
+        id: text(one, "id"),
+        kind: text(one, "k"),
+        target: text(one, "t"),
+        text: text(one, "x"),
+        at: number(one, "at"),
+        who: text(one, "w"),
+        stuck: number(one, "n") >= TRIES,
+        problem: one.get("p").and_then(Json::text).map(|it| it.into_owned()),
+    }
 }
 
 impl Snoozed {
@@ -477,6 +463,15 @@ impl Snoozed {
             }
         }
         Json::Map(all)
+    }
+
+    pub(super) fn shown(&self) -> Away {
+        let all = |of: &Map| -> Vec<PutAway> {
+            of.0.iter().map(|(key, it)| PutAway { key: key.clone(), at: time(it), words: it.get_text("x").unwrap_or_default() }).collect()
+        };
+        let mut back = all(&self.reminders);
+        back.sort_by_key(|it| it.at);
+        Away { chats: all(&self.chats), messages: all(&self.messages), back, woken: self.woken.clone(), mirrored: self.mirrored.clone() }
     }
 
     /// All that is put away, chats before messages.
@@ -520,23 +515,4 @@ impl Snoozed {
         }
         any
     }
-}
-
-fn read_given(kept: &str) -> Vec<Given> {
-    let mut all: Vec<Given> = Vec::new();
-    for one in kept.split(NEXT) {
-        let [emoji, count, at] = one.split(PART).collect::<Vec<_>>()[..] else { continue };
-        let (Ok(count), Ok(at)) = (count.parse(), at.parse()) else { continue };
-        if !emoji.is_empty() && count > 0 {
-            all.push(Given { emoji: emoji.into(), count, at });
-        }
-    }
-    sort_given(&mut all);
-    all.truncate(REACTIONS);
-    all
-}
-
-/// Those given most first, and of two given as often the one that was given last.
-fn sort_given(all: &mut [Given]) {
-    all.sort_by_key(|it| std::cmp::Reverse((it.count, it.at)));
 }

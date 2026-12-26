@@ -42,10 +42,7 @@ What has to be remembered lives in a [`Core`](src/running.rs). An app has one, a
 
 So the same turns in the same order always end the same way, and a test can play days of them in a moment. A turn that fails takes with it all that core knew. The app opens it again from what was kept, and its watches go on.
 
-Five things live in one so far: the order of the app's rail ([src/rail.rs](src/rail.rs)), friends ([src/people](src/people/)), conversations with them ([src/chats](src/chats/)), how what is said in them goes between devices ([src/friends](src/friends/)), and the network ([src/net](src/net/)): the links to relays, the switchboard that finds the way to someone, where an account and its other devices are, who goes on under new keys, and which relay to use.
-Four things live in one so far: the order of the app's rail ([src/rail.rs](src/rail.rs)), friends ([src/people](src/people/)), conversations with them ([src/chats](src/chats/)), and circles with their rooms and keys ([src/circles](src/circles/)).
-Three things live in one so far: the order of the app's rail ([src/rail.rs](src/rail.rs)), conversations with friends ([src/chats](src/chats/)), and how what is said in them goes between devices ([src/friends](src/friends/)).
-Three things live in one so far: the order of the app's rail ([src/rail.rs](src/rail.rs)), friends ([src/people](src/people/)), and conversations with them ([src/chats](src/chats/)).
+Seven things live in one so far: the order of the app's rail ([src/rail.rs](src/rail.rs)), friends ([src/people](src/people/)), conversations with them ([src/chats](src/chats/)), how what is said in them goes between devices ([src/friends](src/friends/)), circles with their rooms and keys ([src/circles](src/circles/)), the network ([src/net](src/net/)), that is the links to relays, the switchboard that finds the way to someone, where an account and its other devices are, who goes on under new keys, and which relay to use; and the chat that is open, with what waits for later ([src/open_chat](src/open_chat/)).
 
 ### Where things are
 
@@ -53,7 +50,6 @@ Three things live in one so far: the order of the app's rail ([src/rail.rs](src/
 | --- | --- |
 | [src/packets](src/packets/) | What goes from one device to another: how it is sealed, cut and joined, and what came before |
 | [src/relays](src/relays/) | A connection to a relay, which relays there are, which to use, and how a request to one is signed |
-| [src/relays](src/relays/) | A connection to a relay, which relays there are, and which to use |
 | [src/account](src/account/) | The account: its words, keys and backup, signing in and its devices, the profile, starting over with new keys, and what its devices keep the same |
 | [src/signed](src/signed/) | What an account signs for others to believe: where it lives, that it moved, whom it vouches for |
 | [src/people](src/people/) | Friends by username: who asked whom, what they say of themselves, who is vouched for and introduced, and whether each username still leads to them |

@@ -1,11 +1,15 @@
-use super::going::{Asks, Back, Chat, Device, Left, Next, NoWay, Step, What, give_back, way};
-use super::later::{Do, Later, PLANNED, SNOOZED, chat_of};
-use super::rows::{Kind, News, Reaction, Row, Rows, Said, Stage, Status};
-use super::words::{self, Effect, Forms, Quote};
+use super::given::{reaction_given, reactions_offered};
+use super::going::{Asks, Chat, GiveBack, NoWay, SendStep, Sender, What, give_back, send_on, way};
+use super::later::{Away, Do, Later, PLANNED, PutAway, SNOOZED, ScheduledMessage, chat_of};
+use super::rows::{ChatKind, News, Reaction, Row, RowStatus, Rows, Said, Stage};
+use super::words::{self, Forms, Quote, ScreenEffect};
 use crate::json;
 use crate::json::Json;
-use crate::time::DAY;
+use crate::time::{Ahead, Calendar};
 use std::sync::LazyLock;
+
+/// The reactions the app offers first.
+const OFFERED: [&str; 11] = ["❤️", "👍", "👎", "😂", "‼️", "❓", "😮", "😢", "🙏", "🎉", "🔥"];
 
 /// What the Dart answered that did this before.
 static RECORDED: LazyLock<Json> = LazyLock::new(|| Json::read(include_str!("../../vectors/open_chat_v1.json")).unwrap());
@@ -35,16 +39,14 @@ fn words_are_read_and_said_as_before() {
         };
         put("r", words::read_reaction(body).map(|it| json!([it.emoji, it.quote, i64::from(it.removed)])));
         put("n", words::reaction_line(body).map(Json::from));
-        let named = |it: Effect| {
-            let name = format!("{it:?}");
-            name[..1].to_lowercase() + &name[1..]
-        };
-        let (said, effect) = words::sent_with(body);
-        put("w", effect.map(|it| json!([said, named(it)])));
-        put("e", Effect::of_message(body).map(|it| named(it).into()));
-        put("d", words::read_answer(body).map(|it| json!([it.0, it.1])));
-        put("q", Some(words::answered(body).into()));
-        put("v", Some(words::in_a_line(body)).filter(|it| *it != body).map(Json::from));
+        let named = |name: String| name[..1].to_lowercase() + &name[1..];
+        let sent = words::sent_with(body);
+        let effect = sent.screen.map(|it| format!("{it:?}")).or(sent.bubble.map(|it| format!("{it:?}")));
+        put("w", effect.map(|it| json!([sent.text, named(it)])));
+        put("e", words::effect_for(body).map(|it| named(format!("{it:?}")).into()));
+        put("d", words::read_answer(body).map(|it| json!([it.quote, it.text])));
+        put("q", Some(words::answer_quote(body).into()));
+        put("v", Some(words::message_line(body)).filter(|it| *it != body).map(Json::from));
         put("t", words::read_tip(body).map(|it| json!([i64::from(it.amount), it.quote, it.id])));
         put("x", Some(words::reaction_text("❤️", body, false, false).into()));
         assert_eq!(now.to_string(), it.to_string());
@@ -67,7 +69,7 @@ fn quotes_name_the_messages_they_did() {
     }
     for it in recorded("effects_of") {
         let [emoji, effect] = it.list().unwrap() else { panic!() };
-        assert_eq!(Effect::of_reaction(text(emoji)), effect.str().map(|it| Effect::named(it).unwrap()), "{emoji}");
+        assert_eq!(words::reacted_effect(text(emoji)), effect.str().map(|it| ScreenEffect::named(it).unwrap()), "{emoji}");
     }
 }
 
@@ -80,8 +82,6 @@ fn said(it: &Json) -> Said {
     Said {
         key: text(key).into(),
         at,
-        // The recording begins at 15:06:40 by the calendar it was made with.
-        day: (at + 54_400_000).div_euclid(DAY) as i32,
         who: text(who).into(),
         via: via.into(),
         flat: matches!(via, "net" | "x"),
@@ -97,14 +97,14 @@ fn said(it: &Json) -> Said {
 
 fn drawn(row: &Row) -> Json {
     let look = &row.look;
-    let marks = [(look.day, "d"), (look.first, "a"), (look.last, "z"), (look.new, "n"), (look.corrected, "c")];
+    let marks = [(look.day, "d"), (look.first, "a"), (look.last, "z"), (look.new_from, "n"), (look.corrected, "c")];
     let marks: String = marks.iter().filter(|it| it.0).map(|it| it.1).collect();
     let status = match look.status {
         None => "",
-        Some(Status::Time) => "t",
-        Some(Status::Stage) => "s",
-        Some(Status::Waiting) => "w",
-        Some(Status::Failed) => "f",
+        Some(RowStatus::Time) => "t",
+        Some(RowStatus::Stage) => "s",
+        Some(RowStatus::Waiting) => "w",
+        Some(RowStatus::Failed) => "f",
     };
     let mut all = vec![Json::from(row.key.as_str()), format!("{marks}/{status}").into()];
     if !look.reactions.is_empty() {
@@ -120,11 +120,13 @@ fn drawn(row: &Row) -> Json {
 fn rows_are_made_as_before() {
     for (i, chat) in recorded("rows").iter().enumerate() {
         let kind = match chat.get_str("kind").unwrap() {
-            "texts" if chat.get("name").unwrap().is_one() => Kind::Friend,
-            other => Kind::named(other).unwrap(),
+            "texts" if chat.get("name").unwrap().is_one() => ChatKind::Friend,
+            other => ChatKind::named(other).unwrap(),
         };
         let folds = chat.get("fold").unwrap().is_one();
-        let mut rows = Rows::new(kind, folds);
+        // The recording begins at 15:06:40 by the calendar it was made with.
+        let calendar = Calendar(vec![Ahead { from: 0, by: 54_400_000 }]);
+        let mut rows = Rows::new(kind, folds, calendar);
         // Where reactions stay texts, the Dart left out those kept with a message too.
         let said = |it: &Json| Said { reactions: if folds { said(it).reactions } else { vec![] }, ..said(it) };
         // Every message there is, and whether what the Dart took for the first new one had a row: it could be one that was put on
@@ -166,7 +168,7 @@ fn rows_are_made_as_before() {
 fn told(news: &News, was: &[Json], rows: &Rows, at: &str) {
     let mut play = Vec::new();
     if let Some([effect, words]) = was[0].list() {
-        play.push((Effect::named(text(effect)).unwrap(), text(words).to_string()));
+        play.push((ScreenEffect::named(text(effect)).unwrap(), text(words).to_string()));
     }
     let mut fresh = None;
     if let Some([key, effect, words, was_here]) = was[1].list() {
@@ -174,7 +176,7 @@ fn told(news: &News, was: &[Json], rows: &Rows, at: &str) {
         // The Dart took the one before a deleted message for one that just came, and a line for a message.
         if !was_here.is_one() && !row.said.line {
             fresh = Some(row.key.clone());
-            play.extend(effect.str().map(|it| (Effect::named(it).unwrap(), text(words).to_string())));
+            play.extend(effect.str().map(|it| (ScreenEffect::named(it).unwrap(), text(words).to_string())));
         }
     }
     let settled: Vec<&str> = was[2].list().unwrap().iter().map(text).collect();
@@ -186,21 +188,15 @@ const O: &str = "+15550100177";
 const M: &str = "@maya";
 
 /// Sends a message to its end, where the app's own ways take it or not, and answers what was tried in order.
-fn send(asks: Asks, chat: Chat, what: What, device: Device, takes: bool) -> (String, Result<(), NoWay>) {
+fn send(asks: Asks, chat: Chat, what: What, from: Sender, takes: bool) -> (String, Result<(), NoWay>) {
     let mut tried = Vec::new();
-    let mut going = match way(asks, chat, what, device) {
-        Ok(going) => going,
-        Err(why) => return (String::new(), Err(why)),
-    };
-    loop {
-        tried.push(format!("{:?}", going.step));
-        let took = takes || !matches!(going.step, Step::Friend | Step::FriendGroup | Step::Files);
-        match going.went(took, true) {
-            Next::Do(step) => assert_eq!(step, going.step),
-            Next::Done => return (tried.join(" "), Ok(())),
-            Next::Failed(why) => return (tried.join(" "), Err(why)),
-        }
+    let mut going = way(asks, chat, what, from);
+    while let Some(step) = going.step {
+        tried.push(format!("{step:?}"));
+        let took = takes || !matches!(step, SendStep::Friend | SendStep::FriendGroup | SendStep::Files);
+        going = send_on(going, Some(took), true);
     }
+    (tried.join(" "), going.why.map_or(Ok(()), Err))
 }
 
 /// Every case of the four ways to send there were: the box of a chat, a message sent again (with a reaction and a correction),
@@ -208,7 +204,7 @@ fn send(asks: Asks, chat: Chat, what: What, device: Device, takes: bool) -> (Str
 #[test]
 fn each_message_goes_where_it_went() {
     use Asks::{Again, Later, Together, Written};
-    use Device::{Own, Paired, PairedWithAccount as Account};
+    use Sender::{Own, Paired, PairedWithAccount as Account};
     let words = What { words: true, files: false };
     let files = What { words: false, files: true };
     let both = What { words: true, files: true };
@@ -279,8 +275,6 @@ fn each_message_goes_where_it_went() {
 
     let group = |closed| Chat::FriendGroup { closed };
     let google = |known| Chat::GoogleGroup { known };
-    let space = |blocked, slow, files| Chat::Space { blocked, slow, files };
-    let open = space(false, false, true);
     let others = [
         (Written, google(true), words, Ok("GoogleGroup")),
         (Written, google(true), both, Ok("GoogleGroup")),
@@ -296,19 +290,7 @@ fn each_message_goes_where_it_went() {
         (Again, group(false), both, Err(NoWay::NoFiles)),
         (Again, group(true), words, Err(NoWay::Closed)),
         (Later, group(true), words, Ok("FriendGroup")),
-        (Written, Chat::Network { files: true }, both, Ok("Network")),
-        (Written, Chat::Network { files: false }, both, Err(NoWay::NoFiles)),
-        (Written, Chat::Network { files: false }, words, Ok("Network")),
-        (Together, Chat::Network { files: true }, both, Ok("Network")),
-        (Later, Chat::Network { files: true }, words, Ok("Network")),
-        (Written, open, both, Ok("Space")),
-        (Written, open, What { words: false, files: false }, Err(NoWay::Empty)),
-        // In a space the words are looked at first, then how long to wait, then whether files may go.
-        (Written, space(true, true, false), both, Err(NoWay::Blocked)),
-        (Written, space(false, true, false), both, Err(NoWay::Slow)),
-        (Written, space(false, false, false), both, Err(NoWay::NoFiles)),
-        (Written, space(false, false, false), words, Ok("Space")),
-        (Later, space(false, true, true), words, Ok("Space")),
+        (Written, group(false), What { words: false, files: false }, Err(NoWay::Empty)),
     ];
     for (asks, chat, what, then) in others {
         let went = send(asks, chat, what, Own, true);
@@ -324,7 +306,7 @@ fn messages_go_as_the_app_sent_them() {
     for it in recorded("ways") {
         let it = it.list().unwrap();
         let (asks, device, to) = (text(&it[0]), text(&it[1]), text(&it[2]));
-        let device = Device::ALL[["phone", "paired", "own"].iter().position(|it| *it == device).unwrap()];
+        let device = Sender::ALL[["phone", "paired", "own"].iter().position(|it| *it == device).unwrap()];
         let friend = asks != "linked" || text(&it[3]) == "friend";
         let people: &[&str] = match to {
             "number" => &[N],
@@ -333,7 +315,7 @@ fn messages_go_as_the_app_sent_them() {
             "mixed" => &[N, M],
             _ => &[],
         };
-        let closed = to == "group left" || asks == "again" && device != Device::Own;
+        let closed = to == "group left" || asks == "again" && device != Sender::Own;
         let chat = match to {
             "google" | "google unknown" => Chat::GoogleGroup { known: to == "google" },
             "group" | "group left" => Chat::FriendGroup { closed },
@@ -370,11 +352,8 @@ fn messages_go_as_the_app_sent_them() {
         match rest {
             [said, left] => {
                 assert_eq!(went.err().map_or(String::new(), |it| format!("{it:?}")), text(said), "{it:?}");
-                let put = went
-                    .err()
-                    .filter(|_| asks == Asks::Written && what.words)
-                    .map(|why| give_back("Dinner?", why, Left { words: "", same_place: true, in_use: false }));
-                assert_eq!(put.is_some_and(|it| it == Back::Put { files: true }), text(left) == "Dinner?", "{it:?}");
+                let put = went.err().filter(|_| asks == Asks::Written && what.words).map(|why| give_back("Dinner?", why, "", true, false));
+                assert_eq!(put == Some(GiveBack::All), text(left) == "Dinner?", "{it:?}");
             }
             [ok] => assert_eq!(went.is_ok(), ok.is_one(), "{it:?}"),
             _ => panic!(),
@@ -390,7 +369,7 @@ const BASE: i64 = 1_750_000_000_000;
 #[test]
 fn messages_go_later_as_before() {
     for all in recorded("scheduled") {
-        let mut later = Later::new("", "", "");
+        let mut later = Later::new("", "");
         let mut now = BASE;
         let mut names: Vec<(String, String)> = Vec::new();
         let mut kept = String::new();
@@ -406,12 +385,12 @@ fn messages_go_later_as_before() {
                 "cancel" => later.cancel(&id(1)),
                 "move" => {
                     let old = id(1);
-                    let had: Vec<String> = later.planned().iter().map(|it| text(it.get("id").unwrap()).into()).collect();
+                    let had: Vec<String> = later.planned.iter().map(|it| text(it.get("id").unwrap()).into()).collect();
                     assert!(later.move_to(&old, BASE + int(&op[2]), now));
-                    let made = later.planned().iter().map(|it| text(it.get("id").unwrap()).to_string()).find(|it| !had.contains(it)).unwrap();
+                    let made = later.planned.iter().map(|it| text(it.get("id").unwrap()).to_string()).find(|it| !had.contains(it)).unwrap();
                     names.push((made, text(&op[3]).into()));
                 }
-                "now" => assert!(later.send_now(&id(1))),
+                "now" => later.send_now(&id(1)),
                 _ => {
                     now = BASE + int(&op[1]);
                     later.tick(now);
@@ -423,7 +402,7 @@ fn messages_go_later_as_before() {
                 for one in std::mem::take(&mut todo) {
                     match one {
                         Do::Keep(PLANNED, text) => kept = text,
-                        Do::Send { id, kind, target, words } => {
+                        Do::Send(ScheduledMessage { id, kind, target, text: words, .. }) => {
                             let (was, answer) = left.next().unwrap();
                             let name = names.iter().find(|it| it.0 == id).unwrap().1.clone();
                             assert_eq!(Json::from(vec![name, kind, target, words]), *was);
@@ -443,7 +422,7 @@ fn messages_go_later_as_before() {
             let named = names.iter().fold(kept.clone(), |text, (id, name)| text.replace(&format!("{id:?}"), &format!("{name:?}")));
             assert_eq!(named, text(was));
             // What was kept is read back as it was.
-            Later::new(&kept, "", "").planned().iter().zip(later.planned()).for_each(|(a, b)| assert_eq!(a, b));
+            Later::new(&kept, "").planned.iter().zip(&later.planned).for_each(|(a, b)| assert_eq!(a, b));
         }
     }
 }
@@ -451,7 +430,7 @@ fn messages_go_later_as_before() {
 #[test]
 fn what_is_put_away_comes_back_as_before() {
     for all in recorded("snoozed") {
-        let mut later = Later::new("", "{}", "");
+        let mut later = Later::new("", "{}");
         let mut now = BASE;
         let mut kept = String::new();
         for step in all.list().unwrap() {
@@ -467,7 +446,8 @@ fn what_is_put_away_comes_back_as_before() {
                 "unmessage" => later.unsnooze(&message()),
                 "dismiss" => later.dismiss(&message()),
                 "mirror" => {
-                    let away: Vec<_> = op[1].members().iter().map(|it| (it.0.clone(), BASE + int(&it.1))).collect();
+                    let away: Vec<_> =
+                        op[1].members().iter().map(|it| PutAway { key: it.0.clone(), at: BASE + int(&it.1), words: String::new() }).collect();
                     later.mirror(&away, now);
                 }
                 _ => {
@@ -485,63 +465,30 @@ fn what_is_put_away_comes_back_as_before() {
                 }
             }
             assert_eq!((Json::from(told), kept.as_str()), (woke.clone(), text(was)), "{op:?}");
-            let timed: Vec<_> = later.space_timers().into_iter().map(|(key, at)| (key, Json::Int(at - BASE))).collect();
+            let Away { chats, messages, mut back, .. } = later.snoozed.shown();
+            let away: Vec<_> = chats.into_iter().chain(messages.clone()).collect();
+            let timed: Vec<_> = away.iter().filter(|it| it.key.starts_with("space:")).map(|it| (it.key.clone(), Json::Int(it.at - BASE))).collect();
             assert_eq!(timed, timers.members());
+            assert_eq!(messages.len() + back.len(), follow_ups.list().unwrap().len());
             let id = |key: &str| key[chat_of(key).len() + 1..].to_string();
-            let chats = ["text:7", "space:aa", "space:bb"];
-            let back = chats.iter().flat_map(|chat| later.reminders(chat)).map(|it| json!([chat_of(&it.key), id(&it.key), it.words, it.at - BASE]));
+            back.sort_by_key(|it| chat_of(&it.key).to_string());
+            back.sort_by_key(|it| ["text:7", "space:aa", "space:bb"].iter().position(|chat| *chat == chat_of(&it.key)));
+            let back = back.iter().map(|it| json!([chat_of(&it.key), id(&it.key), it.words.as_str(), it.at - BASE]));
             assert_eq!(Json::from(back.collect::<Vec<_>>()), *reminders);
-            let all = later.follow_ups().map(|it| json!([chat_of(&it.key), id(&it.key), it.at - BASE]));
-            assert_eq!(all.collect::<Vec<_>>().len(), follow_ups.list().unwrap().len());
         }
     }
 }
 
 #[test]
 fn reactions_given_most_are_offered_first() {
-    let mut later = Later::new("", "", "");
     let mut kept = String::new();
     for it in recorded("given") {
         let [at, emoji, was @ ..] = it.list().unwrap() else { panic!() };
-        later.gave(text(emoji), BASE + int(at) * 1000);
-        for one in later.todo() {
-            let Do::Keep("reactions_used", text) = one else { panic!() };
-            kept = text;
-        }
+        kept = reaction_given(&kept, text(emoji), BASE + int(at) * 1000);
         let [text_was, whole, few, quick] = was else { continue };
         assert_eq!(kept, text(text_was));
-        let read = Later::new("", "", &kept);
-        for later in [&later, &read] {
-            assert_eq!(Json::from(later.offered(&words::OFFERED, true)), *whole);
-            assert_eq!(Json::from(later.offered(&["👍", "❤️", "🐀", "😂"], false)), *few);
-            assert_eq!(Json::from(later.offered(&words::OFFERED, true)[..3].to_vec()), *quick);
-        }
-    }
-}
-
-#[test]
-fn typing_is_told_as_before() {
-    for all in recorded("typed") {
-        let mut later = Later::new("", "", "");
-        for step in all.list().unwrap() {
-            let [op, at, friends, room, said] = step.list().unwrap() else { panic!() };
-            let op = op.list().unwrap();
-            let now = BASE + int(at);
-            match text(&op[0]) {
-                "heard" => later.heard(text(&op[1]), text(&op[2]), op[3].is_one(), op[4].int().map(|it| now - it), now),
-                "box" => later.wrote("friend:@maya", text(&op[1]), false, now),
-                _ => later.tick(now),
-            }
-            let on = later.todo().into_iter().filter_map(|it| if let Do::Say { on, .. } = it { Some(i64::from(on)) } else { None });
-            assert_eq!(Json::from(on.collect::<Vec<_>>()), *said);
-            for (chat, was) in [("friend:@maya", friends), ("room:aa", room)] {
-                // Whose six seconds were just over kept their place for 20 ms more: who they are is held to it, not their order.
-                let mut was: Vec<&str> = was.list().unwrap().iter().map(text).collect();
-                let mut who: Vec<&str> = later.typing(chat, now).collect();
-                was.sort_unstable();
-                who.sort_unstable();
-                assert_eq!(who, was, "{step}");
-            }
-        }
+        let offered = reactions_offered(&kept, OFFERED.to_vec(), true);
+        assert_eq!((Json::from(offered[..3].to_vec()), Json::from(offered)), (quick.clone(), whole.clone()));
+        assert_eq!(Json::from(reactions_offered(&kept, vec!["👍", "❤️", "🐀", "😂"], false)), *few);
     }
 }

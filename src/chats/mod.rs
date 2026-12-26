@@ -21,9 +21,11 @@ use crate::{calls, wire};
 pub use database::{FIRST_READ, ON_THE_WAY, TABLES};
 use marks::{ChatMark, Marks};
 use sha2::{Digest, Sha256};
+pub use shelf::Placed;
 pub use shelf::{ChatState, on_a_calendar};
-use shelf::{Head, Memory, Placed, Row, STEP, Shelf};
-use std::collections::{HashMap, HashSet};
+use shelf::{Head, Memory, Row, STEP, Shelf};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::ops::{Deref, DerefMut};
 
 wire! {
     /// A conversation as the list has it.
@@ -250,7 +252,7 @@ calls! {
         /// Takes a message away, whatever became of it. Whether it was here.
         pub fn chat_delete_row(core: &mut Core, id: i64) -> bool {
             let Some(at) = core.chats.shelf.row(id) else { return false };
-            core.chats.shelf.drop_row(id);
+            core.chats.shelf.drop_row(&at);
             let t = core.chats.at(at.thread).expect("a row's conversation");
             core.chats.changed(t);
             core.later(FORGET, SOON, keep_old_form);
@@ -262,7 +264,7 @@ calls! {
             let chats = &mut *core.chats;
             let t = chats.thread(address, now);
             let state = if out { ChatState::Sent } else { ChatState::Received };
-            let mut row = Row { id: chats.next_id(), notice: Some("call".into()), ..Row::said(body, at, out, state, None) };
+            let mut row = Row { id: chats.next_id(), notice: Some(CALL.into()), ..Row::said(body, at, out, state, None) };
             if !out {
                 row.at = chats.news_at(t, row.at);
             }
@@ -408,7 +410,7 @@ calls! {
         /// and none twice. `read_at` is how far that device has read it, where it says. How many were new.
         pub fn chat_keep_history(core: &mut Core, address: &str, rows: Vec<PastRow>, read_at: Option<i64>) -> u32 {
             let (now, chats, read_at) = (core.now, &mut core.chats, read_at.map(on_a_calendar));
-            assert!(chats.shelf.0.is_some(), "{SHUT}");
+            assert!(chats.shelf.shelf.is_some(), "{SHUT}");
             if !chats.hands_over(address) {
                 return 0;
             }
@@ -457,13 +459,15 @@ calls! {
                 }
             };
             let Chats { shelf, all, gone, rev, .. } = &*core.chats;
-            shelf.0.as_ref()?;
+            shelf.shelf.as_ref()?;
             let chats: Vec<_> = all.iter().filter(|it| first || it.news).map(line).collect();
             (first || !chats.is_empty() || !gone.is_empty()).then(|| ChatList { whole: first, rev: *rev, chats, gone: gone.clone() })
         }
     }
 }
 
+/// What a line about a call says it is about, which is all a conversation has beside messages.
+pub const CALL: &str = "call";
 /// The address of the person's notes to themself.
 pub const NOTES: &str = "@:notes";
 /// What the person's words on them are kept under.
@@ -510,19 +514,36 @@ pub struct Chats {
 /// Where they stand, once they are open. Until then, and where they could not be opened, what is asked of them fails: a
 /// message is never taken in and kept nowhere, and a core that failed is opened again.
 #[derive(Default)]
-struct Desk(Option<Box<dyn Shelf>>);
+struct Desk {
+    shelf: Option<Box<dyn Shelf>>,
+    /// The rows that this turn put or took away, by their conversation.
+    moved: BTreeMap<i64, BTreeSet<i64>>,
+}
 
 const SHUT: &str = "the conversations are not open";
 
-impl std::ops::Deref for Desk {
+impl Deref for Desk {
     type Target = Box<dyn Shelf>;
     fn deref(&self) -> &Self::Target {
-        self.0.as_ref().expect(SHUT)
+        self.shelf.as_ref().expect(SHUT)
     }
 }
-impl std::ops::DerefMut for Desk {
+impl DerefMut for Desk {
     fn deref_mut(&mut self) -> &mut Self::Target {
-        self.0.as_mut().expect(SHUT)
+        self.shelf.as_mut().expect(SHUT)
+    }
+}
+impl Desk {
+    fn over(shelf: impl Shelf + 'static) -> Self {
+        Self { shelf: Some(Box::new(shelf)), moved: BTreeMap::new() }
+    }
+    fn put(&mut self, at: &Placed) {
+        self.moved.entry(at.thread).or_default().insert(at.row.id);
+        self.deref_mut().put(at);
+    }
+    fn drop_row(&mut self, at: &Placed) {
+        self.moved.entry(at.thread).or_default().insert(at.row.id);
+        self.deref_mut().drop_row(at.row.id);
     }
 }
 
@@ -540,7 +561,7 @@ fn open(file: Option<&str>, old_form: Option<&str>, blocks: &[Block], now: i64, 
     match file {
         Some(file) => {
             let file = crate::database::Database::open(Some(file.as_ref()), now, again)?;
-            Ok(Desk(Some(Box::new(database::Database::over(file, old_form.map(AsRef::as_ref))))))
+            Ok(Desk::over(database::Database::over(file, old_form.map(AsRef::as_ref))))
         }
         None => in_memory(blocks),
     }
@@ -550,7 +571,7 @@ fn open(_: Option<&str>, _: Option<&str>, blocks: &[Block], _: i64, _: bool) -> 
     in_memory(blocks)
 }
 fn in_memory(blocks: &[Block]) -> Result<Desk, String> {
-    Ok(Desk(Some(Box::new(Memory::from(blocks).ok_or("what was kept can't be read")?))))
+    Ok(Desk::over(Memory::from(blocks).ok_or("what was kept can't be read")?))
 }
 
 fn shown(row: Row) -> ChatRow {
@@ -632,17 +653,42 @@ fn cut_from(cut: &str, body: &str) -> bool {
 
 impl Engine for Chats {
     fn commit(&mut self) -> Vec<Block> {
-        self.shelf.0.as_mut().map_or_else(Vec::new, |shelf| shelf.commit())
+        self.shelf.shelf.as_mut().map_or_else(Vec::new, |shelf| shelf.commit())
     }
     fn settle(&mut self) {
         self.gone.clear();
+        self.shelf.moved.clear();
         self.all.iter_mut().for_each(|it| it.news = false);
     }
 }
 
 impl Chats {
     pub fn are_open(&self) -> bool {
-        self.shelf.0.is_some()
+        self.shelf.shelf.is_some()
+    }
+    /// Whether this turn put or took away a row of it.
+    pub fn moved(&self, thread: i64) -> bool {
+        self.shelf.moved.contains_key(&thread) || self.gone.contains(&thread)
+    }
+    /// The rows it put, and the numbers of those that are no longer in it. Where the conversation itself is gone they were
+    /// taken away one by one before.
+    pub fn moved_rows(&mut self, thread: i64) -> (Vec<Placed>, Vec<i64>) {
+        let (mut here, mut gone) = (Vec::new(), Vec::new());
+        for id in self.shelf.moved.get(&thread).cloned().unwrap_or_default() {
+            match self.shelf.row(id).filter(|at| at.thread == thread) {
+                Some(at) => here.push(at),
+                None => gone.push(id),
+            }
+        }
+        (here, gone)
+    }
+    /// The last `most` rows of a conversation before a place, the newest first.
+    pub fn before(&mut self, thread: i64, place: i64, most: usize) -> Vec<Placed> {
+        self.shelf.before(thread, place, most)
+    }
+    /// With whom a conversation is.
+    pub fn address_of(&self, thread: i64) -> Option<&str> {
+        self.at(thread).map(|t| self.all[t].head.address.as_str())
     }
     fn on(mut shelf: Desk, base: i64, marks: Marks) -> Self {
         let mut chats = Self { marks, base, open: -1, ..Self::default() };
@@ -1022,7 +1068,7 @@ impl Chats {
         self.shelf.on_the_way()
     }
     pub fn set_on_the_way(&mut self, name: &str, what: Option<&str>) {
-        if let Some(shelf) = &mut self.shelf.0 {
+        if let Some(shelf) = &mut self.shelf.shelf {
             shelf.set_on_the_way(name, what);
         }
     }
@@ -1150,7 +1196,7 @@ impl Chats {
             if stay.is_empty() && made <= exported && !threads.contains(&id) {
                 self.remove(t);
             } else if !gone.is_empty() {
-                gone.iter().for_each(|at| self.shelf.drop_row(at.row.id));
+                gone.iter().for_each(|at| self.shelf.drop_row(at));
                 self.changed(t);
             }
         }

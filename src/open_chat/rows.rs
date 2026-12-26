@@ -1,10 +1,10 @@
 //! The rows of a chat, out of its messages. A text that corrects, tips or reacts to another message is put on that message
 //! and has no row of its own; where the message is not found it stays a row, so nothing is hidden that is not shown
 //! elsewhere. What changed is told ([`Rows::change`]), and only the rows that it touches are made again.
-use super::words::{CORRECTION, Effect, Forms, Quote, read_reaction, read_tip, sent_with};
-use crate::names;
+use super::words::{CORRECTION, Forms, Quote, ScreenEffect, effect_for, reacted_effect, read_reaction, read_tip, sent_with};
 use crate::text::units;
-use crate::time::MINUTE;
+use crate::time::{Calendar, MINUTE};
+use crate::{names, wire};
 use std::borrow::Cow;
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -22,7 +22,7 @@ const CLOCKS: i64 = MINUTE;
 const JUST_NOW: u64 = 45_000;
 
 names! {
-    pub enum Kind {
+    pub enum ChatKind {
         /// Texts, and groups.
         Texts,
         /// A friend by username, who can be tipped.
@@ -35,50 +35,62 @@ names! {
     }
     /// How far a message is. `Came` is somebody else's.
     pub enum Stage { Came, Sending, Waiting, Sent, Delivered, Read, Failed }
-    /// What stands under a row: when it was written, how far it is beside that, that it waits for the phone, or that it was
-    /// not sent.
-    pub enum Status { Time, Stage, Waiting, Failed }
+    pub enum RowStatus { Time, Stage, Waiting, Failed }
 }
 
-/// A reaction on a message. `by` is empty for the person's own, and `?` where nobody says whose it is.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Reaction {
-    pub emoji: String,
-    pub by: String,
-    pub at: i64,
-    pub count: u32,
-}
-
-/// A tip a chat says was given. Whether it was paid is the relay's to say.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Tip {
-    pub id: String,
-    pub by: String,
-    pub amount: u32,
-}
-
-/// A message, of any chat, or a line about something that is none.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Said {
-    /// What it is known by, in this chat.
-    pub key: String,
-    pub at: i64,
-    /// The day it was written on by the calendar here, which is the caller's to say.
-    pub day: i32,
-    pub who: String,
-    /// Which of the chats it came by, where more than one is shown together.
-    pub via: String,
-    /// Drawn as a line under a name, and not in a bubble.
-    pub flat: bool,
-    pub stage: Stage,
-    pub words: String,
-    pub files: bool,
-    /// It is no message: a call, a key, a change to the group.
-    pub line: bool,
-    pub read: bool,
-    pub edited: bool,
-    /// The reactions that are kept with it, and not sent as texts.
-    pub reactions: Vec<Reaction>,
+wire! {
+    /// A reaction on a message.
+    pub struct Reaction {
+        pub emoji: String,
+        /// Empty for the person's own, and `?` where nobody says whose it is.
+        pub by: String,
+        pub at: i64,
+        pub count: u32,
+    }
+    /// A tip a chat says was given. Whether it was paid is the relay's to say.
+    pub struct Tip {
+        pub id: String,
+        /// Empty for the person's own.
+        pub by: String,
+        pub amount: u32,
+    }
+    /// A message, of any chat, or a line about something that is none.
+    pub struct Said {
+        /// What it is known by, in this chat.
+        pub key: String,
+        pub at: i64,
+        pub who: String,
+        /// Which of the chats it came by, where more than one is shown together.
+        pub via: String,
+        /// Drawn as a line under a name, and not in a bubble.
+        pub flat: bool,
+        pub stage: Stage,
+        pub words: String,
+        pub files: bool,
+        /// It is no message: a call, a key, a change to the group.
+        pub line: bool,
+        pub read: bool,
+        pub edited: bool,
+        /// The reactions that are kept with it, and not sent as texts.
+        pub reactions: Vec<Reaction>,
+    }
+    /// What a row has by the others round it and by what was put on it.
+    pub struct RowLook {
+        /// The first of its day.
+        pub day: bool,
+        /// The first and the last that one person said in one go.
+        pub first: bool,
+        pub last: bool,
+        /// The new messages begin with it.
+        pub new_from: bool,
+        /// What stands under it: when it was written, how far it is beside that, that it waits for the phone, or that it was
+        /// not sent.
+        pub status: Option<RowStatus>,
+        /// A correction was sent after it was edited.
+        pub corrected: bool,
+        pub reactions: Vec<Reaction>,
+        pub tips: Vec<Tip>,
+    }
 }
 
 impl Said {
@@ -111,27 +123,8 @@ impl Said {
 pub struct Row {
     /// What the row is known by: it stays that of the message on its way when that was sent.
     pub key: String,
-    /// Greater whenever something in the row changed, so what changed since a number is each row with a greater one.
-    pub rev: u64,
     pub said: Said,
-    pub look: Look,
-}
-
-/// What a row has by the others round it and by what was put on it.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct Look {
-    /// The first of its day.
-    pub day: bool,
-    /// The first and the last that one person said in one go.
-    pub first: bool,
-    pub last: bool,
-    /// The new messages begin with it.
-    pub new: bool,
-    pub status: Option<Status>,
-    /// A correction was sent after it was edited.
-    pub corrected: bool,
-    pub reactions: Vec<Reaction>,
-    pub tips: Vec<Tip>,
+    pub look: RowLook,
 }
 
 /// What came of a change besides its rows.
@@ -142,10 +135,11 @@ pub struct News {
     /// The row that just came, whose bubble comes with its effect.
     pub fresh: Option<String>,
     /// The effects to play over the chat, with the words they play on.
-    pub play: Vec<(Effect, String)>,
+    pub play: Vec<(ScreenEffect, String)>,
 }
 
-/// Where a message stands: those on their way after all others, then by when each was written, and as they came.
+/// Where a message stands: those on their way after all others, then in the order the caller has them in, which is that
+/// of when they were written where it says no other, and as they came.
 type Place = (bool, i64, u64);
 const START: Place = (false, i64::MIN, 0);
 const SENDS: Place = (true, i64::MIN, 0);
@@ -170,6 +164,10 @@ enum Reads {
 
 struct Held {
     row: Row,
+    /// The day it was written on by the calendar here.
+    day: i64,
+    /// Whoever draws the chat has a row of its key.
+    known: bool,
     reads: Reads,
     forms: OnceCell<Forms>,
     /// The message this one is put on. It has no row of its own then.
@@ -185,6 +183,7 @@ struct Work {
     touched: BTreeSet<Place>,
     from: Option<Place>,
     edits: bool,
+    tips: bool,
 }
 
 impl Work {
@@ -194,9 +193,10 @@ impl Work {
 }
 
 pub struct Rows {
-    kind: Kind,
+    kind: ChatKind,
     /// Reactions and tips are put on their messages, as the person has it set.
     folds: bool,
+    calendar: Calendar,
     all: BTreeMap<Place, Held>,
     places: HashMap<String, Place>,
     /// The first text that says each tip: one paid tip counts on one message.
@@ -207,25 +207,32 @@ pub struct Rows {
     new: Option<Option<String>>,
     /// The reactions whose effect had its turn.
     played: HashSet<(String, String, String)>,
+    /// The lines that are to stand among the messages of their time, and are none of the chat's.
+    pub lines: Vec<Said>,
     opened: bool,
     count: u64,
-    rev: u64,
+    /// The rows that are new or not as they were since [`Rows::settle`], and the keys of those that are gone.
+    changed: BTreeSet<Place>,
+    gone: Vec<String>,
 }
 
 impl Rows {
-    pub fn new(kind: Kind, folds: bool) -> Self {
+    pub fn new(kind: ChatKind, folds: bool, calendar: Calendar) -> Self {
         Self {
             kind,
             folds,
+            calendar,
             all: BTreeMap::new(),
             places: HashMap::new(),
             tips: HashMap::new(),
             newest_mine: None,
             new: None,
             played: HashSet::new(),
+            lines: Vec::new(),
             opened: false,
             count: 0,
-            rev: 0,
+            changed: BTreeSet::new(),
+            gone: Vec::new(),
         }
     }
 
@@ -234,9 +241,61 @@ impl Rows {
         self.shown(..).rev().map(|it| &it.1.row)
     }
 
+    /// Those that are new or not as they were, or all where whoever draws them has none yet, each with how many are newer.
+    /// And the keys of those that are no longer there, among which may be some that are again.
+    pub fn changed(&self, all: bool) -> (Vec<(usize, &Row)>, &[String]) {
+        let is = |place| all || self.changed.contains(place);
+        let most = if all { usize::MAX } else { self.changed.len() };
+        (self.shown(..).rev().enumerate().filter(|(_, it)| is(it.0)).map(|(i, it)| (i, &it.1.row)).take(most).collect(), &self.gone)
+    }
+
+    /// Whoever draws them has been told.
+    pub fn settle(&mut self) {
+        for place in std::mem::take(&mut self.changed) {
+            if let Some(it) = self.all.get_mut(&place) {
+                it.known = true;
+            }
+        }
+        self.gone.clear();
+    }
+
+    /// The keys of all messages; where one stands, if it is here; and where the oldest does.
+    pub fn keys(&self) -> impl Iterator<Item = &str> {
+        self.places.keys().map(String::as_str)
+    }
+    pub fn stands(&self, key: &str) -> Option<i64> {
+        self.places.get(key).map(|it| it.1)
+    }
+    pub fn oldest(&self) -> Option<i64> {
+        self.messages().next().map(|it| it.0)
+    }
+
+    /// The messages that are not on their way, by where they stand, and none of the lines.
+    fn messages(&self) -> impl DoubleEndedIterator<Item = (i64, &Said)> {
+        let all = self.all.range(..SENDS).map(|(place, it)| (place.1, &it.row.said));
+        all.filter(|(_, it)| self.lines.iter().all(|line| line.key != it.key))
+    }
+
+    /// Puts each line after the last message from before it. One from before all of them has no place yet, where there are
+    /// `older` ones than those here.
+    pub fn place_lines(&mut self, older: bool, now: i64) {
+        let place = |line: &Said| {
+            let before = self.messages().rev().find(|it| it.1.at <= line.at).map(|it| it.0);
+            before.or(self.oldest().map_or(Some(-1), |it| (!older).then(|| it.saturating_sub(1))))
+        };
+        let lines = self.lines.iter().filter(|it| !self.places.contains_key(&it.key));
+        let lines: Vec<_> = lines.filter_map(|it| Some((place(it)?, it.clone()))).collect();
+        self.change_at(lines, &[], now);
+    }
+
     /// Takes in messages that came or are not as they were, and leaves out those that are gone, by their keys. The first of
     /// these is the chat as it is opened. Messages of one moment stand as they are handed over.
     pub fn change(&mut self, put: Vec<Said>, gone: &[&str], now: i64) -> News {
+        self.change_at(put.into_iter().map(|it| (it.at, it)).collect(), gone, now)
+    }
+
+    /// The same, of messages that stand in an order of their own.
+    pub fn change_at(&mut self, put: Vec<(i64, Said)>, gone: &[&str], now: i64) -> News {
         let mut work = Work::default();
         let mut news = News::default();
         for key in gone {
@@ -245,15 +304,33 @@ impl Rows {
             }
         }
         let mut came = Vec::new();
-        for said in put {
-            self.put(said, &mut came, &mut work);
+        for (at, said) in put {
+            self.put(at, said, &mut came, &mut work);
         }
-        self.settle(&came, now, &mut work, &mut news);
+        self.confirm(&came, now, &mut work, &mut news);
         self.fold(&mut work);
         self.remake(&work.touched);
         self.play(&work.touched, &came, now, &mut news);
         self.opened = true;
         news
+    }
+
+    /// The chat is found to be of another kind, or the person set otherwise what is put on its messages.
+    pub fn become_kind(&mut self, kind: ChatKind, folds: bool) {
+        if (self.kind, self.folds) == (kind, folds) {
+            return;
+        }
+        (self.kind, self.folds) = (kind, folds);
+        let mut work = Work { touched: self.all.keys().copied().collect(), from: Some(START), edits: true, tips: true };
+        for place in work.touched.clone() {
+            self.unhook(place, &mut work);
+            if !place.0 {
+                let reads = self.read_as(&self.all[&place].row.said);
+                self.all.get_mut(&place).expect("one of them").reads = reads;
+            }
+        }
+        self.fold(&mut work);
+        self.remake(&work.touched);
     }
 
     /// Shows a message that is on its way, until it comes as sent or is not heard of.
@@ -299,22 +376,22 @@ impl Rows {
     }
 
     /// Takes in one message, and notes its place where it was not here.
-    fn put(&mut self, said: Said, came: &mut Vec<Place>, work: &mut Work) {
+    fn put(&mut self, at: i64, said: Said, came: &mut Vec<Place>, work: &mut Work) {
         let Some(place) = self.places.get(&said.key).copied() else {
-            let place = (false, said.at, self.next());
+            let place = (false, at, self.next());
             came.push(place);
             return self.insert(place, said.key.clone(), said, work);
         };
-        let Some(held) = self.all.get_mut(&place).filter(|it| it.row.said != said) else { return };
-        let same_time = held.row.said.at == said.at;
-        if same_time && held.row.said.as_before(&said) {
+        let Some(held) = self.all.get_mut(&place).filter(|it| it.row.said != said || place.1 != at) else { return };
+        if place.1 == at && held.row.said.as_before(&said) {
+            held.day = self.calendar.day(said.at);
             held.row.said = said;
-            held.row.rev = 0;
+            self.changed.insert(place);
             work.touched.insert(place);
             return;
         }
         let Some(row) = self.take(place, work) else { return };
-        let moved = if same_time { place } else { (false, said.at, self.next()) };
+        let moved = if place.1 == at { place } else { (false, at, self.next()) };
         came.iter_mut().filter(|it| **it == place).for_each(|it| *it = moved);
         self.insert(moved, row.key, said, work);
     }
@@ -322,11 +399,15 @@ impl Rows {
     fn insert(&mut self, place: Place, key: String, said: Said, work: &mut Work) {
         let reads = if place.0 { Reads::Words } else { self.read_as(&said) };
         work.edits |= said.edits();
+        work.tips |= matches!(reads, Reads::Tip { .. });
         work.touched.insert(place);
         work.again_from(place);
         self.places.insert(said.key.clone(), place);
-        let row = Row { key, rev: 0, said, look: Look::default() };
-        self.all.insert(place, Held { row, reads, forms: OnceCell::new(), on: None, under: BTreeSet::new() });
+        let look =
+            RowLook { day: false, first: false, last: false, new_from: false, status: None, corrected: false, reactions: vec![], tips: vec![] };
+        let day = self.calendar.day(said.at);
+        let row = Row { key, said, look };
+        self.all.insert(place, Held { row, day, known: false, reads, forms: OnceCell::new(), on: None, under: BTreeSet::new() });
     }
 
     fn take(&mut self, place: Place, work: &mut Work) -> Option<Row> {
@@ -339,21 +420,26 @@ impl Rows {
             work.touched.insert(*one);
         }
         self.places.remove(&held.row.said.key);
+        self.changed.remove(&place);
+        if held.known {
+            self.gone.push(held.row.key.clone());
+        }
         work.edits |= held.row.said.edits();
+        work.tips |= matches!(held.reads, Reads::Tip { .. });
         work.touched.insert(place);
         work.again_from(place);
         Some(held.row)
     }
 
     fn read_as(&self, said: &Said) -> Reads {
-        let texts = matches!(self.kind, Kind::Texts | Kind::Friend);
+        let texts = matches!(self.kind, ChatKind::Texts | ChatKind::Friend);
         if texts && said.corrects().is_some() {
             return Reads::Correction;
         }
         if !texts || !self.folds || said.files {
             return Reads::Words;
         }
-        if let Some(it) = read_tip(&said.words).filter(|_| self.kind == Kind::Friend) {
+        if let Some(it) = read_tip(&said.words).filter(|_| self.kind == ChatKind::Friend) {
             return Reads::Tip { id: it.id.into(), amount: it.amount, quote: it.quote.map(Quote::of) };
         }
         match read_reaction(&said.words) {
@@ -364,7 +450,7 @@ impl Rows {
 
     /// Finds the messages that were on their way among those that came, the oldest first, so that two of the same words each
     /// keep their row; and gives up those not heard of for too long.
-    fn settle(&mut self, came: &[Place], now: i64, work: &mut Work, news: &mut News) {
+    fn confirm(&mut self, came: &[Place], now: i64, work: &mut Work, news: &mut News) {
         let sent = |it: &&Place| self.all.get(it).is_some_and(|it| it.row.said.mine());
         let mut sent: Vec<Place> = came.iter().filter(sent).copied().collect();
         sent.sort_unstable();
@@ -391,16 +477,33 @@ impl Rows {
             self.fold_corrections(work);
         }
         let Some(from) = work.from else { return };
+        let tips = work.tips || !self.tips.is_empty();
         self.tips.retain(|_, place| *place < from);
-        let about = |it: &Held| matches!(it.reads, Reads::Tip { .. } | Reads::Reaction { .. });
-        let texts: Vec<Place> = self.all.range(from..).filter(|(_, it)| about(it)).map(|it| *it.0).collect();
-        for place in texts {
-            self.unhook(place, work);
-            let Some(target) = self.target(place) else { continue };
-            if let Reads::Tip { id, .. } = &self.all[&place].reads {
-                self.tips.entry(id.clone()).or_insert(place);
+        // A text looks no further back than this, so those that much later than all that changed stay on theirs.
+        let mut left = LOOK_BACK;
+        let mut last = work.touched.last().copied();
+        let mut next = self.all.range(from..).next().map(|it| *it.0);
+        while let Some(place) = next {
+            next = self.all.range((Excluded(place), Unbounded)).next().map(|it| *it.0);
+            let held = &self.all[&place];
+            if matches!(held.reads, Reads::Tip { .. } | Reads::Reaction { .. }) {
+                let (had, target) = (held.on, self.target(place));
+                if had != target {
+                    self.unhook(place, work);
+                    if let Some(target) = target {
+                        self.hook(place, target, work);
+                    }
+                    last = last.max(Some(place));
+                }
+                if let (Reads::Tip { id, .. }, Some(target)) = (&self.all[&place].reads, target) {
+                    self.tips.entry(id.clone()).or_insert(place);
+                    work.touched.insert(target);
+                }
             }
-            self.hook(place, target, work);
+            left = if last >= Some(place) { LOOK_BACK } else { left.saturating_sub(1) };
+            if left == 0 && !tips {
+                break;
+            }
         }
     }
 
@@ -411,7 +514,7 @@ impl Rows {
         let mut taken = HashSet::new();
         for (i, place) in mine.iter().enumerate() {
             let held = &self.all[place];
-            let says = |other: &Said, words| units::trim(&other.words) == words || units::trim(sent_with(&other.words).0) == words;
+            let says = |other: &Said, words| units::trim(&other.words) == words || units::trim(sent_with(&other.words).text) == words;
             let corrected = |it: &&Place| {
                 let other = &self.all[it].row.said;
                 other.edited && !taken.contains(*it) && held.row.said.corrects().is_some_and(|words| says(other, words))
@@ -464,40 +567,55 @@ impl Rows {
 
     /// Makes the rows again of what was touched, and of those next to it.
     fn remake(&mut self, touched: &BTreeSet<Place>) {
-        let newest = self.shown(..).rfind(|(_, it)| it.row.said.mine() && !it.row.said.line).map(|it| *it.0);
-        let had = std::mem::replace(&mut self.newest_mine, newest);
-        let mut again: BTreeSet<Place> = had.into_iter().chain(newest).filter(|_| had != newest).collect();
+        let had = self.newest_mine;
+        self.newest_mine = self.newest_mine_of(touched);
+        let mut again: BTreeSet<Place> = had.into_iter().chain(self.newest_mine).filter(|_| had != self.newest_mine).collect();
         // Up to where the rows next to those before were looked for: however many without a row lie together, none is passed
         // twice.
         let mut upto = START;
         for place in touched.iter().copied() {
+            again.insert(place);
             if upto > place {
                 continue;
             }
             again.extend(self.shown(upto..place).next_back().map(|it| *it.0));
-            again.insert(place);
             upto = self.shown((Excluded(place), Unbounded)).next().map_or(END, |it| *it.0);
             again.insert(upto);
         }
         for place in again {
-            let Some(held) = self.all.get(&place).filter(|it| it.on.is_none()) else { continue };
-            let look = self.look(place, held);
-            if look == held.row.look && held.row.rev > 0 {
-                continue;
-            }
-            self.rev += 1;
-            if let Some(held) = self.all.get_mut(&place) {
-                held.row.look = look;
-                held.row.rev = self.rev;
+            let Some(held) = self.all.get(&place) else { continue };
+            let look = held.on.is_none().then(|| self.look(place, held));
+            let held = self.all.get_mut(&place).expect("it was there");
+            match look {
+                Some(look) if held.known && look == held.row.look => {}
+                Some(look) => {
+                    held.row.look = look;
+                    self.changed.insert(place);
+                }
+                None => {
+                    self.changed.remove(&place);
+                    if std::mem::take(&mut held.known) {
+                        self.gone.push(held.row.key.clone());
+                    }
+                }
             }
         }
     }
 
-    fn look(&self, place: Place, held: &Held) -> Look {
+    fn newest_mine_of(&self, touched: &BTreeSet<Place>) -> Option<Place> {
+        let is = |held: &Held| held.on.is_none() && held.row.said.mine() && !held.row.said.line;
+        let still = self.newest_mine.filter(|it| self.all.get(it).is_some_and(is));
+        if still != self.newest_mine {
+            return self.all.iter().rev().find(|it| is(it.1)).map(|it| *it.0);
+        }
+        still.max(touched.iter().rev().find(|it| self.all.get(it).is_some_and(is)).copied())
+    }
+
+    fn look(&self, place: Place, held: &Held) -> RowLook {
         let said = &held.row.said;
-        let older = self.shown(..place).next_back().map(|it| &it.1.row.said);
-        let newer = self.shown((Excluded(place), Unbounded)).next().map(|it| &it.1.row.said);
-        let last = !said.line && !newer.is_some_and(|it| self.goes_on(said, it));
+        let older = self.shown(..place).next_back().map(|it| it.1);
+        let newer = self.shown((Excluded(place), Unbounded)).next().map(|it| it.1);
+        let last = !newer.is_some_and(|it| self.goes_on(held, it)) && !said.line;
         let under = || held.under.iter().filter_map(|it| self.all.get_key_value(it));
         let tip = |(place, it): (&Place, &Held)| match &it.reads {
             Reads::Tip { id, amount, .. } if self.tips.get(id) == Some(place) => {
@@ -505,11 +623,11 @@ impl Rows {
             }
             _ => None,
         };
-        Look {
-            day: older.is_none_or(|it| it.day != said.day),
-            first: !said.line && !older.is_some_and(|it| self.goes_on(it, said)),
+        RowLook {
+            day: older.is_none_or(|it| it.day != held.day),
+            first: !older.is_some_and(|it| self.goes_on(it, held)) && !said.line,
             last,
-            new: self.is_new(said),
+            new_from: self.is_new(said),
             status: self.status(place, said, last),
             corrected: under().any(|(_, it)| matches!(it.reads, Reads::Correction)),
             reactions: reactions(said, under().map(|it| it.1)),
@@ -523,49 +641,50 @@ impl Rows {
 
     /// Whether `next` goes on where the same person left off with `said`. How long after it may be differs by how the chat
     /// is drawn.
-    fn goes_on(&self, said: &Said, next: &Said) -> bool {
+    fn goes_on(&self, one: &Held, next_one: &Held) -> bool {
+        let (said, next) = (&one.row.said, &next_one.row.said);
         let (within, one_day) = match self.kind {
-            Kind::Texts | Kind::Friend => (3 * MINUTE - 1, true),
-            Kind::Network if !next.flat => (11 * MINUTE - 1, false),
-            Kind::Network | Kind::Space => (5 * MINUTE, true),
-            Kind::Thread => (5 * MINUTE - 1, false),
+            ChatKind::Texts | ChatKind::Friend => (3 * MINUTE - 1, true),
+            ChatKind::Network if !next.flat => (11 * MINUTE - 1, false),
+            ChatKind::Network | ChatKind::Space => (5 * MINUTE, true),
+            ChatKind::Thread => (5 * MINUTE - 1, false),
         };
         let same = (said.mine(), &said.via, said.flat) == (next.mine(), &next.via, next.flat) && (said.mine() || said.who == next.who);
-        let split = one_day && said.day != next.day || self.kind == Kind::Network && next.flat && self.is_new(next);
+        let split = one_day && one.day != next_one.day || self.kind == ChatKind::Network && next.flat && self.is_new(next);
         same && !split && !said.line && !next.line && said.at.abs_diff(next.at) <= within.unsigned_abs()
     }
 
-    fn status(&self, place: Place, said: &Said, last: bool) -> Option<Status> {
-        let newest = self.newest_mine == Some(place) && matches!(self.kind, Kind::Texts | Kind::Friend);
+    fn status(&self, place: Place, said: &Said, last: bool) -> Option<RowStatus> {
+        let newest = self.newest_mine == Some(place) && matches!(self.kind, ChatKind::Texts | ChatKind::Friend);
         match said.stage {
             _ if said.line => None,
-            Stage::Failed => Some(Status::Failed),
-            Stage::Waiting => Some(Status::Waiting),
-            Stage::Sending if newest => Some(Status::Time),
-            Stage::Sent | Stage::Delivered | Stage::Read if newest => Some(Status::Stage),
-            _ => (last && !said.flat).then_some(Status::Time),
+            Stage::Failed => Some(RowStatus::Failed),
+            Stage::Waiting => Some(RowStatus::Waiting),
+            Stage::Sending if newest => Some(RowStatus::Time),
+            Stage::Sent | Stage::Delivered | Stage::Read if newest => Some(RowStatus::Stage),
+            _ => (last && !said.flat).then_some(RowStatus::Time),
         }
     }
 
     /// What plays: the latest reaction that is an effect and just came, and then the newest message, where that just came.
     fn play(&mut self, touched: &BTreeSet<Place>, came: &[Place], now: i64, news: &mut News) {
-        let mut latest: Option<(i64, Effect, &str)> = None;
+        let mut latest: Option<(i64, ScreenEffect, &str)> = None;
         for held in touched.iter().filter_map(|it| self.all.get(it)).filter(|it| it.on.is_none()) {
             let said = &held.row.said;
             for it in &held.row.look.reactions {
-                let Some(effect) = Effect::of_reaction(&it.emoji) else { continue };
+                let Some(effect) = reacted_effect(&it.emoji) else { continue };
                 let first = self.played.insert((said.key.clone(), it.by.clone(), it.emoji.clone()));
                 if first && it.at.abs_diff(now) <= JUST_NOW && latest.is_none_or(|had| had.0 <= it.at) {
                     latest = Some((it.at, effect, &said.words));
                 }
             }
         }
-        news.play.extend(latest.map(|(_, effect, words)| (effect, sent_with(words).0.into())));
+        news.play.extend(latest.map(|(_, effect, words)| (effect, sent_with(words).text.into())));
         let newest = self.shown(..SENDS).next_back().filter(|(place, _)| self.opened && came.contains(place));
         if let Some((_, held)) = newest.filter(|(_, it)| !it.row.said.line && it.row.said.stage != Stage::Failed) {
             let words = &held.row.said.words;
             news.fresh = Some(held.row.key.clone());
-            news.play.extend(Effect::of_message(words).map(|effect| (effect, sent_with(words).0.into())));
+            news.play.extend(effect_for(words).map(|effect| (effect, sent_with(words).text.into())));
         }
     }
 }
