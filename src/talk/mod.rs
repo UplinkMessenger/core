@@ -5,7 +5,9 @@
 //! how it asks for [`sound`] and the [`music`] played to it; [`ringing`] what there is to answer; and [`elsewhere`] a call
 //! on another of the account's devices.
 #![allow(dead_code)] // until the app asks it
+mod captions;
 mod elsewhere;
+mod mix;
 mod music;
 mod names;
 #[cfg(test)]

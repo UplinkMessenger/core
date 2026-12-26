@@ -83,6 +83,8 @@ Eight things live in one so far: the order of the app's rail ([src/rail.rs](src/
 
 The files in [vectors](vectors/) are what other implementations made, for the core to be held to. A comment that names a file under `lib/` means the app's.
 
+The hand-written [call media examples](vectors/call_media_v1.json) cover the gains at each edit of a recording's mix and the frame chosen when two clocks drift.
+
 ## In a browser
 
 A page has to fetch the core before it can ask it anything, so an app does three things:
