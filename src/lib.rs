@@ -75,6 +75,7 @@ static PARTS: &[&[&[calls::Call]]] = &[
     chats::CALLS,
     friends::CALLS,
     friends::groups::CALLS,
+    circles::CALLS,
     people::CALLS,
     signed::CALLS,
 ];

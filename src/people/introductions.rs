@@ -517,9 +517,8 @@ pub fn accept(core: &mut Core, number: u32, id: &str) {
         }
         let people = &core.people;
         let Some(it) = people.intro(&id, core.now) else { return friend_did(core, number, Did::no(No::Gone)) };
-        let words = people.consent(it, &people.me.id, people.my_name());
-        sign(core, &words, move |core, signature| {
-            let me = core.people.me.id.clone();
+        let (me, words) = (people.me.id.clone(), people.consent(it, &people.me.id, people.my_name()));
+        sign(core, &me.clone(), &words, move |core, signature| {
             let Some(signature) = signature.filter(|it| it.len() == 64) else { return friend_did(core, number, Did::no(No::NotSigned)) };
             if core.people.intro(&id, core.now).is_none() {
                 return friend_did(core, number, Did::no(No::Gone));

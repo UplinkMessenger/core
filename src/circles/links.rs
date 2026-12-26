@@ -2,7 +2,7 @@
 //! stands after its `#`, which no browser sends to a server, and after an `@` comes the relay it is on where that is not
 //! one of Uplink's own.
 use super::blend::Guest;
-use super::record::{Circle, HUES, Kind, Record, hue_of_seed, known_hue, words};
+use super::record::{Circle, HUES, Record, SpaceKind, hue_of_seed, known_hue, words};
 use crate::crypto::is_key;
 use crate::files::{hex, is_hex, unhex};
 use crate::json;
@@ -66,7 +66,7 @@ pub struct Invite {
     pub host_name: String,
     pub host_hue: String,
     pub name: String,
-    pub kind: Kind,
+    pub kind: SpaceKind,
     /// When it was made, to the second; 0 where a link of long ago does not say.
     pub made: i64,
 }
@@ -76,7 +76,7 @@ impl Invite {
     /// kind (none for a voice space), the host's colour, its name, and the space's.
     pub fn link(&self, relay: Option<&str>) -> String {
         let plain = |word: &str| units::trim(&word.replace('\0', " ")).to_owned();
-        let kind = if self.kind == Kind::Voice { "" } else { self.kind.word() };
+        let kind = if self.kind == SpaceKind::Voice { "" } else { self.kind.word() };
         let words = [kind, &self.host_hue, &plain(&self.host_name), &plain(&self.name)].join("\0");
         let ids = [&self.seed, &self.secret, &self.owner].map(|id| unhex(id).unwrap_or_default()).concat();
         let made = ((self.made / 1000) as u32).to_be_bytes();
@@ -99,7 +99,7 @@ impl Invite {
             let hex = |key| said.get(key)?.str().filter(|it| is_hex(it, 64)).map(str::to_owned);
             let (seed, secret, owner) = (hex("s")?, hex("x")?, said.get("o")?.str().filter(|it| is_key(it))?.to_owned());
             let host_hue = known_hue(said.get("hh")).unwrap_or("indigo").into();
-            let kind = said.get("k").and_then(Json::str).map_or(Kind::Voice, Kind::of);
+            let kind = said.get("k").and_then(Json::str).map_or(SpaceKind::Voice, SpaceKind::of);
             let (host_name, name) = (named(said.remove("hn"), "Circle"), named(said.remove("n"), "Blend"));
             return Some(Self { seed, secret, owner, host_name, host_hue, name, kind, made: 0 });
         }
@@ -108,7 +108,7 @@ impl Invite {
         is_key(&owner).then_some(())?;
         let said = String::from_utf8_lossy(said);
         let mut said = said.split('\0');
-        let kind = Kind::of(said.next().unwrap_or_default());
+        let kind = SpaceKind::of(said.next().unwrap_or_default());
         let host_hue = said.next().filter(|hue| HUES.contains(hue)).unwrap_or("indigo").into();
         let mut name = |or| named(said.next().map(Json::from), or);
         let (host_name, name) = (name("Circle"), name("Blend"));

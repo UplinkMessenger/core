@@ -31,12 +31,12 @@ pub(super) const TOP: i64 = 1 << 53;
 
 names! {
     /// What a space is for. In an open one people walk about and hear who is near.
-    pub enum Kind { Voice, Text, Files, Open }
+    pub enum SpaceKind { Voice, Text, Files, Open }
     /// Who writes in a space: people alone, agents too, or agents alone.
-    pub enum Writers { People, Both, Agents }
+    pub enum SpaceWriters { People, Both, Agents }
 }
 
-impl Kind {
+impl SpaceKind {
     pub fn word(self) -> &'static str {
         ["voice", "text", "files", "open"][self as usize]
     }
@@ -58,7 +58,7 @@ pub struct Space {
     /// What its room, its key and its files come from.
     pub seed: String,
     pub name: String,
-    pub kind: Kind,
+    pub kind: SpaceKind,
     /// A kind of a later version's, kept as it came. Until then it is a text space here.
     pub odd_kind: Option<String>,
     pub order: i64,
@@ -69,7 +69,7 @@ pub struct Space {
 }
 
 impl Space {
-    pub fn new(seed: &str, name: &str, kind: Kind, order: i64) -> Self {
+    pub fn new(seed: &str, name: &str, kind: SpaceKind, order: i64) -> Self {
         Self { seed: seed.into(), name: name.into(), kind, odd_kind: None, order, grouping: None, rest: Map::default() }
     }
 
@@ -78,10 +78,10 @@ impl Space {
         let seed = rest.remove("s")?.str().filter(|seed| is_hex(seed, 64))?.to_owned();
         let name = words(rest.remove("n"), 100)?;
         let (kind, odd_kind) = match rest.remove("k") {
-            None | Some(Json::Null) => (Kind::Voice, None),
-            Some(word) => match word.str().and_then(Kind::known) {
+            None | Some(Json::Null) => (SpaceKind::Voice, None),
+            Some(word) => match word.str().and_then(SpaceKind::known) {
                 Some(kind) => (kind, None),
-                None => (Kind::Text, Some(word.text().map_or_else(|| word.to_string(), Into::into))),
+                None => (SpaceKind::Text, Some(word.text().map_or_else(|| word.to_string(), Into::into))),
             },
         };
         let order = rest.remove("o").and_then(|order| order.int()).unwrap_or(0);
@@ -96,7 +96,7 @@ impl Space {
         put("n", self.name.as_str().into());
         match &self.odd_kind {
             Some(word) => put("k", word.as_str().into()),
-            None if self.kind == Kind::Voice => {}
+            None if self.kind == SpaceKind::Voice => {}
             None => put("k", self.kind.word().into()),
         }
         put("o", self.order.into());
@@ -115,11 +115,11 @@ impl Space {
         self.is("adm") && self.kind.has_voice()
     }
 
-    pub fn writers(&self) -> Writers {
+    pub fn writers(&self) -> SpaceWriters {
         match self.rest.get("agm").and_then(Json::str) {
-            Some("h" | "human") => Writers::People,
-            Some("a" | "agents") => Writers::Agents,
-            _ => Writers::Both,
+            Some("h" | "human") => SpaceWriters::People,
+            Some("a" | "agents") => SpaceWriters::Agents,
+            _ => SpaceWriters::Both,
         }
     }
 
@@ -129,8 +129,8 @@ impl Space {
     }
     /// Whether it can be: a plain text space, that is no one else's too.
     pub fn may_be_on_web(&self) -> bool {
-        let plain = self.kind == Kind::Text && self.odd_kind.is_none() && !self.read_only();
-        plain && self.rest.get("sms").is_none_or(Json::is_null) && self.writers() != Writers::Agents && !self.is_blend()
+        let plain = self.kind == SpaceKind::Text && self.odd_kind.is_none() && !self.read_only();
+        plain && self.rest.get("sms").is_none_or(Json::is_null) && self.writers() != SpaceWriters::Agents && !self.is_blend()
     }
     pub fn is_on_web(&self) -> bool {
         self.web() > Some(0) && self.may_be_on_web()
@@ -456,7 +456,7 @@ pub struct Move {
 }
 
 impl Move {
-    fn read(j: &Json, now: i64) -> Option<Self> {
+    pub(super) fn read(j: &Json, now: i64) -> Option<Self> {
         let it = crate::signed::Move::check(j, now, None)?;
         Some(Self { from: hex(&it.old_key), to: hex(&it.new_key), at: it.at, device: it.device })
     }

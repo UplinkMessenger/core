@@ -66,19 +66,31 @@ void main() {
     expect(seen.last, '["c:a","c:b"]');
   });
 
-  test('a watch that begins as another turn fails is shown by the core that is opened after it', () async {
+  test('a watch that comes right behind a turn that fails is shown once it is opened again', () async {
     final seat = _Seat(), seen = <String>[];
-    await seat.core.signedIn('me');
-    for (var times = 1; times < 3; times++) {
-      // There are no conversations here, so nothing can be asked of one.
-      final failed = seat.core.chatWith('@ann');
-      seat.core.rail().listen((rail) => seen.add(rail.order));
-      await expectLater(failed, throwsA(isA<CoreFault>()));
-    }
-    // The second time it is given a moment first.
-    await Future<void>.delayed(const Duration(milliseconds: 1100));
+    final failed = expectLater(seat.core.debugFail(), throwsA(isA<CoreFault>()));
+    seat.core.rail().listen((rail) => seen.add(rail.order));
+    await failed;
     await seat.core.railPlace(present: _both, id: 'c:a');
-    expect(seen.where((order) => order == '["c:b","c:a"]'), hasLength(2));
+    expect(seen, ['[]', '["c:b","c:a"]']);
+  });
+
+  test('a watch that comes while it is not open is shown once it is', () {
+    debugCoreInline = true;
+    addTearDown(() => debugCoreInline = false);
+    fakeAsync((async) {
+      final seat = _Seat(), seen = <String>[], failed = <Object>[];
+      for (var i = 0; i < 2; i++) {
+        seat.core.debugFail().catchError(failed.add);
+        async.flushMicrotasks();
+      }
+      seat.core.rail().listen((rail) => seen.add(rail.order), onError: failed.add);
+      async.flushMicrotasks();
+      expect(seen, isEmpty);
+      async.elapse(const Duration(seconds: 1));
+      expect(seen, ['[]']);
+      expect(failed, hasLength(2));
+    });
   });
 
   test('one that has ended keeps and shows nothing more', () async {

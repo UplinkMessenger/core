@@ -1,12 +1,12 @@
 //! Everything the app did with a circle's record before the core did it (`vectors/circle_record_v1.json`, recorded from
 //! the app's own code), done again here. Most of what came out then is there as the start of its hash.
 use super::blend::{Guest, Host, Invited, Place, Roster, Tag, blend_id, greeting, guest_words, may_moderate, open_said, seal_said};
-use super::change::{Change, Draft, Not, Picture, Step};
+use super::change::{Change, Draft, Not, Picture, RoleStep};
 use super::links::{INVITE_LASTS, Invite, Offer, link_in, split_relay};
 use super::pay::{Account, ChainTerms, Receipt, Seen, TakeBack, Terms, access_until, approve_call, short};
-use super::record::{Circle, Kind, Record, Space, Writers, hue_of_seed, owner_move_words, picture_mark};
+use super::record::{Circle, Record, Space, SpaceKind, SpaceWriters, hue_of_seed, owner_move_words, picture_mark};
 use super::relays::{self, Limits, Offered, Relays};
-use super::rights::{Right, Rights, Role};
+use super::rights::{CircleRight, Rights, Role};
 use super::welcome::{Note, admins_only_room, news, read_only_room};
 use crate::crypto::{chain_sign, name_of, public_key, sha256, sign};
 use crate::files::{hex, unhex};
@@ -310,7 +310,7 @@ fn asked(step: &Json, record: &Record) -> Option<Change> {
     let word = |key: &str| text(of(key)).to_owned();
     let on = of("on").bool().unwrap_or_default();
     let place = of("to").int().unwrap_or_default().max(0) as usize;
-    let right = || Right::ALL[Rights::read(text(of("right"))).letters().chars().map(|c| "csriwvfaxd".find(c).unwrap()).next().unwrap()];
+    let right = || CircleRight::ALL[Rights::read(text(of("right"))).letters().chars().map(|c| "csriwvfaxd".find(c).unwrap()).next().unwrap()];
     let picture = |key: &str| some(key).map(|small| Picture { small: Some(small).filter(|it| !it.is_empty()), file: of("file").map().cloned() });
     let cleared = |name: Option<String>| name.map(|name| Some(name).filter(|name| !name.is_empty()));
     Some(match text(of("do")) {
@@ -324,18 +324,18 @@ fn asked(step: &Json, record: &Record) -> Option<Change> {
         "add" => {
             let rest = of("extra").map().unwrap().clone();
             let seed = some("space").unwrap_or_else(|| seed(97));
-            Change::AddSpace { seed, name: word("name"), kind: Kind::of(text(of("kind"))), grouping: some("section"), rest }
+            Change::AddSpace { seed, name: word("name"), kind: SpaceKind::of(text(of("kind"))), grouping: some("section"), rest }
         }
         "edit" => Change::EditSpace {
             space: word("space"),
             name: some("name"),
-            kind: some("kind").map(|it| Kind::of(&it)),
+            kind: some("kind").map(|it| SpaceKind::of(&it)),
             grouping: cleared(some("section")),
         },
         "slow" => Change::SlowMode { space: word("space"), seconds: of("seconds").int().unwrap() },
         "read only" => Change::ReadOnly { space: word("space"), on },
         "agents" => {
-            let who = Writers::ALL["hma".find(text(of("mode"))).unwrap()];
+            let who = SpaceWriters::ALL["hma".find(text(of("mode"))).unwrap()];
             Change::Writers { space: word("space"), who }
         }
         "admins only" => Change::AdminsOnly { space: word("space"), on },
@@ -364,10 +364,10 @@ fn asked(step: &Json, record: &Record) -> Option<Change> {
         "roles of" => Change::RolesOf { id: word("id"), roles: list(of("roles")).iter().map(|it| text(it).into()).collect() },
         "step" => {
             let step = match text(of("step")) {
-                "add" => Step::Add,
-                "remove" => Step::Remove,
-                "promote" => Step::Promote,
-                _ => Step::Demote,
+                "add" => RoleStep::Add,
+                "remove" => RoleStep::Remove,
+                "promote" => RoleStep::Promote,
+                _ => RoleStep::Demote,
             };
             Change::Step { ids: list(of("ids")).iter().map(|it| text(it).into()).collect(), step, role: word("role") }
         }
@@ -439,10 +439,10 @@ fn links_are_made_and_read_the_same() {
         host_name: "Larks\0 🐦".into(),
         host_hue: "rose".into(),
         name: " Dawn ".into(),
-        kind: Kind::Voice,
+        kind: SpaceKind::Voice,
         made: 1_700_000_123_456,
     };
-    let bare = Invite { host_name: String::new(), host_hue: "plaid".into(), name: "x".repeat(120), kind: Kind::Text, made: 0, ..invite.clone() };
+    let bare = Invite { host_name: String::new(), host_hue: "plaid".into(), name: "x".repeat(120), kind: SpaceKind::Text, made: 0, ..invite.clone() };
     for case in list(at(all, &["made"])) {
         let relay = case.list().unwrap()[0].str();
         match list(case) {
@@ -722,7 +722,10 @@ fn a_circles_relays_come_to_stand_the_same() {
                 let named = [it.relay.as_str().into(), who.into(), it.address.as_str().into(), or_null(it.direct.as_deref())];
                 Json::List([&named[..], &limits, rest].concat())
             };
-            let waiting: Vec<_> = relays::waiting(&held, record, now).iter().map(|it| told(it, &it.by, &[it.at.into()])).collect();
+            let waiting = held.values().filter(|relay| relay.state(record, now) == relays::CircleRelayState::Offered);
+            let mut waiting: Vec<_> = waiting.filter_map(|relay| relay.offer.as_ref()).collect();
+            waiting.sort_by_key(|offer| offer.at);
+            let waiting: Vec<_> = waiting.iter().map(|it| told(it, &it.by, &[it.at.into()])).collect();
             let live = relays::in_use(&held, record, now).into_iter();
             let live: Vec<_> = live.map(|(it, host)| told(it, host.unwrap_or_default(), &[it.until.into(), it.by.as_str().into()])).collect();
             let ended = [1, 2].map(|n| i64::from(held.get(&name(n)).is_some_and(|it| it.ended_by_circle(record, now))));

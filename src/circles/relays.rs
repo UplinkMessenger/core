@@ -3,7 +3,7 @@
 //! is a signed word, kept as it came and said again to whoever comes in later, so everyone comes to the same from
 //! whichever they heard, in any order.
 use super::record::{Circle, Record, admin_words, by_key, list_words, signed};
-use super::welcome::{News, Note};
+use super::welcome::{CircleNews, Note};
 use crate::crypto::{is_key, name_of, sha256, signed_by};
 use crate::files::{hex, is_hex, unhex};
 use crate::json::{Json, Map};
@@ -22,7 +22,7 @@ const MOST_RELAYS: usize = 200;
 pub const MOST_SAID: usize = 60;
 
 names! {
-    pub enum State { Offered, Accepted, Declined, Withdrawn }
+    pub enum CircleRelayState { Offered, Accepted, Declined, Withdrawn }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -118,21 +118,21 @@ impl Relay {
     }
 
     /// How it stands: by the last thing said that counts.
-    pub fn state(&self, record: &Record, now: i64) -> State {
+    pub fn state(&self, record: &Record, now: i64) -> CircleRelayState {
         let grant = self.believed(record, now);
         let at = |word: Option<&Word>| word.map_or(-1, |word| word.at);
         let last = at(self.offer.as_ref()).max(at(grant)).max(at(self.end.as_ref())).max(-1);
         if let Some(end) = self.end.as_ref().filter(|end| end.at == last) {
             let own = self.offer.as_ref().is_some_and(|offer| offer.by == end.by);
-            return if own || grant.is_some() { State::Withdrawn } else { State::Declined };
+            return if own || grant.is_some() { CircleRelayState::Withdrawn } else { CircleRelayState::Declined };
         }
-        if grant.is_some_and(|grant| grant.at == last && grant.until > now) { State::Accepted } else { State::Offered }
+        if grant.is_some_and(|grant| grant.at == last && grant.until > now) { CircleRelayState::Accepted } else { CircleRelayState::Offered }
     }
 
     /// The circle ended it, not its host.
     pub fn ended_by_circle(&self, record: &Record, now: i64) -> bool {
         let host = self.offer.as_ref().map(|offer| &offer.by);
-        self.end.as_ref().is_some_and(|end| Some(&end.by) != host) && self.state(record, now) == State::Withdrawn
+        self.end.as_ref().is_some_and(|end| Some(&end.by) != host) && self.state(record, now) == CircleRelayState::Withdrawn
     }
 
     fn words(&self) -> impl Iterator<Item = &Word> {
@@ -174,31 +174,24 @@ pub fn hear(all: &mut Relays, circle: &Circle, said: &Json, now: i64, name_of: i
     let state = relay.state(record, now);
     let Some(offer) = relay.offer.as_ref().filter(|_| was != Some(state)) else { return Some(None) };
     let (news, by) = match state {
-        State::Offered => (News::RelayOffered, None),
-        State::Accepted => (News::RelayAccepted, relay.grant.as_ref()),
-        State::Withdrawn => (News::RelayWithdrawn, relay.end.as_ref()),
-        State::Declined => (News::RelayDeclined, relay.end.as_ref()),
+        CircleRelayState::Offered => (CircleNews::RelayOffered, None),
+        CircleRelayState::Accepted => (CircleNews::RelayAccepted, relay.grant.as_ref()),
+        CircleRelayState::Withdrawn => (CircleNews::RelayWithdrawn, relay.end.as_ref()),
+        CircleRelayState::Declined => (CircleNews::RelayDeclined, relay.end.as_ref()),
     };
     Some(Some(Note { news, id, name: name_of(&offer.by), more: String::new(), at: by.unwrap_or(offer).at }))
 }
 
 /// Lets go of the relay last spoken of the longest ago, one in use only when all are.
 fn make_room(all: &mut Relays, record: &Record, now: i64) {
-    let last = |relay: &Relay| (relay.state(record, now) == State::Accepted, relay.words().map(|word| word.at).max());
+    let last = |relay: &Relay| (relay.state(record, now) == CircleRelayState::Accepted, relay.words().map(|word| word.at).max());
     let oldest = all.iter().min_by_key(|(_, relay)| last(relay)).map(|(id, _)| id.clone());
     all.remove(&oldest.unwrap_or_default());
 }
 
-/// Those offered that nobody has answered yet, the oldest first.
-pub fn waiting<'a>(all: &'a Relays, record: &Record, now: i64) -> Vec<&'a Word> {
-    let mut all: Vec<_> = all.values().filter(|relay| relay.state(record, now) == State::Offered).filter_map(|relay| relay.offer.as_ref()).collect();
-    all.sort_by_key(|offer| offer.at);
-    all
-}
-
 /// Those in use: the grant of each, and who runs it where that is known.
 pub fn in_use<'a>(all: &'a Relays, record: &Record, now: i64) -> Vec<(&'a Word, Option<&'a str>)> {
-    let used = all.values().filter(|relay| relay.state(record, now) == State::Accepted);
+    let used = all.values().filter(|relay| relay.state(record, now) == CircleRelayState::Accepted);
     used.filter_map(|relay| Some((relay.grant.as_ref()?, relay.offer.as_ref().map(|offer| offer.by.as_str())))).collect()
 }
 
@@ -223,7 +216,7 @@ pub struct Offered {
 }
 
 impl Offered {
-    fn of(word: &Word) -> Self {
+    pub fn of(word: &Word) -> Self {
         Self { relay: word.relay.clone(), address: word.address.clone(), direct: word.direct.clone(), limits: word.limits }
     }
 }
@@ -247,18 +240,18 @@ pub fn next(all: &Relays, record: &Record, own: &Offered, chosen: bool, me: &str
     }
     let state = relay.map(|relay| relay.state(record, now));
     if !chosen {
-        return matches!(state, Some(State::Offered | State::Accepted)).then_some(Next::End);
+        return matches!(state, Some(CircleRelayState::Offered | CircleRelayState::Accepted)).then_some(Next::End);
     }
     if relay.is_some_and(|relay| relay.ended_by_circle(record, now)) {
         return None;
     }
     match (state, offer.map(Offered::of), relay.and_then(|relay| relay.grant.as_ref()).map(Offered::of)) {
-        (Some(State::Declined), ..) => None,
-        (Some(State::Accepted), Some(offer), Some(grant)) if offer.address == own.address => {
+        (Some(CircleRelayState::Declined), ..) => None,
+        (Some(CircleRelayState::Accepted), Some(offer), Some(grant)) if offer.address == own.address => {
             let asked = Offered { address: grant.address.clone(), ..own.clone() };
             (record.can_sign(me) && grant != asked).then_some(Next::Grant(asked))
         }
-        (Some(State::Offered), Some(offer), _) if offer == *own => record.can_sign(me).then_some(Next::Grant(offer)),
+        (Some(CircleRelayState::Offered), Some(offer), _) if offer == *own => record.can_sign(me).then_some(Next::Grant(offer)),
         _ => Some(Next::Offer(own.clone())),
     }
 }

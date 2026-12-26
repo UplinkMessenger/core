@@ -14,8 +14,11 @@ class CoreRefusal implements Exception {
 
 /// A fault in the core, by its place in the source.
 class CoreFault extends Error {
-  CoreFault(this.where);
+  CoreFault(this.where, {this.behind = false});
   final String where;
+
+  /// Whether it was a turn before this one that failed, and took with it what this one was asked of.
+  final bool behind;
   @override
   String toString() => 'CoreFault: $where';
 }

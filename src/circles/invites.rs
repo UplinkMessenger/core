@@ -3,9 +3,9 @@
 //! same, so all that is here has to stay as it is there.
 use crate::crypto::{pbkdf2, seal, sha256, unseal};
 use crate::files::hex;
-use crate::json;
 use crate::json::Json;
 use crate::text::{base64, is_gap, units};
+use crate::{json, names};
 
 const LABEL: &str = "ghost-invite-word/v1";
 const ROUNDS: u32 = 60_000;
@@ -52,12 +52,13 @@ const RESERVED: [&str; 35] = [
     "www",
 ];
 
-/// Why a word can't be had.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Problem {
-    /// It is not 3 to 32 letters, digits and hyphens.
-    Shape,
-    Reserved,
+names! {
+    /// Why a word can't be had.
+    pub enum WordProblem {
+        /// It is not 3 to 32 letters, digits and hyphens.
+        Shape,
+        Reserved,
+    }
 }
 
 /// What someone wrote as a word: "Book Club!" is "book-club", and a word's whole link is the word. None where nothing of 3
@@ -85,10 +86,10 @@ fn after<'a>(link: &'a str, host: &str) -> Option<&'a str> {
 }
 
 /// Why what someone wrote can't be had as a word; none where the relay can be asked for it.
-pub fn problem(said: &str) -> Option<Problem> {
+pub fn problem(said: &str) -> Option<WordProblem> {
     match tidy(said) {
-        None => Some(Problem::Shape),
-        Some(word) => RESERVED.contains(&&*word).then_some(Problem::Reserved),
+        None => Some(WordProblem::Shape),
+        Some(word) => RESERVED.contains(&&*word).then_some(WordProblem::Reserved),
     }
 }
 

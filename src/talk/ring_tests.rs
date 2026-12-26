@@ -4,7 +4,7 @@ use super::elsewhere::{self, Command, Elsewhere, Stands};
 use super::names::Channel;
 use super::ringing::{Came, Do, Friend, Line, NoCall, Ring, Rings, Tone, What};
 use super::tests::Dice;
-use crate::circles::record::Kind;
+use crate::circles::record::SpaceKind as Kind;
 use crate::json;
 use crate::json::Json;
 use std::sync::LazyLock;

@@ -41,6 +41,7 @@ const MOST_KEM_BOXES: usize = 2000;
 /// The most boxes of one message that this device tries as its own.
 const MOST_TRIED: usize = 8;
 /// The most epochs of a blend whose keys are kept.
+#[allow(dead_code)] // until the spaces ask it
 const MOST_BLEND_EPOCHS: usize = 6;
 
 /// What a seal is for. Each has a key apart, so that nothing said in one place can be passed off in another.
@@ -87,6 +88,7 @@ struct Form {
     tag: usize,
 }
 const CIRCLE: Form = Form { mark: b"GE1", label: "ghost-circle epoch v1", tag: 4 };
+#[allow(dead_code)] // until the spaces ask it
 const BLEND: Form = Form { mark: b"GB1", label: "ghost-blend v1", tag: 0 };
 
 impl Form {
@@ -552,12 +554,6 @@ impl CircleKeys {
         number > known
     }
 
-    /// Whether what was sealed in an epoch, 0 for before the first, comes too late to be taken. After a restart there is
-    /// no grace.
-    pub fn stale(&self, seed: &str, epoch: u32, now: i64) -> bool {
-        epoch < self.known(seed) && self.circles.get(seed).and_then(|held| held.learned).is_none_or(|at| now.saturating_sub(at) > GRACE)
-    }
-
     /// Whether this device is to change the key again. Two were made at once, and the one it made is not the one that
     /// stands: the devices it was handed to may lack the other. Once for each epoch, and never by the other's maker.
     pub fn should_change_again(&self, seed: &str) -> bool {
@@ -757,28 +753,95 @@ impl CircleKeys {
         self.changed = true;
     }
 
-    /// `clear` sealed under the circle's newest key, from `base`, the key its link gives for that room; with that alone
+    /// What the words of a circle are sealed and opened with.
+    pub fn ring(&self, seed: &str) -> Ring {
+        let Some(held) = self.circles.get(seed) else { return Ring::default() };
+        let mut keys: Vec<_> = held.keys.iter().filter_map(|(name, key)| Some((Ring::name(name)?, key.clone()))).collect();
+        // What is sealed goes under the first of them.
+        let newest = held.current().and_then(|(epoch, _)| Ring::name(&epoch.name()));
+        keys.sort_by_key(|(name, _)| Some(*name) != newest);
+        Ring { known: held.known(), lacking: self.lacking(seed), learned: held.learned, keys }
+    }
+    pub fn seal(&self, seed: &str, base: &[u8], purpose: Purpose, clear: &[u8]) -> Option<Vec<u8>> {
+        self.ring(seed).seal(base, purpose, clear)
+    }
+    pub fn open(&self, seed: &str, base: &[u8], purpose: Purpose, bytes: &[u8], now: i64) -> Opened {
+        self.ring(seed).open(base, purpose, bytes, now)
+    }
+}
+
+/// The keys of one circle, apart from all else that is known of them: whoever has them seals and opens what is said there.
+#[derive(Default)]
+pub struct Ring {
+    known: u32,
+    /// A newer one is known of than is held.
+    lacking: bool,
+    /// When a newer epoch was learned of than was known, where that was in this run.
+    learned: Option<i64>,
+    /// By their epoch and the start of its commitment, the one to seal with first.
+    keys: Vec<((u32, [u8; 4]), Key)>,
+}
+
+impl Ring {
+    fn name(kept: &str) -> Option<(u32, [u8; 4])> {
+        let (number, tag) = kept.split_once(':')?;
+        Some((number.parse().ok()?, unhex(tag)?.try_into().ok()?))
+    }
+
+    /// As bytes, for it to be handed to where it is used.
+    pub fn write(&self) -> Vec<u8> {
+        let mut all = [&self.known.to_be_bytes()[..], &[u8::from(self.lacking)], &self.learned.unwrap_or(i64::MIN).to_be_bytes()].concat();
+        for ((number, tag), key) in &self.keys {
+            all.extend([&number.to_be_bytes()[..], tag, &key[..]].concat());
+        }
+        all
+    }
+    pub fn read(all: &[u8]) -> Option<Self> {
+        let (known, rest) = all.split_first_chunk::<4>()?;
+        let (lacking, rest) = rest.split_first()?;
+        let (learned, rest) = rest.split_first_chunk::<8>()?;
+        let key = |one: &[u8]| {
+            let (number, rest) = one.split_first_chunk::<4>()?;
+            let (tag, key) = rest.split_first_chunk::<4>()?;
+            Some(((u32::from_be_bytes(*number), *tag), Key::new(key.try_into().ok()?)))
+        };
+        Some(Self {
+            known: u32::from_be_bytes(*known),
+            lacking: *lacking == 1,
+            learned: Some(i64::from_be_bytes(*learned)).filter(|at| *at != i64::MIN),
+            keys: rest.chunks(40).map(key).collect::<Option<_>>()?,
+        })
+    }
+
+    /// Whether what was sealed in an epoch, 0 for before the first, comes too late to be taken. After a restart there is
+    /// no grace.
+    pub fn stale(&self, epoch: u32, now: i64) -> bool {
+        epoch < self.known && self.learned.is_none_or(|at| now.saturating_sub(at) > GRACE)
+    }
+
+    /// `clear` sealed under the newest key, from `base`, the key the circle's link gives for that room; with that alone
     /// before the circle's first. None while a newer one is known than is held: what is said waits for it, rather than be
     /// sealed under one that someone put out may have.
-    pub fn seal(&self, seed: &str, base: &[u8], purpose: Purpose, clear: &[u8]) -> Option<Vec<u8>> {
-        if self.lacking(seed) {
+    pub fn seal(&self, base: &[u8], purpose: Purpose, clear: &[u8]) -> Option<Vec<u8>> {
+        if self.lacking {
             return None;
         }
-        Some(match self.circles.get(seed).and_then(Held::current) {
-            Some((epoch, key)) => CIRCLE.seal(base, purpose, epoch.number, &unhex(epoch.tag())?, key, clear),
+        Some(match self.keys.first() {
+            Some(((number, tag), key)) => CIRCLE.seal(base, purpose, *number, tag, key, clear),
             None => seal(base, BOUND, clear),
         })
     }
 
-    pub fn open(&self, seed: &str, base: &[u8], purpose: Purpose, bytes: &[u8], now: i64) -> Opened {
-        let keys = self.circles.get(seed).map(|held| &held.keys);
-        match CIRCLE.open(base, purpose, bytes, |epoch, tag| keys?.get(&format!("{epoch}:{}", hex(tag)))) {
-            Ok((epoch, clear)) => Opened { clear: Some(clear), unknown: false, stale: self.stale(seed, epoch, now), plain: epoch == 0 },
+    pub fn open(&self, base: &[u8], purpose: Purpose, bytes: &[u8], now: i64) -> Opened {
+        let held = |epoch, tag: &[u8]| self.keys.iter().find(|(name, _)| name.0 == epoch && name.1 == tag).map(|(_, key)| key);
+        match CIRCLE.open(base, purpose, bytes, held) {
+            Ok((epoch, clear)) => Opened { clear: Some(clear), unknown: false, stale: self.stale(epoch, now), plain: epoch == 0 },
             Err(lacked) => Opened { unknown: lacked.is_some(), ..Opened::default() },
         }
     }
 }
 
+#[allow(dead_code)] // until the spaces ask it, as the next two
 #[derive(Default)]
 struct Blend {
     keys: BTreeMap<u32, Key>,
@@ -790,9 +853,11 @@ struct Blend {
 
 /// The keys of the blends: spaces that two circles share. The host makes them, and hands them on in its circle's record
 /// and in a list it signs, never in a box.
+#[allow(dead_code)]
 #[derive(Default)]
 pub struct BlendKeys(BTreeMap<String, Blend>);
 
+#[allow(dead_code)]
 impl BlendKeys {
     /// From what was kept, whatever can't be read left out.
     pub fn read(kept: &Json) -> Self {

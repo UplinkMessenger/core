@@ -1,13 +1,13 @@
 //! The rules of a circle's record in plain words, and what no one should be able to upset.
 use super::blend::{Guest, Host, MOST_CIRCLES, Roster, Said, Tag, greeting, open_said};
-use super::change::{Change, Draft, Not, Picture, Step};
+use super::change::{Change, Draft, Not, Picture, RoleStep};
 use super::links::{INVITE_LASTS, Invite, Offer, link_in, split_relay};
 use super::pay::{Account, ChainTerms, Receipt, TakeBack, Terms, access_until};
-use super::record::{Circle, HUES, Kind, Record, TOP, Writers, owner_move_words};
+use super::record::{Circle, HUES, Record, SpaceKind, SpaceWriters, TOP, owner_move_words};
 use super::record_tests::{NOW, RECORDED, WHO, at, base, change, finish, id, list, seed, text, who, with};
-use super::relays::{self, Limits, Next, Offered, Relays, State};
-use super::rights::{EVERYONE, Right, Rights, Role};
-use super::welcome::{News, Note, admins_only_room, news, read_only_room, welcome_for};
+use super::relays::{self, CircleRelayState, Limits, Next, Offered, Relays};
+use super::rights::{CircleRight, EVERYONE, Rights, Role};
+use super::welcome::{CircleNews, Note, admins_only_room, news, read_only_room, welcome_for};
 use crate::crypto::{name_of, public_key, sha256, sign};
 use crate::files::{hex, unhex};
 use crate::json;
@@ -27,7 +27,8 @@ fn signed(body: &str, by: &str) -> Record {
 fn first() -> Record {
     let blank = Record::blank(&hex(&who("owner").1), "Larks", "mint");
     let record = finish(Draft::first(blank, &who("owner").1), "owner").unwrap();
-    change(&record, "owner", Change::AddSpace { seed: seed(1), name: "talk".into(), kind: Kind::Text, grouping: None, rest: Map::default() }).unwrap()
+    change(&record, "owner", Change::AddSpace { seed: seed(1), name: "talk".into(), kind: SpaceKind::Text, grouping: None, rest: Map::default() })
+        .unwrap()
 }
 fn admin(record: &Record, name: &str, on: bool) -> Record {
     change(record, "owner", Change::Admin { id: id(name), on }).unwrap()
@@ -35,7 +36,7 @@ fn admin(record: &Record, name: &str, on: bool) -> Record {
 fn called(name: &str) -> Change {
     Change::Look { name: Some(name.into()), hue: None, icon: None, picture: None, banner: None }
 }
-fn role(id: &str, rights: &[Right]) -> Role {
+fn role(id: &str, rights: &[CircleRight]) -> Role {
     Role { id: id.into(), name: id.into(), hue: "none".into(), rights: Rights::of(rights) }
 }
 fn body(record: &Record) -> String {
@@ -138,16 +139,17 @@ fn two_changes_at_once_both_come_to_be() {
 #[test]
 fn an_admin_who_is_put_out_is_no_admin_any_more_in_the_same_record() {
     let was = admin(&first(), "admin", true);
-    for (out, told) in [(Change::Ban(id("admin")), News::Banned), (Change::Kick { id: id("admin"), at: 5 }, News::Kicked)] {
+    for (out, told) in [(Change::Ban(id("admin")), CircleNews::Banned), (Change::Kick { id: id("admin"), at: 5 }, CircleNews::Kicked)] {
         let now = change(&was, "owner", out).unwrap();
         assert!(!now.is_admin(&id("admin")) && now.follows(&was, &was.owner));
         assert_eq!((now.list, now.version), (was.list + 1, 1));
-        assert_eq!(news(&was, &now, |_| "Ann".into(), 7)[0], Note { news: told, id: id("admin"), name: "Ann".into(), more: String::new(), at: 7 });
+        let says = |news| Note { news, id: id("admin"), name: "Ann".into(), more: String::new(), at: 7 };
+        assert_eq!(news(&was, &now, |_| "Ann".into(), 7), [says(CircleNews::NoAdmin), says(told)]);
     }
     // Who was put out twice since is told of once.
     let kicked = change(&was, "owner", Change::Kick { id: id("member"), at: 5 }).unwrap();
     let both = change(&kicked, "owner", Change::Ban(id("member"))).unwrap();
-    assert_eq!(news(&was, &both, |_| String::new(), 7).iter().map(|note| note.news).collect::<Vec<_>>(), [News::Banned]);
+    assert_eq!(news(&was, &both, |_| String::new(), 7).iter().map(|note| note.news).collect::<Vec<_>>(), [CircleNews::Banned]);
     let banned = change(&was, "owner", Change::Ban(id("admin"))).unwrap();
     assert_eq!(banned.apply(&who("owner").1, Change::Admin { id: id("admin"), on: true }).err(), Some(Not::Allowed));
     assert_eq!(banned.apply(&who("admin").1, called("Owls")).err(), Some(Not::Allowed));
@@ -242,13 +244,13 @@ fn names_colours_and_pictures_are_held_to_what_can_be_read() {
 #[test]
 fn a_role_that_signs_makes_an_admin_and_only_the_owner_gives_it() {
     let record = admin(&first(), "admin", true);
-    let record = change(&record, "owner", Change::SaveRole(role("mods", &[Right::Roles, Right::Invite]))).unwrap();
-    let record = change(&record, "owner", Change::SaveRole(role("hosts", &[Right::Voice]))).unwrap();
+    let record = change(&record, "owner", Change::SaveRole(role("mods", &[CircleRight::Roles, CircleRight::Invite]))).unwrap();
+    let record = change(&record, "owner", Change::SaveRole(role("hosts", &[CircleRight::Voice]))).unwrap();
     let given = |by, role: &str| change(&record, by, Change::RolesOf { id: id("member"), roles: vec![role.into()] });
     assert_eq!(given("admin", "mods").err(), Some(Not::Allowed));
     assert!(given("admin", "hosts").is_ok_and(|it| !it.is_admin(&id("member"))));
     let mods = given("owner", "mods").unwrap();
-    assert!(mods.is_admin(&id("member")) && mods.may(&id("member"), None, Right::Roles) && !mods.may(&id("member"), None, Right::Spaces));
+    assert!(mods.is_admin(&id("member")) && mods.may(&id("member"), None, CircleRight::Roles) && !mods.may(&id("member"), None, CircleRight::Spaces));
     // And the owner's trust goes with it.
     assert!(!change(&mods, "owner", Change::DeleteRole("mods".into())).unwrap().is_admin(&id("member")));
     let named = Role { name: " Hosts ".into(), ..role("hosts", &[]) };
@@ -264,14 +266,14 @@ fn a_space_allows_and_refuses_whatever_the_circle_says() {
     let record = change(&record, "owner", Change::RolesOf { id: id("member"), roles: vec!["quiet".into()] }).unwrap();
     let except =
         |record: &Record, role: &str, right, state| change(record, "owner", Change::Except { space: seed(1), role: role.into(), right, state });
-    let shut = except(&record, EVERYONE, Right::Write, Some(false)).unwrap();
-    let may = |record: &Record, who: &str| record.may(&id(who), Some(&seed(1)), Right::Write);
+    let shut = except(&record, EVERYONE, CircleRight::Write, Some(false)).unwrap();
+    let may = |record: &Record, who: &str| record.may(&id(who), Some(&seed(1)), CircleRight::Write);
     assert!(may(&record, "guest") && !may(&shut, "guest") && !may(&shut, "member") && may(&shut, "owner"));
-    let open = except(&shut, "quiet", Right::Write, Some(true)).unwrap();
+    let open = except(&shut, "quiet", CircleRight::Write, Some(true)).unwrap();
     assert!(may(&open, "member") && !may(&open, "guest"));
-    assert_eq!(except(&open, "quiet", Right::Write, Some(true)).err(), Some(Not::Needed));
+    assert_eq!(except(&open, "quiet", CircleRight::Write, Some(true)).err(), Some(Not::Needed));
     // Nobody talks in a space of texts.
-    assert_eq!(except(&open, "quiet", Right::Voice, Some(true)).err(), Some(Not::Allowed));
+    assert_eq!(except(&open, "quiet", CircleRight::Voice, Some(true)).err(), Some(Not::Allowed));
     // A role's word goes with the role, and a space's with the space.
     assert!(change(&open, "owner", Change::DeleteRole("quiet".into())).unwrap().exceptions[&seed(1)].len() == 1);
     assert!(change(&open, "owner", Change::RemoveSpace(seed(1))).unwrap().exceptions.is_empty());
@@ -280,7 +282,7 @@ fn a_space_allows_and_refuses_whatever_the_circle_says() {
 #[test]
 fn who_started_over_keeps_the_roles_that_do_not_sign() {
     let mut record = admin(&first(), "admin", true);
-    for one in [role("mods", &[Right::Roles]), role("hosts", &[Right::Voice])] {
+    for one in [role("mods", &[CircleRight::Roles]), role("hosts", &[CircleRight::Voice])] {
         record = change(&record, "owner", Change::SaveRole(one)).unwrap();
     }
     let both = Change::RolesOf { id: id("member"), roles: vec!["mods".into(), "hosts".into()] };
@@ -296,8 +298,8 @@ fn who_started_over_keeps_the_roles_that_do_not_sign() {
 #[test]
 fn a_step_is_taken_for_all_or_for_none() {
     let record = admin(&first(), "admin", true);
-    let record = change(&record, "owner", Change::SaveRole(role("hosts", &[Right::Voice]))).unwrap();
-    let step = |names: &[&str]| Change::Step { ids: names.iter().map(|name| id(name)).collect(), step: Step::Add, role: "hosts".into() };
+    let record = change(&record, "owner", Change::SaveRole(role("hosts", &[CircleRight::Voice]))).unwrap();
+    let step = |names: &[&str]| Change::Step { ids: names.iter().map(|name| id(name)).collect(), step: RoleStep::Add, role: "hosts".into() };
     assert_eq!(change(&record, "admin", step(&["member", "guest"])).unwrap().holders("hosts"), 2);
     assert_eq!(change(&record, "admin", step(&["member", "owner"])).err(), Some(Not::Allowed));
     assert_eq!(change(&record, "admin", step(&[])).err(), Some(Not::Allowed));
@@ -317,7 +319,7 @@ fn a_space_on_the_web_starts_anew_and_whatever_names_it_follows() {
     assert_eq!((shut.spaces[0].web(), shut.spaces[0].is_on_web()), (Some(0), false));
     // Not one that admins alone write in, nor one of agents, nor in a circle that is paid for.
     let read_only = change(&was, "owner", Change::ReadOnly { space: seed(1), on: true }).unwrap();
-    let agents = change(&was, "owner", Change::Writers { space: seed(1), who: Writers::Agents }).unwrap();
+    let agents = change(&was, "owner", Change::Writers { space: seed(1), who: SpaceWriters::Agents }).unwrap();
     let paid = change(&was, "owner", Change::Pay(Terms::read(at(&RECORDED, &["pay", "terms"])))).unwrap();
     for one in [read_only, agents, paid] {
         assert_eq!(change(&one, "owner", open(seed(1))).err(), Some(Not::Allowed));
@@ -446,7 +448,7 @@ fn own() -> Offered {
     Offered { relay, address, direct: None, limits: Limits { disk: 20, up: 5, down: 5 } }
 }
 /// Says what a host is asked to say next until there is nothing more, and how the relay then stands.
-fn settle(all: &mut Relays, circle: &Circle, own: &Offered, by: &str, chosen: bool, now: i64) -> (usize, Option<State>) {
+fn settle(all: &mut Relays, circle: &Circle, own: &Offered, by: &str, chosen: bool, now: i64) -> (usize, Option<CircleRelayState>) {
     let (mut said, (own_key, key, me)) = (0, who(by));
     while let Some(next) = relays::next(all, &circle.record, own, chosen, &me, now + said as i64) {
         let at = now + said as i64;
@@ -467,9 +469,9 @@ fn settle(all: &mut Relays, circle: &Circle, own: &Offered, by: &str, chosen: bo
 fn a_host_offers_a_relay_and_grants_it_where_they_may() {
     let (circle, own) = (base(), own());
     let mut all = Relays::new();
-    assert_eq!(settle(&mut all, &circle, &own, "member", true, NOW), (1, Some(State::Offered)));
+    assert_eq!(settle(&mut all, &circle, &own, "member", true, NOW), (1, Some(CircleRelayState::Offered)));
     let mut all = Relays::new();
-    assert_eq!(settle(&mut all, &circle, &own, "owner", true, NOW), (2, Some(State::Accepted)));
+    assert_eq!(settle(&mut all, &circle, &own, "owner", true, NOW), (2, Some(CircleRelayState::Accepted)));
     // More room is offered and granted again.
     let more = Offered { limits: Limits { disk: 50, ..own.limits }, ..own.clone() };
     settle(&mut all, &circle, &more, "owner", true, NOW + 10);
@@ -477,7 +479,7 @@ fn a_host_offers_a_relay_and_grants_it_where_they_may() {
     assert_eq!(used.iter().map(|(grant, host)| (grant.limits.disk, *host)).collect::<Vec<_>>(), [(50, Some(circle.record.owner_id.as_str()))]);
     // It is theirs alone to speak of, and is not used in a circle it is not chosen for.
     assert_eq!(relays::next(&all, &circle.record, &own, true, &id("member"), NOW), None);
-    assert_eq!(settle(&mut all, &circle, &more, "owner", false, NOW + 30), (1, Some(State::Withdrawn)));
+    assert_eq!(settle(&mut all, &circle, &more, "owner", false, NOW + 30), (1, Some(CircleRelayState::Withdrawn)));
 }
 
 #[test]
@@ -486,7 +488,9 @@ fn what_the_circle_declined_or_ended_is_not_offered_again() {
     let signed = |word: relays::Unsigned| word.clone().signed(&sign(&own_key, word.words().as_bytes()).unwrap());
     let silent = |_: &str| String::new();
     let end = signed(relays::end(&circle, &own.relay, &key, NOW + 9));
-    for (granted, news, state) in [(false, News::RelayDeclined, State::Declined), (true, News::RelayWithdrawn, State::Withdrawn)] {
+    for (granted, news, state) in
+        [(false, CircleNews::RelayDeclined, CircleRelayState::Declined), (true, CircleNews::RelayWithdrawn, CircleRelayState::Withdrawn)]
+    {
         let mut all = Relays::new();
         settle(&mut all, &circle, &own, "member", true, NOW);
         if granted {
@@ -533,16 +537,16 @@ fn only_so_many_relays_are_kept_and_one_in_use_goes_last() {
 // What no one should be able to upset.
 
 /// Small numbers, the same each time.
-struct Dice(u64);
+pub(super) struct Dice(pub u64);
 
 impl Dice {
-    fn roll(&mut self, below: usize) -> usize {
+    pub(super) fn roll(&mut self, below: usize) -> usize {
         self.0 = self.0.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
         ((self.0 >> 33) as usize) % below.max(1)
     }
 
     /// The same with a few things in it changed.
-    fn bent(&mut self, j: &Json) -> Json {
+    pub(super) fn bent(&mut self, j: &Json) -> Json {
         let mut j = j.clone();
         (0..=self.roll(3)).for_each(|_| self.bend(&mut j));
         j
@@ -601,7 +605,7 @@ fn some_change(record: &Record, dice: &mut Dice) -> Change {
     match dice.roll(16) {
         0 => called("Owls"),
         1 => Change::Plugin { id: "x".into(), on: true, choices: Map::default() },
-        2 => Change::AddSpace { seed: seed(90), name: String::new(), kind: Kind::Files, grouping: None, rest: Map::default() },
+        2 => Change::AddSpace { seed: seed(90), name: String::new(), kind: SpaceKind::Files, grouping: None, rest: Map::default() },
         3 => Change::OpenToWeb { space, fresh: seed(91), at: 5 },
         4 => Change::RemoveSpace(space),
         5 => Change::MoveSpace { space, to: place },
@@ -609,9 +613,9 @@ fn some_change(record: &Record, dice: &mut Dice) -> Change {
         7 => Change::RenameGrouping { from: heading, to: "Other".into() },
         8 => Change::MoveRole { role, to: place },
         9 => Change::DeleteRole(role),
-        10 => Change::Except { space, role: EVERYONE.into(), right: Right::Write, state: Some(false) },
+        10 => Change::Except { space, role: EVERYONE.into(), right: CircleRight::Write, state: Some(false) },
         11 => Change::RolesOf { id: member, roles: vec![role] },
-        12 => Change::Direct { id: member, space, right: Right::Write, on: place > 0 },
+        12 => Change::Direct { id: member, space, right: CircleRight::Write, on: place > 0 },
         13 => Change::Admin { id: member, on: place > 0 },
         14 => Change::Ban(id("admin")),
         _ => Change::Kick { id: member, at: i64::MAX },

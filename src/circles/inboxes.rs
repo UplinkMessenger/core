@@ -27,7 +27,7 @@ pub struct Inbox {
 #[derive(Clone, Debug, PartialEq)]
 pub struct SaidInbox {
     id: String,
-    device: String,
+    pub(super) device: String,
     /// Whose it is, by their key.
     by: Vec<u8>,
     key: Vec<u8>,
@@ -158,6 +158,11 @@ impl Inboxes {
     /// How many devices' there are.
     pub fn count(&self) -> usize {
         self.checked.values().map(Vec::len).sum()
+    }
+
+    /// Whose they are.
+    pub fn people(&self) -> Vec<String> {
+        self.checked.keys().cloned().collect()
     }
 
     /// Those a new key made on this `device` of `me` is sealed to: of whom may have it, and not its own.

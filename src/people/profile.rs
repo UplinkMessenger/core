@@ -187,8 +187,8 @@ pub fn say_wallet(core: &mut Core, chain: i64, address: &str) {
     }
     let Some(mut word) = WalletWord::unsigned(chain, address, wallet.word.as_ref(), core.now) else { return };
     core.people.wallet.signing = true;
-    let words = word.words_to_sign(&core.people.me.id);
-    sign(core, &words, move |core, signature| {
+    let me = core.people.me.id.clone();
+    sign(core, &me, &word.words_to_sign(&me), move |core, signature| {
         core.people.wallet.signing = false;
         if let Some(signature) = signature.and_then(|it| it.try_into().ok()) {
             word.signature = signature;
@@ -274,7 +274,8 @@ pub fn vouch(core: &mut Core, number: u32, id: &str, on: bool) {
     let Some(friend) = core.people.friend(id) else { return friend_did(core, number, Did::no(No::OnlyFriends)) };
     let (id, key) = (friend.id.clone(), friend.key.clone());
     let mut word = core.people.vouches.word(&id, &key, on, core.now);
-    sign(core, &word.words_to_sign(&key), move |core, signature| {
+    let me = core.people.me.id.clone();
+    sign(core, &me, &word.words_to_sign(&key), move |core, signature| {
         let Some(signature) = signature.and_then(|it| it.try_into().ok()) else { return friend_did(core, number, Did::no(No::NotSigned)) };
         if core.people.friend(&id).is_none_or(|it| it.key != key) {
             return friend_did(core, number, Did::no(No::OnlyFriends));

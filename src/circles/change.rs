@@ -7,15 +7,15 @@ use super::blend::Host;
 use super::links::Invite;
 use super::pay::Terms;
 use super::record::{
-    Circle, HUES, Kind, LONGEST_BANNER, LONGEST_PICTURE, MOST_GROUPINGS, Record, Space, TOP, Writers, admin_words, by_key, picture_mark,
+    Circle, HUES, LONGEST_BANNER, LONGEST_PICTURE, MOST_GROUPINGS, Record, Space, SpaceKind, SpaceWriters, TOP, admin_words, by_key, picture_mark,
 };
-use super::rights::{EVERYONE, Exception, Exceptions, MOST_ROLES, Right, Rights, Role};
+use super::rights::{CircleRight, EVERYONE, Exception, Exceptions, MOST_ROLES, Rights, Role};
 use super::welcome::{LONGEST_WELCOME, NOWHERE, SLOW};
 use crate::crypto::name_of;
 use crate::files::hex;
-use crate::json;
 use crate::json::{Json, Map};
 use crate::text::units;
+use crate::{json, names};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 /// A small picture for the record itself, and where the whole one is. Without a small one, it is taken away.
@@ -25,15 +25,15 @@ pub struct Picture {
     pub file: Option<Map>,
 }
 
-/// One step with a role in the short menu beside a name.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Step {
-    Add,
-    Remove,
-    /// To a role above their highest, in place of that one.
-    Promote,
-    /// To one below it, or to none.
-    Demote,
+names! {
+    /// One step with a role in the short menu beside a name.
+    pub enum RoleStep {
+        Add, Remove,
+        /// To a role above their highest, in place of that one.
+        Promote,
+        /// To one below it, or to none.
+        Demote,
+    }
 }
 
 /// A space is named by its seed, a role and a person by their id. Seeds, ids, keys and times are the caller's to make.
@@ -53,12 +53,12 @@ pub enum Change {
     Plugin { id: String, on: bool, choices: Map },
 
     // Its spaces.
-    AddSpace { seed: String, name: String, kind: Kind, grouping: Option<String>, rest: Map },
+    AddSpace { seed: String, name: String, kind: SpaceKind, grouping: Option<String>, rest: Map },
     // `grouping`: another one, or none any more.
-    EditSpace { space: String, name: Option<String>, kind: Option<Kind>, grouping: Option<Option<String>> },
+    EditSpace { space: String, name: Option<String>, kind: Option<SpaceKind>, grouping: Option<Option<String>> },
     SlowMode { space: String, seconds: i64 },
     ReadOnly { space: String, on: bool },
-    Writers { space: String, who: Writers },
+    Writers { space: String, who: SpaceWriters },
     AdminsOnly { space: String, on: bool },
     // Opens a space to the web under a fresh seed, so that nothing said before is there to read. The circle needs a key
     // of its own first.
@@ -86,14 +86,14 @@ pub enum Change {
     MoveRole { role: String, to: usize },
     Everyone(Rights),
     // What a space says of one right for a role or `EVERYONE`: allowed, refused, or nothing of its own.
-    Except { space: String, role: String, right: Right, state: Option<bool> },
+    Except { space: String, role: String, right: CircleRight, state: Option<bool> },
     ClearExceptions { space: String, role: String },
 
     // Its people. The caller refuses what gives something to one who was put out and has not come back.
     RolesOf { id: String, roles: Vec<String> },
     // The short menu's change for several people at once, for all of them or none.
-    Step { ids: BTreeSet<String>, step: Step, role: String },
-    Direct { id: String, space: String, right: Right, on: bool },
+    Step { ids: BTreeSet<String>, step: RoleStep, role: String },
+    Direct { id: String, space: String, right: CircleRight, on: bool },
     Admin { id: String, on: bool },
     // Puts someone out for good; an admin is none any more with it. A new key for the circle follows, as after a kick.
     Ban(String),
@@ -134,11 +134,11 @@ impl Change {
     fn needs(&self) -> Rights {
         use Change::*;
         Rights::of(match self {
-            Look { .. } | Word(_) | Automod(_) | Welcome { .. } | GreetSpace(_) | Plugin { .. } => &[Right::Circle],
-            SystemSpace(_) => &[Right::Circle, Right::Spaces],
-            SaveRole(_) | DeleteRole(_) | MoveRole { .. } | Everyone(_) | RolesOf { .. } | Step { .. } | Direct { .. } => &[Right::Roles],
+            Look { .. } | Word(_) | Automod(_) | Welcome { .. } | GreetSpace(_) | Plugin { .. } => &[CircleRight::Circle],
+            SystemSpace(_) => &[CircleRight::Circle, CircleRight::Spaces],
+            SaveRole(_) | DeleteRole(_) | MoveRole { .. } | Everyone(_) | RolesOf { .. } | Step { .. } | Direct { .. } => &[CircleRight::Roles],
             Admin { .. } | Ban(_) | LetBack(_) | Kick { .. } | CarryRoles { .. } | KeyEpoch(_) | Pay(_) | Comped { .. } => &[],
-            _ => &[Right::Spaces],
+            _ => &[CircleRight::Spaces],
         })
     }
 }
@@ -162,20 +162,32 @@ impl Record {
     /// The record after a change by the holder of `key`, still to be signed.
     pub fn apply(&self, key: &[u8], change: Change) -> Result<Draft, Not> {
         // Never over what only a link said of the circle: that would be signed over all it really has.
-        let me = name_of(key).filter(|me| self.signature.is_some() && self.can_sign(me)).ok_or(Not::Allowed)?;
-        let (owner, mine) = (me == self.owner_id, self.rights_of(&me));
-        allow(change.needs().within(mine))?;
-        let mut making = Making { was: self, me, owner, mine, next: self.clone(), admins: vec![], holders: vec![], terms: None };
-        making.make(change)?;
-        making.trust()?;
+        let me = name_of(key).filter(|_| self.signature.is_some()).ok_or(Not::Allowed)?;
+        let making = self.making(me, change)?;
 
         // Numbered to the top, by someone who meant to be the last to change it, only the owner can begin again.
-        let (mut next, full) = (making.next, self.version + 1 >= TOP);
+        let (owner, mut next, full) = (making.owner, making.next, self.version + 1 >= TOP);
         allow(!full || owner)?;
         next.version += 1;
         let relisted = full || !making.admins.is_empty();
         allow(!relisted || self.list + 1 < TOP)?;
         Ok(Draft::new(next, key, relisted, making.admins, making.terms))
+    }
+
+    fn making(&self, me: String, change: Change) -> Result<Making<'_>, Not> {
+        let (owner, mine) = (me == self.owner_id, self.rights_of(&me));
+        allow(self.can_sign(&me) && change.needs().within(mine))?;
+        let mut making = Making { was: self, me, owner, mine, next: self.clone(), admins: vec![], holders: vec![], terms: None };
+        making.make(change)?;
+        making.trust()?;
+        Ok(making)
+    }
+
+    /// As a change by `me` would leave it, for them to look at before they make it.
+    pub fn after(&self, me: &str, change: Change) -> Option<Self> {
+        let mut after = self.making(me.into(), change).ok()?.next;
+        after.write_text();
+        Some(after)
     }
 }
 
@@ -225,7 +237,7 @@ impl Making<'_> {
             Change::SystemSpace(space) => {
                 if let Some(seed) = &space {
                     let space = next.space_mut(seed)?;
-                    allow(space.writers() != Writers::Agents)?;
+                    allow(space.writers() != SpaceWriters::Agents)?;
                     space.rest.set("rdo", true);
                 }
                 next.put("sy", space.map(Json::from));
@@ -269,7 +281,7 @@ impl Making<'_> {
             }
             Change::ReadOnly { space: seed, on } => {
                 let space = next.space_mut(&seed)?;
-                allow(!on || space.writers() != Writers::Agents)?;
+                allow(!on || space.writers() != SpaceWriters::Agents)?;
                 space.flag("rdo", on);
                 if !on && was.system_space() == Some(&seed) {
                     next.put("sy", None);
@@ -338,7 +350,7 @@ impl Making<'_> {
             }
             Change::Blend { space, host } => {
                 let space = next.space_mut(&space)?;
-                allow(space.host().is_some() || host.is_some() && !space.is_blend() && space.writers() == Writers::Both)?;
+                allow(space.host().is_some() || host.is_some() && !space.is_blend() && space.writers() == SpaceWriters::Both)?;
                 match host {
                     Some(host) => space.rest.set("bl", host.write()),
                     None => drop(space.rest.remove("bl")),
@@ -433,7 +445,7 @@ impl Making<'_> {
                 next.rest.set("kk", by_key(Map(all)));
             }
             Change::CarryRoles { from, to } => {
-                allow(was.may_remove(&self.me, &from) && self.mine.has(Right::Roles))?;
+                allow(was.may_remove(&self.me, &from) && self.mine.has(CircleRight::Roles))?;
                 let carried = was.roles_of(&from).filter(|role| !role.rights.signs() && was.may_manage(&self.me, &role.id));
                 let carried: Vec<_> = carried.map(|role| role.id.clone()).collect();
                 need(!carried.is_empty() && !was.given.contains_key(&to))?;
@@ -460,16 +472,16 @@ impl Making<'_> {
         Ok(())
     }
 
-    fn set_writers(&mut self, seed: &str, who: Writers) -> Result<(), Not> {
+    fn set_writers(&mut self, seed: &str, who: SpaceWriters) -> Result<(), Not> {
         let system = self.was.system_space() == Some(seed);
         let space = self.next.space_mut(seed)?;
         let texts = space.rest.get("sms").and_then(|sms| sms.get("by")).is_some_and(|by| by.text().is_some());
-        allow(!space.is_blend() && space.kind != Kind::Files && (who != Writers::Agents || !system && !texts))?;
+        allow(!space.is_blend() && space.kind != SpaceKind::Files && (who != SpaceWriters::Agents || !system && !texts))?;
         space.rest.remove("agm");
         match who {
-            Writers::Both => {}
-            Writers::People => space.rest.set("agm", "h"),
-            Writers::Agents => {
+            SpaceWriters::Both => {}
+            SpaceWriters::People => space.rest.set("agm", "h"),
+            SpaceWriters::Agents => {
                 space.rest.set("agm", "a");
                 space.rest.remove("rdo");
                 // A read-only space may have been open to the web once.
@@ -583,7 +595,7 @@ impl Record {
             self.rest.set("po", by_key(Map(kept)));
         }
     }
-    fn put_direct(&mut self, id: &str, seed: &str, right: Right, on: bool) {
+    fn put_direct(&mut self, id: &str, seed: &str, right: CircleRight, on: bool) {
         let own = |one: Option<Json>| one.map(Json::into_map).unwrap_or_default();
         let mut all = own(self.rest.remove("mg1"));
         let mut per = own(all.remove(seed));
@@ -630,34 +642,34 @@ impl Record {
     }
 
     /// The roles someone has after a step of the short menu; none where `actor` may not take it with them.
-    pub fn after_step(&self, actor: &str, id: &str, step: Step, role: &str) -> Option<Vec<String>> {
+    pub fn after_step(&self, actor: &str, id: &str, step: RoleStep, role: &str) -> Option<Vec<String>> {
         self.may_edit_quickly(actor, id).then_some(())?;
         let held: Vec<_> = self.roles_of(id).map(|role| role.id.as_str()).collect();
         if role == EVERYONE {
-            return (step == Step::Demote && held.len() == 1).then(Vec::new);
+            return (step == RoleStep::Demote && held.len() == 1).then(Vec::new);
         }
         let place = |role: &str| self.roles.iter().position(|one| one.id == role);
         let at = place(role)?;
         let (has, top) = (held.contains(&role), held.first().and_then(|top| place(top)).unwrap_or(self.roles.len()));
         let given = self.roles[at].rights;
-        (!given.signs() && self.may_manage(actor, role) && (step == Step::Remove || given.within(self.rights_of(actor)))).then_some(())?;
+        (!given.signs() && self.may_manage(actor, role) && (step == RoleStep::Remove || given.within(self.rights_of(actor)))).then_some(())?;
         let may = match step {
-            Step::Add => !has,
-            Step::Remove => has,
-            Step::Promote => at < top,
+            RoleStep::Add => !has,
+            RoleStep::Remove => has,
+            RoleStep::Promote => at < top,
             // Below their highest, and below none of the others they have.
-            Step::Demote => at > top && held.iter().skip(1).all(|one| place(one) >= Some(at)),
+            RoleStep::Demote => at > top && held.iter().skip(1).all(|one| place(one) >= Some(at)),
         };
         let stays = |one: &str| match step {
-            Step::Add => held.contains(&one) || one == role,
-            Step::Remove => held.contains(&one) && one != role,
+            RoleStep::Add => held.contains(&one) || one == role,
+            RoleStep::Remove => held.contains(&one) && one != role,
             _ => held.iter().skip(1).any(|had| *had == one) || one == role,
         };
         may.then(|| self.roles.iter().filter(|one| stays(&one.id)).map(|one| one.id.clone()).collect())
     }
 
     /// Whether `actor` may give someone a right in one space by name, or take back what was given so.
-    pub fn may_give(&self, actor: &str, id: &str, seed: &str, right: Right, on: bool) -> bool {
+    pub fn may_give(&self, actor: &str, id: &str, seed: &str, right: CircleRight, on: bool) -> bool {
         let Some(space) = self.space(seed) else { return false };
         if space.is_blend() || !Rights::in_space(space.kind).has(right) || !self.may_edit_quickly(actor, id) {
             return false;
@@ -668,10 +680,12 @@ impl Record {
         let theirs = self.rights_in(id, seed);
         // Nothing comes of a right to talk where only admins do, or to write where nobody writes.
         let of_no_use = match right {
-            Right::Voice => space.admins_only(),
-            Right::Write => space.read_only(),
-            Right::Files if space.kind != Kind::Text => false,
-            Right::Files | Right::Claude | Right::Codex | Right::Delegate => space.read_only() || !theirs.has(Right::Write),
+            CircleRight::Voice => space.admins_only(),
+            CircleRight::Write => space.read_only(),
+            CircleRight::Files if space.kind != SpaceKind::Text => false,
+            CircleRight::Files | CircleRight::Claude | CircleRight::Codex | CircleRight::Delegate => {
+                space.read_only() || !theirs.has(CircleRight::Write)
+            }
             _ => false,
         };
         on && self.rights_in(actor, seed).has(right) && !theirs.has(right) && !of_no_use

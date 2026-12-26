@@ -18,7 +18,7 @@ mod tests;
 
 use crate::json::{Json, Map};
 use crate::running::{Core, Engine};
-use crate::signed::Vouches;
+use crate::signed::{Move, Vouches};
 use crate::time::MINUTE;
 use crate::{calls, names, wire};
 use introductions::{Introductions, Intros};
@@ -411,8 +411,8 @@ fn heard_move(core: &mut Core, body: &Json) {
     let Some(moved) = body.get("m") else { return };
     let old = moved.get_str("o").unwrap_or_default();
     let known = old == core.people.me.id || core.people.all.iter().any(|it| it.friend.id == old || it.friend.was.iter().any(|was| was == old));
-    if known {
-        outside::move_heard(core, &moved.to_string());
+    if known && Move::check(moved, core.now, None).is_some() {
+        outside::take_move(core, &moved.to_string(), |_, _| {});
     }
 }
 

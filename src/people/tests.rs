@@ -9,7 +9,7 @@ use crate::json;
 use crate::relays::choice::HOME;
 use crate::running::QUESTIONS;
 use crate::running::tests::Device;
-use crate::signed::{HomeRecord, Vouch};
+use crate::signed::{HomeRecord, Move, Vouch};
 use crate::text::base64;
 use crate::time::{DAY, HOUR};
 use crate::wire::{In, Out, Put, Take};
@@ -41,6 +41,15 @@ impl Keys {
 
     fn signed(&self, words: &[u8]) -> [u8; 64] {
         sign(&self.secret, words).unwrap().try_into().unwrap()
+    }
+
+    /// Says that this account goes on as `next`, signed by both.
+    fn goes_on(&self, next: &Self, at: i64) -> String {
+        let key = |it: &Self| base64::exactly(&it.key).unwrap();
+        let mut it = Move::unsigned(key(self), key(next), "", at).unwrap();
+        it.old_signature = self.signed(&it.words_to_sign());
+        it.new_signature = next.signed(&it.words_to_countersign());
+        json!({"m": it.to_json()}).to_string()
     }
 
     fn home(&self, address: &str, count: u32, at: i64) -> String {
@@ -329,7 +338,10 @@ impl World {
                 let who = found.filter(|_| !self.shut && !self.too_many).map(Keys::account);
                 WhoIs { who, home, here: false, talks: true, trouble, too_many: self.too_many }.put(&mut said);
             }
-            "sign" => sign(&self.phones[i].keys.secret, Take::take(given).unwrap()).unwrap().as_slice().put(&mut said),
+            "sign" => {
+                assert_eq!(text(given), me);
+                sign(&self.phones[i].keys.secret, Take::take(given).unwrap()).unwrap().as_slice().put(&mut said);
+            }
             "held_name" => {
                 let holds = self.names.iter().find(|((_, host), it)| host.is_empty() && it.id == me).map(|((name, _), _)| name);
                 holds.map_or(String::new(), |name| hex(&sha256(format!("ghost-name v1|{name}").as_bytes()))).put(&mut said);
@@ -683,12 +695,13 @@ fn a_friend_who_starts_over_goes_on_under_the_new_keys() {
     let signed = |world: &World, id: &str| [world.phones[0].friends[id].home.is_some(), world.phones[0].friends[id].wallet.is_some()];
     assert_eq!(signed(&world, &old.id), [true, true]);
     world.phones[0].turn(|core| friend_device(core, &old.id, &"d".repeat(32), None, false));
-    // A move is passed on to whoever keeps them, if it is of anyone known here.
-    let said = |o: &str| json!({"m": json!({"o": o})}).to_string();
-    for (o, sealed) in [(&*old.id, false), (&*new.id, false), (&*old.id, true)] {
-        world.waiting.push_back((0, old.id.clone(), "moved".into(), said(o), sealed));
+    // A move is passed on to whoever keeps them, if it is of anyone known here, signed, and not of days to come.
+    let (said, strange) = (old.goes_on(&new, world.now), new.goes_on(&old, world.now));
+    let unsigned = json!({"m": json!({"o": old.id.as_str()})}).to_string();
+    for (word, sealed) in [(&said, false), (&strange, false), (&unsigned, false), (&old.goes_on(&new, world.now + DAY), false), (&said, true)] {
+        world.waiting.push_back((0, old.id.clone(), "moved".into(), word.clone(), sealed));
     }
-    let home = json!({"rec": Json::read(&said(&new.id)).unwrap()}).to_string();
+    let home = json!({"rec": Json::read(&strange).unwrap()}).to_string();
     world.waiting.push_back((0, old.id.clone(), "home".into(), home, true));
     world.settle();
     assert_eq!(world.phones[0].heard.len(), 2);

@@ -1,23 +1,41 @@
 //! Circles: a group of people with spaces of its own, held together by one signed record that every member keeps the
-//! newest of. These are the rules: what a record says, who may change it and how, what goes round beside it, and the keys
-//! its members share.
-#![allow(dead_code)] // until the app asks it
+//! newest of. The rules are what a record says, who may change it and how, what goes round beside it, and the keys its
+//! members share. The engine is all the circles of this device, each with its room on the relay (engine.rs).
+#[allow(dead_code)] // until the spaces ask it
 mod blend;
+mod blends;
 mod change;
+mod doing;
+mod engine;
+#[cfg(test)]
+mod engine_tests;
 mod inboxes;
 mod invites;
+mod kept;
 pub mod keys;
+#[allow(dead_code)] // until the spaces ask it
 pub(crate) mod links;
+mod outside;
+mod owner;
+mod paired;
+#[allow(dead_code)] // until the spaces ask it
 mod pay;
+mod people;
 pub(crate) mod record;
 #[cfg(test)]
 mod record_tests;
 mod relays;
 mod rights;
+mod room;
+mod shown;
 #[cfg(test)]
 mod tests;
+mod turns;
 pub(crate) mod welcome;
 
 pub use blend::Tag;
-pub use record::{HUES, Kind, Record, Space, Writers, owner_move_words};
-pub use rights::Right;
+pub use engine::Circles;
+pub use record::{HUES, Record, Space, SpaceKind, SpaceWriters, owner_move_words};
+pub use rights::CircleRight;
+pub use shown::CircleDid;
+pub use turns::CALLS;

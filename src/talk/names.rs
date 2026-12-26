@@ -2,7 +2,7 @@
 //! space goes from hand to hand in.
 use crate::circles::keys::{BlendKeys, CircleKeys, Purpose};
 use crate::circles::links::{SITE, after_hash, is_code, marked};
-use crate::circles::record::{Kind, derived};
+use crate::circles::record::{SpaceKind as Kind, derived};
 use crate::circles::welcome::guarded_name;
 use crate::crypto::is_key;
 use crate::crypto::{BOUND, random, seal, sha256, unseal};

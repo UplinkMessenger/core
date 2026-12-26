@@ -1,7 +1,7 @@
 //! The agents a person made on this device, each with the token by which a program speaks for it here, and which agents, of
 //! anyone's, may no longer write. What an agent may read and write is found here, as what others' agents say is.
 use super::papers::{Paper, Proof, Revocation, Said};
-use crate::circles::{Kind, Record, Right, Space, Writers};
+use crate::circles::{CircleRight as Right, Record, Space, SpaceKind as Kind, SpaceWriters as Writers};
 use crate::crypto::{public_key, random, same};
 use crate::files::hex;
 use crate::json;

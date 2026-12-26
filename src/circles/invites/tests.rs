@@ -12,7 +12,7 @@ fn what_someone_writes_comes_to_the_word_it_did() {
     for case in recorded()["words"].as_array().unwrap() {
         let said = case[0].as_str().unwrap();
         assert_eq!(tidy(said).as_deref(), case[1].as_str(), "{said:?}");
-        let problem = [None, Some(Problem::Shape), Some(Problem::Reserved)][case[2].as_u64().unwrap() as usize];
+        let problem = [None, Some(WordProblem::Shape), Some(WordProblem::Reserved)][case[2].as_u64().unwrap() as usize];
         assert_eq!(super::problem(said), problem, "{said:?}");
         assert_eq!(word_in(said).as_deref(), case[3].as_str(), "{said:?}");
     }

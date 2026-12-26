@@ -3,8 +3,8 @@
 use crate::relays::address::{Hosted, canonical, hub_of_host};
 use crate::relays::choice::{is_home, official};
 pub use crate::running::{
-    choose_move, friend_did, friend_home, friend_news, friends_here, handing_over, held_name, may_introduce, move_heard, my_part, my_words_due,
-    name_notice, own_home, say, send_mine, sign, take_my_part, who_is,
+    choose_move, friend_did, friend_home, friend_news, friends_here, handing_over, held_name, may_introduce, my_part, my_words_due, name_notice,
+    own_home, say, send_mine, sign, take_move, take_my_part, who_is,
 };
 use crate::{names, wire};
 

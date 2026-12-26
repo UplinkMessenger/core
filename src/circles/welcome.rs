@@ -1,6 +1,6 @@
 //! What a circle says to those who come in, the spaces where only its admins write, the wait between two messages in a
 //! space, and the lines of news each member's own app writes into a space of the circle.
-use super::record::{Kind, Record, Space, derived};
+use super::record::{Record, Space, SpaceKind, derived};
 use crate::crypto::{is_key, sha256};
 use crate::files::{hex, unhex};
 use crate::json::{Json, Map};
@@ -49,7 +49,7 @@ impl Record {
     pub fn general(&self) -> Option<&str> {
         let own = |space: &Space| ["bl", "bg"].iter().all(|key| space.rest.get(key).is_none_or(Json::is_null));
         let is = |space: &&&Space| {
-            units::trim(&space.name).eq_ignore_ascii_case("general") && space.kind != Kind::Files && !space.read_only() && own(space)
+            units::trim(&space.name).eq_ignore_ascii_case("general") && space.kind != SpaceKind::Files && !space.read_only() && own(space)
         };
         self.ordered().iter().find(is).map(|space| space.seed.as_str())
     }
@@ -101,7 +101,7 @@ fn guarded(record: &Record, space: &Space, what: &str, mark: &str) -> Option<Gua
 
 names! {
     /// What a line of news is of.
-    pub enum News {
+    pub enum CircleNews {
         Joined, Banned, Kicked, Admin, NoAdmin,
         /// Told in a blend, of another circle.
         BlendIn, BlendOut,
@@ -116,7 +116,7 @@ const NEWS: [&str; 13] = ["j", "r", "k", "a", "u", "bi", "bo", "ba", "bl", "ro",
 /// One line of news, kept on this device alone.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Note {
-    pub news: News,
+    pub news: CircleNews,
     /// Whom or what it is of, and the name it went by.
     pub id: String,
     pub name: String,
@@ -129,7 +129,7 @@ impl Note {
     pub fn read(j: &Json) -> Option<Self> {
         let news = j.get("k")?.str().and_then(|word| NEWS.iter().position(|one| *one == word))?;
         let (name, more) = (j.get_text("n").unwrap_or_default(), j.get_text("x").unwrap_or_default());
-        Some(Self { news: News::ALL[news], id: j.get_text("i")?, name, more, at: j.get("at")?.int()? })
+        Some(Self { news: CircleNews::ALL[news], id: j.get_text("i")?, name, more, at: j.get("at")?.int()? })
     }
     pub fn write(&self) -> Json {
         let mut all = json!({"k": NEWS[self.news as usize], "i": self.id.as_str(), "n": self.name.as_str(), "at": self.at});
@@ -143,12 +143,12 @@ impl Note {
 /// What a new record tells of people and blends that the one before did not.
 pub fn news(was: &Record, now: &Record, name_of: impl Fn(&str) -> String, at: i64) -> Vec<Note> {
     let of = |news, id: &str| Note { news, id: id.into(), name: name_of(id), more: String::new(), at };
-    let mut all: Vec<_> = now.banned.difference(&was.banned).map(|id| of(News::Banned, id)).collect();
+    let gone = was.admins.keys().filter(|id| was.is_admin(id) && !now.is_admin(id));
+    let mut all: Vec<_> = gone.map(|id| of(CircleNews::NoAdmin, id)).collect();
+    all.extend(now.banned.difference(&was.banned).map(|id| of(CircleNews::Banned, id)));
     let kicked = |(id, at): &(&String, &i64)| !now.banned.contains(*id) && was.kicked.get(*id).is_none_or(|before| before < at);
-    all.extend(now.kicked.iter().filter(kicked).map(|(id, _)| of(News::Kicked, id)));
-    all.extend(now.admins.keys().filter(|id| now.is_admin(id) && !was.is_admin(id)).map(|id| of(News::Admin, id)));
-    let gone = |id: &&String| was.is_admin(id) && !now.is_admin(id) && !now.banned.contains(*id);
-    all.extend(was.admins.keys().filter(gone).map(|id| of(News::NoAdmin, id)));
+    all.extend(now.kicked.iter().filter(kicked).map(|(id, _)| of(CircleNews::Kicked, id)));
+    all.extend(now.admins.keys().filter(|id| now.is_admin(id) && !was.is_admin(id)).map(|id| of(CircleNews::Admin, id)));
 
     let blends = |all: &Record| -> Vec<(String, String, String)> {
         let guests = all.spaces.iter().filter(|space| space.rest.get("bl").is_none_or(Json::is_null));
@@ -160,7 +160,7 @@ pub fn news(was: &Record, now: &Record, name_of: impl Fn(&str) -> String, at: i6
         let fresh = these.into_iter().filter(|one| others.iter().all(|other| other.0 != one.0));
         all.extend(fresh.map(|(id, name, more)| Note { news, id, name, more, at }));
     };
-    told(News::BlendAdded, has.clone(), &had);
-    told(News::BlendLeft, had, &has);
+    told(CircleNews::BlendAdded, has.clone(), &had);
+    told(CircleNews::BlendLeft, had, &has);
     all
 }

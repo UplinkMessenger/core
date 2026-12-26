@@ -8,6 +8,7 @@
 use crate::blocks::Block;
 use crate::calls::Outcome;
 use crate::chats::{ChatState, Chats};
+use crate::circles::{CircleDid, Circles};
 use crate::friends::Friends;
 use crate::friends::groups::Groups;
 use crate::friends::outside::{FriendRecords, GroupMember, GroupRecord, NetSent, SpaceRead, Stands};
@@ -65,6 +66,10 @@ calls! {
         /// Ends, and lets go of the files it had open. The next that comes for it is a new beginning.
         pub fn _end(core: &mut Core) {
             *core = Core { open: true, ..Core::default() };
+        }
+        /// Fails, for a test of what comes after.
+        pub fn _fail(core: &mut Core) {
+            core.open = false;
         }
         /// Nothing but the time.
         pub fn _wake(_core: &mut Core) {}
@@ -137,8 +142,37 @@ questions! {
     /// or for those that are there alone. Whether it went.
     pub fn send_mine(kind: &str, body: &str, keep: bool) -> bool;
 
-    /// This account's signature of `words`.
-    pub fn sign(words: &[u8]) -> Vec<u8>;
+    /// Signs `words` with the key of the account `by`: the one that is signed in to, or the one it goes on from.
+    pub fn sign(by: &str, words: &[u8]) -> Vec<u8>;
+    /// Keeps the circles' keys in the system's key store.
+    pub fn keep_circle_keys(text: &str);
+    /// Goes into a circle's room on the relay, which `token` lets into. What happens there is told by `circle_room_in` and
+    /// the turns beside it, also of a room that was open already.
+    pub fn circle_room_open(seed: &str, room: &str, token: &str);
+    pub fn circle_room_close(seed: &str);
+    /// Sends to everyone in a circle's room; `keep`: the relay keeps it for who is not there.
+    pub fn circle_room_send(seed: &str, sealed: &[u8], keep: bool);
+    /// Has everything that the relay keeps of a circle's room come once more, and then goes in again.
+    pub fn circle_room_again(seed: &str);
+    /// A key of a circle came: what of its spaces could not be opened before may be now.
+    pub fn circle_key(seed: &str);
+    /// Tells the computer or phone this one is paired with, where there is one: a JSON object with its `op`.
+    pub fn tell_pair(what: &str);
+    /// Asks any relay about an invite word. Both ways a JSON object.
+    pub fn ask_invite_word(ask: &str) -> String;
+    /// An account goes on under another key, as this statement says that both signed. The keys, in hex, of the others that
+    /// are said to go on for the same account, as long as the person has not said which it is.
+    pub fn take_move(statement: &str) -> Vec<String>;
+    /// Of those that claim to be the account `old` now, the person says it is `to`.
+    pub fn choose_move(old: &str, to: &str);
+    /// Looks up until when these people have paid for a circle, and tells it by `circle_access`.
+    pub fn read_access(seed: &str, ids: Vec<String>);
+    /// Someone came into a circle just now, and the person may be told.
+    pub fn circle_joined(seed: &str, id: &str, name: &str);
+    /// The person was put out of the circle of this name.
+    pub fn circle_put_out(name: &str);
+    /// How something came out that was asked for as `work`. `said`: what was made of it, where the call says so.
+    pub fn circle_done(work: u32, did: CircleDid, said: &str);
     /// Sends `body`, a JSON object, to the account `to` as a `kind` of envelope. What became of it.
     pub fn say(to: &str, kind: &str, body: &str, way: Way) -> Went;
     /// Who has the username `name` on the relay `host`; where that is empty, on the network this account is on. `dial` where
@@ -163,10 +197,6 @@ questions! {
     pub fn friend_home(id: &str, home: &str);
     /// Another device of this account signed this as where the account lives.
     pub fn own_home(record: &str);
-    /// An account that is known here said that it started over with new keys.
-    pub fn move_heard(moved: &str);
-    /// Of those that claim to be the account `old` now, the person says it is `to`.
-    pub fn choose_move(old: &str, to: &str);
     /// Something happened between this account and another: `what` has the payment, or what they play.
     pub fn friend_news(id: &str, news: FriendNews, what: &str);
     /// Something is wrong with this account's username, which the person is to be told.
@@ -295,6 +325,8 @@ engines! {
     rail: rail::Order,
     /// Conversations with friends.
     chats: Chats,
+    /// The circles.
+    circles: Circles,
     /// Friends by username.
     people: People,
     /// Friends, and their messages on their way.
@@ -482,6 +514,8 @@ pub mod tests {
         pub wake: Option<i64>,
         /// Questions not answered yet: the ticket, which it is, and what was given.
         pub asked: Vec<Asked>,
+        /// The names of all that was kept, in the order in which it was.
+        pub written: Vec<String>,
         /// What its watches had to show, until somebody takes it.
         pub seen: Vec<Seen>,
         kept: HashMap<String, String>,
@@ -491,8 +525,8 @@ pub mod tests {
     impl Device {
         pub fn new<'a>(kept: impl IntoIterator<Item = (&'a str, &'a str)>) -> Self {
             let kept = kept.into_iter().map(|(name, value)| (name.to_owned(), value.to_owned())).collect();
-            let core = Core::default();
-            let mut device = Self { core, now: 0, wake: None, asked: Vec::new(), seen: Vec::new(), kept, blocks: BTreeMap::new() };
+            let (core, blocks) = (Core::default(), BTreeMap::new());
+            let mut device = Self { core, now: 0, wake: None, asked: vec![], written: vec![], seen: vec![], kept, blocks };
             device.open_again();
             device
         }
@@ -512,6 +546,7 @@ pub mod tests {
             self.core.catch_up();
             let said = what(&mut self.core);
             let parcel = self.core.hand_over();
+            self.written.extend(parcel.kept.iter().map(|one| one.name.clone()));
             self.kept.extend(parcel.kept.into_iter().map(|one| (one.name, one.value)));
             for block in parcel.blocks {
                 match block.bytes {
@@ -527,8 +562,7 @@ pub mod tests {
 
         /// Begins a feed, as [`watch`] does for one that asks through the table.
         pub fn feed(&mut self, id: u32, show: Show) {
-            let watch = Watch { id, feed: true, show, given: Vec::new(), shown: None, read: [false; PARTS] };
-            self.turn(|core| core.watches.push(watch));
+            self.turn(|core| core.watches.push(Watch { id, feed: true, show, given: vec![], shown: None, read: [false; PARTS] }));
         }
 
         pub fn answer(&mut self, ticket: u32, said: Option<&[u8]>) {

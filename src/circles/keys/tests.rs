@@ -129,21 +129,20 @@ fn a_circle_goes_as_it_was_recorded() {
                 "hint" => assert_eq!(keys.hint(seed, number(&op[1]), now), *got, "{at}"),
                 "seal" => {
                     let (base, purpose, clear) = (bytes(&told["bases"][text(&op[1])]), purpose(&op[1]), bytes(&op[2]));
-                    let sealed = keys.seal(seed, &base, purpose, &clear);
+                    let sealed = ring(keys, seed).seal(&base, purpose, &clear);
                     assert_eq!(sealed.as_ref().map(Vec::len), got.as_str().map(|it| it.len() / 2), "{at}");
                     if let Some(sealed) = sealed {
                         let theirs = bytes(got);
                         if theirs.starts_with(b"GE1") {
                             assert_eq!(sealed[..11], theirs[..11], "{at}");
                         }
-                        assert!(clear.is_empty() || keys.open(seed, &base, purpose, &sealed, now).clear == Some(clear), "{at}");
+                        assert!(clear.is_empty() || ring(keys, seed).open(&base, purpose, &sealed, now).clear == Some(clear), "{at}");
                         packets.push(theirs);
                     }
                 }
                 "packet" => packets.push(bytes(got)),
                 "open" => {
-                    let opened = keys.open(
-                        seed,
+                    let opened = ring(keys, seed).open(
                         &bytes(&told["bases"][text(&op[2])]),
                         purpose(&op[3]),
                         &bent(packets[number(&op[1]) as usize].clone(), &op[4]),
@@ -188,9 +187,9 @@ fn a_circle_goes_as_it_was_recorded() {
                 due(3, 0),
                 due(1001, HOUR),
                 due(10_001, 0),
-                keys.stale(seed, 0, now),
-                keys.stale(seed, known.saturating_sub(1), now),
-                keys.stale(seed, known, now),
+                ring(keys, seed).stale(0, now),
+                ring(keys, seed).stale(known.saturating_sub(1), now),
+                ring(keys, seed).stale(known, now),
             ];
             let bits: String = bits.map(|it| if it { '1' } else { '0' }).iter().collect();
             assert_eq!(json!([keys.current(seed).map(Epoch::name), keys.newest(seed).map(Epoch::name), known, bits]), step["at"], "{at}");
@@ -362,12 +361,17 @@ fn give(keys: &mut CircleKeys, n: u8, said: &[Json], now: i64) -> Vec<Taken> {
     said.iter().map(|said| keys.take(&circle(&admins()), &person(n).2, said, now)).collect()
 }
 
+/// The keys of a circle after they went to where they are used.
+fn ring(keys: &CircleKeys, seed: &str) -> Ring {
+    Ring::read(&keys.ring(seed).write()).unwrap()
+}
+
 fn seals(keys: &CircleKeys, clear: &str) -> Option<Vec<u8>> {
-    keys.seal(SEED, &BASE, Purpose::Space, clear.as_bytes())
+    ring(keys, SEED).seal(&BASE, Purpose::Space, clear.as_bytes())
 }
 
 fn opens(keys: &CircleKeys, packet: &[u8], now: i64) -> Opened {
-    keys.open(SEED, &BASE, Purpose::Space, packet, now)
+    ring(keys, SEED).open(&BASE, Purpose::Space, packet, now)
 }
 
 fn fresh(clear: &str) -> Opened {
@@ -385,15 +389,15 @@ fn a_packet_is_laid_out_as_ever_and_bound_to_its_head_and_its_purpose() {
         let head = [&b"GE1\0\0\0\x01"[..], &unhex(&epoch.commit[..8]).unwrap()].concat();
         let under = hkdf(&BASE, &key[..], format!("ghost-circle epoch v1|{name}|1").as_bytes(), 32);
         let theirs = [&head[..], &seal(&under, &[&head[..], b"|", name.as_bytes()].concat(), b"tea")].concat();
-        assert_eq!(keys.open(SEED, &BASE, purpose, &theirs, NOW), fresh("tea"));
+        assert_eq!(ring(&keys, SEED).open(&BASE, purpose, &theirs, NOW), fresh("tea"));
 
-        let ours = keys.seal(SEED, &BASE, purpose, b"tea").unwrap();
+        let ours = ring(&keys, SEED).seal(&BASE, purpose, b"tea").unwrap();
         assert_eq!((ours.len(), &ours[..11]), (theirs.len(), &head[..]));
         for other in PURPOSES {
-            assert_eq!(keys.open(SEED, &BASE, other, &ours, NOW).clear.is_some(), other == purpose);
+            assert_eq!(ring(&keys, SEED).open(&BASE, other, &ours, NOW).clear.is_some(), other == purpose);
         }
         for at in 0..ours.len() {
-            assert_eq!(keys.open(SEED, &BASE, purpose, &bent(ours.clone(), &json!(at)), NOW).clear, None, "byte {at}");
+            assert_eq!(ring(&keys, SEED).open(&BASE, purpose, &bent(ours.clone(), &json!(at)), NOW).clear, None, "byte {at}");
         }
     }
     let mut blends = BlendKeys::default();
@@ -582,13 +586,13 @@ fn what_was_sealed_long_ago_still_opens() {
     for week in 0..120 {
         let now = NOW + week * 7 * DAY;
         change(&mut owner, 1, &[], now);
-        sealed.push(owner.seal(SEED, &BASE, Purpose::Files, week.to_string().as_bytes()).unwrap());
+        sealed.push(ring(&owner, SEED).seal(&BASE, Purpose::Files, week.to_string().as_bytes()).unwrap());
         owner.renew_inbox(now);
     }
     let now = NOW + 1000 * DAY;
     let owner = CircleKeys::read(&owner.changed().unwrap(), "", now).unwrap();
     for (week, packet) in sealed.iter().enumerate() {
-        assert_eq!(owner.open(SEED, &BASE, Purpose::Files, packet, now).clear, Some(week.to_string().into()));
+        assert_eq!(ring(&owner, SEED).open(&BASE, Purpose::Files, packet, now).clear, Some(week.to_string().into()));
     }
 }
 
