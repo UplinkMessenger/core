@@ -112,12 +112,20 @@ wire! {
     }
 }
 
+const PAUSED: &str = "plugins_paused";
+
+fn restore_pauses(core: &mut Core) {
+    let paused = Json::read(core.kept(PAUSED)).map(Json::into_map).unwrap_or_default();
+    core.packs.installed.paused = paused;
+}
+
 fn finish(core: &mut Core) {
     core.packs.changed = true;
     for one in std::mem::take(&mut core.packs.installed.to_do) {
         match one {
             Do::Write(path, bytes) => running::pack_write(core, &path, &bytes),
             Do::Delete(path) => running::pack_delete(core, &path),
+            Do::Keep(name, value) if name == PAUSED => core.keep(PAUSED, value),
             Do::Keep(name, value) => running::pack_keep(core, &name, &value),
             Do::Clear(prefix, on) => running::pack_clear(core, &prefix, on),
             Do::Switch(id, on) => running::pack_switch(core, &id, on),
@@ -217,12 +225,14 @@ calls! {
                 drafts,
                 is_developer: start.developer,
             };
+            core.keep(PAUSED, start.paused);
             *core.packs =
                 Packs { installed: Installed::open(here, trusted, kept), started: true, reset: true, ..Packs::default() };
             finish(core);
         }
         /// Checks a reviewed copy and returns the files to put in place, or the first reason to refuse.
         pub fn pack_want(core: &mut Core, wanted: PackWanted, team: Vec<String>) -> PackWrite {
+            restore_pauses(core);
             let all = &mut *core.packs;
             all.installed.trusted.team = team;
             let PackWanted { package, approval, listed_at, on, agreed, replaces, floor } = wanted;
@@ -272,6 +282,7 @@ calls! {
             on: bool,
             shown: Option<Vec<String>>,
         ) -> Option<String> {
+            restore_pauses(core);
             let code =
                 core.packs.installed.load_shown(package, Json::read(source).unwrap_or_default(), on, core.now, shown).err();
             if !core.packs.installed.to_do.is_empty() {

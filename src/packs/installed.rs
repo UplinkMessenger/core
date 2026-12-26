@@ -157,7 +157,7 @@ pub struct Installed {
     /// The highest version of each pack that was ever here, and the hash of that copy.
     pub(super) floor: Map,
     /// The hash of the copy of each pack that was paused, so that another version starts afresh.
-    paused: Map,
+    pub(super) paused: Map,
 }
 
 pub fn hash(bytes: &[u8]) -> String {

@@ -106,6 +106,26 @@ fn only_the_reviewed_draft_may_run() {
 }
 
 #[test]
+fn a_restored_pause_follows_only_the_copy_it_names() {
+    use crate::running::{Kept, _know};
+    let (mut device, bytes, approval) = setup();
+    let load = |device: &mut Device, paused: &str| {
+        let choice = Kept { name: "plugins_paused".into(), value: paused.into() };
+        device.turn(|core| _know(core, vec![choice], vec![]));
+        assert_eq!(device.turn(|core| pack_load(core, bytes.clone(), "{}", true, None)), None);
+        packs_shown(&device.core, true).unwrap().drafts.remove(0)
+    };
+    let sha = approval.get_str("sha256").unwrap();
+    let kept = format!(r#"{{"xwidegh":"{sha}"}}"#);
+    assert!(!load(&mut device, "").paused);
+    assert_eq!(load(&mut device, &kept).problem.as_deref(), Some("paused"));
+    device.turn(|core| pack_pause(core, "widegh", false));
+    assert!(!packs_shown(&device.core, true).unwrap().drafts[0].paused);
+    assert!(load(&mut device, &kept).paused);
+    assert!(!load(&mut device, r#"{"xwidegh":"another"}"#).paused);
+}
+
+#[test]
 fn programs_are_reused_by_their_digest_and_cost_counts_texts() {
     let (_, bytes, approval) = setup();
     let sha = approval.get_str("sha256").unwrap();
