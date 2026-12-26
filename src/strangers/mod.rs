@@ -10,7 +10,7 @@ mod spam;
 
 use crate::calls;
 use kinds::{KindChoices, TextKind};
-use scams::ScamSign;
+pub use scams::ScamSign;
 use spam::{SpamChoices, SpamVerdict, StrangerGuess};
 
 calls! {

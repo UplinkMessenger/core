@@ -8,7 +8,7 @@ use std::time::Duration;
 /// Each engine's tables, in the order they came to be. A database has as many of these as its version says, and is given
 /// the rest as it is opened. So one is only ever added, at the end, and changes the tables before it where they are to
 /// be other than they were.
-const TABLES: &[&str] = &[crate::chats::TABLES, crate::spaces::TABLES];
+const TABLES: &[&str] = &[crate::chats::TABLES, crate::spaces::TABLES, crate::linked::TABLES];
 
 /// What each engine reads as the app starts: a database with damage there is none to go on with.
 const FIRST_READ: &[&[&str]] = &[crate::chats::FIRST_READ];
