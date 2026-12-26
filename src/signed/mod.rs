@@ -24,6 +24,7 @@ use crate::files::{is_hex, unhex};
 use crate::json::Json;
 use crate::text::base64;
 use crate::time::{DAY, MINUTE};
+pub use file_card::{FileCard, size};
 
 /// A key, as an account is known by, and what it signs with.
 type Key = [u8; 33];

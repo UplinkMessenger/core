@@ -76,7 +76,8 @@ pub fn seed_of_sent(shared_key: &[u8]) -> String {
     hex(&hmac(shared_key, b"ghost-net friend files seed\x01"))
 }
 
-fn size(bytes: i64) -> String {
+/// How large a file is, in words.
+pub fn size(bytes: i64) -> String {
     let whole = |unit: i64| bytes.saturating_add(unit / 2) / unit;
     let tenths = |unit: i64| format!("{}.{}", whole(unit / 10) / 10, whole(unit / 10) % 10);
     match bytes {

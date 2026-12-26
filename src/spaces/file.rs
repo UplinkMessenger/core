@@ -112,7 +112,7 @@ fn is_unseen(c: char) -> bool {
 }
 
 /// A file's type by its name, for one that came without.
-fn mime_of(name: &str) -> &'static str {
+pub fn mime_of(name: &str) -> &'static str {
     let ending = name.rsplit_once('.').filter(|(before, _)| !before.is_empty()).map_or_else(String::new, |(_, it)| it.to_lowercase());
     match &*ending {
         "jpg" | "jpeg" => "image/jpeg",

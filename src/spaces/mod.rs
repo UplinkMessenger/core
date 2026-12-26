@@ -2,12 +2,12 @@
 //! And what a device keeps of it ([`kept`]).
 #![allow(dead_code)] // until the app asks it
 mod cards;
-mod file;
+pub(crate) mod file;
 mod kept;
 mod message;
 mod packets;
 mod polls;
-mod roster;
+pub(crate) mod roster;
 mod seals;
 #[cfg(test)]
 mod tests;
@@ -32,7 +32,7 @@ fn bare_name(name: &str) -> String {
 }
 
 /// Puts what there is under `key`.
-fn put(out: &mut Map, key: &str, one: Option<impl Into<Json>>) {
+pub(crate) fn put(out: &mut Map, key: &str, one: Option<impl Into<Json>>) {
     if let Some(one) = one {
         out.set(key, one);
     }
@@ -44,12 +44,12 @@ fn filled<T: ?Sized + AsRef<[U]>, U>(all: &T) -> Option<&T> {
 }
 
 /// What stands in a list, as text: a text as it is, and anything else as it is written.
-fn said(one: &Json) -> String {
+pub(crate) fn said(one: &Json) -> String {
     one.text().map_or_else(|| one.to_string(), Into::into)
 }
 
 /// The bytes of a hex text. An odd digit at its end counts for nothing, as in every app there is.
-fn unhex(text: &str) -> Option<Vec<u8>> {
+pub(crate) fn unhex(text: &str) -> Option<Vec<u8>> {
     let (pairs, odd) = text.split_at_checked(text.len() & !1)?;
     if odd.bytes().all(|c| c.is_ascii_hexdigit()) { crate::files::unhex(pairs) } else { None }
 }

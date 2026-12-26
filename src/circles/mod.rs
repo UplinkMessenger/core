@@ -6,7 +6,7 @@ mod blend;
 mod change;
 mod inboxes;
 mod invites;
-mod keys;
+pub mod keys;
 mod links;
 mod pay;
 mod record;

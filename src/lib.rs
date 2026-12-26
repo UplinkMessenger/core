@@ -26,6 +26,7 @@ mod recording;
 mod relays;
 mod running;
 pub mod search;
+mod shared_files;
 mod signed;
 mod spaces;
 mod strangers;

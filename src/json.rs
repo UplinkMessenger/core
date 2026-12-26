@@ -52,9 +52,9 @@ impl Json {
             _ => None,
         }
     }
-    /// Any number, without what comes after its point.
+    /// Any number, without what comes after its point. None for one too great to be held, as `1e999`.
     pub fn whole(&self) -> Option<i64> {
-        self.int().or_else(|| self.real().map(|it| it as i64))
+        self.int().or_else(|| self.real().filter(|it| it.is_finite()).map(|it| it as i64))
     }
     /// Whether it is the number one, as what is sent says that something is so.
     pub fn is_one(&self) -> bool {
@@ -471,6 +471,12 @@ mod tests {
 
     fn again(text: &str) -> Option<String> {
         Json::read(text).map(|it| it.to_string())
+    }
+
+    #[test]
+    fn a_number_without_end_is_no_whole_one() {
+        let whole = |text| Json::read(text).and_then(|it| it.whole());
+        assert_eq!(["7", "7.9", "-7.9", "1e999", "-1e999", "true"].map(whole), [Some(7), Some(7), Some(-7), None, None, None]);
     }
 
     /// Each as Dart's `jsonEncode(jsonDecode(text))` gives it.
