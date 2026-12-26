@@ -20,11 +20,12 @@ const MOVED: i64 = 10 * 60 * 1000;
 names! {
     /// What the conversation with a friend keeps of a call: one from them that was missed, or that came from a relay
     /// calls don't cross to, and what became of one to them.
-    pub enum Line { Missed, OtherRelay, NoAnswer, Declined, Cancelled }
+    pub enum CallLine { Missed, OtherRelay, NoAnswer, Declined, Cancelled }
     /// Why a friend can't be called.
     pub enum NoCall { Unreachable, OtherRelay }
     pub enum Tone { In, Out }
 }
+pub use CallLine as Line;
 
 /// A friend, as far as a call goes.
 #[derive(Clone, Debug, PartialEq)]
@@ -85,7 +86,7 @@ pub struct Waiting {
     pub friend: String,
     pub channel: Channel,
     pub video: bool,
-    call: String,
+    pub(super) call: String,
     stage: Stage,
 }
 
@@ -151,12 +152,12 @@ pub enum Do {
 
 #[derive(Default)]
 pub struct Rings {
-    me: String,
+    pub(super) me: String,
     /// The room of the call this device is in.
     here: Option<String>,
     /// A space that was shared, then the calls, the newest last.
     rings: Vec<Ring>,
-    offers: Vec<Ring>,
+    pub(super) offers: Vec<Ring>,
     waiting: Option<Waiting>,
     /// A group's call this device rings out, and until when.
     group: Option<(String, i64)>,
@@ -318,8 +319,7 @@ impl Rings {
         if let Some(at) = self.rings.iter().position(|ring| ring.channel.room() == room) {
             let ring = self.rings.remove(at);
             if let What::Friend { call, from, video } = ring.what {
-                self.answered(&call);
-                self.waiting = Some(Waiting { friend: from, channel: ring.channel, video, call, stage: Stage::Answered });
+                return self.accepted(ring.channel, from, call, video, now);
             }
         }
         (self.here, self.moved) = (Some(room), None);
@@ -327,6 +327,14 @@ impl Rings {
     }
 
     /// This device is in the call. If it is one to a friend, their devices are to ring: `name` is what they show.
+    pub(super) fn accepted(&mut self, channel: Channel, friend: String, call: String, video: bool, now: i64) {
+        self.answered(&call);
+        self.rings.retain(|one| !one.is_call(&call));
+        (self.here, self.moved) = (Some(channel.room()), None);
+        self.waiting = Some(Waiting { friend, channel, video, call, stage: Stage::Answered });
+        self.settle(now);
+    }
+
     pub fn came_in(&mut self, room: &str, name: &str, now: i64) {
         if let Some(it) = self.waiting.as_mut().filter(|it| it.stage == Stage::Joining && it.is(room)) {
             (it.call, it.stage) = (hex(&random::<8>()), Stage::Sending);

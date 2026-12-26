@@ -28,6 +28,7 @@ use crate::people::outside::{FriendNews, Way, Went, WhoIs};
 use crate::people::{Did, NameChange, People};
 use crate::rail;
 use crate::spaces::room::{RoomKey, RoomMessage, RoomSent, RoomWay, Rooms};
+use crate::talk::{Gate, MediaStep, PeerStep, Sound, Talk, Why};
 use crate::wire::{In, Out, Put, Take};
 use crate::{calls, wire};
 use std::cell::Cell;
@@ -150,6 +151,27 @@ pub struct Question {
 }
 
 questions! {
+    /// A change to a call's microphone, camera or relay connection.
+    pub fn call_media(call: u32, step: MediaStep);
+    pub fn remote_send(packet: &str, live: bool);
+    pub fn remote_change(command: crate::talk::Command, value: i64);
+    pub fn ring_leave(room: &str);
+    pub fn ring_send(to: Option<&str>, body: &str);
+    pub fn ring_play(incoming: bool, on: bool);
+    pub fn ring_note(friend: &str, line: crate::talk::Line, video: bool);
+    pub fn ring_take(channel: crate::talk::Channel);
+    pub fn call_sound(call: u32, sound: Sound);
+    pub fn call_over(call: u32, why: Why);
+    /// Commands for a connection run one after another, including closing it before making the next one.
+    pub fn call_peer(call: u32, line: u32, step: PeerStep, words: &str);
+    pub fn call_send(call: u32, to: Option<&str>, sealed: &[u8]);
+    pub fn call_heard(call: u32, from: &str, packet: &str);
+    pub fn whisper_sign(call: u32, words: &[u8]) -> Vec<u8>;
+    pub fn whisper_gate(call: u32, gate: Gate) -> bool;
+    pub fn whisper_player(call: u32, listen: bool) -> bool;
+    pub fn whisper_read(call: u32) -> Vec<u8>;
+    pub fn whisper_play(call: u32, from: &str, pcm: &[u8]) -> bool;
+
     /// Sends `body`, a JSON object, to the account's own devices as a `kind` of envelope: kept for those that are away,
     /// or for those that are there alone. Whether it went.
     pub fn send_mine(kind: &str, body: &str, keep: bool) -> bool;
@@ -432,6 +454,9 @@ engines! {
     chats: Chats,
     /// The rooms of spaces.
     rooms: Rooms,
+    /// Calls on this device.
+    talk: Talk,
+    rings: crate::talk::Rings,
     /// The circles.
     circles: Circles,
     /// The links to relays, and the switchboard.

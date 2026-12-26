@@ -589,3 +589,19 @@ fn no_card_or_packet_breaks_a_whisper() {
         assert!(call.it.mic_off || (is.to.is_none() && is.from.is_none()));
     }
 }
+
+#[test]
+fn a_whisper_goes_to_one_device_even_with_two_in_one_account() {
+    let from = Other::new();
+    let to = Other::new();
+    let key = pair(&to.id, ROOM, &to.card(), &from.once).unwrap();
+    let packet = Packet { kind: Kind::Audio, whisper: 1, seq: 2, pcm: vec![0; 320] };
+    let body = packet.seal(&key, &from.id, &to.id).unwrap();
+    for other in [Other::new(), Other { once: new_key(), account: to.account.clone(), id: to.id.clone() }] {
+        let key = pair(&from.id, ROOM, &from.card(), &other.once).unwrap();
+        assert_eq!(Packet::open(&body, &key, &from.id, &other.id), None);
+    }
+    let key = pair(&from.id, ROOM, &from.card(), &to.once).unwrap();
+    assert_eq!(Packet::open(&body, &key, &from.id, &to.id), Some(packet));
+    assert_eq!(pair(&to.id, ROOM, &from.card(), &from.once), None);
+}
