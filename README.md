@@ -85,6 +85,8 @@ The files in [vectors](vectors/) are what other implementations made, for the co
 
 The [usage recording](vectors/analytics_v1.json) covers queued events while the device is offline, the saved and sent forms, and the timing of each batch. Its [replay](src/analytics/tests.rs) uses a clock and replies from the recording.
 
+[Game names, music players, note paragraphs and look codes](vectors/small_v1.json) have hand-written cases shared with the app. Look codes are recorded as their prefix and decoded bytes.
+
 ## In a browser
 
 A page has to fetch the core before it can ask it anything, so an app does three things:
