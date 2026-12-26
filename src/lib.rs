@@ -13,6 +13,7 @@ mod crypto;
 mod door;
 pub mod wire;
 
+mod automod;
 mod blocks;
 #[cfg(not(target_family = "wasm"))]
 mod database;

@@ -54,6 +54,7 @@ Two things live in one so far: the order of the app's rail ([src/rail.rs](src/ra
 | [src/chats](src/chats/) | Conversations with friends |
 | [src/spaces](src/spaces/) | What is said in a space and who may say it, and what a device keeps of it |
 | [src/circles](src/circles/) | A circle's signed record, every change to it, and the keys its members share |
+| [src/automod](src/automod/) | What in a text or a name breaks the rules of the space it is said in, however it is hidden |
 | [src/crypto](src/crypto/) | Keys, signatures, hashes and seals, for all of these |
 | [src/database.rs](src/database.rs) | One file on a device, in which each of these has tables of its own. What a turn changes is kept together or not at all |
 
