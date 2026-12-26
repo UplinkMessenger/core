@@ -2,7 +2,7 @@
 // ignore_for_file: type=lint
 part of '../uplink_core.dart';
 
-const _contract = 0x5d9527a1;
+const _contract = 0x8f29120e;
 
 /// An account, and its key in base64.
 typedef AccountKey = ({
@@ -1722,6 +1722,16 @@ typedef Reason = ({
 });
 Reason _readReason(In i) => (kind: Kind.values[i.u8()], severity: i.u8(), shown: i.text());
 
+typedef RecapBatch = ({
+  int first,
+  int last,
+  /// How much of a message to show where it spans several requests, in UTF-16.
+  int letters,
+  String text,
+  bool worth,
+});
+RecapBatch _readRecapBatch(In i) => (first: i.u32(), last: i.u32(), letters: i.u32(), text: i.text(), worth: i.flag());
+
 /// A message to put in a summary's words, and how many bytes there are for it after the name it is said under.
 typedef RecapLine = ({
   String text,
@@ -1732,6 +1742,15 @@ void _putRecapLine(Out o, RecapLine v) {
   o.u32(v.room);
 }
 
+typedef RecapPerson = ({
+  String address,
+  String name,
+});
+void _putRecapPerson(Out o, RecapPerson v) {
+  o.text(v.address);
+  o.text(v.name);
+}
+
 /// A piece of one message: as many of its letters (UTF-16's, as Dart counts them), and how they read there, with
 /// one space for every gap and none at its ends.
 typedef RecapPiece = ({
@@ -1739,6 +1758,23 @@ typedef RecapPiece = ({
   String text,
 });
 RecapPiece _readRecapPiece(In i) => (letters: i.u32(), text: i.text());
+
+typedef RecapSection = ({
+  String text,
+  bool worth,
+});
+RecapSection _readRecapSection(In i) => (text: i.text(), worth: i.flag());
+
+typedef RecapSource = ({
+  String who,
+  bool mine,
+  String text,
+});
+void _putRecapSource(Out o, RecapSource v) {
+  o.text(v.who);
+  o.flag(v.mine);
+  o.text(v.text);
+}
 
 /// Where a relay says it is.
 typedef RelayAt = ({
@@ -3872,6 +3908,56 @@ int filesSentPictureRoom(int files) => _door.call(483, (o) => o.u32(files), (i) 
 
 /// The seed of the space an account keeps the files it sends friends in, from the key its devices share.
 String filesSentSeed(Uint8List sharedKey) => _door.call(484, (o) => o.bytes(sharedKey), (i) => i.text());
+
+/// The instructions for the model chosen on this device.
+String? recapPrompt({required String kind, required String text, required String code, required String language}) => _door.call(485, (o) {
+      o.text(kind);
+      o.text(text);
+      o.text(code);
+      o.text(language);
+    }, (i) => i.maybe(() => i.text()));
+
+String recapShortPrompt(String code, String language) => _door.call(486, (o) {
+      o.text(code);
+      o.text(language);
+    }, (i) => i.text());
+
+String recapName({required String kind, required String text, required String code}) => _door.call(487, (o) {
+      o.text(kind);
+      o.text(text);
+      o.text(code);
+    }, (i) => i.text());
+
+bool recapAllowed(String text, bool recap) => _door.call(488, (o) {
+      o.text(text);
+      o.flag(recap);
+    }, (i) => i.flag());
+
+String? recapClean(String answer) => _door.call(489, (o) => o.text(answer), (i) => i.maybe(() => i.text()));
+
+String? recapChecked(String answer, String transcript) => _door.call(490, (o) {
+      o.text(answer);
+      o.text(transcript);
+    }, (i) => i.maybe(() => i.text()));
+
+String? recapLabel(String answer) => _door.call(491, (o) => o.text(answer), (i) => i.maybe(() => i.text()));
+
+/// An unread conversation, newest messages first, with addresses for the speakers.
+String? recapUnread(List<RecapSource> lines, List<RecapPerson> people) => _door.call(492, (o) {
+      o.list(lines, (v) => _putRecapSource(o, v));
+      o.list(people, (v) => _putRecapPerson(o, v));
+    }, (i) => i.maybe(() => i.text()));
+
+String recapTranscript(List<RecapSource> lines) => _door.call(493, (o) => o.list(lines, (v) => _putRecapSource(o, v)), (i) => i.text());
+
+/// The recent sections of the open chat in order, with hidden and empty messages already omitted.
+List<RecapSection> recapSections(List<List<RecapSource>> groups) => _door.call(494, (o) => o.list(groups, (v) => o.list(v, (v) => _putRecapSource(o, v))), (i) => i.list(() => _readRecapSection(i)));
+
+/// The whole week is split in one pass. The device recognizes its translated attachment labels.
+List<RecapBatch> recapWeek(List<RecapSource> lines, List<bool> files) => _door.call(495, (o) {
+      o.list(lines, (v) => _putRecapSource(o, v));
+      o.list(files, (v) => o.flag(v));
+    }, (i) => i.list(() => _readRecapBatch(i)));
 
 /// What can be asked of a core that is running. Each is a turn of its own, in the order they are asked.
 extension Turns on Core {

@@ -83,6 +83,8 @@ Eight things live in one so far: the order of the app's rail ([src/rail.rs](src/
 
 The files in [vectors](vectors/) are what other implementations made, for the core to be held to. A comment that names a file under `lib/` means the app's.
 
+[Recap requests](src/recaps/requests.rs) prepare the input and lookup name for a summary. Each batch of a long message gives its original length in UTF-16 units, so the app can show the source even where the prompt has shorter spaces.
+
 ## In a browser
 
 A page has to fetch the core before it can ask it anything, so an app does three things:

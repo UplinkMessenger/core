@@ -11,6 +11,7 @@ pub mod day;
 pub mod front;
 pub mod kept;
 pub mod layout;
+pub mod requests;
 pub mod sections;
 pub mod shown;
 pub mod suggest;

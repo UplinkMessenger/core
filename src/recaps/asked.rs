@@ -239,6 +239,8 @@ pub struct Line<'a> {
 pub struct Batch {
     pub first: usize,
     pub last: usize,
+    /// Length of the original piece of a split message. Zero for whole messages.
+    pub letters: u32,
     pub text: String,
     /// There is more in it than files and reactions.
     pub worth: bool,
@@ -266,7 +268,8 @@ pub fn week(said: &[Line]) -> Vec<Batch> {
                     lines += 1;
                 }
                 _ => {
-                    batches.push(Batch { first: i, last: i, text, worth });
+                    let letters = if alone { piece.letters } else { 0 };
+                    batches.push(Batch { first: i, last: i, letters, text, worth });
                     lines = 1;
                 }
             }

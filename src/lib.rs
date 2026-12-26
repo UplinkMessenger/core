@@ -96,4 +96,5 @@ static PARTS: &[&[&[calls::Call]]] = &[
     relays::here::CALLS,
     people::CALLS,
     signed::CALLS,
+    recaps::requests::CALLS,
 ];
