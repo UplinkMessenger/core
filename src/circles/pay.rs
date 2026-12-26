@@ -1,10 +1,11 @@
 //! What a circle asks to be in it and to post in it, as its owner signed it, and what is said of that to the contract on
 //! the chain that holds the payments. Nothing here sends anything there: calls are written, and answers read.
 use super::record::signed;
-use crate::crypto::{chain_signer, checksummed, keccak256, sha256};
+use crate::crypto::{checksummed, sha256};
 use crate::files::{hex, is_hex, unhex};
 use crate::json;
 use crate::json::Json;
+use crate::money::tx::{Domain, Word, call, hexed, keccak, signer, word as bytes};
 use crate::text::units;
 use std::collections::BTreeMap;
 
@@ -17,8 +18,6 @@ const WITHOUT_POSTS: [&str; 2] = ["0xa42dd249d9744c80c6354b27045bbae2b0662cb5", 
 /// The most anything may cost, and the longest a time that is bought may be, in days.
 const MOST: u128 = 10u128.pow(30);
 const LONGEST: i64 = 3650;
-
-type Word = [u8; 32];
 
 /// What a circle asks (`pay`). The owner alone names it: an admin may sign the record, but not say where payments go.
 #[derive(Clone, Debug, PartialEq)]
@@ -137,15 +136,13 @@ impl Terms {
 
     /// The hash a wallet signs for what one member has spent in all.
     fn receipt_hash(&self, id: &str, epoch: i64, total: u128, post: Option<Word>) -> Word {
-        let hash = |text: &str| keccak(text.as_bytes());
-        let domain = hash("EIP712Domain(string name,string version,uint256 chainId,address verifyingContract)");
-        let version = hash(if post.is_some() { "2" } else { "1" });
-        let domain = keccak(&[domain, hash("Uplink Circle Pass"), version, word(self.chain as u128), bytes(&self.contract)].concat());
+        let version = if post.is_some() { "2" } else { "1" };
+        let domain = Domain { name: "Uplink Circle Pass", version, chain: self.chain, contract: &self.contract };
         let named = if post.is_some() { ",bytes32 post" } else { "" };
-        let kind = hash(&format!("Spend(address circleOwner,bytes32 tag,bytes32 member,uint32 epoch,uint256 total{named})"));
-        let mut said = [&[kind][..], &self.who(id), &[word(epoch as u128), word(total)]].concat();
+        let kind = format!("Spend(address circleOwner,bytes32 tag,bytes32 member,uint32 epoch,uint256 total{named})");
+        let mut said = [&self.who(id)[..], &[word(epoch as u128), word(total)]].concat();
         said.extend(post);
-        keccak(&[&[0x19, 1], &domain[..], &keccak(&said.concat())].concat())
+        domain.hash_to_sign(&kind, &said)
     }
     /// What a wallet signs to pay for one post: that with it `total` was spent in all.
     pub fn next_receipt(&self, id: &str, post: &str, epoch: i64, total: u128) -> (Word, Option<Word>) {
@@ -268,10 +265,10 @@ impl Receipt {
         })
     }
     pub fn write(&self) -> Json {
-        let signature = format!("0x{}", hex(&self.signature));
+        let signature = hexed(&self.signature);
         let mut all = json!({"n": self.total.to_string(), "e": self.epoch, "w": self.wallet.as_str(), "s": signature});
         if let (Json::Map(all), Some(post)) = (&mut all, &self.post) {
-            all.set("p", format!("0x{}", hex(post)));
+            all.set("p", hexed(post));
         }
         all
     }
@@ -283,29 +280,11 @@ impl Receipt {
     }
 }
 
-/// Half of the curve's order. Of a signature's two forms only the one with the lower number counts.
-const HALF: [u8; 32] =
-    *b"\x7f\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\x5d\x57\x6e\x73\x57\xa4\x50\x1d\xdf\xe9\x2f\x46\x68\x1b\x20\xa0";
-
-fn signer(hash: &Word, signature: &[u8; 65]) -> Option<String> {
-    (signature[32..64] <= HALF[..]).then_some(())?;
-    let key = chain_signer(hash, signature)?;
-    Some(format!("0x{}", hex(&keccak(&key[1..])[12..])))
-}
-
 /// The hash a receipt names its post by.
 fn post_hash(post: &str) -> Word {
     keccak(format!("uplink-post v1\n{post}").as_bytes())
 }
 
-fn keccak(bytes: &[u8]) -> Word {
-    let mut it = Word::default();
-    it.copy_from_slice(&keccak256(bytes));
-    it
-}
-fn call(what: &str, words: &[Word]) -> String {
-    format!("0x{}{}", hex(&keccak(what.as_bytes())[..4]), hex(&words.concat()))
-}
 /// A call that lets `spender` take so much of a wallet's Stardust.
 pub fn approve_call(spender: &str, amount: u128) -> String {
     call("approve(address,uint256)", &[bytes(spender), word(amount)])
@@ -316,14 +295,6 @@ fn word(number: u128) -> Word {
     it[16..].copy_from_slice(&number.to_be_bytes());
     it
 }
-/// Hex after its `0x`, at the end of a word: an address, or a whole word.
-fn bytes(text: &str) -> Word {
-    let mut it = Word::default();
-    let said = unhex(text.trim_start_matches("0x")).filter(|said| said.len() <= 32).unwrap_or_default();
-    it[32 - said.len()..].copy_from_slice(&said);
-    it
-}
-
 fn is_word(text: &str) -> bool {
     text.strip_prefix("0x").is_some_and(|it| it.len() == 64 && it.bytes().all(|c| c.is_ascii_hexdigit()))
 }

@@ -2,6 +2,7 @@
 //! bytes are the system's.
 mod boxes;
 mod chain;
+pub mod curve25519;
 #[allow(unsafe_code)]
 pub mod kem;
 pub mod p256;

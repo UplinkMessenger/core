@@ -24,6 +24,7 @@ mod json;
 mod linked;
 mod list;
 mod locks;
+mod money;
 mod open_chat;
 mod packets;
 mod pictures;
