@@ -123,8 +123,19 @@ pub trait Shelf: Send {
     /// will do.
     fn old_form(&mut self, whole: bool) -> Result<Option<Vec<u8>>>;
     fn keep_old_form(&mut self, text: Vec<u8>) -> Result<()>;
+    /// The file `record` has them in that form. It gets a second name there, which takes next to no room.
+    fn old_form_is(&mut self, _record: &str) -> Result<()> {
+        Ok(())
+    }
     /// It can't be read.
     fn put_old_form_aside(&mut self, now: i64) -> Result<()>;
+
+    /// How much room there is for more, in bytes, where that can be told.
+    fn room(&self) -> Option<u64> {
+        None
+    }
+    /// Leaves no log file behind at the end of the turn.
+    fn empty_log(&mut self) {}
 }
 
 /// Conversations in memory. Each turn's changes are handed over as blocks: one of the heads, and one for every 256 rows,

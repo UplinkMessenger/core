@@ -65,7 +65,7 @@ void main() {
   test('a file that is no database is put aside as it is, and one that can not be opened refused', () async {
     final file = File('${folder.path}/chats')..writeAsStringSync('not one' * 999);
     final core = Core(_Seat());
-    expect(await core.chatsBegin(file: file.path, base: 0, again: false), isTrue);
+    expect(await core.chatsBegin(file: file.path, base: 0, again: false), (read: true, needs: null));
     final aside = folder.listSync().whereType<File>().singleWhere((it) => it.path.contains('.unreadable-'));
     expect(aside.readAsStringSync(), 'not one' * 999);
     await expectLater(core.chatsBegin(file: folder.path, base: 0, again: false), throwsA(isA<CoreRefusal>()));

@@ -1561,6 +1561,7 @@ dependencies = [
  "jni",
  "jpeg-encoder",
  "k256",
+ "libc",
  "libcrux-ml-kem",
  "memchr",
  "p256",

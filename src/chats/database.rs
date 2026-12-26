@@ -1,5 +1,5 @@
 //! Conversations in the device's database: a row for each, and one for every message.
-use super::carry::OURS;
+use super::carry::{OURS, is_ours};
 use super::shelf::{ChatState, Head, Placed, Row, Shelf};
 use crate::blocks::Block;
 use crate::database::{self, beside};
@@ -41,6 +41,21 @@ pub struct Database {
     it: database::Database,
     /// The file that has them in the form of before.
     old_form: Option<PathBuf>,
+}
+
+/// The text in the file at `path`, or as much of its beginning as shows whose it is. None where there is none.
+fn text_of(path: &Path, whole: bool) -> io::Result<Option<Vec<u8>>> {
+    let read = || {
+        let mut text = Vec::new();
+        File::open(path)?.take(if whole { u64::MAX } else { OURS.len() as u64 }).read_to_end(&mut text)?;
+        Ok(Some(text))
+    };
+    read().or_else(|error: io::Error| if error.kind() == ErrorKind::NotFound { Ok(None) } else { Err(error) })
+}
+
+/// Whether another version wrote what is in `old_form`, or there is no database at `file` that has it.
+pub fn left_over(file: &Path, old_form: &Path) -> bool {
+    matches!(text_of(old_form, false), Ok(Some(text)) if !is_ours(&text) || !file.exists())
 }
 
 impl Database {
@@ -164,24 +179,48 @@ impl Shelf for Database {
     }
 
     fn old_form(&mut self, whole: bool) -> io::Result<Option<Vec<u8>>> {
-        let Some(path) = &self.old_form else { return Ok(None) };
-        let read = || {
-            let mut text = Vec::new();
-            File::open(path)?.take(if whole { u64::MAX } else { OURS.len() as u64 }).read_to_end(&mut text)?;
-            Ok(Some(text))
-        };
-        read().or_else(|error: io::Error| if error.kind() == ErrorKind::NotFound { Ok(None) } else { Err(error) })
+        self.old_form.as_ref().map_or(Ok(None), |path| text_of(path, whole))
     }
     fn keep_old_form(&mut self, text: Vec<u8>) -> io::Result<()> {
         let Some(path) = &self.old_form else { return Ok(()) };
         // Written beside its place and then put there, so that there is always a whole one.
         let new = beside(path, ".new");
-        let mut file = File::create(&new)?;
-        file.write_all(&text)?;
-        file.sync_all()?;
-        fs::rename(new, path)
+        // One that was left there may be a second name of the record's.
+        let _ = fs::remove_file(&new);
+        let write = || {
+            let mut file = File::create_new(&new)?;
+            file.write_all(&text)?;
+            #[cfg(test)]
+            super::tests::old_form_fits()?;
+            file.sync_all()?;
+            drop(file);
+            fs::rename(&new, path)
+        };
+        write().inspect_err(|_| {
+            // Half of one is of no use, and takes room.
+            let _ = fs::remove_file(&new);
+        })?;
+        #[cfg(test)]
+        super::tests::old_form_is_there();
+        Ok(())
+    }
+    fn old_form_is(&mut self, record: &str) -> io::Result<()> {
+        let Some(path) = &self.old_form else { return Ok(()) };
+        let new = beside(path, ".new");
+        fs::hard_link(record, &new)?;
+        fs::rename(&new, path)?;
+        // It stays where the two were the same file already.
+        let _ = fs::remove_file(&new);
+        Ok(())
     }
     fn put_old_form_aside(&mut self, now: i64) -> io::Result<()> {
         self.old_form.as_ref().map_or(Ok(()), |path| fs::rename(path, beside(path, &format!(".unreadable-{now}"))))
+    }
+
+    fn room(&self) -> Option<u64> {
+        self.old_form.as_deref().and_then(database::room_beside)
+    }
+    fn empty_log(&mut self) {
+        self.it.empty_log();
     }
 }

@@ -663,7 +663,7 @@ pub mod tests {
             self.turn(|core| _know(core, kept, blocks));
             self.turn(crate::rail::rail_begin);
             let file = self.file.clone();
-            self.turn(|core| crate::chats::chats_begin(core, file.as_deref(), None, 0, None, false)).unwrap();
+            self.turn(|core| crate::chats::chats_begin(core, file.as_deref(), None, 0, None, None, false)).unwrap();
             self.turn(|core| crate::spaces::room::rooms_begin(core, None)).unwrap();
             self.turn(|core| crate::spaces::room::rooms_names(core, vec![], vec![], "Member {id}"));
         }

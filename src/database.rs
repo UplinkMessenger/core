@@ -1,5 +1,6 @@
 //! The database of a device: one file, in which every engine has tables of its own. All that a turn changes in it, by
 //! whichever engine, is kept together or not at all.
+use crate::calls::Refusal;
 use rusqlite::{Connection, ErrorCode, OptionalExtension, Params, Result, Row, ffi};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -29,22 +30,56 @@ struct File {
     it: Connection,
     /// Whether anything was changed since the last commit.
     begun: bool,
+    /// Whether its log is to be emptied once that is kept.
+    empties: bool,
+}
+
+impl File {
+    /// Whether the database can take in what is in its log. Tried without, that takes what room there is and comes to
+    /// nothing.
+    fn has_room_for_log(&self) -> bool {
+        let Some(path) = self.it.path().map(Path::new) else { return true };
+        let log = std::fs::metadata(beside(path, "-wal")).map_or(0, |it| it.len());
+        room_beside(path).is_none_or(|room| room > log)
+    }
+}
+
+/// What came of using it. A disk that takes no more, or a file that is not there for it just now, ends the turn
+/// ([`Refusal::stop`]): the core is opened again with all but that. Anything else is damage, or a mistake.
+#[track_caller]
+fn went<T>(it: Result<T>) -> T {
+    use ErrorCode::{CannotOpen, DatabaseBusy, DatabaseLocked, DiskFull, PermissionDenied, ReadOnly, SystemIoFailure};
+    match it {
+        Ok(it) => it,
+        Err(error) => match error.sqlite_error_code() {
+            Some(DiskFull | SystemIoFailure | CannotOpen | ReadOnly | PermissionDenied | DatabaseBusy | DatabaseLocked) => refusal(&error).stop(),
+            _ => panic!("the database can't be used: {error}"),
+        },
+    }
+}
+
+/// What is said of it names no file, and nothing that is in it.
+fn refusal(error: &rusqlite::Error) -> Refusal {
+    match error {
+        _ if error.sqlite_error_code() == Some(ErrorCode::DiskFull) => Refusal::full(),
+        rusqlite::Error::SqliteFailure(code, _) => Refusal(code.to_string()),
+        _ => Refusal(error.to_string()),
+    }
 }
 
 impl Database {
     /// The one at `path`, made where there is none; one in memory where no path is given. A damaged one is put aside,
     /// named by when that was, and another made. `again`: a turn failed, so all of it is looked at.
-    pub fn open(path: Option<&Path>, now: i64, again: bool) -> Result<Self, String> {
+    pub fn open(path: Option<&Path>, now: i64, again: bool) -> std::result::Result<Self, Refusal> {
         let went = match (open(path, again), path) {
             (Err(error), Some(at)) if matches!(error.sqlite_error_code(), Some(ErrorCode::NotADatabase | ErrorCode::DatabaseCorrupt)) => {
-                put_aside(at, now).map_err(|error| error.to_string())?;
+                put_aside(at, now)?;
                 open(path, again)
             }
             (went, _) => went,
         };
-        // What the database says names no file, and nothing that is in it.
-        let it = went.map_err(|error| error.to_string())?.ok_or("it was written by a newer version")?;
-        Ok(Self(Arc::new(Mutex::new(File { it, begun: false }))))
+        let it = went.map_err(|error| refusal(&error))?.ok_or_else(|| Refusal("it was written by a newer version".into()))?;
+        Ok(Self(Arc::new(Mutex::new(File { it, begun: false, empties: false }))))
     }
 
     fn file(&self) -> MutexGuard<'_, File> {
@@ -60,28 +95,67 @@ impl Database {
             }
             file.it.prepare_cached(sql)?.execute(with)
         };
-        // A disk that takes no more ends the turn. The core is opened again with all but that.
-        change().expect("the database takes a change");
+        went(change());
     }
 
     pub fn find<T>(&self, sql: &str, with: impl Params, read: impl FnMut(&Row) -> Result<T>) -> Vec<T> {
         let find = || self.file().it.prepare_cached(sql)?.query_map(with, read)?.collect::<Result<_>>();
-        find().expect("the database can be read")
+        went(find())
     }
 
     /// The first that is found.
     pub fn one<T>(&self, sql: &str, with: impl Params, read: impl FnOnce(&Row) -> Result<T>) -> Option<T> {
         let find = || self.file().it.prepare_cached(sql)?.query_row(with, read).optional();
-        find().expect("the database can be read")
+        went(find())
     }
 
     /// Has everything kept that was changed since the last time, by all that have a hold on it.
     pub fn commit(&self) {
         let mut file = self.file();
         if std::mem::take(&mut file.begun) {
-            file.it.execute_batch("COMMIT").expect("the database keeps a turn");
+            went(file.it.execute_batch("COMMIT"));
+        }
+        if std::mem::take(&mut file.empties) && file.has_room_for_log() {
+            // Where it can't be done now, the next time does as well.
+            let _ = file.it.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()));
         }
     }
+
+    /// Has the log written into the database and emptied at the end of the turn, which leaves no log file behind.
+    pub fn empty_log(&self) {
+        self.file().empties = true;
+    }
+}
+
+/// How much room the disk has that the folder of this file is on, in bytes, where the system says so.
+pub fn room_beside(path: &Path) -> Option<u64> {
+    #[cfg(test)]
+    if let Some(room) = tests::ROOM.get() {
+        return Some(room);
+    }
+    room(path.parent()?)
+}
+
+#[cfg(unix)]
+#[allow(unsafe_code)]
+fn room(path: &Path) -> Option<u64> {
+    use std::os::unix::ffi::OsStrExt;
+    let path = std::ffi::CString::new(path.as_os_str().as_bytes()).ok()?;
+    let mut said = std::mem::MaybeUninit::<libc::statvfs>::uninit();
+    // SAFETY: the path ends in a zero, and what is said is read only where the system says that it did.
+    let said = unsafe {
+        if libc::statvfs(path.as_ptr(), said.as_mut_ptr()) != 0 {
+            return None;
+        }
+        said.assume_init()
+    };
+    // Numbers of another size on every system.
+    #[allow(clippy::unnecessary_cast)]
+    Some((said.f_bavail as u64).saturating_mul(said.f_frsize as u64))
+}
+#[cfg(not(unix))]
+fn room(_: &Path) -> Option<u64> {
+    None
 }
 
 /// None for one that a newer version wrote, which has tables this one knows nothing of.
@@ -94,6 +168,10 @@ fn open(path: Option<&Path>, again: bool) -> Result<Option<Connection>> {
     // committed outlives the app being ended. A computer losing its power may take the last moments, and never leaves half
     // of anything.
     file.execute_batch("PRAGMA locking_mode = EXCLUSIVE; PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA secure_delete = ON;")?;
+    #[cfg(test)]
+    if let Some(pages) = tests::PAGES.get() {
+        file.pragma_update(None, "max_page_count", pages)?;
+    }
     let version: u32 = file.pragma_query_value(None, "user_version", |row| row.get(0))?;
     let Some(missing) = TABLES.get(version as usize..) else { return Ok(None) };
     if !missing.is_empty() {
@@ -125,8 +203,16 @@ pub fn beside(path: &Path, suffix: &str) -> PathBuf {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
+    use std::cell::Cell;
+
+    thread_local! {
+        /// How large a database that is opened from now on may grow, in pages, as on a full disk; and the room its disk
+        /// says that it has.
+        pub static PAGES: Cell<Option<u32>> = const { Cell::new(None) };
+        pub static ROOM: Cell<Option<u64>> = const { Cell::new(None) };
+    }
 
     #[test]
     fn one_from_before_an_engine_had_tables_is_given_them_and_keeps_the_rest() {
@@ -142,6 +228,12 @@ mod tests {
             assert_eq!(it.one("PRAGMA user_version", [], |row| row.get(0)), Some(TABLES.len() as i64));
         }
         std::fs::remove_file(&path).unwrap();
+    }
+
+    #[test]
+    fn the_system_says_how_much_room_there_is() {
+        assert_eq!(room_beside(&std::env::temp_dir().join("any")).is_some_and(|room| room > 0), cfg!(unix));
+        assert_eq!(room_beside("/there is/no such folder".as_ref()), None);
     }
 
     #[test]

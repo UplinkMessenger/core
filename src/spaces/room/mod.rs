@@ -56,7 +56,7 @@ calls! {
         /// without one, in the blocks the core began with.
         pub fn rooms_begin(core: &mut Core, file: Option<&str>) -> Result<(), Refusal> {
             *core.rooms = Rooms::default();
-            core.rooms.shelves = Some(open(core, file).map_err(Refusal)?);
+            core.rooms.shelves = Some(open(core, file)?);
             Ok(())
         }
         /// Tells which ids people had before, each with the one it is now; and what someone is called whose name is unfit to
@@ -390,7 +390,7 @@ struct At<'a> {
 type After = Box<dyn FnOnce(&mut Core, u32) + Send>;
 
 #[cfg(not(target_family = "wasm"))]
-fn open(core: &mut Core, file: Option<&str>) -> Result<Shelves, String> {
+fn open(core: &mut Core, file: Option<&str>) -> Result<Shelves, Refusal> {
     use crate::database::Database;
     if let (None, Some(file)) = (&core.database, file) {
         core.database = Some(Database::open(Some(file.as_ref()), core.now, false)?);
@@ -398,12 +398,12 @@ fn open(core: &mut Core, file: Option<&str>) -> Result<Shelves, String> {
     core.database.clone().map_or_else(|| in_memory(&mut core.blocks), |it| Ok(Shelves::in_database(it)))
 }
 #[cfg(target_family = "wasm")]
-fn open(core: &mut Core, _: Option<&str>) -> Result<Shelves, String> {
+fn open(core: &mut Core, _: Option<&str>) -> Result<Shelves, Refusal> {
     in_memory(&mut core.blocks)
 }
-fn in_memory(blocks: &mut Vec<Block>) -> Result<Shelves, String> {
+fn in_memory(blocks: &mut Vec<Block>) -> Result<Shelves, Refusal> {
     let most = if cfg!(target_family = "wasm") { FEW } else { MOST };
-    Ok(Shelves::in_blocks(&take_own(blocks, is_own), most).ok_or("what was kept can't be read")?)
+    Shelves::in_blocks(&take_own(blocks, is_own), most).ok_or_else(|| Refusal("what was kept can't be read".into()))
 }
 
 /// Does something in a room. None where it is gone.
