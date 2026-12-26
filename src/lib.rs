@@ -4,6 +4,7 @@
 //! Rust that knows of none of the three but the `calls!` it is listed in.
 #![deny(unsafe_code)]
 
+mod account;
 pub mod bindings;
 pub mod calls;
 mod chats;

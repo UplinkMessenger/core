@@ -16,7 +16,7 @@ mod sync;
 mod tests;
 mod uploads;
 
-use crate::crypto::hmac;
+use crate::crypto::derive;
 use crate::files::hex;
 use crate::spaces::unhex;
 
@@ -44,18 +44,14 @@ impl Place {
     /// None for what is no seed.
     pub fn of(seed: &str) -> Option<Self> {
         let seed = unhex(seed).filter(|it| it.len() == 32)?;
-        let made = |what| made(&seed, what);
+        let made = |what| derive(&seed, what);
         Some(Self { room: hex(&made("files room")[..16]), token: hex(&made("files token")), key: made("files key") })
     }
 }
 
-fn made(from: &[u8], what: &str) -> Vec<u8> {
-    hmac(from, format!("ghost-net {what}\x01").as_bytes())
-}
-
 /// The seed of the files an account keeps for itself, from the key its devices share.
 pub fn seed_of_own(shared_key: &[u8]) -> String {
-    hex(&made(shared_key, "my files seed"))
+    hex(&derive(shared_key, "my files seed"))
 }
 
 /// The private key that every device of an account writes to its own files with. One key for all, since the relay lets a
@@ -64,7 +60,7 @@ pub fn seed_of_own(shared_key: &[u8]) -> String {
 pub fn key_of_own(seed: &str) -> Option<Vec<u8>> {
     // One under the curve's order. What is made is brought under it and never refused.
     const MOST: [u128; 2] = [0xffff_ffff_0000_0000_ffff_ffff_ffff_ffff, 0xbce6_faad_a717_9e84_f3b9_cac2_fc63_2550];
-    let made: [u8; 32] = made(&unhex(seed)?, "my files signer").try_into().ok()?;
+    let made: [u8; 32] = derive(&unhex(seed)?, "my files signer").try_into().ok()?;
     let [mut high, mut low] = [&made[..16], &made[16..]].map(|it| u128::from_be_bytes(it.try_into().expect("half of it")));
     if [high, low] >= MOST {
         let (rest, less) = low.overflowing_sub(MOST[1]);

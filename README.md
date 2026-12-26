@@ -50,6 +50,7 @@ Two things live in one so far: the order of the app's rail ([src/rail.rs](src/ra
 | --- | --- |
 | [src/packets](src/packets/) | What goes from one device to another: how it is sealed, cut and joined, and what came before |
 | [src/relays](src/relays/) | A connection to a relay, which relays there are, and which to use |
+| [src/account](src/account/) | What one account's devices keep the same: which of two changes stays, and how the relay keeps it sealed |
 | [src/signed](src/signed/) | What an account signs for others to believe: where it lives, that it moved, whom it vouches for |
 | [src/chats](src/chats/) | Conversations with friends |
 | [src/spaces](src/spaces/) | What is said in a space and who may say it, and what a device keeps of it |

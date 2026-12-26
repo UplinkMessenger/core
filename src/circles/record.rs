@@ -7,7 +7,7 @@
 //! a list that had them.
 use super::pay::Terms;
 use super::rights::{Exceptions, Role, exceptions, given, roles};
-use crate::crypto::{hmac, is_key, name_of, sha256, verify};
+use crate::crypto::{derive, is_key, name_of, sha256, verify};
 use crate::files::{hex, is_hex, unhex};
 use crate::json;
 use crate::json::{Json, Map};
@@ -593,5 +593,5 @@ pub struct Channel {
 
 /// One of the things a seed comes to.
 pub(crate) fn derived(seed: &str, what: &str) -> Vec<u8> {
-    hmac(&unhex(seed).unwrap_or_default(), format!("ghost-net {what}\u{1}").as_bytes())
+    derive(&unhex(seed).unwrap_or_default(), what)
 }

@@ -22,6 +22,8 @@ pub use seals::CALLS as SEALS;
 pub use seals::{hkdf, hmac, keccak256, seal, seal_at, sha256, unseal};
 pub use stretch::CALLS as STRETCH;
 pub use stretch::pbkdf2;
+#[cfg(test)]
+pub use stretch::words_seed;
 
 /// The name an account or a device goes by: the start of its key's hash, 32 hex digits. None for what can be no key of one.
 pub fn name_of(key: &[u8]) -> Option<String> {
@@ -36,6 +38,11 @@ pub fn is_key(text: &str) -> bool {
 /// Whether `signature` is over `words` by the holder of `key`, and `name` is the one that key goes by.
 pub fn signed_by(name: &str, key: &[u8], words: &[u8], signature: &[u8]) -> bool {
     name_of(key).as_deref() == Some(name) && verify(key, words, signature)
+}
+
+/// A key for one purpose, named, out of a key that has others.
+pub fn derive(key: &[u8], purpose: &str) -> Vec<u8> {
+    hmac(key, format!("ghost-net {purpose}\u{1}").as_bytes())
 }
 
 /// Random bytes that were never anyone else's. A test may say what they are ([`tests::fix`]).

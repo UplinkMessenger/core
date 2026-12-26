@@ -214,7 +214,7 @@ pub(super) fn pair(id: &str, room: &str, card: &str, own: &[u8]) -> Option<Vec<u
     let (key, signature) = rest.split_at(33);
     (name_of(account)? == id && verify(account, &words(room, key), signature)).then_some(())?;
     let shared = conversation_key(own, key)?;
-    Some(crate::crypto::hmac(&shared, format!("ghost-net whisper v1|{room}\u{1}").as_bytes()))
+    Some(crate::crypto::derive(&shared, &format!("whisper v1|{room}")))
 }
 
 /// What is said of a whisper, or in it.

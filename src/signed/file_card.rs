@@ -1,6 +1,6 @@
 //! Files sent to a friend, as the words that go: a line anyone can read, and under it where the files are and their keys.
 use super::is_hex;
-use crate::crypto::hmac;
+use crate::crypto::derive;
 use crate::files::hex;
 use crate::json;
 use crate::json::Json;
@@ -73,7 +73,7 @@ pub fn picture_room(files: usize) -> usize {
 
 /// The seed of the space an account keeps the files it sends friends in, from the key its devices share.
 pub fn seed_of_sent(shared_key: &[u8]) -> String {
-    hex(&hmac(shared_key, b"ghost-net friend files seed\x01"))
+    hex(&derive(shared_key, "friend files seed"))
 }
 
 /// How large a file is, in words.

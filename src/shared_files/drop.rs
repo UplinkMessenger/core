@@ -6,7 +6,7 @@
 //! friend is verified, and, for this account's own packets, whether the device is one of its own. [`Drop::close`] ends all of
 //! it as soon as one of them isn't so.
 use crate::crypto::p256::{conversation_key, new_key, public_key};
-use crate::crypto::{BOUND, hmac, random, seal, unseal};
+use crate::crypto::{BOUND, derive, random, seal, unseal};
 use crate::files::hex;
 use crate::files::is_hex;
 use crate::json;
@@ -328,7 +328,7 @@ fn key_of(packet: &Json) -> Option<&str> {
 fn shared(location: bool, session: &Session, other: &str, bound: &str) -> Option<Vec<u8>> {
     let secret = zeroize::Zeroizing::new(conversation_key(&session.key, &base64::exactly::<33>(other)?)?);
     let kind = if location { "pin" } else { "drop" };
-    Some(hmac(&secret, format!("ghost-net {kind}/v1/{bound}\x01").as_bytes()))
+    Some(derive(&secret, &format!("{kind}/v1/{bound}")))
 }
 
 /// Something that arrived.
