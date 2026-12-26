@@ -26,7 +26,7 @@ wire! {
         pub watch: u32,
         pub what: Vec<u8>,
     }
-    /// A question for whoever runs the core, by its place in [`QUESTIONS`].
+    /// A question for whoever runs the core, by its place in [`QUESTIONS`]. Nobody waits for an answer to ticket 0.
     pub struct Asked {
         pub ticket: u32,
         pub question: u32,
@@ -83,30 +83,43 @@ calls! {
 const PATIENCE: i64 = 60_000;
 
 /// What is asked of whoever runs the core. Each is asked as a function, whose `then` has the answer in a later turn, or
-/// none where it could not be done or was too long in coming.
+/// none where it could not be done or was too long in coming. One that gives nothing back is only told.
 macro_rules! questions {
-    ($( $(#[doc = $doc:literal])* pub fn $name:ident($($arg:ident: $t:ty),*) -> $r:ty; )*) => {
-        $(
-            $(#[doc = $doc])*
-            pub fn $name(core: &mut Core, $($arg: $t,)* then: impl FnOnce(&mut Core, Option<$r>) + Send + 'static) {
-                let mut given = Out::default();
-                $( $arg.put(&mut given); )*
-                core.ask(stringify!($name), given.0, Box::new(|core, said| then(core, said.and_then(|said| Take::take(&mut In::new(said))))));
-            }
-        )*
+    ($( $(#[doc = $doc:literal])* pub fn $name:ident($($arg:ident: $t:ty),*) $(-> $r:ty)?; )*) => {
+        $( questions!(@ask [$($doc)*] $name($($arg: $t),*) $(-> $r)?); )*
         pub static QUESTIONS: &[Question] = &[$( Question {
             name: stringify!($name),
             doc: concat!($($doc, "\n"),*),
-            shape: |book| (vec![$( (stringify!($arg), <$t as wire::Shaped>::shape(book)) ),*], <$r as wire::Shaped>::shape(book)),
+            shape: |book| (vec![$( (stringify!($arg), <$t as wire::Shaped>::shape(book)) ),*], questions!(@shape book $($r)?)),
         } ),*];
     };
+    (@ask [$($doc:literal)*] $name:ident($($arg:ident: $t:ty),*) -> $r:ty) => {
+        $(#[doc = $doc])*
+        pub fn $name(core: &mut Core, $($arg: $t,)* then: impl FnOnce(&mut Core, Option<$r>) + Send + 'static) {
+            let mut given = Out::default();
+            $( $arg.put(&mut given); )*
+            let then: Then = Box::new(|core, said| then(core, said.and_then(|said| Take::take(&mut In::new(said)))));
+            core.ask(stringify!($name), given.0, Some(then));
+        }
+    };
+    (@ask [$($doc:literal)*] $name:ident($($arg:ident: $t:ty),*)) => {
+        $(#[doc = $doc])*
+        pub fn $name(core: &mut Core, $($arg: $t),*) {
+            let mut given = Out::default();
+            $( $arg.put(&mut given); )*
+            core.ask(stringify!($name), given.0, None);
+        }
+    };
+    (@shape $book:ident) => { { let _ = $book; None } };
+    (@shape $book:ident $r:ty) => { Some(<$r as wire::Shaped>::shape($book)) };
 }
 
 /// A question as it looks from outside.
 pub struct Question {
     pub name: &'static str,
     pub doc: &'static str,
-    pub shape: fn(&mut wire::Book) -> calls::Said,
+    /// What is given, and what is given back.
+    pub shape: fn(&mut wire::Book) -> (calls::Given, Option<wire::Shape>),
 }
 
 questions! {
@@ -178,9 +191,14 @@ struct Waiting {
     then: Then,
 }
 
+/// What a watch has to show, and whether it is asked for the first time.
+type Show = fn(&Core, bool, &mut In<'_>, &mut Out) -> Outcome;
+
 struct Watch {
     id: u32,
-    show: fn(&Core, &mut In<'_>, &mut Out) -> Outcome,
+    /// It says what changed, or nothing. Until it has said all there is, it is asked for that.
+    feed: bool,
+    show: Show,
     given: Vec<u8>,
     shown: Option<Vec<u8>>,
     /// Which parts that was worked out from.
@@ -215,12 +233,15 @@ impl Core {
         self.timers.contains_key(name)
     }
 
-    fn ask(&mut self, question: &str, given: Vec<u8>, then: Then) {
-        self.questions += 1;
-        let ticket = self.questions;
+    fn ask(&mut self, question: &str, given: Vec<u8>, then: Option<Then>) {
         let question = QUESTIONS.iter().position(|it| it.name == question).expect("a question of the list") as u32;
+        let mut ticket = 0;
+        if let Some(then) = then {
+            self.questions += 1;
+            ticket = self.questions;
+            self.waiting.insert(ticket, Waiting { until: self.now + PATIENCE, then });
+        }
         self.to_ask.push(Asked { ticket, question, given });
-        self.waiting.insert(ticket, Waiting { until: self.now + PATIENCE, then });
     }
 
     /// Does what is due, and gives up on answers that were too long in coming.
@@ -252,12 +273,13 @@ impl Core {
             }
             self.marks().iter().for_each(|mark| mark.read.set(false));
             let mut now = Out::default();
-            assert_eq!((watch.show)(self, &mut In::new(&watch.given), &mut now), Outcome::Done, "a watch that can be read");
+            assert_eq!((watch.show)(self, watch.shown.is_none(), &mut In::new(&watch.given), &mut now), Outcome::Done, "a watch that can be read");
             watch.read = self.marks().map(|mark| mark.read.get());
-            if watch.shown.as_ref() != Some(&now.0) {
+            let silent = watch.feed && now.0.is_empty();
+            if !silent && watch.shown.as_ref() != Some(&now.0) {
                 assert!(!same, "a watch is worked out from the parts of a core and nothing else");
-                seen.push(Seen { watch: watch.id, what: now.0.clone() });
-                watch.shown = Some(now.0);
+                watch.shown = Some(if watch.feed { Vec::new() } else { now.0.clone() });
+                seen.push(Seen { watch: watch.id, what: now.0 });
             }
         }
         self.marks().iter().for_each(|mark| mark.changed.set(false));
@@ -289,10 +311,10 @@ pub fn turn(from: &mut In<'_>, out: &mut Out, what: impl FnOnce(&mut Core, &mut 
 }
 
 /// Begins a watch, a turn that goes on with the watch's number and then what `show` is given.
-pub fn watch(from: &mut In<'_>, out: &mut Out, show: fn(&Core, &mut In<'_>, &mut Out) -> Outcome) -> Outcome {
+pub fn watch(from: &mut In<'_>, out: &mut Out, feed: bool, show: Show) -> Outcome {
     turn(from, out, |core, from, _| {
         let Some(id) = u32::take(from) else { return Outcome::Unread };
-        core.watches.push(Watch { id, show, given: from.rest().to_vec(), shown: None, read: [false; PARTS] });
+        core.watches.push(Watch { id, feed, show, given: from.rest().to_vec(), shown: None, read: [false; PARTS] });
         Outcome::Done
     })
 }
@@ -419,6 +441,33 @@ pub mod tests {
         ask(1, 9, "_unwatch", |out| 9u32.put(out));
         let (_, said) = ask(1, 9, "rail_move", |out| (vec!["c:a", "c:b"].put(out), "c:b".put(out), 1i32.put(out)).2);
         assert_eq!(seen(&super::tests::parcel(&said)), []);
+    }
+
+    #[test]
+    fn a_feed_says_everything_once_and_then_what_changed() {
+        begin(4);
+        let mut request = Out::default();
+        4u32.put(&mut request);
+        6i64.put(&mut request);
+        9u32.put(&mut request);
+        let mut said = Out::default();
+        watch(&mut In::new(&request.0), &mut said, true, |core, first, _, out| {
+            let order = rail::rail(core).order;
+            match (first, core.now) {
+                (true, 6) => {}
+                (true, _) => order.put(out),
+                (false, 9) => "changed".put(out),
+                _ => {}
+            }
+            Outcome::Done
+        });
+        let heard = |said: &[u8]| parcel(said).seen.iter().map(|it| String::take(&mut In::new(&it.what)).unwrap()).collect::<Vec<_>>();
+        let moved = |now, by: i32| ask(4, now, "rail_move", |out| (vec!["c:a", "c:b"].put(out), "c:b".put(out), by.put(out)).2).1;
+        assert_eq!(heard(&said.0), [""; 0]);
+        assert_eq!(heard(&ask(4, 7, "_wake", |_| {}).1), [ORDER]);
+        assert_eq!(heard(&moved(8, -1)), [""; 0]);
+        assert_eq!(heard(&moved(9, 1)), ["changed"]);
+        assert_eq!(heard(&ask(4, 10, "_wake", |_| {}).1), [""; 0]);
     }
 
     #[test]

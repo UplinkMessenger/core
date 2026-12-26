@@ -151,7 +151,7 @@ class Core {
     } on Exception {
       done = false;
     }
-    if (opened == _opened) await _said(ticket, done ? said.written : null);
+    if (ticket != 0 && opened == _opened) await _said(ticket, done ? said.written : null);
   }
 }
 

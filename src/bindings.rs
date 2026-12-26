@@ -20,7 +20,10 @@ pub fn dart() -> String {
     };
     calls.iter().for_each(|(_, said)| meet(said, &mut given, &mut answered));
     // The other way about: the core gives, and is answered.
-    questions.iter().for_each(|(_, said)| meet(said, &mut answered, &mut given));
+    for (_, (args, answer)) in &questions {
+        args.iter().for_each(|(_, shape)| reach(shape, &book, &mut answered));
+        answer.iter().for_each(|shape| reach(shape, &book, &mut given));
+    }
     let mut to = format!(
         "// Written by `make`. Change it there.\n// ignore_for_file: type=lint\npart of '../uplink_core.dart';\n\nconst _contract = {:#010x};\n",
         contract()
@@ -28,7 +31,8 @@ pub fn dart() -> String {
     for (name, record) in &book {
         named(&mut to, name, record, given.contains(name), answered.contains(name));
     }
-    let (running, plain): (Vec<_>, Vec<_>) = calls.iter().enumerate().partition(|(_, (call, _))| matches!(call.way, Way::Turn | Way::Watch));
+    let (running, plain): (Vec<_>, Vec<_>) =
+        calls.iter().enumerate().partition(|(_, (call, _))| matches!(call.way, Way::Turn | Way::Watch | Way::Feed));
     for (number, (call, said)) in plain {
         function(&mut to, number, call, said);
     }
@@ -42,13 +46,16 @@ pub fn dart() -> String {
     for (question, (args, answer)) in &questions {
         to.push('\n');
         doc(&mut to, question.doc);
-        writeln!(to, "Future<{}> {}{};", kind(answer), camel(question.name), taken(args)).unwrap();
+        let gives = answer.as_ref().map_or("void".into(), |answer| format!("Future<{}>", kind(answer)));
+        writeln!(to, "{gives} {}{};", camel(question.name), taken(args)).unwrap();
     }
     to.push_str("}\n\nFuture<void> _ask(Host host, int question, In i, Out o) async {\n  switch (question) {\n");
     for (number, (question, (args, answer))) in questions.iter().enumerate() {
         let each: Vec<_> =
             args.iter().map(|(name, shape)| if args.len() > 2 { format!("{}: {}", camel(name), read(shape)) } else { read(shape) }).collect();
-        writeln!(to, "    case {number}:\n      {};", put(answer, &format!("await host.{}({})", camel(question.name), each.join(", ")))).unwrap();
+        let asked = format!("host.{}({})", camel(question.name), each.join(", "));
+        let line = answer.as_ref().map_or(asked.clone(), |answer| put(answer, &format!("await {asked}")));
+        writeln!(to, "    case {number}:\n      {line};").unwrap();
     }
     to.push_str("  }\n}\n");
     to
@@ -132,7 +139,7 @@ fn function(to: &mut String, number: usize, call: &Call, (args, answer): &Said) 
         Way::Now => (answered, "_door.call"),
         Way::Aside => (format!("Future<{answered}>"), "_door.ask"),
         Way::Turn => (format!("Future<{answered}>"), "_turn"),
-        Way::Watch => (format!("Stream<{answered}>"), "_watch"),
+        Way::Watch | Way::Feed => (format!("Stream<{answered}>"), "_watch"),
     };
     let puts: Vec<_> = args.iter().map(|(name, shape)| put(shape, &camel(name))).collect();
     let writes = match puts.as_slice() {

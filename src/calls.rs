@@ -29,10 +29,14 @@ pub enum Way {
     Turn,
     /// By a core that is running, now and whenever the answer is another.
     Watch,
+    /// By a core that is running, with everything now and with what changed after each turn that changed any.
+    Feed,
 }
 
-/// The name and shape of each thing given, and the shape of the answer.
-pub type Said = (Vec<(&'static str, Shape)>, Shape);
+/// The name and shape of each thing given.
+pub type Given = Vec<(&'static str, Shape)>;
+/// That, and the shape of the answer.
+pub type Said = (Given, Shape);
 
 /// How a request went: the first four bytes of every answer.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -86,20 +90,23 @@ impl<T: Put> Answer for Result<T, Refusal> {
     }
 }
 
-/// The calls of one part of the core, each group answered in a [`Way`] of its own. Those in `turn` and `watch` are given
-/// the core they are asked of before anything else.
+/// The calls of one part of the core, each group answered in a [`Way`] of its own. Those in `turn`, `watch` and `feed` are
+/// given the core they are asked of before anything else, and those in `feed` then whether this is the first time, when they
+/// say everything. After that they say what the last turn changed, or none.
 #[macro_export]
 macro_rules! calls {
-    ($(now { $($now:tt)* })? $(aside { $($aside:tt)* })? $(turn { $($turn:tt)* })? $(watch { $($watch:tt)* })?) => {
+    ($(now { $($now:tt)* })? $(aside { $($aside:tt)* })? $(turn { $($turn:tt)* })? $(watch { $($watch:tt)* })? $(feed { $($feed:tt)* })?) => {
         $($($now)*)?
         $($($aside)*)?
         $($($turn)*)?
         $($($watch)*)?
+        $($($feed)*)?
         pub static CALLS: &[&[$crate::calls::Call]] = &[
             $($crate::calls!(@plain Now $($now)*),)?
             $($crate::calls!(@plain Aside $($aside)*),)?
             $($crate::calls!(@turn $($turn)*),)?
             $($crate::calls!(@watch $($watch)*),)?
+            $($crate::calls!(@feed $($feed)*),)?
         ];
     };
     (@plain $way:ident $( $(#[doc = $doc:literal])* pub fn $name:ident($($arg:ident: $t:ty),* $(,)?) $(-> $r:ty)? $body:block )*) => {
@@ -115,9 +122,15 @@ macro_rules! calls {
         })) ),*]
     };
     (@watch $( $(#[doc = $doc:literal])* pub fn $name:ident($core:ident: &Core $(, $arg:ident: $t:ty)* $(,)?) -> $r:ty $body:block )*) => {
-        &[$( $crate::calls!(@call Watch [$($doc)*] $name [$($arg: $t),*] [$r] |from, out| $crate::running::watch(from, out, |$core, from, out| {
+        &[$( $crate::calls!(@call Watch [$($doc)*] $name [$($arg: $t),*] [$r] |from, out| $crate::running::watch(from, out, false, |$core, _, from, out| {
             $crate::calls!(@take from $($arg: $t),*);
             $crate::calls::Answer::write($name($core $(, $arg)*), out)
+        })) ),*]
+    };
+    (@feed $( $(#[doc = $doc:literal])* pub fn $name:ident($core:ident: &Core, $first:ident: bool $(, $arg:ident: $t:ty)* $(,)?) -> Option<$r:ty> $body:block )*) => {
+        &[$( $crate::calls!(@call Feed [$($doc)*] $name [$($arg: $t),*] [$r] |from, out| $crate::running::watch(from, out, true, |$core, $first, from, out| {
+            $crate::calls!(@take from $($arg: $t),*);
+            $name($core, $first $(, $arg)*).map_or($crate::calls::Outcome::Done, |said| $crate::calls::Answer::write(said, out))
         })) ),*]
     };
     (@take $from:ident $($arg:ident: $t:ty),*) => {
