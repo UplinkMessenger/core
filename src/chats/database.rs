@@ -1,7 +1,7 @@
 //! Conversations in a database of the device's own: one file, a row for every message.
 use super::shelf::{Block, ChatState, Head, Placed, Row, Shelf};
-use rusqlite::{Connection, OptionalExtension, Params, Result, params};
-use std::path::Path;
+use rusqlite::{Connection, ErrorCode, OptionalExtension, Params, Result, params};
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 /// Raised by whoever changes the tables, who also says how one of the number before becomes one of this.
@@ -31,9 +31,10 @@ pub struct Database {
 }
 
 impl Database {
-    /// The one at `path`, made where there is none; one in memory where no path is given.
-    pub fn open(path: Option<&Path>) -> Result<Self, String> {
-        let open = || -> Result<Result<Connection, String>> {
+    /// The one at `path`, made where there is none; one in memory where no path is given. A damaged one is put aside,
+    /// named by when that was, and another made.
+    pub fn open(path: Option<&Path>, now: i64) -> Result<Self, String> {
+        let open = || -> Result<Result<Self, String>> {
             let file = path.map_or_else(Connection::open_in_memory, Connection::open)?;
             file.busy_timeout(Duration::from_secs(2))?;
             file.set_prepared_statement_cache_capacity(32);
@@ -47,11 +48,17 @@ impl Database {
             if version == 0 {
                 file.execute_batch(&format!("BEGIN; {TABLES} PRAGMA user_version = {VERSION}; COMMIT;"))?;
             }
-            Ok(Ok(file))
+            Ok(Ok(Self { file, begun: false }))
+        };
+        let went = match (open(), path) {
+            (Err(error), Some(path)) if matches!(error.sqlite_error_code(), Some(ErrorCode::NotADatabase | ErrorCode::DatabaseCorrupt)) => {
+                put_aside(path, now).map_err(|error| error.to_string())?;
+                open()
+            }
+            (went, _) => went,
         };
         // What the database says names no file, and nothing that is in it.
-        let file = open().map_err(|error| error.to_string())??;
-        Ok(Self { file, begun: false })
+        went.map_err(|error| error.to_string())?
     }
 
     fn change(&mut self, sql: &str, with: impl Params) {
@@ -70,6 +77,18 @@ impl Database {
         let find = || -> Result<Vec<_>> { self.file.prepare_cached(&format!("{ROW} {how}"))?.query_map(with, placed)?.collect() };
         find().expect("the database can be read")
     }
+}
+
+/// Names the database at `path` and what SQLite keeps beside it otherwise, for someone to look at.
+fn put_aside(path: &Path, now: i64) -> std::io::Result<()> {
+    for beside in ["", "-wal", "-shm"] {
+        let named = |suffix: &str| PathBuf::from([path.as_os_str(), suffix.as_ref(), beside.as_ref()].join("".as_ref()));
+        let file = named("");
+        if file.exists() {
+            std::fs::rename(file, named(&format!(".unreadable-{now}")))?;
+        }
+    }
+    Ok(())
 }
 
 fn placed(row: &rusqlite::Row) -> Result<Placed> {

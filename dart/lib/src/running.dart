@@ -99,6 +99,15 @@ class Core {
     );
   }
 
+  /// Ends it. The files it had open are let go once this is done, and nothing is kept or shown from now on.
+  Future<void> end() {
+    final ended = _end();
+    _opened++;
+    _timer?.cancel();
+    _watches.clear();
+    return ended;
+  }
+
   /// A turn that fails, for a test of what comes after.
   Future<void> debugFail() => _turn(0xffffffff, (_) {}, (_) {});
 

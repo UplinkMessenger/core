@@ -58,6 +58,17 @@ void main() {
     expect(seen.last, '["c:a","c:b"]');
   });
 
+  test('one that has ended keeps and shows nothing more', () async {
+    final seat = _Seat(), seen = <String>[];
+    seat.core.rail().listen((rail) => seen.add(rail.order));
+    await seat.core.railPlace(present: _both, id: 'c:a');
+    final kept = {...seat.kept};
+    await seat.core.end();
+    await seat.core.railPlace(present: _both, id: 'c:c');
+    expect(seat.kept, kept);
+    expect((seen.length, seat.opened), (2, 1));
+  });
+
   test('it wakes when it asked to, and asks again for what could not be done', () {
     debugCoreInline = true;
     addTearDown(() => debugCoreInline = false);

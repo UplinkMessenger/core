@@ -99,14 +99,17 @@ wire! {
 calls! {
     turn {
         /// Opens the conversations kept in the database at `file`; without one, those in the blocks the core began with,
-        /// and what changes is handed over as such. Their numbers start from `base`.
-        pub fn chats_begin(core: &mut Core, file: Option<&str>, base: i64) -> Result<(), Refusal> {
-            let shelf = open(file, &std::mem::take(&mut core.blocks)).map_err(Refusal)?;
+        /// and what changes is handed over as such. Their numbers start from `base`. False where nothing was taken in with
+        /// [`chats_import`] yet, which then comes next, whatever there is to take in. A database that is damaged is put
+        /// aside beside its place, and a new one begun.
+        pub fn chats_begin(core: &mut Core, file: Option<&str>, base: i64) -> Result<bool, Refusal> {
+            let mut shelf = open(file, &std::mem::take(&mut core.blocks), core.now).map_err(Refusal)?;
+            let had = shelf.note(IMPORTED).is_some();
             core.chats = Chats::on(shelf, base, Marks::kept(core.kept(MARKS)));
-            Ok(())
+            Ok(had)
         }
-        /// Takes in conversations as they were kept before the core had them, or as an older version has left them since.
-        /// Whether they can be read.
+        /// Takes in conversations as they were kept before the core had them, or as an older version has left them since;
+        /// `{}` for none. Whether they can be read.
         pub fn chats_import(core: &mut Core, text: &[u8]) -> bool {
             let now = core.now;
             carry::All::read(text).is_some_and(|all| {
@@ -211,12 +214,13 @@ calls! {
                 chat_delete_row(core, id);
             }
         }
-        /// Takes a message away, whatever became of it.
-        pub fn chat_delete_row(core: &mut Core, id: i64) {
-            let Some(at) = core.chats.shelf.row(id) else { return };
+        /// Takes a message away, whatever became of it. Whether it was here.
+        pub fn chat_delete_row(core: &mut Core, id: i64) -> bool {
+            let Some(at) = core.chats.shelf.row(id) else { return false };
             core.chats.shelf.drop_row(id);
             let t = core.chats.at(at.thread).expect("a row's conversation");
             core.chats.changed(t);
+            true
         }
         /// A line about a call. One that was missed is unread.
         pub fn chat_call(core: &mut Core, address: &str, body: &str, at: i64, out: bool) {
@@ -423,6 +427,8 @@ calls! {
 const NOTES: &str = "@:notes";
 /// What the person's words on them are kept under.
 const MARKS: &str = "chat_marks";
+/// Noted once what was kept before the core had them is here.
+const IMPORTED: &str = "imported";
 /// The most taken from one handover.
 const HANDED: usize = 300;
 /// How close two that say the same are where they are one message, in milliseconds.
@@ -479,14 +485,14 @@ struct Chat {
 }
 
 #[cfg(not(target_family = "wasm"))]
-fn open(file: Option<&str>, blocks: &[Block]) -> Result<Desk, String> {
+fn open(file: Option<&str>, blocks: &[Block], now: i64) -> Result<Desk, String> {
     match file {
-        Some(file) => Ok(Desk(Box::new(database::Database::open(Some(file.as_ref()))?))),
+        Some(file) => Ok(Desk(Box::new(database::Database::open(Some(file.as_ref()), now)?))),
         None => in_memory(blocks),
     }
 }
 #[cfg(target_family = "wasm")]
-fn open(_: Option<&str>, blocks: &[Block]) -> Result<Desk, String> {
+fn open(_: Option<&str>, blocks: &[Block], _: i64) -> Result<Desk, String> {
     in_memory(blocks)
 }
 fn in_memory(blocks: &[Block]) -> Result<Desk, String> {
@@ -909,11 +915,11 @@ impl Chats {
     }
 
     fn import(&mut self, all: carry::All, now: i64) {
-        let first = self.shelf.note("imported").is_none();
+        let first = self.shelf.note(IMPORTED).is_none() && self.all.is_empty();
         if !first && all.is_ours() {
             return;
         }
-        self.shelf.set_note("imported", now);
+        self.shelf.set_note(IMPORTED, now);
         for mut thread in all.threads {
             let mut head = thread.head(now);
             let rows: Vec<Row> = std::mem::take(&mut thread.rows).into_iter().map(Into::into).collect();

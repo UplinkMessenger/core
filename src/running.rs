@@ -51,6 +51,10 @@ calls! {
             *core = Core { open: true, now: core.now, kept, blocks, ..Core::default() };
             core.rail = rail::Order::kept(core);
         }
+        /// Ends, and lets go of the files it had open. The next that comes for it is a new beginning.
+        pub fn _end(core: &mut Core) {
+            *core = Core { open: true, ..Core::default() };
+        }
         /// Nothing but the time.
         pub fn _wake(_core: &mut Core) {}
         /// The answer to a question; none where it could not be done.

@@ -66,7 +66,9 @@ fn step(core: &mut Core, op: &[Value]) -> Value {
         "out" => return json!(chat_out(core, text(&op[1]), text(&op[2]), op[3].as_i64(), op[4].as_str(), state(&op[5]))),
         "state" => chat_state(core, op[1].as_i64().unwrap(), state(&op[2]).unwrap()),
         "take_back" => chat_take_back(core, op[1].as_i64().unwrap()),
-        "delete_row" => chat_delete_row(core, op[1].as_i64().unwrap()),
+        "delete_row" => {
+            chat_delete_row(core, op[1].as_i64().unwrap());
+        }
         "call" => chat_call(core, text(&op[1]), text(&op[2]), op[3].as_i64().unwrap(), op[4].as_bool().unwrap()),
         "read_up_to" => return json!(chat_read_up_to(core, text(&op[1]), op[2].as_i64().unwrap())),
         "read" => chat_read(core, id(core, &op[1])),
@@ -102,8 +104,8 @@ enum Kept {
 impl Kept {
     fn shelf(&self, device: &Device) -> Desk {
         match self {
-            Self::File(path) => open(Some(path.to_str().unwrap()), &[]).unwrap(),
-            Self::Blocks => open(None, &device.blocks()).unwrap(),
+            Self::File(path) => open(Some(path.to_str().unwrap()), &[], 0).unwrap(),
+            Self::Blocks => open(None, &device.blocks(), 0).unwrap(),
         }
     }
 }
@@ -311,7 +313,7 @@ fn what_an_older_version_went_on_with_is_taken_in_again() {
 
 #[test]
 fn many_find_room_in_one_place() {
-    for shelf in [Desk::default(), Desk(Box::new(database::Database::open(None).unwrap()))] {
+    for shelf in [Desk::default(), Desk(Box::new(database::Database::open(None, 0).unwrap()))] {
         let mut chats = Chats::on(shelf, 0, Marks::default());
         let t = chats.thread("@maya", 0);
         let mut times: Vec<i64> = (0..300).map(|n| n * 10_000).collect();
@@ -374,14 +376,35 @@ fn a_turn_that_fails_leaves_nothing_behind() {
 }
 
 #[test]
-fn a_database_that_is_none_or_newer_is_refused() {
+fn a_damaged_database_is_put_aside_and_a_newer_one_refused() {
     let folder = Folder::new("refused");
-    std::fs::write(folder.file("text"), "no database, but long enough to be looked at as one".repeat(99)).unwrap();
-    assert!(open(Some(&folder.file("text")), &[]).is_err());
-    drop(open(Some(&folder.file("newer")), &[]).unwrap());
+    let begin = |name: &str| Device::new([]).turn(|core| chats_begin(core, Some(&folder.file(name)), 0));
+    let text = "no database, but long enough to be looked at as one".repeat(99);
+    std::fs::write(folder.file("text"), &text).unwrap();
+    assert_eq!(begin("text").ok(), Some(false));
+    assert_eq!(std::fs::read_to_string(folder.file("text.unreadable-0")).unwrap(), text);
+
+    assert_eq!(begin("newer").ok(), Some(false));
     rusqlite::Connection::open(folder.file("newer")).unwrap().pragma_update(None, "user_version", 99).unwrap();
-    assert_eq!(open(Some(&folder.file("newer")), &[]).err().unwrap(), "it was written by a newer version");
-    assert!(open(None, &[Block { name: "rows-0".into(), bytes: Some(b"[".to_vec()) }]).is_err());
+    assert_eq!(begin("newer").err().unwrap().0, "it was written by a newer version");
+    assert!(open(None, &[Block { name: "rows-0".into(), bytes: Some(b"[".to_vec()) }], 0).is_err());
+}
+
+#[test]
+fn a_database_says_whether_what_was_kept_before_is_in_it() {
+    let folder = Folder::new("begun");
+    let mut device = Device::new([]);
+    let begin = |core: &mut Core| chats_begin(core, Some(&folder.file("chats")), 0).unwrap();
+    assert!(!device.turn(begin));
+    // Something came in before that was done.
+    device.turn(|core| chat_in(core, "@maya", "first", 5, true, None));
+    assert!(!device.turn(begin));
+    let old = json!({"next": 9, "threads": [{"id": 1, "a": "@Maya", "m": 0, "rows": [{"i": 1, "b": "old", "t": 2, "s": "received"}]}]}).to_string();
+    assert!(device.turn(|core| chats_import(core, old.as_bytes())));
+    let chats = super::chats(&device.core).chats;
+    assert_eq!(chats.iter().map(|chat| chat.address.as_str()).collect::<Vec<_>>(), ["@maya"]);
+    assert_eq!(device.turn(|core| chat_rows(core, chats[0].id, 0)).len(), 2);
+    assert!(device.turn(begin));
 }
 
 /// Told by `cargo test --release -- --ignored --nocapture long_history`: what everyday turns take in a conversation of
@@ -405,13 +428,17 @@ fn long_history() {
             }
             println!("{:>10} {name}: {:?}", if file.is_some() { "database" } else { "memory" }, began.elapsed() / times);
         };
-        took("open", 1, &mut |core, _| chats_begin(core, file.as_deref(), 0).unwrap());
+        took("open", 1, &mut |core, _| {
+            chats_begin(core, file.as_deref(), 0).unwrap();
+        });
         took("friends", 1, &mut |core, _| {
             chats_friends(core, vec!["maya"], vec!["maya"]);
         });
         took("import", 1, &mut |core, _| assert!(chats_import(core, old.as_bytes())));
         if file.is_some() {
-            took("open again", 5, &mut |core, _| chats_begin(core, file.as_deref(), 0).unwrap());
+            took("open again", 5, &mut |core, _| {
+                chats_begin(core, file.as_deref(), 0).unwrap();
+            });
             took("friends", 1, &mut |core, _| {
                 chats_friends(core, vec!["maya"], vec!["maya"]);
             });
