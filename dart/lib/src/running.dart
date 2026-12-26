@@ -4,6 +4,7 @@ part of '../uplink_core.dart';
 /// has something to do, and tells its watches what changed. What can be asked of it is in [Turns].
 ///
 /// A turn that fails takes with it all the core knew. It is opened again at once from what was kept, and its watches go on.
+/// Where it fails again right after, it is given a moment first, and what is asked of it until then fails.
 class Core {
   Core(this._host) {
     _start();
@@ -35,17 +36,20 @@ class Core {
   final _watches = <int, _Watch>{};
   int _watched = 0;
 
-  /// How many times it was opened, and whether it was the last time.
   int _opened = 0;
-  bool _open = false;
+
+  /// Since it was last opened after a turn that failed, and what opens it where that is not to be at once.
+  Stopwatch? _sinceFailed;
+  Timer? _again;
 
   Timer? _timer;
   int? _wakes;
 
   void _start() {
+    _again?.cancel();
+    _again = null;
     _opened++;
-    _open = false;
-    unawaited(_begin().then((_) => _open = true));
+    unawaited(_begin().catchError(_failed));
     _parts.forEach(_tell);
     _watches.forEach(_show);
   }
@@ -61,8 +65,15 @@ class Core {
         if (opened == _opened) _take(i);
       });
     } on CoreFault {
-      // One that can't even be opened stays shut.
-      if (opened == _opened && _open) _start();
+      if (opened == _opened && _again == null) {
+        const moment = Duration(seconds: 1);
+        if (_sinceFailed case final since? when since.elapsed < moment) {
+          _again = Timer(moment, _start);
+        } else {
+          _start();
+        }
+        _sinceFailed = Stopwatch()..start();
+      }
       rethrow;
     }
   }
@@ -100,6 +111,7 @@ class Core {
     final ended = _end();
     _opened++;
     _timer?.cancel();
+    _again?.cancel();
     _watches.clear();
     return ended;
   }

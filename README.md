@@ -36,7 +36,7 @@ A call can fail in two ways. `CoreRefusal` is the world outside: a full disk, a 
 What has to be remembered lives in a [`Core`](src/running.rs). An app has one, and adds each part to it with what it kept for that part last time. It has no thread, clock, disk or network of its own. Everything that happens to it is a **turn**, an ordinary function given the core: a tap, a message that came, the time it asked to be woken at. Turns are answered one after another, away from the thread that asked, and each hands over what it changed:
 
 - what is to be **kept**, by name. Conversations go to a database of the core's own; a browser, which has none, is handed them in blocks
-- what the **watches** now see. A watch is a function of the core that a screen looks at, sent again only where it comes out different
+- what the **watches** now see. A watch is a function of the core that a screen looks at, sent again only where it comes out different. A **feed** is one that says everything once and from then on only what changed, as a list of a thousand conversations does
 - **questions** for the app, such as sending something. The answer is another turn, and none within a minute counts as no
 - when it wants to be **woken**
 
@@ -46,7 +46,7 @@ Two things live in one so far: the order of the app's rail ([src/rail.rs](src/ra
 
 ### Adding to it
 
-1. Write the function inside `calls!` in the module it belongs to, in `now`, `aside`, `turn` or `watch`, with a doc comment. New record types go in `wire!`, lists of names in `names!`. What a core asks of the app goes in `questions!` in [src/running.rs](src/running.rs).
+1. Write the function inside `calls!` in the module it belongs to, in `now`, `aside`, `turn`, `watch` or `feed`, with a doc comment. New record types go in `wire!`, lists of names in `names!`. What a core asks of the app goes in `questions!` in [src/running.rs](src/running.rs).
 2. Run `make`. It writes `core.g.dart` again and runs the tests, which fail if the file is out of date.
 3. Test what it answers in Rust. What an app does with it is tested in the app.
 

@@ -1,36 +1,39 @@
 //! The form conversations were kept in before they had rows of their own: one JSON text with all of them. It is read
 //! once, and still written now and then, so that the version before this one finds them where it looks.
-use super::shelf::{self, ChatState, Head};
-use serde::de::{Deserializer, Error, Visitor};
+use super::shelf::{self, ChatState, Head, on_a_calendar};
+use crate::json::Json;
 use serde::{Deserialize, Serialize};
 
 /// The whole of it.
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize)]
 pub struct All {
-    /// Written by the core, and nobody has written over it since: 1.
-    #[serde(default, skip_serializing_if = "is_no")]
-    core: u8,
-    pub next: Option<i64>,
-    #[serde(default)]
+    /// Written by the core, and nobody has written over it since: 1. The first thing in it ([`is_ours`]).
+    core: i64,
+    pub next: i64,
     pub threads: Vec<Thread>,
 }
 
-fn is_no(core: &u8) -> bool {
-    *core == 0
-}
-
 impl All {
+    /// None where it is no such text. What makes no sense in it is left out alone, as other people chose some of what is
+    /// in it.
     pub fn read(text: &[u8]) -> Option<Self> {
-        serde_json::from_slice(text).ok()
+        let all = Json::read(str::from_utf8(text).ok()?)?;
+        let threads = match all.map()?.get("threads") {
+            Some(threads) => threads.list()?.iter().filter_map(Thread::read).collect(),
+            None => Vec::new(),
+        };
+        Some(Self { core: 0, next: whole(&all, "next").unwrap_or(0), threads })
     }
     pub fn of(next: i64, threads: Vec<Thread>) -> Self {
-        Self { core: 1, next: Some(next), threads }
-    }
-    /// Whether no other version has written it since the core did.
-    pub fn is_ours(&self) -> bool {
-        self.core == 1
+        Self { core: 1, next, threads }
     }
 }
+
+/// Whether no other version has written `text` since the core did, by how it begins.
+pub fn is_ours(text: &[u8]) -> bool {
+    text.starts_with(OURS)
+}
+pub const OURS: &[u8] = b"{\"core\":1,";
 
 #[derive(Serialize, Deserialize)]
 pub struct Thread {
@@ -46,7 +49,6 @@ pub struct Thread {
     p: bool,
     #[serde(default)]
     mu: bool,
-    #[serde(default, deserialize_with = "maybe_loose")]
     d: Option<String>,
     /// [`Head::jumbled`], which only a browser's blocks have.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -56,6 +58,21 @@ pub struct Thread {
 }
 
 impl Thread {
+    fn read(it: &Json) -> Option<Self> {
+        Some(Self {
+            id: whole(it, "id")?,
+            a: text(it, "a")?,
+            m: whole(it, "m"),
+            u: flag(it, "u"),
+            ra: whole(it, "ra").map(on_a_calendar),
+            ar: flag(it, "ar"),
+            p: flag(it, "p"),
+            mu: flag(it, "mu"),
+            d: text(it, "d"),
+            j: false,
+            rows: it.get("rows").and_then(Json::list).unwrap_or_default().iter().filter_map(Row::read).collect(),
+        })
+    }
     pub fn of(head: &Head, rows: Vec<Row>) -> Self {
         let it = head.clone();
         Self {
@@ -92,7 +109,6 @@ impl Thread {
 #[derive(Serialize, Deserialize)]
 pub struct Row {
     i: i64,
-    #[serde(deserialize_with = "loose")]
     b: String,
     t: i64,
     #[serde(default)]
@@ -107,10 +123,36 @@ pub struct Row {
     k: Option<i64>,
 }
 
+impl Row {
+    fn read(it: &Json) -> Option<Self> {
+        Some(Self {
+            i: whole(it, "i")?,
+            b: text(it, "b")?,
+            t: whole(it, "t")?,
+            o: flag(it, "o"),
+            s: text(it, "s").unwrap_or_default(),
+            n: text(it, "n"),
+            m: text(it, "m"),
+            k: whole(it, "k").map(on_a_calendar),
+        })
+    }
+}
+
+fn whole(it: &Json, key: &str) -> Option<i64> {
+    let one = it.get(key)?;
+    one.int().or_else(|| one.real().map(|it| it as i64))
+}
+fn text(it: &Json, key: &str) -> Option<String> {
+    Some(it.get(key)?.text()?.into_owned())
+}
+fn flag(it: &Json, key: &str) -> bool {
+    it.get(key).and_then(Json::bool).unwrap_or(false)
+}
+
 impl From<Row> for shelf::Row {
     fn from(it: Row) -> Self {
         let state = ChatState::named(&it.s).unwrap_or(ChatState::Received);
-        Self { id: it.i, body: it.b, at: shelf::on_a_calendar(it.t), out: it.o, state, notice: it.n, mid: it.m, kept: it.k }
+        Self { id: it.i, body: it.b, at: on_a_calendar(it.t), out: it.o, state, notice: it.n, mid: it.m, kept: it.k }
     }
 }
 
@@ -119,36 +161,4 @@ impl From<&shelf::Row> for Row {
         let state = format!("{:?}", it.state).to_lowercase();
         Self { i: it.id, b: it.body.clone(), t: it.at, o: it.out, s: state, n: it.notice.clone(), m: it.mid.clone(), k: it.kept }
     }
-}
-
-/// A text that may hold half an emoji, as one cut in two by an old version does. The half becomes the sign for a letter
-/// that can't be read, which is how it was drawn.
-fn loose<'de, D: Deserializer<'de>>(from: D) -> Result<String, D::Error> {
-    struct Text;
-    impl Visitor<'_> for Text {
-        type Value = String;
-        fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-            f.write_str("a text")
-        }
-        fn visit_bytes<E: Error>(self, bytes: &[u8]) -> Result<String, E> {
-            if let Ok(text) = str::from_utf8(bytes) {
-                return Ok(text.into());
-            }
-            // The halves are the one thing serde_json passes on here that is no UTF-8: three bytes each.
-            let mut whole = bytes.to_vec();
-            for at in 0..whole.len().saturating_sub(2) {
-                if whole[at] == 0xed && whole[at + 1] >= 0xa0 {
-                    whole[at..at + 3].copy_from_slice("\u{fffd}".as_bytes());
-                }
-            }
-            String::from_utf8(whole).map_err(E::custom)
-        }
-    }
-    from.deserialize_bytes(Text)
-}
-
-fn maybe_loose<'de, D: Deserializer<'de>>(from: D) -> Result<Option<String>, D::Error> {
-    #[derive(Deserialize)]
-    struct Loose(#[serde(deserialize_with = "loose")] String);
-    Ok(Option::<Loose>::deserialize(from)?.map(|it| it.0))
 }

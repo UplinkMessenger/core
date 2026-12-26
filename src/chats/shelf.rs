@@ -5,6 +5,7 @@
 //! message that comes late goes in between two others and nothing else moves.
 use crate::names;
 use std::collections::{BTreeMap, BTreeSet};
+use std::io::{ErrorKind, Result};
 use std::ops::Bound::{Excluded, Included};
 
 names! {
@@ -106,6 +107,13 @@ pub trait Shelf: Send {
 
     /// What was done since the last time is kept, all of it or none.
     fn commit(&mut self) -> Vec<Block>;
+
+    /// What is kept beside them in the form of before the core had them. Where it is not to be `whole`, the beginning of it
+    /// will do.
+    fn old_form(&mut self, whole: bool) -> Result<Option<Vec<u8>>>;
+    fn keep_old_form(&mut self, text: Vec<u8>) -> Result<()>;
+    /// It can't be read.
+    fn put_old_form_aside(&mut self, now: i64) -> Result<()>;
 }
 
 crate::wire! {
@@ -128,10 +136,13 @@ pub struct Memory {
     notes: BTreeMap<String, i64>,
     changed: BTreeSet<i64>,
     heads_changed: bool,
+    old_form: Option<Vec<u8>>,
+    old_form_changed: bool,
 }
 
 const PER_BLOCK: i64 = 256;
 const HEADS: &str = "heads";
+const OLD_FORM: &str = "old";
 
 impl Memory {
     /// From the blocks that were kept; none of it where one of them makes no sense.
@@ -139,7 +150,9 @@ impl Memory {
         let mut it = Self::default();
         for block in blocks {
             let bytes = block.bytes.as_deref()?;
-            if block.name == HEADS {
+            if block.name == OLD_FORM {
+                it.old_form = Some(bytes.into());
+            } else if block.name == HEADS {
                 let (heads, notes): (Vec<super::carry::Thread>, _) = serde_json::from_slice(bytes).ok()?;
                 it.heads = heads.into_iter().map(|one| one.head(0)).collect();
                 it.notes = notes;
@@ -147,6 +160,14 @@ impl Memory {
                 for (thread, place, row) in serde_json::from_slice::<Vec<(i64, i64, super::carry::Row)>>(bytes).ok()? {
                     it.put(&Placed { thread, place, row: row.into() });
                 }
+            }
+        }
+        // A page can end between two blocks of a turn. No number is given out again for that, and no time.
+        let rows = || it.rows.values().map(|at| &at.row);
+        for (name, least) in [("next", rows().map(|row| row.id + 1).max()), ("last kept", rows().filter_map(|row| row.kept).max())] {
+            if let Some(least) = least {
+                let said = it.notes.get(name).copied().unwrap_or(least);
+                it.notes.insert(name.into(), said.max(least));
             }
         }
         it.changed.clear();
@@ -250,6 +271,22 @@ impl Shelf for Memory {
             let heads: Vec<_> = self.heads.iter().map(|it| super::carry::Thread::of(it, Vec::new())).collect();
             blocks.push(Block { name: HEADS.into(), bytes: Some(written(serde_json::to_vec(&(heads, &self.notes)))) });
         }
+        if std::mem::take(&mut self.old_form_changed) {
+            blocks.push(Block { name: OLD_FORM.into(), bytes: self.old_form.take() });
+        }
         blocks
+    }
+
+    /// Looked at once, as a page starts, and then no longer held.
+    fn old_form(&mut self, _whole: bool) -> Result<Option<Vec<u8>>> {
+        Ok(self.old_form.take())
+    }
+    fn keep_old_form(&mut self, text: Vec<u8>) -> Result<()> {
+        (self.old_form, self.old_form_changed) = (Some(text), true);
+        Ok(())
+    }
+    /// Every block was sealed whole by the page. One that makes no sense says that none can be trusted.
+    fn put_old_form_aside(&mut self, _now: i64) -> Result<()> {
+        Err(ErrorKind::InvalidData.into())
     }
 }

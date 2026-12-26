@@ -2,7 +2,7 @@
 // ignore_for_file: type=lint
 part of '../uplink_core.dart';
 
-const _contract = 0x9e7f6764;
+const _contract = 0x453b8b8d;
 
 /// Some of what a browser keeps for the core, sealed by whoever writes it. No bytes: it is to be deleted.
 typedef Block = ({
@@ -138,26 +138,6 @@ void _putGainPoint(Out o, GainPoint v) {
   o.i64(v.sample);
   o.f64(v.gain);
 }
-
-/// The newest rows asked for of a page, oldest first, and how many there were to choose from.
-typedef HistoryPage = ({
-  int total,
-  List<HistoryRow> rows,
-});
-HistoryPage _readHistoryPage(In i) => (total: i.u32(), rows: i.list(() => _readHistoryRow(i)));
-
-/// One message, as ChatRow has it.
-typedef HistoryRow = ({
-  int id,
-  int at,
-  bool out,
-  String body,
-  String state,
-  String? notice,
-  String? mid,
-  int? kept,
-});
-HistoryRow _readHistoryRow(In i) => (id: i.i64(), at: i.i64(), out: i.flag(), body: i.text(), state: i.text(), notice: i.maybe(() => i.text()), mid: i.maybe(() => i.text()), kept: i.maybe(() => i.i64()));
 
 /// Where a device takes boxes.
 typedef Inbox = ({
@@ -328,17 +308,6 @@ typedef RecapPiece = ({
   String text,
 });
 RecapPiece _readRecapPiece(In i) => (letters: i.u32(), text: i.text());
-
-/// The record with its long chats packed.
-typedef Restored = ({
-  /// Each page's bytes, and after them its filter of message ids where it has one, in the order of `record`.
-  Uint8List pages,
-  /// The record in JSON, a chat's rows being its newest and what each of its pages holds.
-  String record,
-  /// The length of the file it was in.
-  int length,
-});
-Restored _readRestored(In i) => (pages: i.bytes(), record: i.text(), length: i.i64());
 
 /// A sign that a chat with a stranger is a scam, those of the name first. What each is in words is the screens' to
 /// say (lib/inbox/scams.dart).
@@ -618,66 +587,50 @@ Future<SearchFound?> searchFind({required int search, required String typed, req
 /// Lets them go. One being searched is given up.
 Future<void> searchClose(int search) => _door.ask(4, (o) => o.u32(search), (i) {});
 
-/// The order that puts `times` oldest first, those of one moment staying as they were.
-List<int> oldestFirst(List<int> times) => _door.call(5, (o) => o.i64s(times), (i) => i.u32s());
-
-/// Reads a page of messages (JSON, deflated from `inflated` bytes, or plain where that is 0) and gives the
-/// newest `take`. After `read`, only what others have said since then is counted and given.
-HistoryPage historyPage({required Uint8List page, required int inflated, required int take, int? read}) => _door.call(6, (o) {
-      o.bytes(page);
-      o.u32(inflated);
-      o.u32(take);
-      o.maybe(read, (v) => o.i64(v));
-    }, (i) => _readHistoryPage(i));
-
-/// Opens the record at `path`. None where it is not just as the app writes it, has too little in long chats to
-/// be worth it, or can't be read: the loader it is left to says why.
-Future<Restored?> restoreHistory(String path) => _door.ask(7, (o) => o.text(path), (i) => i.maybe(() => _readRestored(i)));
-
 /// Cuts a chat, given oldest first, into sections. `words` are those of its newest messages, the last of them
 /// the newest's: as many as `reach`, and five more to look back on.
-List<TopicSection> topicSections({required TopicRules rules, required List<TopicMark> marks, required List<List<int>> words}) => _door.call(8, (o) {
+List<TopicSection> topicSections({required TopicRules rules, required List<TopicMark> marks, required List<List<int>> words}) => _door.call(5, (o) {
       _putTopicRules(o, rules);
       o.list(marks, (v) => _putTopicMark(o, v));
       o.list(words, (v) => o.u32s(v));
     }, (i) => i.list(() => _readTopicSection(i)));
 
 /// Cuts each message into as few pieces as fit its room. One that fits, or says nothing, is one piece.
-List<List<RecapPiece>> recapPieces(List<RecapLine> lines) => _door.call(9, (o) => o.list(lines, (v) => _putRecapLine(o, v)), (i) => i.list(() => i.list(() => _readRecapPiece(i))));
+List<List<RecapPiece>> recapPieces(List<RecapLine> lines) => _door.call(6, (o) => o.list(lines, (v) => _putRecapLine(o, v)), (i) => i.list(() => i.list(() => _readRecapPiece(i))));
 
 /// The sign-in code in a text, its digits alone: 4 to 8 of them, or 123-456, in 400 letters at most that speak of
 /// a code. What the Codes section, Android's "Copy 482913" and Ghost Keyboard all go by.
-String? signInCode(String text) => _door.call(10, (o) => o.text(text), (i) => i.maybe(() => i.text()));
+String? signInCode(String text) => _door.call(7, (o) => o.text(text), (i) => i.maybe(() => i.text()));
 
 /// What a text from a stranger is about: the first of the kinds that are on to find itself in it.
-TextKind? textKind({required String text, required List<String> senders, required KindChoices choices}) => _door.call(11, (o) {
+TextKind? textKind({required String text, required List<String> senders, required KindChoices choices}) => _door.call(8, (o) {
       o.text(text);
       o.list(senders, (v) => o.text(v));
       _putKindChoices(o, choices);
     }, (i) => i.maybe(() => TextKind.values[i.u8()]));
 
 /// Whether a text from a stranger is spam, and why.
-SpamVerdict judgeSpam({required String text, required List<String> senders, required SpamChoices choices}) => _door.call(12, (o) {
+SpamVerdict judgeSpam({required String text, required List<String> senders, required SpamChoices choices}) => _door.call(9, (o) {
       o.text(text);
       o.list(senders, (v) => o.text(v));
       _putSpamChoices(o, choices);
     }, (i) => _readSpamVerdict(i));
 
 /// What a stranger likely is, by their number and their last words.
-StrangerGuess strangerGuess(String sender, String text) => _door.call(13, (o) {
+StrangerGuess strangerGuess(String sender, String text) => _door.call(10, (o) {
       o.text(sender);
       o.text(text);
     }, (i) => StrangerGuess.values[i.u8()]);
 
 /// The signs of a scam in a chat's name and what a stranger last wrote in it.
-List<ScamSign> scamSigns(String name, String text) => _door.call(14, (o) {
+List<ScamSign> scamSigns(String name, String text) => _door.call(11, (o) {
       o.text(name);
       o.text(text);
     }, (i) => i.list(() => ScamSign.values[i.u8()]));
 
 /// Whether Android makes no notification for a text, because the list hides it. `choices` is what
 /// lib/plugins/notify_hush.dart wrote; with none written, or none that can be read, every text is told of.
-bool hushesText({required String choices, required int thread, required List<String> senders, required bool group, required bool stranger, required String text}) => _door.call(15, (o) {
+bool hushesText({required String choices, required int thread, required List<String> senders, required bool group, required bool stranger, required String text}) => _door.call(12, (o) {
       o.text(choices);
       o.i64(thread);
       o.list(senders, (v) => o.text(v));
@@ -687,29 +640,29 @@ bool hushesText({required String choices, required int thread, required List<Str
     }, (i) => i.flag());
 
 /// Gets the rules ready before the first text is asked about, so that a list about to be drawn doesn't wait.
-Future<void> readyTextRules() => _door.ask(16, (o) {}, (i) {});
+Future<void> readyTextRules() => _door.ask(13, (o) {}, (i) {});
 
 /// A PNG of `picture`, no more than 160 pixels either way and `most` bytes.
-Future<Thumbnail> thumbnail(Uint8List picture, int most) => _door.ask(17, (o) {
+Future<Thumbnail> thumbnail(Uint8List picture, int most) => _door.ask(14, (o) {
       o.bytes(picture);
       o.u32(most);
     }, (i) => _readThumbnail(i));
 
 /// The same of the picture in the file at `path`.
-Future<Thumbnail> fileThumbnail(String path, int most) => _door.ask(18, (o) {
+Future<Thumbnail> fileThumbnail(String path, int most) => _door.ask(15, (o) {
       o.text(path);
       o.u32(most);
     }, (i) => _readThumbnail(i));
 
 /// A profile picture of a square of pixels (RGBA), `side` each way. None where not even the sharp one fits.
-Future<ProfileSizes?> profileSizes(Uint8List rgba, int side) => _door.ask(19, (o) {
+Future<ProfileSizes?> profileSizes(Uint8List rgba, int side) => _door.ask(16, (o) {
       o.bytes(rgba);
       o.u32(side);
     }, (i) => i.maybe(() => _readProfileSizes(i)));
 
 /// Pixels (RGBA) as a JPEG of the first of `qualities` that takes no more than `most` bytes. None where none
 /// does.
-Future<Uint8List?> jpegWithin({required Uint8List rgba, required int width, required int height, required Uint8List qualities, required int most}) => _door.ask(20, (o) {
+Future<Uint8List?> jpegWithin({required Uint8List rgba, required int width, required int height, required Uint8List qualities, required int most}) => _door.ask(17, (o) {
       o.bytes(rgba);
       o.u32(width);
       o.u32(height);
@@ -718,7 +671,7 @@ Future<Uint8List?> jpegWithin({required Uint8List rgba, required int width, requ
     }, (i) => i.maybe(() => i.bytes()));
 
 /// Pixels (RGBA) as a JPEG with every pixel's colour kept.
-Future<Uint8List?> jpegWhole({required Uint8List rgba, required int width, required int height, required int quality}) => _door.ask(21, (o) {
+Future<Uint8List?> jpegWhole({required Uint8List rgba, required int width, required int height, required int quality}) => _door.ask(18, (o) {
       o.bytes(rgba);
       o.u32(width);
       o.u32(height);
@@ -727,7 +680,7 @@ Future<Uint8List?> jpegWhole({required Uint8List rgba, required int width, requi
 
 /// Cuts a drawing (RGBA pixels) out of its plain or checkered ground and gives it a white rim, as a PNG. None
 /// where it has no such ground: it can be seen through already, or its edges are part of it.
-Future<Uint8List?> stickerCutout({required Uint8List rgba, required int width, required int height}) => _door.ask(22, (o) {
+Future<Uint8List?> stickerCutout({required Uint8List rgba, required int width, required int height}) => _door.ask(19, (o) {
       o.bytes(rgba);
       o.u32(width);
       o.u32(height);
@@ -735,18 +688,18 @@ Future<Uint8List?> stickerCutout({required Uint8List rgba, required int width, r
 
 /// The picture at `path` as Claude takes one: as it is where that fits, else smaller, or a JPEG. None where it
 /// is no picture that can be opened here.
-Future<ReadyPicture?> assistantPicture(String path) => _door.ask(23, (o) => o.text(path), (i) => i.maybe(() => _readReadyPicture(i)));
+Future<ReadyPicture?> assistantPicture(String path) => _door.ask(20, (o) => o.text(path), (i) => i.maybe(() => _readReadyPicture(i)));
 
 /// Mixes voices into one, at `out`. Their files begin with `header` bytes that are no sound; what is written has
 /// none.
-Future<void> mixVoices({required List<VoiceTrack> voices, required int header, required String out}) => _door.ask(24, (o) {
+Future<void> mixVoices({required List<VoiceTrack> voices, required int header, required String out}) => _door.ask(21, (o) {
       o.list(voices, (v) => _putVoiceTrack(o, v));
       o.u32(header);
       o.text(out);
     }, (i) {});
 
 /// The waveform of the sound at `path`, past a `header` of so many bytes: the loudest of each `step` samples.
-Future<Waveform> waveform({required String path, required int header, required int step}) => _door.ask(25, (o) {
+Future<Waveform> waveform({required String path, required int header, required int step}) => _door.ask(22, (o) {
       o.text(path);
       o.u32(header);
       o.u32(step);
@@ -755,7 +708,7 @@ Future<Waveform> waveform({required String path, required int header, required i
 /// Makes a voice of the sound a device decoded to `raw` (`rate` samples a second for each of its `channels`, side
 /// by side): a WAV at `wav`, for a player, there only once all of it is on the disk. Until then it is
 /// `.part.wav`. Its waveform has a reading for each tenth of a second.
-Future<Waveform> voiceWav({required String raw, required int rate, required int channels, required String wav}) => _door.ask(26, (o) {
+Future<Waveform> voiceWav({required String raw, required int rate, required int channels, required String wav}) => _door.ask(23, (o) {
       o.text(raw);
       o.u32(rate);
       o.u32(channels);
@@ -763,21 +716,21 @@ Future<Waveform> voiceWav({required String raw, required int rate, required int 
     }, (i) => _readWaveform(i));
 
 /// Goes on from `after` with `bytes`, of a file that comes a piece at a time; its last piece ends it.
-Checksum checksumOf({Checksum? after, required Uint8List bytes, required bool last}) => _door.call(27, (o) {
+Checksum checksumOf({Checksum? after, required Uint8List bytes, required bool last}) => _door.call(24, (o) {
       o.maybe(after, (v) => _putChecksum(o, v));
       o.bytes(bytes);
       o.flag(last);
     }, (i) => _readChecksum(i));
 
 /// Bytes made smaller, as gzip has them.
-Uint8List gzip(Uint8List bytes) => _door.call(28, (o) => o.bytes(bytes), (i) => i.bytes());
+Uint8List gzip(Uint8List bytes) => _door.call(25, (o) => o.bytes(bytes), (i) => i.bytes());
 
 /// What `gzip` packed; none for what is not that, whole.
-Uint8List? gunzip(Uint8List packed) => _door.call(29, (o) => o.bytes(packed), (i) => i.maybe(() => i.bytes()));
+Uint8List? gunzip(Uint8List packed) => _door.call(26, (o) => o.bytes(packed), (i) => i.maybe(() => i.bytes()));
 
 /// Seals `count` chunks of the file at `path`, from `first` on, or as many as there are. None where it has
 /// become shorter than it was said to be.
-Future<SealedPiece?> sealPiece({required SealedFile file, required String path, required int first, required int count}) => _door.ask(30, (o) {
+Future<SealedPiece?> sealPiece({required SealedFile file, required String path, required int first, required int count}) => _door.ask(27, (o) {
       _putSealedFile(o, file);
       o.text(path);
       o.u32(first);
@@ -785,7 +738,7 @@ Future<SealedPiece?> sealPiece({required SealedFile file, required String path, 
     }, (i) => i.maybe(() => _readSealedPiece(i)));
 
 /// Seals the chunks in `plain`, which begins with the `first` and ends where one does.
-Future<Uint8List> sealChunks({required SealedFile file, required int first, required Uint8List plain}) => _door.ask(31, (o) {
+Future<Uint8List> sealChunks({required SealedFile file, required int first, required Uint8List plain}) => _door.ask(28, (o) {
       _putSealedFile(o, file);
       o.u32(first);
       o.bytes(plain);
@@ -793,7 +746,7 @@ Future<Uint8List> sealChunks({required SealedFile file, required int first, requ
 
 /// Opens the sealed chunks in `sealed`, which begins with the `first`. None where one was changed, moved, cut
 /// short or sealed with another key.
-Future<Uint8List?> openChunks({required SealedFile file, required int first, required Uint8List sealed}) => _door.ask(32, (o) {
+Future<Uint8List?> openChunks({required SealedFile file, required int first, required Uint8List sealed}) => _door.ask(29, (o) {
       _putSealedFile(o, file);
       o.u32(first);
       o.bytes(sealed);
@@ -802,57 +755,57 @@ Future<Uint8List?> openChunks({required SealedFile file, required int first, req
 /// Reads at most `most` bytes more of the file at `path` into its checksum, from where `after` left off (none
 /// at its start). A large file is asked for in parts, so that it can be told how far it is and never keeps a
 /// thread from the rest for long.
-Future<Checksum> checksum({required String path, Checksum? after, required int most}) => _door.ask(33, (o) {
+Future<Checksum> checksum({required String path, Checksum? after, required int most}) => _door.ask(30, (o) {
       o.text(path);
       o.maybe(after, (v) => _putChecksum(o, v));
       o.i64(most);
     }, (i) => _readChecksum(i));
 
 /// A new private key.
-Uint8List newKey() => _door.call(34, (o) {}, (i) => i.bytes());
+Uint8List newKey() => _door.call(31, (o) {}, (i) => i.bytes());
 
 /// Whether 32 bytes are a private key, as all but one in 2^32 are.
-bool keyFits(Uint8List own) => _door.call(35, (o) => o.bytes(own), (i) => i.flag());
+bool keyFits(Uint8List own) => _door.call(32, (o) => o.bytes(own), (i) => i.flag());
 
 /// The public key of a private one; none for 32 bytes that are no private key, as one in 2^32 is.
-Uint8List? publicKey(Uint8List own) => _door.call(36, (o) => o.bytes(own), (i) => i.maybe(() => i.bytes()));
+Uint8List? publicKey(Uint8List own) => _door.call(33, (o) => o.bytes(own), (i) => i.maybe(() => i.bytes()));
 
 /// The whole point a public key stands for: 4, then x and y, 65 bytes. None for one that is no public key.
-Uint8List? publicPoint(Uint8List key) => _door.call(37, (o) => o.bytes(key), (i) => i.maybe(() => i.bytes()));
+Uint8List? publicPoint(Uint8List key) => _door.call(34, (o) => o.bytes(key), (i) => i.maybe(() => i.bytes()));
 
 /// What the holders of two keys both arrive at: the x of one's private times the other's public. Never a key
 /// by itself, always through `hkdf` first. None for a peer that is no public key.
-Uint8List? agree(Uint8List own, Uint8List peer) => _door.call(38, (o) {
+Uint8List? agree(Uint8List own, Uint8List peer) => _door.call(35, (o) {
       o.bytes(own);
       o.bytes(peer);
     }, (i) => i.maybe(() => i.bytes()));
 
 /// The key two people share for their conversation, by the private key of one and the public key of the other.
 /// None for a peer that is no public key.
-Uint8List? conversationKey(Uint8List own, Uint8List peer) => _door.call(39, (o) {
+Uint8List? conversationKey(Uint8List own, Uint8List peer) => _door.call(36, (o) {
       o.bytes(own);
       o.bytes(peer);
     }, (i) => i.maybe(() => i.bytes()));
 
 /// A signature over `message`, the same each time.
-Uint8List? sign(Uint8List own, Uint8List message) => _door.call(40, (o) {
+Uint8List? sign(Uint8List own, Uint8List message) => _door.call(37, (o) {
       o.bytes(own);
       o.bytes(message);
     }, (i) => i.maybe(() => i.bytes()));
 
 /// Whether `signature` is over `message` by the holder of `by`: a public key, or the whole point of one.
-bool verify({required Uint8List by, required Uint8List message, required Uint8List signature}) => _door.call(41, (o) {
+bool verify({required Uint8List by, required Uint8List message, required Uint8List signature}) => _door.call(38, (o) {
       o.bytes(by);
       o.bytes(message);
       o.bytes(signature);
     }, (i) => i.flag());
 
 /// `verify`, for many.
-Future<List<bool>> verifyAll(List<Signed> signed) => _door.ask(42, (o) => o.list(signed, (v) => _putSigned(o, v)), (i) => i.list(() => i.flag()));
+Future<List<bool>> verifyAll(List<Signed> signed) => _door.ask(39, (o) => o.list(signed, (v) => _putSigned(o, v)), (i) => i.list(() => i.flag()));
 
 /// The key for what goes by a route between this device, whose private key is `own`, and each of `peers`, by
 /// their public keys. None for one that is no public key.
-Future<List<Uint8List?>> routeKeys(Uint8List own, List<Uint8List> peers) => _door.ask(43, (o) {
+Future<List<Uint8List?>> routeKeys(Uint8List own, List<Uint8List> peers) => _door.ask(40, (o) {
       o.bytes(own);
       o.list(peers, (v) => o.bytes(v));
     }, (i) => i.list(() => i.maybe(() => i.bytes())));
@@ -860,7 +813,7 @@ Future<List<Uint8List?>> routeKeys(Uint8List own, List<Uint8List> peers) => _doo
 /// `clear` from one name to another (16 bytes each), who share the key `pair`, for each of `readers`. It is
 /// post-quantum where all of them have an ML-KEM key here, `bound` in the way older builds can't read. None
 /// where a key is none.
-Uint8List? packetSeal({required Uint8List from, required Uint8List to, required Uint8List pair, required Uint8List clear, required List<Reader> readers, required bool bound}) => _door.call(44, (o) {
+Uint8List? packetSeal({required Uint8List from, required Uint8List to, required Uint8List pair, required Uint8List clear, required List<Reader> readers, required bool bound}) => _door.call(41, (o) {
       o.bytes(from);
       o.bytes(to);
       o.bytes(pair);
@@ -871,7 +824,7 @@ Uint8List? packetSeal({required Uint8List from, required Uint8List to, required 
 
 /// What was said in a packet, to the holder of the private key `own` and the seed of an ML-KEM key, which are
 /// those its entry for `device` names. None where anything does not fit.
-Uint8List? packetOpen({required Uint8List from, required Uint8List to, required Uint8List pair, required Uint8List packet, required Uint8List device, required Uint8List own, Uint8List? seed}) => _door.call(45, (o) {
+Uint8List? packetOpen({required Uint8List from, required Uint8List to, required Uint8List pair, required Uint8List packet, required Uint8List device, required Uint8List own, Uint8List? seed}) => _door.call(42, (o) {
       o.bytes(from);
       o.bytes(to);
       o.bytes(pair);
@@ -882,22 +835,22 @@ Uint8List? packetOpen({required Uint8List from, required Uint8List to, required 
     }, (i) => i.maybe(() => i.bytes()));
 
 /// A packet's outside; none for what is no packet, or of a scheme from after this build.
-Outside? packetOutside(Uint8List packet) => _door.call(46, (o) => o.bytes(packet), (i) => i.maybe(() => _readOutside(i)));
+Outside? packetOutside(Uint8List packet) => _door.call(43, (o) => o.bytes(packet), (i) => i.maybe(() => _readOutside(i)));
 
 /// SHA-256: 32 bytes.
-Uint8List sha256(Uint8List bytes) => _door.call(47, (o) => o.bytes(bytes), (i) => i.bytes());
+Uint8List sha256(Uint8List bytes) => _door.call(44, (o) => o.bytes(bytes), (i) => i.bytes());
 
 /// Keccak-256, as Ethereum has it: not the SHA-3 it became.
-Uint8List keccak256(Uint8List bytes) => _door.call(48, (o) => o.bytes(bytes), (i) => i.bytes());
+Uint8List keccak256(Uint8List bytes) => _door.call(45, (o) => o.bytes(bytes), (i) => i.bytes());
 
 /// HMAC-SHA256: 32 bytes.
-Uint8List hmac(Uint8List key, Uint8List bytes) => _door.call(49, (o) {
+Uint8List hmac(Uint8List key, Uint8List bytes) => _door.call(46, (o) {
       o.bytes(key);
       o.bytes(bytes);
     }, (i) => i.bytes());
 
 /// HKDF-SHA256 (RFC 5869): `length` bytes for one purpose, `info`, out of a secret that is no key yet.
-Uint8List hkdf({required Uint8List secret, required Uint8List salt, required Uint8List info, required int length}) => _door.call(50, (o) {
+Uint8List hkdf({required Uint8List secret, required Uint8List salt, required Uint8List info, required int length}) => _door.call(47, (o) {
       o.bytes(secret);
       o.bytes(salt);
       o.bytes(info);
@@ -905,18 +858,18 @@ Uint8List hkdf({required Uint8List secret, required Uint8List salt, required Uin
     }, (i) => i.bytes());
 
 /// Random bytes for a key, a name or a salt.
-Uint8List randomBytes(int count) => _door.call(51, (o) => o.u32(count), (i) => i.bytes());
+Uint8List randomBytes(int count) => _door.call(48, (o) => o.u32(count), (i) => i.bytes());
 
 /// `clear` sealed with AES-256-GCM and bound to some words, which have to be said again to open it: a nonce of
 /// 12 random bytes, what was sealed, and a tag of 16.
-Uint8List seal({required Uint8List key, required Uint8List bound, required Uint8List clear}) => _door.call(52, (o) {
+Uint8List seal({required Uint8List key, required Uint8List bound, required Uint8List clear}) => _door.call(49, (o) {
       o.bytes(key);
       o.bytes(bound);
       o.bytes(clear);
     }, (i) => i.bytes());
 
 /// What `seal` sealed; none where any of it is not what it was sealed with.
-Uint8List? unseal({required Uint8List key, required Uint8List bound, required Uint8List sealed}) => _door.call(53, (o) {
+Uint8List? unseal({required Uint8List key, required Uint8List bound, required Uint8List sealed}) => _door.call(50, (o) {
       o.bytes(key);
       o.bytes(bound);
       o.bytes(sealed);
@@ -924,14 +877,14 @@ Uint8List? unseal({required Uint8List key, required Uint8List bound, required Ui
 
 /// `seal` for the two ends that count a nonce of their own and so need not send it. It must never be the same
 /// twice for one key.
-Uint8List sealAt({required Uint8List key, required Uint8List nonce, required Uint8List bound, required Uint8List clear}) => _door.call(54, (o) {
+Uint8List sealAt({required Uint8List key, required Uint8List nonce, required Uint8List bound, required Uint8List clear}) => _door.call(51, (o) {
       o.bytes(key);
       o.bytes(nonce);
       o.bytes(bound);
       o.bytes(clear);
     }, (i) => i.bytes());
 
-Uint8List? unsealAt({required Uint8List key, required Uint8List nonce, required Uint8List bound, required Uint8List sealed}) => _door.call(55, (o) {
+Uint8List? unsealAt({required Uint8List key, required Uint8List nonce, required Uint8List bound, required Uint8List sealed}) => _door.call(52, (o) {
       o.bytes(key);
       o.bytes(nonce);
       o.bytes(bound);
@@ -939,14 +892,14 @@ Uint8List? unsealAt({required Uint8List key, required Uint8List nonce, required 
     }, (i) => i.maybe(() => i.bytes()));
 
 /// `seal_at`, with ChaCha20-Poly1305 (RFC 8439).
-Uint8List chachaSeal({required Uint8List key, required Uint8List nonce, required Uint8List bound, required Uint8List clear}) => _door.call(56, (o) {
+Uint8List chachaSeal({required Uint8List key, required Uint8List nonce, required Uint8List bound, required Uint8List clear}) => _door.call(53, (o) {
       o.bytes(key);
       o.bytes(nonce);
       o.bytes(bound);
       o.bytes(clear);
     }, (i) => i.bytes());
 
-Uint8List? chachaUnseal({required Uint8List key, required Uint8List nonce, required Uint8List bound, required Uint8List sealed}) => _door.call(57, (o) {
+Uint8List? chachaUnseal({required Uint8List key, required Uint8List nonce, required Uint8List bound, required Uint8List sealed}) => _door.call(54, (o) {
       o.bytes(key);
       o.bytes(nonce);
       o.bytes(bound);
@@ -954,26 +907,26 @@ Uint8List? chachaUnseal({required Uint8List key, required Uint8List nonce, requi
     }, (i) => i.maybe(() => i.bytes()));
 
 /// `sha256`, for what is large.
-Future<Uint8List> sha256Large(Uint8List bytes) => _door.ask(58, (o) => o.bytes(bytes), (i) => i.bytes());
+Future<Uint8List> sha256Large(Uint8List bytes) => _door.ask(55, (o) => o.bytes(bytes), (i) => i.bytes());
 
 /// `unseal`, for many; none for one there is none of, too.
-Future<List<Uint8List?>> unsealAll(List<Sealed?> all) => _door.ask(59, (o) => o.list(all, (v) => o.maybe(v, (v) => _putSealed(o, v))), (i) => i.list(() => i.maybe(() => i.bytes())));
+Future<List<Uint8List?>> unsealAll(List<Sealed?> all) => _door.ask(56, (o) => o.list(all, (v) => o.maybe(v, (v) => _putSealed(o, v))), (i) => i.list(() => i.maybe(() => i.bytes())));
 
 /// The seed of an account's recovery words, written with one space between them (BIP-39): 64 bytes.
-Uint8List wordsSeed(String words, String passphrase) => _door.call(60, (o) {
+Uint8List wordsSeed(String words, String passphrase) => _door.call(57, (o) {
       o.text(words);
       o.text(passphrase);
     }, (i) => i.bytes());
 
 /// PBKDF2 with HMAC-SHA256: a key of 32 bytes.
-Future<Uint8List> pbkdf2({required Uint8List words, required Uint8List salt, required int rounds}) => _door.ask(61, (o) {
+Future<Uint8List> pbkdf2({required Uint8List words, required Uint8List salt, required int rounds}) => _door.ask(58, (o) {
       o.bytes(words);
       o.bytes(salt);
       o.u32(rounds);
     }, (i) => i.bytes());
 
 /// Argon2id (RFC 9106): a key of 32 bytes, in `memory` KiB gone over `passes` times.
-Future<Uint8List> argon2id({required Uint8List password, required Uint8List salt, required int memory, required int passes, required int lanes}) => _door.ask(62, (o) {
+Future<Uint8List> argon2id({required Uint8List password, required Uint8List salt, required int memory, required int passes, required int lanes}) => _door.ask(59, (o) {
       o.bytes(password);
       o.bytes(salt);
       o.u32(memory);
@@ -982,7 +935,7 @@ Future<Uint8List> argon2id({required Uint8List password, required Uint8List salt
     }, (i) => i.bytes());
 
 /// scrypt (RFC 7914) in blocks of 8: a key of 32 bytes, at a cost of 2 to the `cost`.
-Future<Uint8List> scrypt({required Uint8List password, required Uint8List salt, required int cost}) => _door.ask(63, (o) {
+Future<Uint8List> scrypt({required Uint8List password, required Uint8List salt, required int cost}) => _door.ask(60, (o) {
       o.bytes(password);
       o.bytes(salt);
       o.u8(cost);
@@ -990,51 +943,51 @@ Future<Uint8List> scrypt({required Uint8List password, required Uint8List salt, 
 
 /// The private key at the end of `path` from a seed (BIP-32). None where a step comes to no key, as one in
 /// 2^127 does.
-Uint8List? chainKey(Uint8List seed, List<int> path) => _door.call(64, (o) {
+Uint8List? chainKey(Uint8List seed, List<int> path) => _door.call(61, (o) {
       o.bytes(seed);
       o.u32s(path);
     }, (i) => i.maybe(() => i.bytes()));
 
 /// The public key of a private one.
-Uint8List? chainPublic(Uint8List own) => _door.call(65, (o) => o.bytes(own), (i) => i.maybe(() => i.bytes()));
+Uint8List? chainPublic(Uint8List own) => _door.call(62, (o) => o.bytes(own), (i) => i.maybe(() => i.bytes()));
 
 /// A signature over `hash`, the same each time, with the lower s of the two there are, as chains ask.
-Uint8List? chainSign(Uint8List own, Uint8List hash) => _door.call(66, (o) {
+Uint8List? chainSign(Uint8List own, Uint8List hash) => _door.call(63, (o) {
       o.bytes(own);
       o.bytes(hash);
     }, (i) => i.maybe(() => i.bytes()));
 
 /// Whose signature over `hash` it is: their public key. The last byte may be 0 or 1 too.
-Uint8List? chainSigner(Uint8List hash, Uint8List signature) => _door.call(67, (o) {
+Uint8List? chainSigner(Uint8List hash, Uint8List signature) => _door.call(64, (o) {
       o.bytes(hash);
       o.bytes(signature);
     }, (i) => i.maybe(() => i.bytes()));
 
 /// The public key of a private one, by its seed: 1,184 bytes.
-Uint8List kemPublic(Uint8List seed) => _door.call(68, (o) => o.bytes(seed), (i) => i.bytes());
+Uint8List kemPublic(Uint8List seed) => _door.call(65, (o) => o.bytes(seed), (i) => i.bytes());
 
 /// Whether it is a public key: of the right length, and each number in it below the most there is.
-bool kemFits(Uint8List key) => _door.call(69, (o) => o.bytes(key), (i) => i.flag());
+bool kemFits(Uint8List key) => _door.call(66, (o) => o.bytes(key), (i) => i.flag());
 
 /// A new secret for the holder of `key`. None for what is no such key.
-Wrapped? kemWrap(Uint8List key) => _door.call(70, (o) => o.bytes(key), (i) => i.maybe(() => _readWrapped(i)));
+Wrapped? kemWrap(Uint8List key) => _door.call(67, (o) => o.bytes(key), (i) => i.maybe(() => _readWrapped(i)));
 
 /// The secret `sent` tells of. One that was changed on the way comes to another secret, and nothing says so.
 /// None for what is not as long as one.
-Uint8List? kemUnwrap(Uint8List seed, Uint8List sent) => _door.call(71, (o) {
+Uint8List? kemUnwrap(Uint8List seed, Uint8List sent) => _door.call(68, (o) {
       o.bytes(seed);
       o.bytes(sent);
     }, (i) => i.maybe(() => i.bytes()));
 
 /// `key` for one inbox, from someone who has `circle` too. None where a key of the inbox's is none.
-Boxed? boxFor({required Uint8List circle, required Uint8List key, required Inbox inbox}) => _door.call(72, (o) {
+Boxed? boxFor({required Uint8List circle, required Uint8List key, required Inbox inbox}) => _door.call(69, (o) {
       o.bytes(circle);
       o.bytes(key);
       _putInbox(o, inbox);
     }, (i) => i.maybe(() => _readBoxed(i)));
 
 /// What is in a box, to the holder of the inbox's private key `own` and the seed of its ML-KEM key.
-Uint8List? unbox({required Uint8List circle, required String about, required Uint8List own, Uint8List? seed, required Uint8List once, Uint8List? sent, required Uint8List sealed}) => _door.call(73, (o) {
+Uint8List? unbox({required Uint8List circle, required String about, required Uint8List own, Uint8List? seed, required Uint8List once, Uint8List? sent, required Uint8List sealed}) => _door.call(70, (o) {
       o.bytes(circle);
       o.text(about);
       o.bytes(own);
@@ -1045,7 +998,7 @@ Uint8List? unbox({required Uint8List circle, required String about, required Uin
     }, (i) => i.maybe(() => i.bytes()));
 
 /// `box_for`, for each of many.
-Future<List<Boxed?>> boxAll({required Uint8List circle, required Uint8List key, required List<Inbox> inboxes}) => _door.ask(74, (o) {
+Future<List<Boxed?>> boxAll({required Uint8List circle, required Uint8List key, required List<Inbox> inboxes}) => _door.ask(71, (o) {
       o.bytes(circle);
       o.bytes(key);
       o.list(inboxes, (v) => _putInbox(o, v));
@@ -1053,68 +1006,71 @@ Future<List<Boxed?>> boxAll({required Uint8List circle, required Uint8List key, 
 
 /// Writes to a new file at `out` the pieces of `map` that are in the packages at `bases`. Says of each piece
 /// whether it is there: 1, or 0.
-Future<Uint8List> stageUpdate({required Uint8List map, required String out, required List<String> bases}) => _door.ask(75, (o) {
+Future<Uint8List> stageUpdate({required Uint8List map, required String out, required List<String> bases}) => _door.ask(72, (o) {
       o.bytes(map);
       o.text(out);
       o.list(bases, (v) => o.text(v));
     }, (i) => i.bytes());
 
 /// The map of the package at `path`, as a release publishes it.
-Future<Uint8List> updateMap(String path) => _door.ask(76, (o) => o.text(path), (i) => i.bytes());
+Future<Uint8List> updateMap(String path) => _door.ask(73, (o) => o.text(path), (i) => i.bytes());
 
 /// The rail as it is drawn, of the things in `present`: each where it was put, the new ones at the end. A folder
 /// with fewer than two of its things there is drawn as those things alone.
-List<RailSlot> railArrange(String order, List<String> present) => _door.call(84, (o) {
+List<RailSlot> railArrange(String order, List<String> present) => _door.call(81, (o) {
       o.text(order);
       o.list(present, (v) => o.text(v));
     }, (i) => i.list(() => _readRailSlot(i)));
 
 /// The folders of an order.
-List<RailFolder> railFolders(String order) => _door.call(85, (o) => o.text(order), (i) => i.list(() => _readRailFolder(i)));
+List<RailFolder> railFolders(String order) => _door.call(82, (o) => o.text(order), (i) => i.list(() => _readRailFolder(i)));
 
 /// Which of two orders is kept, each with when it was made: above 0 the first, below 0 the second. Of two made at the
 /// same time, or before orders had one, the one with more folders, then the longer, so that all devices keep the same.
-int railNewer({required int at, required String order, required int otherAt, required String other}) => _door.call(86, (o) {
+int railNewer({required int at, required String order, required int otherAt, required String other}) => _door.call(83, (o) {
       o.i64(at);
       o.text(order);
       o.i64(otherAt);
       o.text(other);
     }, (i) => i.i32());
 
+/// The order that puts `times` oldest first, those of one moment staying as they were.
+List<int> oldestFirst(List<int> times) => _door.call(96, (o) => o.i64s(times), (i) => i.u32s());
+
 /// What can be asked of a core that is running. Each is a turn of its own, in the order they are asked.
 extension Turns on Core {
 /// Begins, with nothing in it yet.
-Future<void> _begin() => _turn(77, (o) {}, (i) {});
+Future<void> _begin() => _turn(74, (o) {}, (i) {});
 
 /// What was kept by a part of it that begins next.
-Future<void> _know(List<Kept> kept, List<Block> blocks) => _turn(78, (o) {
+Future<void> _know(List<Kept> kept, List<Block> blocks) => _turn(75, (o) {
       o.list(kept, (v) => _putKept(o, v));
       o.list(blocks, (v) => _putBlock(o, v));
     }, (i) {});
 
 /// Ends, and lets go of the files it had open. The next that comes for it is a new beginning.
-Future<void> _end() => _turn(79, (o) {}, (i) {});
+Future<void> _end() => _turn(76, (o) {}, (i) {});
 
 /// Nothing but the time.
-Future<void> _wake() => _turn(80, (o) {}, (i) {});
+Future<void> _wake() => _turn(77, (o) {}, (i) {});
 
 /// The answer to a question; none where it could not be done.
-Future<void> _said(int ticket, Uint8List? said) => _turn(81, (o) {
+Future<void> _said(int ticket, Uint8List? said) => _turn(78, (o) {
       o.u32(ticket);
       o.maybe(said, (v) => o.bytes(v));
     }, (i) {});
 
 /// A watch nobody looks at any more.
-Future<void> _unwatch(int watch) => _turn(82, (o) => o.u32(watch), (i) {});
+Future<void> _unwatch(int watch) => _turn(79, (o) => o.u32(watch), (i) {});
 
 /// Whose account is signed in to.
-Future<void> signedIn(String me) => _turn(83, (o) => o.text(me), (i) {});
+Future<void> signedIn(String me) => _turn(80, (o) => o.text(me), (i) {});
 
 /// The rail begins, in the order it was kept in.
-Future<void> railBegin() => _turn(87, (o) {}, (i) {});
+Future<void> railBegin() => _turn(84, (o) {}, (i) {});
 
 /// Puts a thing or a folder before or after another on the rail, or at its end; a thing into a folder, there.
-Future<void> railPlace({required List<String> present, required String id, String? folder, String? before, String? after}) => _turn(88, (o) {
+Future<void> railPlace({required List<String> present, required String id, String? folder, String? before, String? after}) => _turn(85, (o) {
       o.list(present, (v) => o.text(v));
       o.text(id);
       o.maybe(folder, (v) => o.text(v));
@@ -1124,90 +1080,95 @@ Future<void> railPlace({required List<String> present, required String id, Strin
 
 /// A thing dropped onto another: a new folder of both in the other's place, or into the folder the other is in,
 /// after it. The folder's id, or none where one of the two is not there any more.
-Future<String?> railCombine({required List<String> present, required String key, required String onto}) => _turn(89, (o) {
+Future<String?> railCombine({required List<String> present, required String key, required String onto}) => _turn(86, (o) {
       o.list(present, (v) => o.text(v));
       o.text(key);
       o.text(onto);
     }, (i) => i.maybe(() => i.text()));
 
 /// Moves a thing or a folder up (-1) or down (1) by one among what is drawn beside it.
-Future<void> railMove({required List<String> present, required String id, required int by}) => _turn(90, (o) {
+Future<void> railMove({required List<String> present, required String id, required int by}) => _turn(87, (o) {
       o.list(present, (v) => o.text(v));
       o.text(id);
       o.i32(by);
     }, (i) {});
 
 /// Takes a thing out of its folder, to just after the folder.
-Future<void> railTakeOut(List<String> present, String key) => _turn(91, (o) {
+Future<void> railTakeOut(List<String> present, String key) => _turn(88, (o) {
       o.list(present, (v) => o.text(v));
       o.text(key);
     }, (i) {});
 
 /// Opens or closes a folder, on this device alone.
-Future<void> railToggle(String folder) => _turn(92, (o) => o.text(folder), (i) {});
+Future<void> railToggle(String folder) => _turn(89, (o) => o.text(folder), (i) {});
 
-Future<void> railRename(String folder, String name) => _turn(93, (o) {
+Future<void> railRename(String folder, String name) => _turn(90, (o) {
       o.text(folder);
       o.text(name);
     }, (i) {});
 
-Future<void> railRecolor(String folder, String hue) => _turn(94, (o) {
+Future<void> railRecolor(String folder, String hue) => _turn(91, (o) {
       o.text(folder);
       o.text(hue);
     }, (i) {});
 
 /// Takes a folder away and leaves its things in its place.
-Future<void> railDissolve(String folder) => _turn(95, (o) => o.text(folder), (i) {});
+Future<void> railDissolve(String folder) => _turn(92, (o) => o.text(folder), (i) {});
 
 /// Says the order to the account's other devices, and from now on each change of it: kept for them where it has one
 /// they were not told of, or else to those that are there, which answer where theirs is newer.
-Future<void> railSay() => _turn(96, (o) {}, (i) {});
+Future<void> railSay() => _turn(93, (o) {}, (i) {});
 
 /// What another device of the account said of its rail, and whether it asked for a newer one.
-Future<void> railHeard({required int at, required String order, required bool ask}) => _turn(97, (o) {
+Future<void> railHeard({required int at, required String order, required bool ask}) => _turn(94, (o) {
       o.i64(at);
       o.text(order);
       o.flag(ask);
     }, (i) {});
 
 /// The rail's order.
-Stream<Rail> rail() => _watch(98, (o) {}, (i) => _readRail(i));
+Stream<Rail> rail() => _watch(95, (o) {}, (i) => _readRail(i));
 
 /// Opens the conversations kept in the database at `file`; without one, those in the blocks the core began with,
-/// and what changes is handed over as such. Their numbers start from `base`. False where nothing was taken in with
-/// [`chats_import`] yet, which then comes next, whatever there is to take in. A database that is damaged is put
-/// aside beside its place, and a new one begun.
-Future<bool> chatsBegin(String? file, int base) => _turn(99, (o) {
+/// and what changes is handed over as such. Their numbers start from `base`. A database that is damaged is put
+/// aside beside its place, and a new one begun. `again`: a turn failed since they were opened.
+///
+/// Before the core had them they were one JSON text, and an older version of the app that is put back reads and
+/// writes them so. The file `old_form` has that ([`chats_keep_old_form`]), or in a browser the block `old`; it is
+/// where a new database begins from, and what another has written there is taken in. So is `record`, which such a
+/// version left somewhere else. False where that can't be read, while one that can't be read in its own place is
+/// put aside.
+Future<bool> chatsBegin({String? file, String? oldForm, required int base, Uint8List? record, required bool again}) => _turn(97, (o) {
       o.maybe(file, (v) => o.text(v));
+      o.maybe(oldForm, (v) => o.text(v));
       o.i64(base);
+      o.maybe(record, (v) => o.bytes(v));
+      o.flag(again);
     }, (i) => i.flag());
 
 /// Lets go of them, and of the file they are in.
-Future<void> chatsEnd() => _turn(100, (o) {}, (i) {});
-
-/// Takes in conversations as they were kept before the core had them, or as an older version has left them since;
-/// `{}` for none. Whether they can be read.
-Future<bool> chatsImport(Uint8List text) => _turn(101, (o) => o.bytes(text), (i) => i.flag());
+Future<void> chatsEnd() => _turn(98, (o) {}, (i) {});
 
 /// All of them in the form they had before.
-Future<Uint8List> chatsExport() => _turn(102, (o) {}, (i) => i.bytes());
+Future<Uint8List> chatsExport() => _turn(99, (o) {}, (i) => i.bytes());
 
-/// The same, to be kept for an older version to find; none where that was done less than `after` milliseconds ago.
-Future<Uint8List?> chatsExportAgain(int after) => _turn(103, (o) => o.i64(after), (i) => i.maybe(() => i.bytes()));
+/// Keeps them in that form for an older version to find, unless that was done less than `after` milliseconds ago and
+/// nothing was deleted since.
+Future<void> chatsKeepOldForm(int after) => _turn(100, (o) => o.i64(after), (i) {});
 
 /// Tells who the friends are: the usernames of those who said yes, and all that are in the list for any reason.
 /// Whether two conversations became one, where a friend was known by another name for a while.
-Future<bool> chatsFriends(List<String> yes, List<String> all) => _turn(104, (o) {
+Future<bool> chatsFriends(List<String> yes, List<String> all) => _turn(101, (o) {
       o.list(yes, (v) => o.text(v));
       o.list(all, (v) => o.text(v));
     }, (i) => i.flag());
 
 /// Tells whether the person's notes to themself are kept here.
-Future<void> chatsNotes(bool here) => _turn(105, (o) => o.flag(here), (i) {});
+Future<void> chatsNotes(bool here) => _turn(102, (o) => o.flag(here), (i) {});
 
 /// Something a friend wrote. `fresh`: it comes from the friend, and is news whatever its time says; else it is
 /// a copy another device of the account passed on. `mid` is its own name, and one that is here is not kept again.
-Future<ChatKept> chatIn({required String address, required String body, required int at, required bool fresh, String? mid}) => _turn(106, (o) {
+Future<ChatKept> chatIn({required String address, required String body, required int at, required bool fresh, String? mid}) => _turn(103, (o) {
       o.text(address);
       o.text(body);
       o.i64(at);
@@ -1217,7 +1178,7 @@ Future<ChatKept> chatIn({required String address, required String body, required
 
 /// Something the person wrote; the row it is. `at`: when, for one written on another device of the account, whose
 /// `state` it then has.
-Future<int> chatOut({required String address, required String body, int? at, String? mid, ChatState? state}) => _turn(107, (o) {
+Future<int> chatOut({required String address, required String body, int? at, String? mid, ChatState? state}) => _turn(104, (o) {
       o.text(address);
       o.text(body);
       o.maybe(at, (v) => o.i64(v));
@@ -1226,26 +1187,26 @@ Future<int> chatOut({required String address, required String body, int? at, Str
     }, (i) => i.i64());
 
 /// Something the person wrote that no way would take.
-Future<int> chatNotSent(String address, String body) => _turn(108, (o) {
+Future<int> chatNotSent(String address, String body) => _turn(105, (o) {
       o.text(address);
       o.text(body);
     }, (i) => i.i64());
 
 /// What became of a message of the person's. That it was sent is news only of one on its way: another device
 /// that passes it back knows no more than that it went.
-Future<void> chatState(int id, ChatState state) => _turn(109, (o) {
+Future<void> chatState(int id, ChatState state) => _turn(106, (o) {
       o.i64(id);
       o.u8(state.index);
     }, (i) {});
 
 /// Takes back a message that is still on its way.
-Future<void> chatTakeBack(int id) => _turn(110, (o) => o.i64(id), (i) {});
+Future<void> chatTakeBack(int id) => _turn(107, (o) => o.i64(id), (i) {});
 
 /// Takes a message away, whatever became of it. Whether it was here.
-Future<bool> chatDeleteRow(int id) => _turn(111, (o) => o.i64(id), (i) => i.flag());
+Future<bool> chatDeleteRow(int id) => _turn(108, (o) => o.i64(id), (i) => i.flag());
 
 /// A line about a call. One that was missed is unread.
-Future<void> chatCall({required String address, required String body, required int at, required bool out}) => _turn(112, (o) {
+Future<void> chatCall({required String address, required String body, required int at, required bool out}) => _turn(109, (o) {
       o.text(address);
       o.text(body);
       o.i64(at);
@@ -1253,56 +1214,56 @@ Future<void> chatCall({required String address, required String body, required i
     }, (i) {});
 
 /// The conversation with `address`, made where there is none.
-Future<int> chatWith(String address) => _turn(113, (o) => o.text(address), (i) => i.i64());
+Future<int> chatWith(String address) => _turn(110, (o) => o.text(address), (i) => i.i64());
 
 /// The newest `most` rows, the newest first; all of them where that is 0.
-Future<List<ChatRow>> chatRows(int thread, int most) => _turn(114, (o) {
+Future<List<ChatRow>> chatRows(int thread, int most) => _turn(111, (o) {
       o.i64(thread);
       o.u32(most);
     }, (i) => i.list(() => _readChatRow(i)));
 
 /// What the friend wrote that nobody has read yet, and the newest `most` of it.
-Future<ChatUnread> chatUnread(int thread, int most) => _turn(115, (o) {
+Future<ChatUnread> chatUnread(int thread, int most) => _turn(112, (o) {
       o.i64(thread);
       o.u32(most);
     }, (i) => _readChatUnread(i));
 
 /// The conversation in front of the person, what comes into it being read as it comes; none, or another's number.
-Future<void> chatOpen(int thread) => _turn(116, (o) => o.i64(thread), (i) {});
+Future<void> chatOpen(int thread) => _turn(113, (o) => o.i64(thread), (i) {});
 
 /// The person has read a conversation up to its newest message. The account's other devices are told.
-Future<void> chatRead(int thread) => _turn(117, (o) => o.i64(thread), (i) {});
+Future<void> chatRead(int thread) => _turn(114, (o) => o.i64(thread), (i) {});
 
 /// Another device of the account has read a conversation up to `at`. Whether that is news here.
-Future<bool> chatReadUpTo(String address, int at) => _turn(118, (o) {
+Future<bool> chatReadUpTo(String address, int at) => _turn(115, (o) {
       o.text(address);
       o.i64(at);
     }, (i) => i.flag());
 
 /// Puts a conversation in the archive, pins it or mutes it, or no longer.
-Future<void> chatMark({required int thread, required ChatMark mark, required bool on}) => _turn(119, (o) {
+Future<void> chatMark({required int thread, required ChatMark mark, required bool on}) => _turn(116, (o) {
       o.i64(thread);
       o.u8(mark.index);
       o.flag(on);
     }, (i) {});
 
 /// Notes how the conversations stood before the person's words on them were kept.
-Future<void> chatsFindMarks() => _turn(120, (o) {}, (i) {});
+Future<void> chatsFindMarks() => _turn(117, (o) {}, (i) {});
 
 /// Takes the account's words on the conversations, the newer of each and this device's being what stands.
-Future<void> chatsTakeMarks(List<ChatSaid> said) => _turn(121, (o) => o.list(said, (v) => _putChatSaid(o, v)), (i) {});
+Future<void> chatsTakeMarks(List<ChatSaid> said) => _turn(118, (o) => o.list(said, (v) => _putChatSaid(o, v)), (i) {});
 
 /// Keeps what is half written in a conversation; nothing, where it is empty.
-Future<void> chatDraft(int thread, String text) => _turn(122, (o) {
+Future<void> chatDraft(int thread, String text) => _turn(119, (o) {
       o.i64(thread);
       o.text(text);
     }, (i) {});
 
-Future<void> chatsDelete(List<int> threads) => _turn(123, (o) => o.i64s(threads), (i) {});
+Future<void> chatsDelete(List<int> threads) => _turn(120, (o) => o.i64s(threads), (i) {});
 
 /// What is held here of the conversations with friends, for another device of the account: the newest `most` of
 /// each, of those this device kept at or after `since` and before `before`. All of them where nothing is said.
-Future<List<PastChat>> chatsHistory({int? most, int? since, int? before}) => _turn(124, (o) {
+Future<List<PastChat>> chatsHistory({int? most, int? since, int? before}) => _turn(121, (o) {
       o.maybe(most, (v) => o.u32(v));
       o.maybe(since, (v) => o.i64(v));
       o.maybe(before, (v) => o.i64(v));
@@ -1310,14 +1271,14 @@ Future<List<PastChat>> chatsHistory({int? most, int? since, int? before}) => _tu
 
 /// Keeps what another device of the account holds of a conversation, [`HANDED`] rows at most, each in its place
 /// and none twice. `read_at` is how far that device has read it, where it says. How many were new.
-Future<int> chatKeepHistory({required String address, required List<PastRow> rows, int? readAt}) => _turn(125, (o) {
+Future<int> chatKeepHistory({required String address, required List<PastRow> rows, int? readAt}) => _turn(122, (o) {
       o.text(address);
       o.list(rows, (v) => _putPastRow(o, v));
       o.maybe(readAt, (v) => o.i64(v));
     }, (i) => i.u32());
 
 /// Every conversation there is.
-Stream<ChatList> chats() => _watch(126, (o) {}, (i) => _readChatList(i));
+Stream<ChatList> chats() => _watch(123, (o) {}, (i) => _readChatList(i));
 }
 
 /// What a core that is running asks of whoever runs it. What throws an [Exception] could not be done.
@@ -1326,8 +1287,8 @@ abstract interface class Host {
 /// or for those that are there alone. Whether it went.
 Future<bool> sendMine({required String kind, required String body, required bool keep});
 
-/// The person has read the conversation with `address` up to `at`: for the account's other devices. Whether they are told.
-Future<bool> noteRead(String address, int at);
+/// The person has read the conversation with `address` up to `at`: for the account's other devices.
+void noteRead(String address, int at);
 }
 
 Future<void> _ask(Host host, int question, In i, Out o) async {
@@ -1335,6 +1296,6 @@ Future<void> _ask(Host host, int question, In i, Out o) async {
     case 0:
       o.flag(await host.sendMine(kind: i.text(), body: i.text(), keep: i.flag()));
     case 1:
-      o.flag(await host.noteRead(i.text(), i.i64()));
+      host.noteRead(i.text(), i.i64());
   }
 }

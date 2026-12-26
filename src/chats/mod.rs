@@ -16,6 +16,7 @@ use crate::calls::Refusal;
 use crate::running::{Core, note_read};
 use crate::{calls, wire};
 use marks::{ChatMark, Marks};
+use sha2::{Digest, Sha256};
 pub use shelf::Block;
 use shelf::{ChatState, Head, Memory, Placed, Row, STEP, Shelf, on_a_calendar};
 use std::collections::HashSet;
@@ -101,42 +102,51 @@ wire! {
 }
 
 calls! {
+    now {
+        /// The order that puts `times` oldest first, those of one moment staying as they were.
+        pub fn oldest_first(times: Vec<i64>) -> Vec<u32> {
+            let mut order: Vec<u32> = (0..times.len() as u32).collect();
+            order.sort_unstable_by_key(|&i| (times[i as usize], i));
+            order
+        }
+    }
     turn {
         /// Opens the conversations kept in the database at `file`; without one, those in the blocks the core began with,
-        /// and what changes is handed over as such. Their numbers start from `base`. False where nothing was taken in with
-        /// [`chats_import`] yet, which then comes next, whatever there is to take in. A database that is damaged is put
-        /// aside beside its place, and a new one begun.
-        pub fn chats_begin(core: &mut Core, file: Option<&str>, base: i64) -> Result<bool, Refusal> {
-            let mut shelf = open(file, &std::mem::take(&mut core.blocks), core.now).map_err(Refusal)?;
-            let had = shelf.note(IMPORTED).is_some();
-            *core.chats = Chats::on(shelf, base, Marks::kept(core.kept(MARKS)));
-            Ok(had)
+        /// and what changes is handed over as such. Their numbers start from `base`. A database that is damaged is put
+        /// aside beside its place, and a new one begun. `again`: a turn failed since they were opened.
+        ///
+        /// Before the core had them they were one JSON text, and an older version of the app that is put back reads and
+        /// writes them so. The file `old_form` has that ([`chats_keep_old_form`]), or in a browser the block `old`; it is
+        /// where a new database begins from, and what another has written there is taken in. So is `record`, which such a
+        /// version left somewhere else. False where that can't be read, while one that can't be read in its own place is
+        /// put aside.
+        pub fn chats_begin(
+            core: &mut Core, file: Option<&str>, old_form: Option<&str>, base: i64, record: Option<&[u8]>, again: bool,
+        ) -> Result<bool, Refusal> {
+            let now = core.now;
+            // Let go of first: a database is open once.
+            *core.chats = Chats::default();
+            let shelf = open(file, old_form, &std::mem::take(&mut core.blocks), now, again).map_err(Refusal)?;
+            let mut chats = Chats::on(shelf, base, Marks::kept(core.kept(MARKS)));
+            let read = chats.catch_up(record, now)?;
+            *core.chats = chats;
+            Ok(read)
         }
         /// Lets go of them, and of the file they are in.
         pub fn chats_end(core: &mut Core) {
             *core.chats = Chats::default();
         }
-        /// Takes in conversations as they were kept before the core had them, or as an older version has left them since;
-        /// `{}` for none. Whether they can be read.
-        pub fn chats_import(core: &mut Core, text: &[u8]) -> bool {
-            let now = core.now;
-            carry::All::read(text).is_some_and(|all| {
-                core.chats.import(all, now);
-                true
-            })
-        }
         /// All of them in the form they had before.
         pub fn chats_export(core: &mut Core) -> Vec<u8> {
             core.chats.export()
         }
-        /// The same, to be kept for an older version to find; none where that was done less than `after` milliseconds ago.
-        pub fn chats_export_again(core: &mut Core, after: i64) -> Option<Vec<u8>> {
-            let shelf = &mut core.chats.shelf;
-            if shelf.note(EXPORTED).is_some_and(|then| (0..after).contains(&(core.now - then))) {
-                return None;
+        /// Keeps them in that form for an older version to find, unless that was done less than `after` milliseconds ago and
+        /// nothing was deleted since.
+        pub fn chats_keep_old_form(core: &mut Core, after: i64) {
+            let then = core.chats.shelf.note(EXPORTED);
+            if core.is_later(FORGET) || then.is_none_or(|then| !(0..after).contains(&(core.now - then))) {
+                keep_old_form(core);
             }
-            shelf.set_note(EXPORTED, core.now);
-            Some(core.chats.export())
         }
         /// Tells who the friends are: the usernames of those who said yes, and all that are in the list for any reason.
         /// Whether two conversations became one, where a friend was known by another name for a while.
@@ -147,7 +157,7 @@ calls! {
         /// Tells whether the person's notes to themself are kept here.
         pub fn chats_notes(core: &mut Core, here: bool) {
             core.chats.notes = here;
-            if here {
+            if here && core.chats.shelf.0.is_some() {
                 core.chats.thread(NOTES, core.now);
             }
         }
@@ -237,6 +247,7 @@ calls! {
             core.chats.shelf.drop_row(id);
             let t = core.chats.at(at.thread).expect("a row's conversation");
             core.chats.changed(t);
+            core.later(FORGET, SOON, keep_old_form);
             true
         }
         /// A line about a call. One that was missed is unread.
@@ -289,7 +300,7 @@ calls! {
             let moved = chats.read_to(t, newest);
             if std::mem::take(&mut chats.all[t].head.unread) || moved {
                 let head = chats.changed(t).head.clone();
-                note_read(core, &head.address, head.read_at, |_, _| {});
+                note_read(core, &head.address, head.read_at);
             }
         }
         /// Another device of the account has read a conversation up to `at`. Whether that is news here.
@@ -377,7 +388,10 @@ calls! {
                     core.chats.remove(t);
                 }
             }
-            core.chats.rev += u32::from(core.chats.all.len() != had);
+            if core.chats.all.len() != had {
+                core.chats.rev += 1;
+                core.later(FORGET, SOON, keep_old_form);
+            }
         }
         /// What is held here of the conversations with friends, for another device of the account: the newest `most` of
         /// each, of those this device kept at or after `since` and before `before`. All of them where nothing is said.
@@ -435,7 +449,8 @@ calls! {
                     draft: head.draft,
                 }
             };
-            let Chats { all, gone, rev, .. } = &*core.chats;
+            let Chats { shelf, all, gone, rev, .. } = &*core.chats;
+            shelf.0.as_ref()?;
             let chats: Vec<_> = all.iter().filter(|it| first || it.news).map(line).collect();
             (first || !chats.is_empty() || !gone.is_empty()).then(|| ChatList { whole: first, rev: *rev, chats, gone: gone.clone() })
         }
@@ -448,8 +463,13 @@ const NOTES: &str = "@:notes";
 const MARKS: &str = "chat_marks";
 /// Noted once what was kept before the core had them is here.
 const IMPORTED: &str = "imported";
-/// Noted as they are given in the form they had before.
+/// Noted as they are kept in the form they had before.
 const EXPORTED: &str = "exported";
+/// Which text in that form was taken in last, so that none is twice.
+const TAKEN: &str = "taken";
+/// What was deleted is not to stay in that form, and several that are deleted together are left out of it at once.
+const FORGET: &str = "forget";
+const SOON: i64 = 1000;
 /// The most taken from one handover.
 const HANDED: usize = 300;
 /// How close two that say the same are where they are one message, in milliseconds.
@@ -480,23 +500,22 @@ pub struct Chats {
     gone: Vec<i64>,
 }
 
-/// Where they stand: in memory until they are opened.
-struct Desk(Box<dyn Shelf>);
+/// Where they stand, once they are open. Until then, and where they could not be opened, what is asked of them fails: a
+/// message is never taken in and kept nowhere, and a core that failed is opened again.
+#[derive(Default)]
+struct Desk(Option<Box<dyn Shelf>>);
 
-impl Default for Desk {
-    fn default() -> Self {
-        Self(Box::new(Memory::default()))
-    }
-}
+const SHUT: &str = "the conversations are not open";
+
 impl std::ops::Deref for Desk {
     type Target = Box<dyn Shelf>;
     fn deref(&self) -> &Self::Target {
-        &self.0
+        self.0.as_ref().expect(SHUT)
     }
 }
 impl std::ops::DerefMut for Desk {
     fn deref_mut(&mut self) -> &mut Self::Target {
-        &mut self.0
+        self.0.as_mut().expect(SHUT)
     }
 }
 
@@ -510,18 +529,18 @@ struct Chat {
 }
 
 #[cfg(not(target_family = "wasm"))]
-fn open(file: Option<&str>, blocks: &[Block], now: i64) -> Result<Desk, String> {
+fn open(file: Option<&str>, old_form: Option<&str>, blocks: &[Block], now: i64, again: bool) -> Result<Desk, String> {
     match file {
-        Some(file) => Ok(Desk(Box::new(database::Database::open(Some(file.as_ref()), now)?))),
+        Some(file) => Ok(Desk(Some(Box::new(database::Database::open(Some(file.as_ref()), old_form.map(AsRef::as_ref), now, again)?)))),
         None => in_memory(blocks),
     }
 }
 #[cfg(target_family = "wasm")]
-fn open(_: Option<&str>, blocks: &[Block], _: i64) -> Result<Desk, String> {
+fn open(_: Option<&str>, _: Option<&str>, blocks: &[Block], _: i64, _: bool) -> Result<Desk, String> {
     in_memory(blocks)
 }
 fn in_memory(blocks: &[Block]) -> Result<Desk, String> {
-    Ok(Desk(Box::new(Memory::from(blocks).ok_or("what was kept can't be read")?)))
+    Ok(Desk(Some(Box::new(Memory::from(blocks).ok_or("what was kept can't be read")?))))
 }
 
 fn shown(row: Row) -> ChatRow {
@@ -538,6 +557,11 @@ fn flag(head: &mut Head, mark: ChatMark) -> &mut bool {
 
 fn keep_marks(core: &mut Core) {
     core.keep(MARKS, core.chats.marks.to_keep());
+}
+
+fn keep_old_form(core: &mut Core) {
+    core.not_later(FORGET);
+    core.chats.keep_old_form(core.now);
 }
 
 /// Something of the friend's written at `at` is in a conversation now: read as it comes where that is in front of the
@@ -566,7 +590,7 @@ fn came(core: &mut Core, t: usize, at: i64, past: bool) {
     if head.id == chats.open {
         if chats.read_to(t, at) {
             let head = chats.all[t].head.clone();
-            note_read(core, &head.address, head.read_at, |_, _| {});
+            note_read(core, &head.address, head.read_at);
         }
     } else if news {
         head.unread = true;
@@ -607,7 +631,7 @@ impl Chats {
 
     /// Everything this turn changed is kept. What a browser is to write of it.
     pub fn commit(&mut self) -> Vec<Block> {
-        self.shelf.commit()
+        self.shelf.0.as_mut().map_or_else(Vec::new, |shelf| shelf.commit())
     }
     /// And said.
     pub fn settle(&mut self) {
@@ -946,12 +970,52 @@ impl Chats {
         past
     }
 
-    fn import(&mut self, all: carry::All, now: i64) {
-        let first = self.shelf.note(IMPORTED).is_none() && self.all.is_empty();
-        if !first && all.is_ours() {
-            return;
+    /// Takes in what a version from before the core has left: in `record` where that is given, else in its own place.
+    /// Whether `record` can be read.
+    fn catch_up(&mut self, record: Option<&[u8]>, now: i64) -> std::io::Result<bool> {
+        let new = self.shelf.note(IMPORTED).is_none();
+        let read = record.map(|record| self.take_in(record, now));
+        let mut took = read == Some(true);
+        if !took && (new || self.shelf.old_form(false)?.is_some_and(|text| !carry::is_ours(&text))) {
+            took = true;
+            if let Some(text) = self.shelf.old_form(true)?
+                && !self.take_in(&text, now)
+            {
+                self.shelf.put_old_form_aside(now)?;
+            }
         }
-        self.shelf.set_note(IMPORTED, now);
+        if new {
+            self.shelf.set_note(IMPORTED, now);
+        }
+        if took {
+            self.keep_old_form(now);
+        }
+        Ok(read != Some(false))
+    }
+
+    fn take_in(&mut self, text: &[u8], now: i64) -> bool {
+        let print = i64::from_le_bytes(*Sha256::digest(text).first_chunk().expect("32 bytes"));
+        if self.shelf.note(TAKEN) != Some(print) {
+            let Some(all) = carry::All::read(text) else { return false };
+            self.import(all, now);
+            self.shelf.set_note(TAKEN, print);
+        }
+        true
+    }
+
+    /// Keeps them as they were kept before the core had them. That is for an older version, and nothing here fails where
+    /// it can't be done: the next time does as well.
+    fn keep_old_form(&mut self, now: i64) {
+        let text = self.export();
+        if self.shelf.keep_old_form(text).is_ok() {
+            self.shelf.set_note(EXPORTED, now);
+        }
+    }
+
+    fn import(&mut self, all: carry::All, now: i64) {
+        let first = self.all.is_empty();
+        // What of the text was here already, by its row; and which conversations are in it.
+        let (mut had, mut threads) = (HashSet::new(), HashSet::new());
         for mut thread in all.threads {
             let mut head = thread.head(now);
             let rows: Vec<Row> = std::mem::take(&mut thread.rows).into_iter().map(Into::into).collect();
@@ -969,31 +1033,33 @@ impl Chats {
                 self.all.push(Chat { head, last: None, rev: 0, news: false });
                 self.set(self.all.len() - 1);
             } else {
-                self.absorb(head, rows, now);
+                threads.insert(self.absorb(head, rows, now, &mut had));
             }
         }
-        self.next = self.next.max(all.next.unwrap_or(0));
+        self.next = self.next.max(all.next);
+        if let Some(exported) = self.shelf.note(EXPORTED) {
+            self.leave_out(&threads, &had, exported);
+        }
         self.shelf.set_note("next", self.next);
         self.shelf.set_note("last kept", self.last_kept);
         self.rev += 1;
     }
 
     /// Takes in a conversation an older version went on with: what is new in it, what became of what is here, and how the
-    /// person left it.
-    fn absorb(&mut self, head: Head, rows: Vec<Row>, now: i64) {
+    /// person left it. Which it is here, and in `had` the rows of it that were here.
+    fn absorb(&mut self, head: Head, rows: Vec<Row>, now: i64, had: &mut HashSet<i64>) -> i64 {
         let t = self.thread(&head.address, now);
         let thread = self.all[t].head.id;
+        let newest = rows.iter().filter(|row| !row.out).map(|row| row.at).max().unwrap_or(i64::MIN);
         for row in rows {
             let same = |had: &Placed| had.thread == thread && had.row.at == row.at && had.row.body == row.body;
-            let had = match &row.mid {
-                Some(mid) => self.shelf.named(thread, mid),
-                None => None,
-            };
-            match had.or_else(|| self.shelf.row(row.id).filter(same)) {
-                Some(mut had) => {
-                    if (had.row.state, &had.row.mid) != (row.state, &row.mid) {
-                        (had.row.state, had.row.mid) = (row.state, row.mid);
-                        self.shelf.put(&had);
+            let named = row.mid.as_ref().and_then(|mid| self.shelf.named(thread, mid));
+            match named.or_else(|| self.shelf.row(row.id).filter(same)) {
+                Some(mut here) => {
+                    had.insert(here.row.id);
+                    if (here.row.state, &here.row.mid) != (row.state, &row.mid) {
+                        (here.row.state, here.row.mid) = (row.state, row.mid);
+                        self.shelf.put(&here);
                     }
                 }
                 None => {
@@ -1002,12 +1068,35 @@ impl Chats {
                 }
             }
         }
+        // What came here since that version had them, it can't have called read.
+        let newer = self.all[t].head.unread && self.newest_in(t) > newest;
         self.read_to(t, head.read_at);
         let here = &mut self.all[t].head;
         (here.archived, here.pinned, here.muted, here.draft) = (head.archived, head.pinned, head.muted, head.draft);
         let is_news = self.newest_in(t) > self.all[t].head.read_at;
-        self.all[t].head.unread = head.unread && is_news;
+        self.all[t].head.unread = (head.unread || newer) && is_news;
         self.changed(t);
+        thread
+    }
+
+    /// Lets go of what an older version was given as it stood here at `exported`, and no longer had: it was deleted there.
+    /// Nothing goes where not a row of it is in what that version left, which then never knew of these.
+    fn leave_out(&mut self, threads: &HashSet<i64>, had: &HashSet<i64>, exported: i64) {
+        for t in (0..self.all.len()).rev() {
+            let Head { id, made, .. } = self.all[t].head;
+            let rows = self.rows(id);
+            let knew = if threads.contains(&id) { rows.iter().any(|at| had.contains(&at.row.id)) } else { !had.is_empty() };
+            if !knew {
+                continue;
+            }
+            let (gone, stay): (Vec<_>, Vec<_>) = rows.iter().partition(|at| at.row.kept_at() <= exported && !had.contains(&at.row.id));
+            if stay.is_empty() && made <= exported && !threads.contains(&id) {
+                self.remove(t);
+            } else if !gone.is_empty() {
+                gone.iter().for_each(|at| self.shelf.drop_row(at.row.id));
+                self.changed(t);
+            }
+        }
     }
 
     fn export(&mut self) -> Vec<u8> {

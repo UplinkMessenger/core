@@ -1,6 +1,9 @@
 //! Conversations in a database of the device's own: one file, a row for every message.
+use super::carry::OURS;
 use super::shelf::{Block, ChatState, Head, Placed, Row, Shelf};
-use rusqlite::{Connection, ErrorCode, OptionalExtension, Params, Result, params};
+use rusqlite::{Connection, ErrorCode, OptionalExtension, Params, Result, ffi, params};
+use std::fs::{self, File};
+use std::io::{self, ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -24,23 +27,34 @@ const TABLES: &str = "
 
 const ROW: &str = "SELECT id, thread, place, body, at, out, state, notice, mid, kept FROM rows";
 
+/// What is read as the app starts: a database with damage there is none to go on with.
+const FIRST_READ: [&str; 2] = [
+    "SELECT value FROM notes",
+    "SELECT length(address), (SELECT length(body) FROM rows WHERE thread = threads.id ORDER BY place DESC LIMIT 1) FROM threads",
+];
+
 pub struct Database {
     file: Connection,
+    /// The file that has them in the form of before.
+    old_form: Option<PathBuf>,
     /// Whether anything was changed since the last commit.
     begun: bool,
 }
 
 impl Database {
     /// The one at `path`, made where there is none; one in memory where no path is given. A damaged one is put aside,
-    /// named by when that was, and another made.
-    pub fn open(path: Option<&Path>, now: i64) -> Result<Self, String> {
+    /// named by when that was, and another made. `again`: a turn failed, so all of it is looked at.
+    pub fn open(path: Option<&Path>, old_form: Option<&Path>, now: i64, again: bool) -> Result<Self, String> {
         let open = || -> Result<Result<Self, String>> {
             let file = path.map_or_else(Connection::open_in_memory, Connection::open)?;
             file.busy_timeout(Duration::from_secs(2))?;
             file.set_prepared_statement_cache_capacity(32);
+            // One app has it open at a time, and needs no file for others to go by, which a full disk has no room for.
             // What was committed outlives the app being ended. A computer losing its power may take the last moments,
             // and never leaves half of anything.
-            file.execute_batch("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA secure_delete = ON;")?;
+            file.execute_batch(
+                "PRAGMA locking_mode = EXCLUSIVE; PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA secure_delete = ON;",
+            )?;
             let version: i64 = file.pragma_query_value(None, "user_version", |row| row.get(0))?;
             if version > VERSION {
                 return Ok(Err("it was written by a newer version".into()));
@@ -48,7 +62,13 @@ impl Database {
             if version == 0 {
                 file.execute_batch(&format!("BEGIN; {TABLES} PRAGMA user_version = {VERSION}; COMMIT;"))?;
             }
-            Ok(Ok(Self { file, begun: false }))
+            if again && file.query_row("PRAGMA quick_check(1)", [], |row| row.get::<_, String>(0))? != "ok" {
+                return Err(rusqlite::Error::SqliteFailure(ffi::Error::new(ffi::SQLITE_CORRUPT), None));
+            }
+            for first in FIRST_READ {
+                file.prepare(first)?.query_map([], |_| Ok(()))?.collect::<Result<()>>()?;
+            }
+            Ok(Ok(Self { file, old_form: old_form.map(Into::into), begun: false }))
         };
         let went = match (open(), path) {
             (Err(error), Some(path)) if matches!(error.sqlite_error_code(), Some(ErrorCode::NotADatabase | ErrorCode::DatabaseCorrupt)) => {
@@ -80,15 +100,18 @@ impl Database {
 }
 
 /// Names the database at `path` and what SQLite keeps beside it otherwise, for someone to look at.
-fn put_aside(path: &Path, now: i64) -> std::io::Result<()> {
-    for beside in ["", "-wal", "-shm"] {
-        let named = |suffix: &str| PathBuf::from([path.as_os_str(), suffix.as_ref(), beside.as_ref()].join("".as_ref()));
-        let file = named("");
+fn put_aside(path: &Path, now: i64) -> io::Result<()> {
+    for part in ["", "-wal", "-shm"] {
+        let file = beside(path, part);
         if file.exists() {
-            std::fs::rename(file, named(&format!(".unreadable-{now}")))?;
+            fs::rename(file, beside(path, &format!(".unreadable-{now}{part}")))?;
         }
     }
     Ok(())
+}
+
+fn beside(path: &Path, suffix: &str) -> PathBuf {
+    [path.as_os_str(), suffix.as_ref()].join("".as_ref()).into()
 }
 
 fn placed(row: &rusqlite::Row) -> Result<Placed> {
@@ -190,5 +213,27 @@ impl Shelf for Database {
             self.file.execute_batch("COMMIT").expect("the database keeps a turn");
         }
         Vec::new()
+    }
+
+    fn old_form(&mut self, whole: bool) -> io::Result<Option<Vec<u8>>> {
+        let Some(path) = &self.old_form else { return Ok(None) };
+        let read = || {
+            let mut text = Vec::new();
+            File::open(path)?.take(if whole { u64::MAX } else { OURS.len() as u64 }).read_to_end(&mut text)?;
+            Ok(Some(text))
+        };
+        read().or_else(|error: io::Error| if error.kind() == ErrorKind::NotFound { Ok(None) } else { Err(error) })
+    }
+    fn keep_old_form(&mut self, text: Vec<u8>) -> io::Result<()> {
+        let Some(path) = &self.old_form else { return Ok(()) };
+        // Written beside its place and then put there, so that there is always a whole one.
+        let new = beside(path, ".new");
+        let mut file = File::create(&new)?;
+        file.write_all(&text)?;
+        file.sync_all()?;
+        fs::rename(new, path)
+    }
+    fn put_old_form_aside(&mut self, now: i64) -> io::Result<()> {
+        self.old_form.as_ref().map_or(Ok(()), |path| fs::rename(path, beside(path, &format!(".unreadable-{now}"))))
     }
 }

@@ -13,7 +13,6 @@ mod door;
 pub mod wire;
 
 mod files;
-mod history;
 mod json;
 mod pictures;
 mod rail;
@@ -28,8 +27,6 @@ pub mod update;
 static PARTS: &[&[&[calls::Call]]] = &[
     search::ROWS,
     search::KEPT,
-    history::CALLS,
-    history::RESTORE,
     text::TOPICS,
     text::RECAP,
     strangers::CALLS,

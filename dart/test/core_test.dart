@@ -21,9 +21,9 @@ void main() {
     expect(core.recapPieces([(text: 'a\ud800', room: 9)]).single.single.text, 'a\ufffd');
   });
 
-  test('a mark at the start of an answer is kept', () async {
-    final rows = Uint8List.fromList(r'[{"i":1,"t":2,"o":false,"b":"\ufeff\ufeffx","s":""}]'.codeUnits);
-    expect(core.historyPage(page: rows, inflated: 0, take: 9).rows.single.body, '\ufeff\ufeffx');
+  test('a mark at the start of an answer is kept', () {
+    final [folder] = core.railFolders('[{"id":"f:1","name":"\ufeff\ufeffx","items":[]}]');
+    expect(folder.name, '\ufeff\ufeffx');
   });
 
   test('numbers of every size, and lists of them', () {
@@ -49,8 +49,8 @@ void main() {
 
   test('a fault in one request is told by its place, and the next is answered', () {
     expect(
-      () => core.historyPage(page: Uint8List.fromList('no page'.codeUnits), inflated: 0, take: 1),
-      throwsA(isA<core.CoreFault>().having((fault) => fault.where, 'where', startsWith('src/history/mod.rs:'))),
+      () => core.checksumOf(after: (sha: null, read: 1, state: Uint8List(1)), bytes: Uint8List(1), last: true),
+      throwsA(isA<core.CoreFault>().having((fault) => fault.where, 'where', startsWith('src/files.rs:'))),
     );
     expect(core.sha256(Uint8List(0)).take(4), [0xe3, 0xb0, 0xc4, 0x42]);
   });

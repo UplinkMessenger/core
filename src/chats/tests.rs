@@ -31,6 +31,20 @@ fn text(value: &Value) -> &str {
     value.as_str().unwrap()
 }
 
+fn begin(core: &mut Core, file: Option<&str>, old_form: Option<&str>) -> Result<bool, Refusal> {
+    chats_begin(core, file, old_form, 0, None, false)
+}
+
+fn take_in(core: &mut Core, text: &[u8]) -> bool {
+    let now = core.now;
+    core.chats.take_in(text, now)
+}
+
+/// The conversations an old version kept as `record` are all there is.
+fn began_from(core: &mut Core, record: &[u8]) -> bool {
+    chats_begin(core, None, None, 0, Some(record), false).unwrap()
+}
+
 fn past(rows: &Value) -> Vec<PastRow> {
     let row = |row: &Value| PastRow {
         body: text(&row[0]).into(),
@@ -104,8 +118,8 @@ enum Kept {
 impl Kept {
     fn shelf(&self, device: &Device) -> Desk {
         match self {
-            Self::File(path) => open(Some(path.to_str().unwrap()), &[], 0).unwrap(),
-            Self::Blocks => open(None, &device.blocks(), 0).unwrap(),
+            Self::File(path) => open(Some(path.to_str().unwrap()), None, &[], 0, false).unwrap(),
+            Self::Blocks => open(None, None, &device.blocks(), 0, false).unwrap(),
         }
     }
 }
@@ -120,7 +134,7 @@ fn replay(run: &Run, n: usize, kept: &Kept) {
         *core.chats = Chats::on(shelf, run.base, Marks::default());
         core.chats.notes = run.notes;
         if !run.start.is_null() {
-            assert!(chats_import(core, run.start.to_string().as_bytes()));
+            assert!(take_in(core, run.start.to_string().as_bytes()));
             if run.found {
                 chats_find_marks(core);
             }
@@ -131,7 +145,8 @@ fn replay(run: &Run, n: usize, kept: &Kept) {
         // The clock may go back.
         device.now = one.now;
         if i % 3 == n % 3 {
-            let was = std::mem::take(&mut *device.core.chats);
+            let mut was = std::mem::take(&mut *device.core.chats);
+            was.shelf = Desk::default();
             let shelf = kept.shelf(&device);
             let again = Chats::on(shelf, run.base, Marks::default());
             // The rest is told again when a core is opened, but for what is only of the moment.
@@ -275,58 +290,699 @@ fn the_same_comes_of_everything_as_did_in_dart() {
 fn half_an_emoji_an_old_version_kept_is_read_all_the_same() {
     let old = br#"{"next":9,"threads":[{"id":3,"a":"@maya","m":5,"d":"half \ud83d","rows":[{"i":7,"b":"\ud83d\ude80 cut \ud83d","t":6}]}]}"#;
     let mut device = Device::new([]);
-    assert!(device.turn(|core| chats_import(core, old)));
+    assert!(device.turn(|core| began_from(core, old)));
     let line = &super::chats(&device.core, true).unwrap().chats[0];
     assert_eq!((line.draft.as_deref(), line.last.as_ref().unwrap().body.as_str()), (Some("half \u{fffd}"), "\u{1f680} cut \u{fffd}"));
     assert_eq!((line.read_at, line.unread), (6, false), "read, from before there were read marks");
-    assert!(!device.turn(|core| chats_import(core, b"{\"threads\":7}")));
+    assert!(!device.turn(|core| began_from(core, b"{\"threads\":7}")));
 }
 
 #[test]
-fn what_an_older_version_went_on_with_is_taken_in_again() {
-    let folder = Folder::new("older");
+fn an_odd_row_is_no_reason_to_leave_out_the_rest() {
+    let row = |more: &str| {
+        format!(r#"{{"next":9,"threads":[{{"id":3,"a":"@maya","rows":[{{"i":1,"b":"good","t":5}},{{"i":2,"b":"odd","t":6{more}}}]}}]}}"#)
+    };
     let mut device = Device::new([]);
-    device.now = 1000;
-    let begin = |device: &mut Device| {
-        device.turn(|core| {
-            chats_begin(core, Some(&folder.file("chats")), 0).unwrap();
-            chats_friends(core, vec!["maya"], vec!["maya"]);
-        });
+    let mut words = |text: &str| {
+        assert!(device.turn(|core| began_from(core, text.as_bytes())), "{text}");
+        device.turn(|core| chat_rows(core, 3, 0)).iter().rev().map(|row| (row.body.clone(), row.at)).collect::<Vec<_>>()
     };
-    begin(&mut device);
-    let went = device.turn(|core| {
-        chat_in(core, "@maya", "hello", 900, true, Some("a"));
-        chat_out(core, "@maya", "hi", None, Some("b"), None)
+    let good = ("good".to_owned(), 5_i64);
+    let late = 8_640_000_000_000_000;
+    for more in [r#","m":"\ud800""#, r#","m":7"#, r#","n":"\ud800""#, r#","s":"\ud800""#, r#","k":1e21"#, r#","k":1.5"#, r#","o":1"#] {
+        assert_eq!(words(&row(more)), [good.clone(), ("odd".into(), 6)], "{more}");
+    }
+    assert_eq!(words(&row("").replace("6}", "1e+300}")), [good.clone(), ("odd".into(), late)]);
+    assert_eq!(words(&row("").replace("\"i\":2", "\"i\":null")), vec![good.clone()], "one with no number can't be kept");
+    assert_eq!(words(&row("").replace("},{", "},[],{")), [good.clone(), ("odd".into(), 6)]);
+    assert_eq!(words(&row("").replace("\"rows\"", "\"ra\":9223372036854775807,\"rows\"")).len(), 2);
+    assert_eq!(device.core.chats.all[0].head.read_at, late);
+}
+
+const NOW: i64 = 50_000_000;
+const MINUTE: i64 = 60_000;
+
+/// A device with two friends, and nothing said yet.
+fn seat() -> Device {
+    let mut device = Device::new([]);
+    device.now = NOW;
+    device.turn(|core| {
+        begin(core, None, None).unwrap();
+        chats_friends(core, vec!["maya", "sam"], vec!["maya", "sam"]);
     });
-    let ours = device.turn(chats_export);
-    // The core's own is what is here already, or less.
-    device.turn(|core| chat_in(core, "@maya", "more", 1100, true, Some("c")));
-    device.turn(|core| assert!(chats_import(core, &ours)));
-    let words = |device: &mut Device| {
-        let id = device.core.chats.all[0].head.id;
-        device.turn(|core| chat_rows(core, id, 0)).iter().rev().map(|row| (row.body.clone(), row.state)).collect::<Vec<_>>()
-    };
-    let more = ("more".to_owned(), ChatState::Received);
-    assert_eq!(words(&mut device), [("hello".into(), ChatState::Received), ("hi".into(), ChatState::Sending), more.clone()]);
-    // An older version read it, went on, and wrote it without the core's sign.
-    let mut old: Value = serde_json::from_slice(&ours).unwrap();
-    old.as_object_mut().unwrap().remove("core");
-    let rows = old["threads"][0]["rows"].as_array_mut().unwrap();
-    rows[1]["s"] = json!("delivered");
-    rows.push(json!({"i": went + 1, "b": "then", "t": 1050, "o": true, "s": "sent", "m": "d", "k": 1050}));
-    old["threads"][0]["mu"] = json!(true);
-    for _ in 0..2 {
-        device.turn(|core| assert!(chats_import(core, old.to_string().as_bytes())));
-        let then = ("then".to_owned(), ChatState::Sent);
-        assert_eq!(words(&mut device), [("hello".into(), ChatState::Received), ("hi".into(), ChatState::Delivered), then, more.clone()]);
-        assert!(device.core.chats.all[0].head.muted);
-        begin(&mut device);
+    device
+}
+
+/// Each row of a conversation, the oldest first: its words, when it was written, and its name.
+fn held(core: &mut Core, address: &str) -> Value {
+    let thread = chat_with(core, address);
+    core.chats.rows(thread).into_iter().map(|at| json!([at.row.body, at.row.at, at.row.mid])).collect()
+}
+
+/// Another device hands over `rows`: the words, when, whether they are the person's own, and the name. How many were new.
+fn hand(core: &mut Core, address: &str, rows: &Value) -> u32 {
+    chat_keep_history(core, address, past(rows), None)
+}
+
+/// Takes in a conversation with `@maya` as an old version kept it, its number 3.
+fn import(core: &mut Core, mut thread: Value) {
+    (thread["id"], thread["a"]) = (3.into(), "@maya".into());
+    assert!(began_from(core, json!({"threads": [thread]}).to_string().as_bytes()));
+    chats_friends(core, vec!["maya", "sam"], vec!["maya", "sam"]);
+}
+
+fn row(core: &mut Core, id: i64) -> Row {
+    core.chats.shelf.row(id).unwrap().row
+}
+
+#[test]
+fn one_moment_keeps_its_order() {
+    assert_eq!(oldest_first(vec![7, i64::MAX, 7, i64::MIN, -1, 7]), [3, 4, 0, 2, 5, 1]);
+}
+
+#[test]
+fn a_row_with_no_name_takes_that_of_the_nearest_copy() {
+    seat().turn(|core| {
+        hand(core, "@maya", &json!([["lol", 1000, false, null], ["lol", 3000, false, null], ["lol", 4000, true, null]]));
+        // Neither the person's own nor a line about a call is it, though they are nearer.
+        chat_call(core, "@maya", "lol", 5000, false);
+        let kept = chat_in(core, "@maya", "lol", 5000, false, Some("a"));
+        assert_eq!((kept.at, kept.added), (3000, false));
+        assert_eq!(held(core, "@maya"), json!([["lol", 1000, null], ["lol", 3000, "a"], ["lol", 4000, null], ["lol", 5000, null]]));
+        // It is that message alone from then on.
+        assert_eq!(hand(core, "@maya", &json!([["lol", 1000, false, "b"], ["lol", 1000, false, "b"]])), 0);
+        assert_eq!(hand(core, "@maya", &json!([["lol", 3000, false, "c"]])), 1);
+        assert!(chat_in(core, "@maya", "lol", 3000, false, Some("d")).added);
+        assert_eq!(held(core, "@maya")[0], json!(["lol", 1000, "b"]));
+    });
+}
+
+#[test]
+fn two_that_say_the_same_are_one_message_where_they_are_near() {
+    // News is kept later than it says, a millisecond after another row, on the one device it came to first.
+    for (out, apart, after_another, one) in [
+        (true, 5000, false, true),
+        (true, 5001, false, false),
+        (true, 5001, true, false),
+        (false, 5000, false, true),
+        (false, 5001, false, false),
+        (false, 5001, true, true),
+        (false, 10 * MINUTE, true, true),
+        (false, 10 * MINUTE + 1, true, false),
+    ] {
+        let another = if after_another { json!(["another", apart - 1, true, "b"]) } else { json!(["", 0, true, null]) };
+        for (here, there) in [(0, apart), (apart, 0)] {
+            let what = format!("{here} and {there}, ours: {out}, after another: {after_another}");
+            let new =
+                |rows: &Value, of: usize| assert_eq!(rows.as_array().unwrap().len(), of + usize::from(after_another) + usize::from(!one), "{what}");
+            // A copy comes, and then the same is handed over.
+            seat().turn(|core| {
+                hand(core, "@maya", &json!([["ok", here, out, null], another]));
+                if out {
+                    chat_out(core, "@maya", "ok", Some(there), Some("a"), None);
+                } else {
+                    chat_in(core, "@maya", "ok", there, false, Some("a"));
+                }
+                new(&held(core, "@maya"), 1);
+            });
+            seat().turn(|core| {
+                hand(core, "@maya", &json!([["ok", here, out, null]]));
+                hand(core, "@maya", &json!([["ok", there, out, "a"], another]));
+                new(&held(core, "@maya"), 1);
+            });
+        }
     }
 }
 
 #[test]
+fn one_that_never_went_goes_as_the_message_it_becomes() {
+    seat().turn(|core| {
+        // Written again at once and taken this time, or sent from another device of the account.
+        for (address, copy, then) in [("@maya", None, ChatState::Sending), ("@sam", Some(ChatState::Sent), ChatState::Sent)] {
+            let id = chat_out(core, address, "ok", Some(100_000), None, None);
+            chat_state(core, id, ChatState::Failed);
+            let was = row(core, id).kept;
+            assert_eq!(chat_out(core, address, "ok", Some(102_000), Some("a"), copy), id);
+            let now = row(core, id);
+            assert_eq!((now.state, now.mid.as_deref(), now.kept > was), (then, Some("a"), copy.is_some()));
+        }
+    });
+}
+
+#[test]
+fn an_answer_that_is_here_already_reads_what_came_before() {
+    seat().turn(|core| {
+        hand(core, "@maya", &json!([["coming?", 1000, false, "a"], ["on my way", 2000, true, "b"]]));
+        assert_eq!(core.chats.all[0].head.read_at, 0);
+        chat_out(core, "@maya", "on my way", Some(2000), Some("b"), None);
+        assert_eq!(core.chats.all[0].head.read_at, 2000);
+    });
+}
+
+#[test]
+fn a_message_cut_short_is_kept_until_the_whole_is_here() {
+    let cut = |words: &str| format!("{words}{CUT}");
+    seat().turn(|core| {
+        let one = json!([cut("A long one"), 2000, true, "a"]);
+        assert_eq!([json!([one]), json!([one, one])].map(|rows| hand(core, "@maya", &rows)), [1, 0]);
+        // Its name is left for the whole of it.
+        chat_out(core, "@maya", "A long one, all of it", Some(2000), Some("a"), None);
+        assert_eq!(held(core, "@maya"), json!([[cut("A long one"), 2000, null], ["A long one, all of it", 2000, "a"]]));
+        assert_eq!(hand(core, "@maya", &json!([one])), 0);
+    });
+    // Handed back with no name to the device that has the whole.
+    seat().turn(|core| {
+        chat_out(core, "@maya", "A long one, all of it", Some(2000), Some("a"), None);
+        chat_out(core, "@maya", "Another", Some(2000), Some("b"), None);
+        for (words, at, out, new) in [
+            ("A long", 2000, true, 0),
+            ("A long one", 2000, false, 1),
+            ("A long one", 9000, true, 1),
+            ("Another one", 2000, true, 1),
+            // Of what stands here cut itself, a longer cut is the same.
+            ("Another one, longer", 2000, true, 0),
+        ] {
+            assert_eq!(hand(core, "@maya", &json!([[cut(words), at, out, null]])), new, "{words} at {at}");
+        }
+        let two = json!([[cut("A l"), 2000, true, null], [cut("A lo"), 2000, true, null]]);
+        assert_eq!(hand(core, "@maya", &two), 1, "each stands for one alone");
+    });
+}
+
+#[test]
+fn a_handover_is_kept_once_and_no_more_than_its_part() {
+    seat().turn(|core| {
+        let rows: Value = (0..400).map(|n| json!(["ok", n * 1000, n % 3 == 0, n.to_string()])).collect();
+        assert_eq!([hand(core, "@maya", &rows), hand(core, "@maya", &rows)], [300, 0]);
+        assert_eq!(hand(core, "@sam", &json!([["ok", 1000, false, "a"], ["ok", 1000, false, "a"], ["ok", 1000, false, "b"]])), 2);
+    });
+}
+
+#[test]
+fn what_is_handed_over_goes_by_when_it_was_kept() {
+    // One came here last of all, long after it was written, and one is from before the time was noted.
+    let kept = [("late", 10, Some(400)), ("old", 250, None), ("first", 1000, Some(100)), ("second", 2000, Some(200)), ("third", 3000, Some(300))];
+    let rows: Vec<_> =
+        kept.iter().zip(1..).map(|((words, at, kept), id)| json!({"i": id, "b": words, "t": at, "s": "received", "k": kept})).collect();
+    seat().turn(|core| {
+        import(core, json!({"rows": rows}));
+        for (since, before, most, words) in [
+            (None, None, None, "late old first second third"),
+            (Some(250), None, None, "late old third"),
+            (Some(251), None, None, "late third"),
+            (Some(401), None, None, ""),
+            (None, Some(250), None, "first second"),
+            (Some(200), Some(300), None, "old second"),
+            (None, None, Some(2), "second third"),
+            (Some(250), None, Some(2), "old third"),
+            (Some(250), Some(400), Some(1), "third"),
+            (None, None, Some(0), ""),
+        ] {
+            let past = chats_history(core, most, since, before);
+            let found: Vec<_> = past.iter().flat_map(|chat| &chat.rows).map(|row| row.body.as_str()).collect();
+            assert_eq!(found.join(" "), words, "{since:?} {before:?} {most:?}");
+        }
+        // In a long conversation, the oldest came last.
+        for n in 0..600 {
+            chat_in(core, "@sam", "one of many", 1_000_000 - n * 1000, false, Some(&n.to_string()));
+        }
+        assert_eq!([None, Some(300)].map(|most| chats_history(core, most, None, None)[1].rows.len()), [600, 300]);
+    });
+}
+
+#[test]
+fn the_person_is_told_once_of_what_they_have_not_seen() {
+    let mut device = seat();
+    device.turn(|core| {
+        let thread = chat_with(core, "@maya");
+        let tell = |core: &mut Core, at: i64, mid: &str| chat_in(core, "@maya", "hello", at, false, Some(mid)).tell;
+        assert_eq!([tell(core, 5000, "a"), tell(core, 5000, "a")], [true, false]);
+        // In front of them it is read as it comes, and the account's other devices are told.
+        chat_open(core, thread);
+        assert!(!tell(core, 6000, "b"));
+        chat_open(core, -1);
+        assert!(!tell(core, 5500, "c"), "read elsewhere before it came here");
+        chat_mark(core, thread, ChatMark::Muted, true);
+        assert!(!tell(core, 7000, "d"));
+        assert!(core.chats.all[0].head.unread);
+    });
+    assert_eq!(device.asked.iter().map(|it| told(&it.given)).collect::<Vec<_>>(), [("@maya".into(), 6000)]);
+}
+
+#[test]
+fn the_newest_are_given_and_what_is_unread_is_counted() {
+    // Kept by an old version, and not in the order they were written in.
+    let rows = [(1, 40, false, None), (2, 90, false, None), (3, 80, false, None), (4, 95, false, Some("call")), (5, 99, true, None)]
+        .map(|(id, at, out, about)| json!({"i": id, "b": "hello", "t": at, "o": out, "n": about}));
+    seat().turn(|core| {
+        import(core, json!({"u": true, "ra": 40, "rows": rows}));
+        let ids = |rows: Vec<ChatRow>| rows.iter().map(|row| row.id).collect::<Vec<_>>();
+        assert_eq!([0, 2, 9].map(|most| ids(chat_rows(core, 3, most))), [vec![5, 4, 3, 2, 1], vec![5, 4], vec![5, 4, 3, 2, 1]]);
+        assert_eq!([0, 1, 9].map(|most| chat_unread(core, 3, most)).map(|it| (it.total, ids(it.rows))), [(2, vec![]), (2, vec![3]), (2, vec![2, 3])]);
+    });
+}
+
+#[test]
+fn an_old_conversation_comes_back_as_it_was_and_goes_on() {
+    let rows = json!([
+        {"i": 1, "b": "\u{feff}tomorrow", "t": 2 * NOW, "o": false, "s": "received"},
+        {"i": 2, "b": "mine \"\\\n", "t": 5000, "o": true, "s": "failed", "m": "a", "k": NOW + 700},
+        {"i": 8, "b": "Missed call", "t": 6000, "o": false, "s": "received", "n": "call"},
+    ]);
+    let thread = json!({"id": 3, "a": "@maya", "m": 5, "u": false, "ra": 7, "ar": true, "p": true, "mu": true, "d": "half", "rows": rows});
+    let old = json!({"next": 20, "threads": [thread]});
+    let mut more = old.clone();
+    // What a later version adds is passed over.
+    for at in ["", "/threads/0", "/threads/0/rows/0"] {
+        more.pointer_mut(at).unwrap()["later"] = json!([1, {"a": null}]);
+    }
+    seat().turn(|core| {
+        assert!(take_in(core, more.to_string().as_bytes()));
+        let mut again: Value = serde_json::from_slice(&chats_export(core)).unwrap();
+        assert_eq!(again.as_object_mut().unwrap().remove("core"), Some(json!(1)));
+        assert_eq!(again, old);
+        // Numbers and kept times go on from the last, though the clock is behind them.
+        let id = chat_out(core, "@sam", "hi", Some(10), None, None);
+        assert_eq!((id, row(core, id).kept), (20, Some(NOW + 701)));
+        // One goes before the first that was written after it, and a handover puts all in order.
+        chat_in(core, "@maya", "new", 4000, false, None);
+        assert_eq!(held(core, "@maya")[0][0], "new");
+        hand(core, "@maya", &json!([["handed", 5500, true, null]]));
+        let times: Vec<_> = held(core, "@maya").as_array().unwrap().iter().map(|row| row[1].as_i64().unwrap()).collect();
+        assert_eq!(times, [4000, 5000, 5500, 6000, 2 * NOW]);
+    });
+    // From before there were read marks, and with no next number: read up to the newest, wherever it stands.
+    seat().turn(|core| {
+        import(core, json!({"rows": rows}));
+        assert_eq!((core.chats.all[0].head.read_at, chat_out(core, "@sam", "hi", None, None, None)), (2 * NOW, 9));
+    });
+}
+
+#[test]
+fn one_said_now_goes_last_though_a_friend_wrote_tomorrow() {
+    seat().turn(|core| {
+        chat_in(core, "@maya", "tomorrow", 2 * NOW, true, None);
+        chat_out(core, "@maya", "now", None, None, None);
+        // One from before goes over both, and what is handed over puts all in the order they were written in.
+        chat_in(core, "@maya", "before", 4000, false, None);
+        assert_eq!(held(core, "@maya"), json!([["before", 4000, null], ["tomorrow", 2 * NOW, null], ["now", NOW, null]]));
+        hand(core, "@maya", &json!([["then", 5000, false, null]]));
+        assert_eq!(held(core, "@maya"), json!([["before", 4000, null], ["then", 5000, null], ["now", NOW, null], ["tomorrow", 2 * NOW, null]]));
+    });
+}
+
+#[test]
+fn a_mark_is_no_reason_to_begin_a_conversation() {
+    seat().turn(|core| {
+        assert_eq!([("@stranger", 5000), ("+15551230000", 5000), ("@maya", 0)].map(|(who, at)| chat_read_up_to(core, who, at)), [false; 3]);
+        assert!(core.chats.all.is_empty());
+        // With a friend it is kept for what comes.
+        assert!(chat_read_up_to(core, "@maya", 5000));
+        chat_in(core, "@maya", "read on the phone", 4000, false, None);
+        assert!(!core.chats.all[0].head.unread);
+    });
+}
+
+#[test]
+fn news_brings_an_archived_conversation_back() {
+    let archived = |core: &Core| (core.chats.all[0].head.archived, core.chats.all[0].head.unread);
+    let put_away = |core: &mut Core| {
+        chat_in(core, "@maya", "see you there", 1000, true, None);
+        chat_out(core, "@maya", "see you", Some(2000), None, None);
+        let thread = chat_with(core, "@maya");
+        chat_mark(core, thread, ChatMark::Archived, true);
+    };
+    let hand_over = |core: &mut Core, at: i64| chat_keep_history(core, "@maya", past(&json!([["handed", at, false, null]])), Some(2000));
+    seat().turn(|core| {
+        put_away(core);
+        chat_in(core, "@maya", "from last week", 500, false, None);
+        assert_eq!(archived(core), (true, false), "a copy of what was read long ago");
+        // Read on another device, which had it after this one was archived: it came back there.
+        chat_read_up_to(core, "@maya", 2 * NOW);
+        chat_in(core, "@maya", "running late", NOW + 3000, false, None);
+        assert_eq!(archived(core), (false, false));
+    });
+    // Handed over late, and written before the archive: news where it was archived without it, which the others are told.
+    seat().turn(|core| {
+        put_away(core);
+        hand_over(core, 3000);
+        assert_eq!(archived(core), (false, true));
+        assert!(core.chats.marks.of(ChatMark::Archived, "@maya").unwrap() < 0);
+    });
+    // Archived on another device, it was there to be seen.
+    seat().turn(|core| {
+        chats_take_marks(core, vec![ChatSaid { name: "archived:@maya".into(), at: 9000 }]);
+        hand_over(core, 3000);
+        assert_eq!(archived(core), (true, true));
+        hand_over(core, 9500);
+        assert_eq!(archived(core), (false, true));
+    });
+    // Said no earlier than the friend wrote, whose clock may be ahead.
+    seat().turn(|core| {
+        chat_in(core, "@maya", "tomorrow", 2 * NOW, true, None);
+        put_away(core);
+        assert_eq!(core.chats.marks.of(ChatMark::Archived, "@maya"), Some(2 * NOW));
+    });
+}
+
+#[test]
+fn the_newer_word_on_a_conversation_is_what_stands() {
+    let (mut marks, pinned) = (Marks::default(), "pinned:@maya");
+    assert_eq!([500, 500, -500, 400, 0, -600].map(|at| marks.take(pinned, at)), [true, false, false, false, false, true]);
+    // Said here after all that, though this clock is behind.
+    marks.say(ChatMark::Pinned, "@Maya", true, 100, 0);
+    assert_eq!((marks.of(ChatMark::Pinned, "@maya"), marks.said_here(ChatMark::Pinned, "@maya")), (Some(601), true));
+    assert!(marks.take(pinned, 700) && !marks.said_here(ChatMark::Pinned, "@maya"));
+    assert!(!marks.found(ChatMark::Pinned, "@maya", false, 900));
+    // Of more than are kept, one that was taken off goes first, and then the oldest.
+    marks.take("muted:@maya", -5000);
+    (0..1499).for_each(|n| assert!(marks.take(&format!("muted:@{n}"), 9000)));
+    let both = |marks: &Marks| [ChatMark::Muted, ChatMark::Pinned].map(|mark| marks.of(mark, "@maya"));
+    assert_eq!(both(&Marks::kept(&marks.to_keep())), [None, Some(700)]);
+    marks.take("muted:@another", 9000);
+    assert_eq!(both(&marks), [None, None]);
+}
+
+#[test]
+fn nothing_of_what_was_deleted_stays_in_a_browser() {
+    let mut device = seat();
+    let two = device.turn(|core| {
+        chat_in(core, "@maya", "one", 1000, true, None);
+        chat_out(core, "@maya", "two", None, None, None)
+    });
+    let has = |device: &Device| {
+        let kept: Vec<_> = device.blocks().into_iter().flat_map(|it| it.bytes.unwrap()).collect();
+        ["maya", "one", "two"].map(|word| str::from_utf8(&kept).unwrap().contains(word))
+    };
+    device.turn(|core| chat_delete_row(core, two));
+    assert_eq!(has(&device), [true, true, false]);
+    device.turn(|core| {
+        let thread = chat_with(core, "@maya");
+        chats_delete(core, vec![thread]);
+    });
+    assert_eq!(has(&device), [false; 3]);
+}
+
+/// Numbers by chance, the same ones each time.
+struct Dice(u64);
+
+impl Dice {
+    fn roll(&mut self, sides: u64) -> usize {
+        for (left, by) in [(true, 13), (false, 7), (true, 17)] {
+            self.0 ^= if left { self.0 << by } else { self.0 >> by };
+        }
+        (self.0 % sides) as usize
+    }
+}
+
+#[test]
+fn two_devices_of_an_account_end_with_every_message_once() {
+    /// Hands one device what the other kept from a time on. Where it is to ask from next.
+    fn catch_up(devices: &mut [Device; 2], to: usize, from: i64) -> i64 {
+        let read: Vec<_> = devices[1 - to].core.chats.all.iter().map(|it| (it.head.address.clone(), it.head.read_at)).collect();
+        let past = devices[1 - to].turn(|core| chats_history(core, None, Some(from), None));
+        let newest = past.iter().flat_map(|chat| &chat.rows).map(|row| row.kept + 1).max();
+        for chat in past {
+            let read_at = read.iter().find(|it| it.0 == chat.address).map(|it| it.1);
+            devices[to].turn(|core| chat_keep_history(core, &chat.address, chat.rows, read_at));
+        }
+        newest.unwrap_or(from)
+    }
+    let mut dice = Dice(20_261_207);
+    for round in 0..25 {
+        let (mut devices, mut from) = ([seat(), seat()], [0, 0]);
+        let (mut said, mut on_the_way) = (Vec::new(), Vec::new());
+        for step in 0..80 {
+            let (at, to, address) = (NOW + step * 1000, dice.roll(2), ["@maya", "@sam"][dice.roll(2)]);
+            let words = if dice.roll(3) == 0 { "ok".into() } else { format!("message {step}") };
+            let mid = format!("{step:02}");
+            match dice.roll(5) {
+                0 => {
+                    // By a clock that may be behind. It may come to both, and its copy may be lost.
+                    let stamped = at - dice.roll(3) as i64 * 5 * MINUTE;
+                    let kept = devices[to].turn(|core| chat_in(core, address, &words, stamped, true, Some(&mid))).at;
+                    for (at, fresh) in [(stamped, true), (kept, false)] {
+                        if dice.roll(2) == 0 {
+                            devices[1 - to].turn(|core| chat_in(core, address, &words, at, fresh, Some(&mid)));
+                        }
+                    }
+                    said.push(mid);
+                }
+                1 => {
+                    on_the_way.push((to, devices[to].turn(|core| chat_out(core, address, &words, Some(at), Some(&mid), None))));
+                    if dice.roll(2) == 0 {
+                        devices[1 - to].turn(|core| chat_out(core, address, &words, Some(at), Some(&mid), Some(ChatState::Sent)));
+                    }
+                    said.push(mid);
+                }
+                2 => {
+                    for (who, id) in on_the_way.drain(..) {
+                        devices[who].turn(|core| chat_state(core, id, [ChatState::Sent, ChatState::Delivered][dice.roll(2)]));
+                    }
+                }
+                3 => from[to] = catch_up(&mut devices, to, from[to]),
+                _ => devices[to].turn(|core| {
+                    let thread = chat_with(core, address);
+                    chat_read(core, thread);
+                }),
+            }
+        }
+        for (who, id) in on_the_way {
+            devices[who].turn(|core| chat_state(core, id, ChatState::Sent));
+        }
+        // Each asks once more, from where it had got to.
+        for to in [0, 1] {
+            catch_up(&mut devices, to, from[to]);
+        }
+        for device in &mut devices {
+            let threads: Vec<_> = device.core.chats.all.iter().map(|it| it.head.id).collect();
+            let rows = device.turn(|core| threads.into_iter().flat_map(|thread| core.chats.rows(thread)).collect::<Vec<_>>());
+            let mut names: Vec<_> = rows.into_iter().filter_map(|at| at.row.mid).collect();
+            names.sort();
+            assert_eq!(names, said, "round {round}");
+        }
+    }
+}
+
+/// Conversations in a file, and what an older version finds beside it.
+struct Seat {
+    folder: Folder,
+    device: Device,
+}
+
+impl Seat {
+    fn new(name: &str) -> Self {
+        let mut it = Self { folder: Folder::new(name), device: Device::new([]) };
+        it.device.now = 1000;
+        assert!(it.open());
+        it
+    }
+    fn open(&mut self) -> bool {
+        self.open_with(None, false)
+    }
+    fn open_with(&mut self, record: Option<&[u8]>, again: bool) -> bool {
+        let (file, old) = (self.folder.file("chats"), self.folder.file("old"));
+        self.device.turn(|core| {
+            let read = chats_begin(core, Some(&file), Some(&old), 0, record, again).unwrap();
+            chats_friends(core, vec!["maya", "sam"], vec!["maya", "sam"]);
+            read
+        })
+    }
+    fn old(&self) -> Value {
+        serde_json::from_slice(&std::fs::read(self.folder.file("old")).unwrap()).unwrap()
+    }
+    /// An older version changes what is in that file and writes it, as it writes them all: with no sign of the core's.
+    fn older(&self, change: impl FnOnce(&mut Vec<Value>)) {
+        let mut old = self.old();
+        assert_eq!(old.as_object_mut().unwrap().remove("core"), Some(json!(1)));
+        change(old["threads"].as_array_mut().unwrap());
+        std::fs::write(self.folder.file("old"), old.to_string()).unwrap();
+    }
+    fn hears(&mut self, address: &str, body: &str, at: i64) {
+        self.device.now = at;
+        self.device.turn(|core| chat_in(core, address, body, at, true, Some(body)));
+    }
+    /// Every conversation's rows, the oldest first.
+    fn words(&mut self) -> Vec<(String, Vec<String>)> {
+        self.device.turn(|core| {
+            let heads: Vec<_> = core.chats.all.iter().map(|it| (it.head.address.clone(), it.head.id)).collect();
+            heads.into_iter().map(|(address, id)| (address, core.chats.rows(id).into_iter().map(|at| at.row.body).collect())).collect()
+        })
+    }
+}
+
+fn said(all: &[(&str, &[&str])]) -> Vec<(String, Vec<String>)> {
+    all.iter().map(|(address, words)| ((*address).into(), words.iter().map(|it| (*it).into()).collect())).collect()
+}
+
+#[test]
+fn what_an_older_version_went_on_with_is_taken_in_again() {
+    let mut seat = Seat::new("older");
+    seat.hears("@maya", "hello", 900);
+    let went = seat.device.turn(|core| chat_out(core, "@maya", "hi", None, Some("b"), None));
+    seat.device.turn(|core| chats_keep_old_form(core, 0));
+    // That version never had this.
+    seat.hears("@maya", "more", 1100);
+    seat.older(|threads| {
+        let rows = threads[0]["rows"].as_array_mut().unwrap();
+        rows[1]["s"] = json!("delivered");
+        rows.push(json!({"i": went + 1, "b": "then", "t": 1050, "o": true, "s": "sent", "m": "d", "k": 1050}));
+        threads[0]["mu"] = json!(true);
+    });
+    for _ in 0..2 {
+        assert!(seat.open());
+        assert_eq!(seat.words(), said(&[("@maya", &["hello", "hi", "then", "more"])]));
+        let head = &seat.device.core.chats.all[0].head;
+        assert!(head.muted && head.unread, "what it never had is as unread as it was");
+        assert_eq!(seat.device.turn(|core| row(core, went)).state, ChatState::Delivered);
+        assert_eq!(seat.old()["core"], json!(1), "written again as the core has them");
+    }
+}
+
+#[test]
+fn what_an_older_version_deleted_stays_deleted() {
+    let mut seat = Seat::new("deleted");
+    for (address, body, at) in [("@maya", "one", 1001), ("@maya", "two", 1002), ("@sam", "three", 1003), ("@kim", "four", 1004)] {
+        seat.hears(address, body, at);
+    }
+    seat.device.turn(|core| chat_call(core, "@maya", "a call", 1005, true));
+    seat.device.turn(|core| chats_keep_old_form(core, 0));
+    seat.hears("@kim", "five", 1106);
+    seat.device.turn(|core| chat_call(core, "@maya", "a later call", 1107, true));
+    seat.older(|threads| {
+        threads.truncate(1);
+        threads[0]["rows"].as_array_mut().unwrap().remove(1);
+    });
+    seat.open();
+    let left = said(&[("@maya", &["one", "a call", "a later call"]), ("@kim", &["five"])]);
+    assert_eq!(seat.words(), left, "and what it never knew of stays");
+
+    // A version from before that file starts with nothing, and says nothing of what was here.
+    seat.older(|threads| *threads = vec![json!({"id": 5, "a": "@maya", "rows": [{"i": 1, "b": "new there", "t": 1200, "s": "received"}]})]);
+    seat.open();
+    assert_eq!(seat.words()[0].1, ["one", "a call", "a later call", "new there"]);
+    assert_eq!(seat.words()[1].1, ["five"]);
+}
+
+#[test]
+fn a_record_is_taken_in_once() {
+    let mut seat = Seat::new("record");
+    let record =
+        json!({"prefs": {}, "threads": [{"id": 3, "a": "@maya", "d": "half", "rows": [{"i": 1, "b": "one", "t": 1}, {"i": 2, "b": "two", "t": 2}]}]})
+            .to_string();
+    assert!(seat.open_with(Some(record.as_bytes()), false));
+    assert_eq!(seat.words(), said(&[("@maya", &["one", "two"])]));
+    let id = seat.device.core.chats.all[0].head.id;
+    seat.device.turn(|core| {
+        chat_draft(core, id, "a whole one");
+        let last = chat_rows(core, id, 1)[0].id;
+        chat_delete_row(core, last)
+    });
+    // It could not be written without them, and is there at the next start as it was.
+    assert!(seat.open_with(Some(record.as_bytes()), false));
+    assert_eq!(seat.words(), said(&[("@maya", &["one"])]));
+    assert_eq!(seat.device.core.chats.all[0].head.draft.as_deref(), Some("a whole one"));
+    assert!(!seat.open_with(Some(b"{"), false));
+    assert_eq!(seat.words().len(), 1);
+}
+
+#[test]
+fn a_database_with_damage_is_begun_anew_from_the_form_before() {
+    let mut seat = Seat::new("damage");
+    for n in 0..300 {
+        seat.hears("@maya", &format!("message {n} of many"), 1000 + n);
+    }
+    seat.hears("@sam", "hello", 2000);
+    seat.device.turn(|core| chats_keep_old_form(core, 0));
+    let all = seat.words();
+    let file = seat.folder.file("chats");
+    let damage = |seat: &mut Seat, page: usize| {
+        seat.device.turn(chats_end);
+        let mut bytes = std::fs::read(&file).unwrap();
+        assert!(bytes.len() > (page + 1) * 4096);
+        bytes[page * 4096..][..4096].fill(0xa5);
+        std::fs::write(&file, bytes).unwrap();
+    };
+    let pages = std::fs::metadata(&file).unwrap().len() as usize / 4096;
+    let mut looked = 0;
+    for page in 0..pages - 1 {
+        damage(&mut seat, page);
+        // Whatever the page had, it is found as the app starts, or once a turn has failed over it.
+        looked += usize::from(!std::fs::read_dir(&seat.folder.0).unwrap().any(|it| it.unwrap().path().to_str().unwrap().contains("unreadable")));
+        assert!(seat.open_with(None, true));
+        assert_eq!(seat.words(), all, "page {page}");
+        assert_eq!(seat.old()["core"], json!(1));
+        for it in std::fs::read_dir(&seat.folder.0).unwrap() {
+            let path = it.unwrap().path();
+            if path.to_str().unwrap().contains("unreadable") {
+                std::fs::remove_file(path).unwrap();
+            }
+        }
+    }
+    assert_eq!(looked, pages - 1);
+}
+
+#[test]
+fn an_old_form_that_makes_no_sense_is_put_aside() {
+    let mut seat = Seat::new("no sense");
+    seat.hears("@maya", "hello", 1001);
+    std::fs::write(seat.folder.file("old"), "{").unwrap();
+    assert!(seat.open());
+    assert_eq!(seat.words(), said(&[("@maya", &["hello"])]));
+    assert_eq!(std::fs::read(seat.folder.file("old.unreadable-1001")).unwrap(), b"{");
+    assert_eq!(seat.old()["threads"][0]["rows"][0]["b"], json!("hello"));
+}
+
+#[test]
+fn what_is_deleted_is_soon_out_of_the_old_form() {
+    let mut seat = Seat::new("forget");
+    for body in ["one", "two", "three"] {
+        seat.hears("@maya", body, 1001);
+    }
+    seat.device.turn(|core| chats_keep_old_form(core, 0));
+    let bodies = |seat: &Seat| seat.old()["threads"][0]["rows"].as_array().unwrap().iter().map(|it| text(&it["b"]).to_owned()).collect::<Vec<_>>();
+    let delete = |seat: &mut Seat| {
+        seat.device.turn(|core| {
+            let thread = chat_with(core, "@maya");
+            let last = chat_rows(core, thread, 1)[0].id;
+            assert!(chat_delete_row(core, last));
+        });
+    };
+    delete(&mut seat);
+    delete(&mut seat);
+    assert_eq!(bodies(&seat).len(), 3);
+    assert_eq!(seat.device.wake, Some(2001));
+    seat.device.wait(1000, |_| {});
+    assert_eq!(bodies(&seat), ["one"]);
+    // Or at once, where the app is put away.
+    delete(&mut seat);
+    seat.device.turn(|core| chats_keep_old_form(core, 1_000_000));
+    assert_eq!((bodies(&seat).len(), seat.device.wake), (0, None));
+}
+
+#[test]
+fn a_page_that_ends_between_two_blocks_gives_out_no_number_twice() {
+    let mut device = seat();
+    device.turn(|core| chat_in(core, "@maya", "first", NOW, true, Some("a")));
+    let heads = device.blocks().into_iter().find(|it| it.name == "heads").unwrap();
+    device.turn(|core| chat_in(core, "@maya", "second", NOW + 1, true, Some("b")));
+    let mut blocks = device.blocks();
+    *blocks.iter_mut().find(|it| it.name == "heads").unwrap() = heads;
+    device.turn(|core| {
+        core.blocks = blocks;
+        begin(core, None, None).unwrap();
+        chat_in(core, "@maya", "third", NOW + 1, true, Some("c"));
+        assert_eq!(held(core, "@maya").as_array().unwrap().iter().map(|it| text(&it[0])).collect::<Vec<_>>(), ["first", "second", "third"]);
+        let thread = chat_with(core, "@maya");
+        let mut kept: Vec<_> = core.chats.rows(thread).into_iter().map(|at| at.row.kept).collect();
+        kept.dedup();
+        assert_eq!(kept.len(), 3);
+    });
+}
+
+#[test]
 fn many_find_room_in_one_place() {
-    for shelf in [Desk::default(), Desk(Box::new(database::Database::open(None, 0).unwrap()))] {
+    for shelf in [in_memory(&[]).unwrap(), Desk(Some(Box::new(database::Database::open(None, None, 0, false).unwrap())))] {
         let mut chats = Chats::on(shelf, 0, Marks::default());
         let t = chats.thread("@maya", 0);
         let mut times: Vec<i64> = (0..300).map(|n| n * 10_000).collect();
@@ -370,7 +1026,7 @@ fn a_time_no_calendar_has_does_no_harm() {
 #[test]
 fn a_turn_that_fails_leaves_nothing_behind() {
     let folder = Folder::new("fails");
-    let begin = |core: &mut Core| chats_begin(core, Some(&folder.file("chats")), 0).unwrap();
+    let begin = |core: &mut Core| begin(core, Some(&folder.file("chats")), None).unwrap();
     let mut device = Device::new([]);
     device.turn(begin);
     device.turn(|core| chat_in(core, "@maya", "one", 5, true, None));
@@ -381,6 +1037,7 @@ fn a_turn_that_fails_leaves_nothing_behind() {
         })
     }));
     assert!(failed.is_err());
+    drop(device);
     // Whoever runs it opens another.
     let mut device = Device::new([]);
     device.turn(begin);
@@ -391,44 +1048,31 @@ fn a_turn_that_fails_leaves_nothing_behind() {
 #[test]
 fn a_damaged_database_is_put_aside_and_a_newer_one_refused() {
     let folder = Folder::new("refused");
-    let begin = |name: &str| Device::new([]).turn(|core| chats_begin(core, Some(&folder.file(name)), 0));
+    let begin = |name: &str| Device::new([]).turn(|core| begin(core, Some(&folder.file(name)), None));
     let text = "no database, but long enough to be looked at as one".repeat(99);
     std::fs::write(folder.file("text"), &text).unwrap();
-    assert_eq!(begin("text").ok(), Some(false));
+    assert_eq!(begin("text").ok(), Some(true));
     assert_eq!(std::fs::read_to_string(folder.file("text.unreadable-0")).unwrap(), text);
 
-    assert_eq!(begin("newer").ok(), Some(false));
+    assert_eq!(begin("newer").ok(), Some(true));
     rusqlite::Connection::open(folder.file("newer")).unwrap().pragma_update(None, "user_version", 99).unwrap();
     assert_eq!(begin("newer").err().unwrap().0, "it was written by a newer version");
-    assert!(open(None, &[Block { name: "rows-0".into(), bytes: Some(b"[".to_vec()) }], 0).is_err());
+    assert!(open(None, None, &[Block { name: "rows-0".into(), bytes: Some(b"[".to_vec()) }], 0, false).is_err());
 }
 
 #[test]
 fn the_form_before_is_written_again_after_a_while() {
-    let mut device = Device::new([]);
+    let mut seat = Seat::new("again");
     let mut again = |now: i64| {
-        device.now = now;
-        device.turn(|core| chats_export_again(core, 100)).is_some()
+        std::fs::remove_file(seat.folder.file("old")).unwrap();
+        seat.device.now = now;
+        seat.device.turn(|core| chats_keep_old_form(core, 100));
+        let written = std::path::Path::new(&seat.folder.file("old")).exists();
+        std::fs::write(seat.folder.file("old"), "").unwrap();
+        written
     };
     // A clock put back is no reason to wait for it.
-    assert_eq!([1000, 1099, 1100, 1150, 900, 950].map(&mut again), [true, false, true, false, true, false]);
-}
-
-#[test]
-fn a_database_says_whether_what_was_kept_before_is_in_it() {
-    let folder = Folder::new("begun");
-    let mut device = Device::new([]);
-    let begin = |core: &mut Core| chats_begin(core, Some(&folder.file("chats")), 0).unwrap();
-    assert!(!device.turn(begin));
-    // Something came in before that was done.
-    device.turn(|core| chat_in(core, "@maya", "first", 5, true, None));
-    assert!(!device.turn(begin));
-    let old = json!({"next": 9, "threads": [{"id": 1, "a": "@Maya", "m": 0, "rows": [{"i": 1, "b": "old", "t": 2, "s": "received"}]}]}).to_string();
-    assert!(device.turn(|core| chats_import(core, old.as_bytes())));
-    let chats = super::chats(&device.core, true).unwrap().chats;
-    assert_eq!(chats.iter().map(|chat| chat.address.as_str()).collect::<Vec<_>>(), ["@maya"]);
-    assert_eq!(device.turn(|core| chat_rows(core, chats[0].id, 0)).len(), 2);
-    assert!(device.turn(begin));
+    assert_eq!([1099, 1100, 1150, 900, 950].map(&mut again), [false, true, false, true, false]);
 }
 
 /// Told by `cargo test --release -- --ignored --nocapture long_history`: what everyday turns take in a conversation of
@@ -453,15 +1097,15 @@ fn long_history() {
             println!("{:>10} {name}: {:?}", if file.is_some() { "database" } else { "memory" }, began.elapsed() / times);
         };
         took("open", 1, &mut |core, _| {
-            chats_begin(core, file.as_deref(), 0).unwrap();
+            begin(core, file.as_deref(), None).unwrap();
         });
         took("friends", 1, &mut |core, _| {
             chats_friends(core, vec!["maya"], vec!["maya"]);
         });
-        took("import", 1, &mut |core, _| assert!(chats_import(core, old.as_bytes())));
+        took("import", 1, &mut |core, _| assert!(take_in(core, old.as_bytes())));
         if file.is_some() {
             took("open again", 5, &mut |core, _| {
-                chats_begin(core, file.as_deref(), 0).unwrap();
+                begin(core, file.as_deref(), None).unwrap();
             });
             took("friends", 1, &mut |core, _| {
                 chats_friends(core, vec!["maya"], vec!["maya"]);

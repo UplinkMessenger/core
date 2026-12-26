@@ -28,7 +28,7 @@ class _Seat implements Host {
   }
 
   @override
-  Future<bool> noteRead(String address, int at) async => true;
+  void noteRead(String address, int at) {}
 }
 
 const _both = ['c:a', 'c:b'];

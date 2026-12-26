@@ -126,8 +126,8 @@ questions! {
     /// Sends `body`, a JSON object, to the account's own devices as a `kind` of envelope: kept for those that are away,
     /// or for those that are there alone. Whether it went.
     pub fn send_mine(kind: &str, body: &str, keep: bool) -> bool;
-    /// The person has read the conversation with `address` up to `at`: for the account's other devices. Whether they are told.
-    pub fn note_read(address: &str, at: i64) -> bool;
+    /// The person has read the conversation with `address` up to `at`: for the account's other devices.
+    pub fn note_read(address: &str, at: i64);
 }
 
 /// One core, with every engine it has as a field.
@@ -354,6 +354,7 @@ pub mod tests {
             self.turn(_begin);
             self.turn(|core| _know(core, kept, blocks));
             self.turn(crate::rail::rail_begin);
+            self.turn(|core| crate::chats::chats_begin(core, None, None, 0, None, false)).unwrap();
         }
 
         pub fn turn<T>(&mut self, what: impl FnOnce(&mut Core) -> T) -> T {
