@@ -42,6 +42,7 @@ serde_json = "1"
 sha1 = { version = "=0.11.0", default-features = false }
 sha2 = "=0.11.3"
 sha3 = { version = "=0.12.0", default-features = false }
+unicode-segmentation = "=1.13.3"
 zeroize = "=1.9.2"
 
 # A browser gives its random bytes through the door (src/door.rs), and keeps what it is handed (src/blocks.rs).

@@ -61,6 +61,7 @@ Three things live in one so far: the order of the app's rail ([src/rail.rs](src/
 | [src/linked](src/linked/) | The chats of accounts at other apps: what is held, shown and kept of them, and which of them deserve an alert |
 | [src/talk](src/talk/) | Calls: who is in one and connected to whom, what rings, whispers, and the music played to it |
 | [src/shared_files](src/shared_files/) | The files that a space's people share and those an account keeps for itself: their list, files on their way up and down, a folder on a computer kept the same, and what two devices nearby hand each other |
+| [src/recaps](src/recaps/) | What a model on the device is asked about chats and what it said, the topics a person follows, and their day, their week and the widgets made of it |
 | [src/money](src/money/) | A wallet's payments and what they cost, a wallet connected over WalletConnect, Stardust, the cards that chats show of these, and usernames on the chain |
 | [src/locks](src/locks/) | The app's lock and what opens it, and a person's vault of logins and notes, which friends may be let into |
 | [src/agents](src/agents/) | Whom a person lets write for them, such as a coding assistant, and what they report to those who look after the app |

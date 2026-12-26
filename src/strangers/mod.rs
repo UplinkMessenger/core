@@ -1,7 +1,7 @@
 //! What someone who isn't in the contacts wrote: a sign-in code, a kind of text (a delivery, a bill, a campaign), spam or
 //! a scam. The list sorts by it, and Android holds a notification back by it with no Dart running (Core.kt). It is all
 //! read here, on the device, and nothing is kept.
-mod codes;
+pub(crate) mod codes;
 mod hush;
 mod kinds;
 mod scams;

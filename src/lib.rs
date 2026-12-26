@@ -30,6 +30,7 @@ mod packets;
 mod people;
 mod pictures;
 mod rail;
+mod recaps;
 mod recording;
 mod relays;
 mod running;

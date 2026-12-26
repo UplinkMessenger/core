@@ -26,7 +26,7 @@ calls! {
     }
 }
 
-fn pieces(mut text: &str, room: usize) -> Vec<RecapPiece> {
+pub(crate) fn pieces(mut text: &str, room: usize) -> Vec<RecapPiece> {
     let mut found = Vec::new();
     loop {
         let (one, rest) = text.split_at(cut(text, room));
@@ -48,7 +48,7 @@ fn cut(text: &str, room: usize) -> usize {
 
 /// What a prompt's line does to its text (SummaryKind.line): `\s+` is one space, then trimmed, which in Dart takes the
 /// next-line letter for a space too.
-fn tidy(text: &str) -> String {
+pub(crate) fn tidy(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut gaps = false;
     for c in text.chars() {

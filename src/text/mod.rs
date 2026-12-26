@@ -1,7 +1,9 @@
 //! What people wrote: how it is compared, the pieces a week's summary is asked for in, and the sections of a chat's map.
 pub(crate) mod base64;
-mod recap;
-mod topics;
+pub(crate) mod letters;
+pub(crate) mod patterns;
+pub(crate) mod recap;
+pub(crate) mod topics;
 pub(crate) mod units;
 
 pub use recap::CALLS as RECAP;
@@ -12,8 +14,13 @@ pub(crate) fn fold(text: &str) -> impl Iterator<Item = char> + '_ {
     text.chars().map(|c| match c {
         '‘' | '’' => '\'',
         '“' | '”' => '"',
-        _ => c.to_lowercase().next().unwrap_or(c),
+        _ => small(c),
     })
+}
+
+/// A small letter, one for each, as Dart has it.
+pub(crate) fn small(c: char) -> char {
+    c.to_lowercase().next().unwrap_or(c)
 }
 
 /// What JavaScript's and Dart's `\s` match.

@@ -1,4 +1,6 @@
 //! Sign-in codes.
+use crate::text::letters::is_letter;
+use crate::text::small;
 
 /// What a text with a code speaks of, each a word of its own: "pin" is in "shipping", and "code" in "barcode".
 const WORDS: [&str; 13] =
@@ -52,6 +54,45 @@ fn digits(text: &str) -> Option<String> {
         at += long;
     }
     None
+}
+
+/// What speaks of a code wherever it is, inside a longer word too: "Bestätigungscode", "验证码".
+const HINTS: &str = "code|codigo|código|codice|код|пароль|passwor|kennwort|wachtwoord|senha|contrasena|contraseña|clave|mot de passe|onetime\
+    |one time|one-time|verif|vérif|login|log in|log-in|signin|sign in|sign-in|security|confirm|authent|authoris|authoriz|验证|驗證|认证|認證\
+    |認証|码|碼|コード|パスワード|暗証|인증|비밀번호|κωδικ|رمز|كود|קוד|कोड|รหัส";
+
+/// Whether a text may hold a sign-in code: more widely than [`code`] finds one, for what must never show any. It speaks of a
+/// code in one of many languages, and has a run of letters and digits, or 123-456, that stands on its own.
+pub fn may_hold(text: &str) -> bool {
+    let small: String = text.chars().map(small).collect();
+    // The short ones only where they begin a word, or are one: "pin" is in "shopping".
+    let short = |word: &str, whole: bool| {
+        small.match_indices(word).any(|(at, _)| {
+            let (before, after) = (small[..at].chars().next_back(), small[at + word.len()..].chars().next());
+            let free = |c: Option<char>| !c.is_some_and(|c| is_letter(c) || word == "2fa" && c.is_numeric());
+            free(before) && !(whole && after.is_some_and(is_letter))
+        })
+    };
+    let speaks = HINTS.split('|').any(|hint| small.contains(hint))
+        || ["kod", "kód"].iter().any(|word| short(word, false))
+        || ["pin", "otp", "2fa", "mã"].iter().any(|word| short(word, true));
+    speaks && (text.split(|c: char| !c.is_ascii_alphanumeric()).any(|run| (4..=10).contains(&run.len()) && has_digit(run)) || halves(text))
+}
+
+fn has_digit(run: &str) -> bool {
+    run.bytes().any(|c| c.is_ascii_digit())
+}
+
+/// Whether it has three digits and three more, with a gap or a dash between them.
+fn halves(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    let digit = |at: usize| bytes.get(at).is_some_and(u8::is_ascii_digit);
+    (0..bytes.len()).any(|at| {
+        (at == 0 || !digit(at - 1))
+            && matches!(bytes.get(at + 3), Some(b' ' | b'-'))
+            && [0, 1, 2, 4, 5, 6].iter().all(|n| digit(at + n))
+            && !digit(at + 7)
+    })
 }
 
 #[cfg(test)]
