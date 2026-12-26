@@ -173,8 +173,10 @@ class Core {
     var done = true;
     try {
       await _ask(_host, question, In(given), said);
-    } on Exception {
+    } catch (error, at) {
       done = false;
+      // A mistake in the app is said as any other, but nobody waits for the answer meanwhile.
+      if (error is Error) Zone.current.handleUncaughtError(error, at);
     }
     if (ticket != 0 && opened == _opened) await _said(ticket, done ? said.written : null).catchError(_failed, test: _follows);
   }
