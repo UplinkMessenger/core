@@ -31,8 +31,7 @@ pub fn dart() -> String {
     for (name, record) in &book {
         named(&mut to, name, record, given.contains(name), answered.contains(name));
     }
-    let (running, plain): (Vec<_>, Vec<_>) =
-        calls.iter().enumerate().partition(|(_, (call, _))| matches!(call.way, Way::Turn | Way::Watch | Way::Feed));
+    let (running, plain): (Vec<_>, Vec<_>) = calls.iter().enumerate().partition(|(_, (call, _))| call.way.runs());
     for (number, (call, said)) in plain {
         function(&mut to, number, call, said);
     }

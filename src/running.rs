@@ -282,6 +282,9 @@ impl Core {
                 seen.push(Seen { watch: watch.id, what: now.0 });
             }
         }
+        if self.chats.mark.changed.get() {
+            self.chats.settle();
+        }
         self.marks().iter().for_each(|mark| mark.changed.set(false));
         self.watches = watches;
         let wake = self.timers.values().map(|(at, _)| *at).chain(self.waiting.values().map(|it| it.until)).min();

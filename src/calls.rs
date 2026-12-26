@@ -33,6 +33,13 @@ pub enum Way {
     Feed,
 }
 
+impl Way {
+    /// Whether it is asked of a core that is running, which does one thing after another.
+    pub fn runs(self) -> bool {
+        matches!(self, Self::Turn | Self::Watch | Self::Feed)
+    }
+}
+
 /// The name and shape of each thing given.
 pub type Given = Vec<(&'static str, Shape)>;
 /// That, and the shape of the answer.

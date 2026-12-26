@@ -144,8 +144,21 @@ fn replay(run: &Run, n: usize, kept: &Kept) {
         let before: Vec<_> = device.core.chats.all.iter().map(|it| (it.head.address.clone(), it.rev)).collect();
         let rev = device.core.chats.rev;
         let place = format!("run {n}, step {i}: {}", json!(one.op));
-        let said = device.turn(|core| step(core, &one.op));
+        let list = |core: &Core| super::chats(core, true).unwrap().chats;
+        let mut lines = list(&device.core);
+        let (said, news) = device.turn(|core| (step(core, &one.op), super::chats(core, false)));
         assert_eq!(said, one.said, "{place}");
+        // Who took in what changed has the list as it is.
+        if let Some(news) = news {
+            lines.retain(|it| !news.gone.contains(&it.id));
+            for line in news.chats {
+                match lines.iter_mut().find(|it| it.id == line.id) {
+                    Some(had) => *had = line,
+                    None => lines.push(line),
+                }
+            }
+        }
+        assert_eq!(lines, list(&device.core), "what changed, {place}");
         let noted: Vec<_> = device.asked.iter().map(|it| told(&it.given)).map(|it| json!([it.0, it.1])).collect();
         assert_eq!(json!(noted), one.read, "read, {place}");
         let chats = &device.core.chats;
@@ -196,7 +209,7 @@ fn replay(run: &Run, n: usize, kept: &Kept) {
             assert_eq!(state(&mut core.chats), expected, "state, {place}");
         });
         // The face puts the list in order. It has what it needs for that, and what each line says.
-        let list = super::chats(&device.core).chats;
+        let list = list(&device.core);
         for (archived, lines) in one.list.as_array().unwrap().iter().enumerate() {
             let shown = list
                 .iter()
@@ -263,7 +276,7 @@ fn half_an_emoji_an_old_version_kept_is_read_all_the_same() {
     let old = br#"{"next":9,"threads":[{"id":3,"a":"@maya","m":5,"d":"half \ud83d","rows":[{"i":7,"b":"\ud83d\ude80 cut \ud83d","t":6}]}]}"#;
     let mut device = Device::new([]);
     assert!(device.turn(|core| chats_import(core, old)));
-    let line = &super::chats(&device.core).chats[0];
+    let line = &super::chats(&device.core, true).unwrap().chats[0];
     assert_eq!((line.draft.as_deref(), line.last.as_ref().unwrap().body.as_str()), (Some("half \u{fffd}"), "\u{1f680} cut \u{fffd}"));
     assert_eq!((line.read_at, line.unread), (6, false), "read, from before there were read marks");
     assert!(!device.turn(|core| chats_import(core, b"{\"threads\":7}")));
@@ -371,7 +384,7 @@ fn a_turn_that_fails_leaves_nothing_behind() {
     // Whoever runs it opens another.
     let mut device = Device::new([]);
     device.turn(begin);
-    let chats = super::chats(&device.core).chats;
+    let chats = super::chats(&device.core, true).unwrap().chats;
     assert_eq!((chats.len(), chats[0].last.as_ref().unwrap().body.as_str()), (1, "one"));
 }
 
@@ -412,7 +425,7 @@ fn a_database_says_whether_what_was_kept_before_is_in_it() {
     assert!(!device.turn(begin));
     let old = json!({"next": 9, "threads": [{"id": 1, "a": "@Maya", "m": 0, "rows": [{"i": 1, "b": "old", "t": 2, "s": "received"}]}]}).to_string();
     assert!(device.turn(|core| chats_import(core, old.as_bytes())));
-    let chats = super::chats(&device.core).chats;
+    let chats = super::chats(&device.core, true).unwrap().chats;
     assert_eq!(chats.iter().map(|chat| chat.address.as_str()).collect::<Vec<_>>(), ["@maya"]);
     assert_eq!(device.turn(|core| chat_rows(core, chats[0].id, 0)).len(), 2);
     assert!(device.turn(begin));

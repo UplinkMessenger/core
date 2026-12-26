@@ -219,6 +219,12 @@ class In {
   bool _isMark(int at) => _bytes[at] == 0xef && _bytes[at + 1] == 0xbb && _bytes[at + 2] == 0xbf;
 
   Uint32List u32s() => Uint32List.sublistView(_numbers(4));
+  /// A browser has no list of these.
+  List<int> i64s() {
+    final all = In(_numbers(8));
+    return List.generate(all._bytes.length ~/ 8, (_) => all.i64(), growable: false);
+  }
+
   Float64List f64s() => Float64List.sublistView(_numbers(8));
 
   Uint8List _numbers(int size) {

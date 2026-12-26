@@ -40,9 +40,13 @@ wire! {
         pub draft: Option<String>,
     }
     pub struct ChatList {
+        /// Whether this is all of it, and not only what changed.
+        pub whole: bool,
         /// Another number whenever the list itself changed.
         pub rev: u32,
         pub chats: Vec<ChatLine>,
+        /// The conversations that are no longer there.
+        pub gone: Vec<i64>,
     }
     /// One message, or a line about a call.
     pub struct ChatRow {
@@ -412,9 +416,9 @@ calls! {
             new
         }
     }
-    watch {
+    feed {
         /// Every conversation there is.
-        pub fn chats(core: &Core) -> ChatList {
+        pub fn chats(core: &Core, first: bool) -> Option<ChatList> {
             let line = |it: &Chat| {
                 let head = it.head.clone();
                 ChatLine {
@@ -431,7 +435,9 @@ calls! {
                     draft: head.draft,
                 }
             };
-            ChatList { rev: core.chats.rev, chats: core.chats.all.iter().map(line).collect() }
+            let Chats { all, gone, rev, .. } = &*core.chats;
+            let chats: Vec<_> = all.iter().filter(|it| first || it.news).map(line).collect();
+            (first || !chats.is_empty() || !gone.is_empty()).then(|| ChatList { whole: first, rev: *rev, chats, gone: gone.clone() })
         }
     }
 }
@@ -470,6 +476,8 @@ pub struct Chats {
     next: i64,
     last_kept: i64,
     rev: u32,
+    /// The conversations taken away in this turn.
+    gone: Vec<i64>,
 }
 
 /// Where they stand: in memory until they are opened.
@@ -497,6 +505,8 @@ struct Chat {
     head: Head,
     last: Option<ChatRow>,
     rev: u32,
+    /// Whether this turn changed its line.
+    news: bool,
 }
 
 #[cfg(not(target_family = "wasm"))]
@@ -587,7 +597,7 @@ impl Chats {
         let mut chats = Self { marks, base, open: -1, ..Self::default() };
         chats.next = shelf.note("next").unwrap_or(base + 1);
         chats.last_kept = shelf.note("last kept").unwrap_or(0);
-        chats.all = shelf.heads().into_iter().map(|head| Chat { head, last: None, rev: 0 }).collect();
+        chats.all = shelf.heads().into_iter().map(|head| Chat { head, last: None, rev: 0, news: false }).collect();
         chats.shelf = shelf;
         for t in 0..chats.all.len() {
             chats.look_at_last(t);
@@ -598,6 +608,11 @@ impl Chats {
     /// Everything this turn changed is kept. What a browser is to write of it.
     pub fn commit(&mut self) -> Vec<Block> {
         self.shelf.commit()
+    }
+    /// And said.
+    pub fn settle(&mut self) {
+        self.gone.clear();
+        self.all.iter_mut().for_each(|it| it.news = false);
     }
 
     fn at(&self, thread: i64) -> Option<usize> {
@@ -627,7 +642,7 @@ impl Chats {
             id += 2;
         }
         let head = Head { id, address: address.into(), made: now, pinned: address == NOTES, ..Head::default() };
-        self.all.push(Chat { head, last: None, rev: 0 });
+        self.all.push(Chat { head, last: None, rev: 0, news: false });
         let t = self.all.len() - 1;
         self.marked(t);
         self.set(t);
@@ -637,12 +652,14 @@ impl Chats {
     fn remove(&mut self, t: usize) {
         let chat = self.all.remove(t);
         self.shelf.drop_head(chat.head.id);
+        self.gone.push(chat.head.id);
     }
 
     /// Keeps what a conversation is beside its rows.
     fn set(&mut self, t: usize) {
         self.look_at_last(t);
         self.shelf.set_head(&self.all[t].head);
+        self.all[t].news = true;
     }
     fn look_at_last(&mut self, t: usize) {
         let chat = &mut self.all[t];
@@ -949,7 +966,7 @@ impl Chats {
                 for (n, row) in rows.into_iter().enumerate() {
                     self.shelf.put(&Placed { thread: head.id, place: n as i64 * STEP, row });
                 }
-                self.all.push(Chat { head, last: None, rev: 0 });
+                self.all.push(Chat { head, last: None, rev: 0, news: false });
                 self.set(self.all.len() - 1);
             } else {
                 self.absorb(head, rows, now);

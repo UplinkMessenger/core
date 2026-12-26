@@ -131,7 +131,7 @@ pub unsafe extern "C" fn uplink_call(number: u32, room: *mut u8, len: usize) -> 
 #[cfg(not(target_family = "wasm"))]
 mod aside {
     use super::*;
-    use crate::calls::{Way, all};
+    use crate::calls::all;
     use std::collections::VecDeque;
     use std::ffi::c_void;
     use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
@@ -256,7 +256,7 @@ mod aside {
                 let_go(std::ptr::null_mut(), peer);
             }
         };
-        let running = all().nth(number as usize).is_some_and(|call| matches!(call.way, Way::Turn | Way::Watch));
+        let running = all().nth(number as usize).is_some_and(|call| call.way.runs());
         if running { &TURNS } else { &ASIDE }.put_aside(Box::new(job));
     }
 }

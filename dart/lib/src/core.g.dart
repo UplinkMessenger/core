@@ -2,7 +2,7 @@
 // ignore_for_file: type=lint
 part of '../uplink_core.dart';
 
-const _contract = 0x05fe36d5;
+const _contract = 0x9e7f6764;
 
 /// Some of what a browser keeps for the core, sealed by whoever writes it. No bytes: it is to be deleted.
 typedef Block = ({
@@ -57,11 +57,15 @@ typedef ChatLine = ({
 ChatLine _readChatLine(In i) => (id: i.i64(), address: i.text(), rev: i.u32(), made: i.i64(), last: i.maybe(() => _readChatRow(i)), unread: i.flag(), readAt: i.i64(), archived: i.flag(), pinned: i.flag(), muted: i.flag(), draft: i.maybe(() => i.text()));
 
 typedef ChatList = ({
+  /// Whether this is all of it, and not only what changed.
+  bool whole,
   /// Another number whenever the list itself changed.
   int rev,
   List<ChatLine> chats,
+  /// The conversations that are no longer there.
+  List<int> gone,
 });
-ChatList _readChatList(In i) => (rev: i.u32(), chats: i.list(() => _readChatLine(i)));
+ChatList _readChatList(In i) => (whole: i.flag(), rev: i.u32(), chats: i.list(() => _readChatLine(i)), gone: i.i64s());
 
 /// What a person can say of a conversation.
 enum ChatMark { pinned, muted, archived }
