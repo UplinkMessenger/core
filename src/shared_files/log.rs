@@ -556,6 +556,8 @@ impl Space {
                 return Err(Why::Strange);
             }
             self.start_over();
+            // The replacement page can be slow. Stop showing the old list now.
+            self.out.push(Do::Changed);
             self.read_on(Reading { again: true, ..Reading::default() });
             return Ok(());
         }
@@ -668,6 +670,7 @@ impl Space {
                 }
                 if no.seq.is_some_and(|it| it < seq) {
                     self.start_over();
+                    self.out.push(Do::Changed);
                 }
                 self.wanted = true;
             }

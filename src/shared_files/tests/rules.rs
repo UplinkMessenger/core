@@ -78,6 +78,26 @@ fn kinds(relay: &Relay) -> Vec<String> {
 }
 
 #[test]
+fn a_reset_is_visible_before_the_first_replacement_page_returns() {
+    let mut device = Device::new(own());
+    device.relay.others(2);
+    device.space.read(device.with());
+    device.settle();
+    assert_eq!(device.space.seq(), 2);
+
+    device.space.read(device.with());
+    let request = device.space.todo().into_iter().find_map(|it| match it {
+        Do::Ask { number, .. } => Some(number),
+        _ => None,
+    });
+    device.space.answered(request.unwrap(), &answer(200, r#"{"seq":0,"ops":[]}"#), device.with());
+    let actions = device.space.todo();
+    assert_eq!(device.space.seq(), 0);
+    assert!(actions.iter().any(|it| matches!(it, Do::Changed)));
+    assert!(actions.iter().any(|it| matches!(it, Do::Ask { .. })));
+}
+
+#[test]
 fn a_log_with_an_entry_missing_counts_for_nothing() {
     let mut device = Device::new(own());
     device.relay.others(2);
