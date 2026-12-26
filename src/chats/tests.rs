@@ -1,4 +1,5 @@
 use super::*;
+use crate::database::Database;
 use crate::running::tests::Device;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -982,7 +983,7 @@ fn a_page_that_ends_between_two_blocks_gives_out_no_number_twice() {
 
 #[test]
 fn many_find_room_in_one_place() {
-    for shelf in [in_memory(&[]).unwrap(), Desk(Some(Box::new(database::Database::open(None, None, 0, false).unwrap())))] {
+    for shelf in [in_memory(&[]).unwrap(), Desk(Some(Box::new(database::Database::over(Database::open(None, 0, false).unwrap(), None))))] {
         let mut chats = Chats::on(shelf, 0, Marks::default());
         let t = chats.thread("@maya", 0);
         let mut times: Vec<i64> = (0..300).map(|n| n * 10_000).collect();

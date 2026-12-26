@@ -7,11 +7,15 @@
 pub mod bindings;
 pub mod calls;
 mod chats;
+mod circles;
 mod crypto;
 #[allow(unsafe_code)]
 mod door;
 pub mod wire;
 
+mod blocks;
+#[cfg(not(target_family = "wasm"))]
+mod database;
 mod files;
 mod json;
 mod pictures;
@@ -19,6 +23,7 @@ mod rail;
 mod recording;
 mod running;
 pub mod search;
+mod spaces;
 mod strangers;
 mod text;
 pub mod update;

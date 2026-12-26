@@ -12,12 +12,14 @@ mod database;
 mod marks;
 mod shelf;
 
+use crate::blocks::{Block, take_own};
 use crate::calls::Refusal;
 use crate::running::{Core, note_read};
 use crate::{calls, wire};
+#[cfg(not(target_family = "wasm"))]
+pub use database::{FIRST_READ, TABLES};
 use marks::{ChatMark, Marks};
 use sha2::{Digest, Sha256};
-pub use shelf::Block;
 use shelf::{ChatState, Head, Memory, Placed, Row, STEP, Shelf, on_a_calendar};
 use std::collections::HashSet;
 
@@ -126,7 +128,7 @@ calls! {
             let now = core.now;
             // Let go of first: a database is open once.
             *core.chats = Chats::default();
-            let shelf = open(file, old_form, &std::mem::take(&mut core.blocks), now, again).map_err(Refusal)?;
+            let shelf = open(file, old_form, &take_own(&mut core.blocks, shelf::is_own), now, again).map_err(Refusal)?;
             let mut chats = Chats::on(shelf, base, Marks::kept(core.kept(MARKS)));
             let read = chats.catch_up(record, now)?;
             *core.chats = chats;
@@ -531,7 +533,10 @@ struct Chat {
 #[cfg(not(target_family = "wasm"))]
 fn open(file: Option<&str>, old_form: Option<&str>, blocks: &[Block], now: i64, again: bool) -> Result<Desk, String> {
     match file {
-        Some(file) => Ok(Desk(Some(Box::new(database::Database::open(Some(file.as_ref()), old_form.map(AsRef::as_ref), now, again)?)))),
+        Some(file) => {
+            let file = crate::database::Database::open(Some(file.as_ref()), now, again)?;
+            Ok(Desk(Some(Box::new(database::Database::over(file, old_form.map(AsRef::as_ref))))))
+        }
         None => in_memory(blocks),
     }
 }

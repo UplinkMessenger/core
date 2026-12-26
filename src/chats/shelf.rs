@@ -3,6 +3,7 @@
 //!
 //! A row has a **place** in its conversation, a number between those of the rows beside it. Places leave room, so a
 //! message that comes late goes in between two others and nothing else moves.
+use crate::blocks::Block;
 use crate::names;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{ErrorKind, Result};
@@ -116,14 +117,6 @@ pub trait Shelf: Send {
     fn put_old_form_aside(&mut self, now: i64) -> Result<()>;
 }
 
-crate::wire! {
-    /// Some of what a browser keeps for the core, sealed by whoever writes it. No bytes: it is to be deleted.
-    pub struct Block {
-        pub name: String,
-        pub bytes: Option<Vec<u8>>,
-    }
-}
-
 /// Conversations in memory. Each turn's changes are handed over as blocks: one of the heads, and one for every 256 rows,
 /// by their ids, so that a new message writes no more than the newest of them.
 #[derive(Default)]
@@ -142,22 +135,27 @@ pub struct Memory {
 
 const PER_BLOCK: i64 = 256;
 const HEADS: &str = "heads";
+const ROWS: &str = "rows-";
 const OLD_FORM: &str = "old";
+
+/// Whether a block is one of these.
+pub fn is_own(block: &str) -> bool {
+    [HEADS, OLD_FORM].contains(&block) || block.starts_with(ROWS)
+}
 
 impl Memory {
     /// From the blocks that were kept; none of it where one of them makes no sense.
     pub fn from(blocks: &[Block]) -> Option<Self> {
         let mut it = Self::default();
         for block in blocks {
-            let bytes = block.bytes.as_deref()?;
             if block.name == OLD_FORM {
-                it.old_form = Some(bytes.into());
+                it.old_form = Some(block.bytes.clone()?);
             } else if block.name == HEADS {
-                let (heads, notes): (Vec<super::carry::Thread>, _) = serde_json::from_slice(bytes).ok()?;
+                let (heads, notes) = block.read::<(Vec<super::carry::Thread>, _)>()?;
                 it.heads = heads.into_iter().map(|one| one.head(0)).collect();
                 it.notes = notes;
             } else {
-                for (thread, place, row) in serde_json::from_slice::<Vec<(i64, i64, super::carry::Row)>>(bytes).ok()? {
+                for (thread, place, row) in block.read::<Vec<(i64, i64, super::carry::Row)>>()? {
                     it.put(&Placed { thread, place, row: row.into() });
                 }
             }
@@ -259,17 +257,15 @@ impl Shelf for Memory {
     }
 
     fn commit(&mut self) -> Vec<Block> {
-        let written = |it: serde_json::Result<Vec<u8>>| it.expect("what is held can be written");
         let mut blocks = Vec::new();
         for block in std::mem::take(&mut self.changed) {
             let within = self.rows.range(block * PER_BLOCK..(block + 1) * PER_BLOCK);
             let rows: Vec<_> = within.map(|(_, it)| (it.thread, it.place, super::carry::Row::from(&it.row))).collect();
-            let bytes = (!rows.is_empty()).then(|| written(serde_json::to_vec(&rows)));
-            blocks.push(Block { name: format!("rows-{block}"), bytes });
+            blocks.push(Block::of_rows(format!("{ROWS}{block}"), &rows));
         }
         if std::mem::take(&mut self.heads_changed) {
             let heads: Vec<_> = self.heads.iter().map(|it| super::carry::Thread::of(it, Vec::new())).collect();
-            blocks.push(Block { name: HEADS.into(), bytes: Some(written(serde_json::to_vec(&(heads, &self.notes)))) });
+            blocks.push(Block::of(HEADS.into(), &(heads, &self.notes)));
         }
         if std::mem::take(&mut self.old_form_changed) {
             blocks.push(Block { name: OLD_FORM.into(), bytes: self.old_form.take() });

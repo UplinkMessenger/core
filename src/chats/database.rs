@@ -1,16 +1,14 @@
-//! Conversations in a database of the device's own: one file, a row for every message.
+//! Conversations in the device's database: a row for each, and one for every message.
 use super::carry::OURS;
-use super::shelf::{Block, ChatState, Head, Placed, Row, Shelf};
-use rusqlite::{Connection, ErrorCode, OptionalExtension, Params, Result, ffi, params};
+use super::shelf::{ChatState, Head, Placed, Row, Shelf};
+use crate::blocks::Block;
+use crate::database::{self, beside};
+use rusqlite::{Params, Result, params};
 use std::fs::{self, File};
 use std::io::{self, ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 
-/// Raised by whoever changes the tables, who also says how one of the number before becomes one of this.
-const VERSION: i64 = 1;
-
-const TABLES: &str = "
+pub const TABLES: &str = "
     CREATE TABLE threads (
         id INTEGER PRIMARY KEY, address TEXT NOT NULL, made INTEGER NOT NULL, unread INTEGER NOT NULL, read_at INTEGER NOT NULL,
         archived INTEGER NOT NULL, pinned INTEGER NOT NULL, muted INTEGER NOT NULL, draft TEXT, jumbled INTEGER NOT NULL
@@ -27,92 +25,29 @@ const TABLES: &str = "
 
 const ROW: &str = "SELECT id, thread, place, body, at, out, state, notice, mid, kept FROM rows";
 
-/// What is read as the app starts: a database with damage there is none to go on with.
-const FIRST_READ: [&str; 2] = [
+/// What is read of them as the app starts.
+pub const FIRST_READ: &[&str] = &[
     "SELECT value FROM notes",
     "SELECT length(address), (SELECT length(body) FROM rows WHERE thread = threads.id ORDER BY place DESC LIMIT 1) FROM threads",
 ];
 
 pub struct Database {
-    file: Connection,
+    it: database::Database,
     /// The file that has them in the form of before.
     old_form: Option<PathBuf>,
-    /// Whether anything was changed since the last commit.
-    begun: bool,
 }
 
 impl Database {
-    /// The one at `path`, made where there is none; one in memory where no path is given. A damaged one is put aside,
-    /// named by when that was, and another made. `again`: a turn failed, so all of it is looked at.
-    pub fn open(path: Option<&Path>, old_form: Option<&Path>, now: i64, again: bool) -> Result<Self, String> {
-        let open = || -> Result<Result<Self, String>> {
-            let file = path.map_or_else(Connection::open_in_memory, Connection::open)?;
-            // The app begins again by starting another of itself, which may be here before this one has gone.
-            file.busy_timeout(Duration::from_secs(8))?;
-            file.set_prepared_statement_cache_capacity(32);
-            // One app has it open at a time, and needs no file for others to go by, which a full disk has no room for.
-            // What was committed outlives the app being ended. A computer losing its power may take the last moments,
-            // and never leaves half of anything.
-            file.execute_batch(
-                "PRAGMA locking_mode = EXCLUSIVE; PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA secure_delete = ON;",
-            )?;
-            let version: i64 = file.pragma_query_value(None, "user_version", |row| row.get(0))?;
-            if version > VERSION {
-                return Ok(Err("it was written by a newer version".into()));
-            }
-            if version == 0 {
-                file.execute_batch(&format!("BEGIN; {TABLES} PRAGMA user_version = {VERSION}; COMMIT;"))?;
-            }
-            if again && file.query_row("PRAGMA quick_check(1)", [], |row| row.get::<_, String>(0))? != "ok" {
-                return Err(rusqlite::Error::SqliteFailure(ffi::Error::new(ffi::SQLITE_CORRUPT), None));
-            }
-            for first in FIRST_READ {
-                file.prepare(first)?.query_map([], |_| Ok(()))?.collect::<Result<()>>()?;
-            }
-            Ok(Ok(Self { file, old_form: old_form.map(Into::into), begun: false }))
-        };
-        let went = match (open(), path) {
-            (Err(error), Some(path)) if matches!(error.sqlite_error_code(), Some(ErrorCode::NotADatabase | ErrorCode::DatabaseCorrupt)) => {
-                put_aside(path, now).map_err(|error| error.to_string())?;
-                open()
-            }
-            (went, _) => went,
-        };
-        // What the database says names no file, and nothing that is in it.
-        went.map_err(|error| error.to_string())?
+    pub fn over(it: database::Database, old_form: Option<&Path>) -> Self {
+        Self { it, old_form: old_form.map(Into::into) }
     }
 
-    fn change(&mut self, sql: &str, with: impl Params) {
-        let change = || {
-            if !self.begun {
-                self.file.execute_batch("BEGIN")?;
-                self.begun = true;
-            }
-            self.file.prepare_cached(sql)?.execute(with)
-        };
-        // A disk that takes no more ends the turn. The core is opened again with all but that.
-        change().expect("the database takes a change");
+    fn change(&self, sql: &str, with: impl Params) {
+        self.it.change(sql, with);
     }
-
-    fn find(&mut self, how: &str, with: impl Params) -> Vec<Placed> {
-        let find = || -> Result<Vec<_>> { self.file.prepare_cached(&format!("{ROW} {how}"))?.query_map(with, placed)?.collect() };
-        find().expect("the database can be read")
+    fn find(&self, how: &str, with: impl Params) -> Vec<Placed> {
+        self.it.find(&format!("{ROW} {how}"), with, placed)
     }
-}
-
-/// Names the database at `path` and what SQLite keeps beside it otherwise, for someone to look at.
-fn put_aside(path: &Path, now: i64) -> io::Result<()> {
-    for part in ["", "-wal", "-shm"] {
-        let file = beside(path, part);
-        if file.exists() {
-            fs::rename(file, beside(path, &format!(".unreadable-{now}{part}")))?;
-        }
-    }
-    Ok(())
-}
-
-fn beside(path: &Path, suffix: &str) -> PathBuf {
-    [path.as_os_str(), suffix.as_ref()].join("".as_ref()).into()
 }
 
 fn placed(row: &rusqlite::Row) -> Result<Placed> {
@@ -134,27 +69,21 @@ fn placed(row: &rusqlite::Row) -> Result<Placed> {
 
 impl Shelf for Database {
     fn heads(&mut self) -> Vec<Head> {
-        let read = || -> Result<Vec<_>> {
-            let of = "SELECT id, address, made, unread, read_at, archived, pinned, muted, draft, jumbled FROM threads ORDER BY made, id";
-            self.file
-                .prepare(of)?
-                .query_map([], |row| {
-                    Ok(Head {
-                        id: row.get(0)?,
-                        address: row.get(1)?,
-                        made: row.get(2)?,
-                        unread: row.get(3)?,
-                        read_at: row.get(4)?,
-                        archived: row.get(5)?,
-                        pinned: row.get(6)?,
-                        muted: row.get(7)?,
-                        draft: row.get(8)?,
-                        jumbled: row.get(9)?,
-                    })
-                })?
-                .collect()
-        };
-        read().expect("the database can be read")
+        let of = "SELECT id, address, made, unread, read_at, archived, pinned, muted, draft, jumbled FROM threads ORDER BY made, id";
+        self.it.find(of, [], |row| {
+            Ok(Head {
+                id: row.get(0)?,
+                address: row.get(1)?,
+                made: row.get(2)?,
+                unread: row.get(3)?,
+                read_at: row.get(4)?,
+                archived: row.get(5)?,
+                pinned: row.get(6)?,
+                muted: row.get(7)?,
+                draft: row.get(8)?,
+                jumbled: row.get(9)?,
+            })
+        })
     }
     fn set_head(&mut self, it: &Head) {
         self.change(
@@ -190,29 +119,26 @@ impl Shelf for Database {
         self.find(how, params![thread, out, from, to, most as i64])
     }
     fn after(&mut self, thread: i64, at: i64, jumbled: bool) -> Option<i64> {
-        let first = |out: bool| -> Result<Option<i64>> {
+        let first = |out: bool| {
             let how = if jumbled {
                 "SELECT min(place) FROM rows WHERE thread = ?1 AND out = ?2 AND at > ?3"
             } else {
                 "SELECT place FROM rows WHERE thread = ?1 AND out = ?2 AND at > ?3 ORDER BY at, place LIMIT 1"
             };
-            self.file.prepare_cached(how)?.query_row(params![thread, out, at], |row| row.get(0)).optional().map(Option::flatten)
+            self.it.one(how, params![thread, out, at], |row| row.get(0)).flatten()
         };
-        [first(false), first(true)].into_iter().filter_map(|it| it.expect("the database can be read")).min()
+        [first(false), first(true)].into_iter().flatten().min()
     }
 
     fn note(&mut self, name: &str) -> Option<i64> {
-        let read = || self.file.prepare_cached("SELECT value FROM notes WHERE name = ?1")?.query_row([name], |row| row.get(0)).optional();
-        read().expect("the database can be read")
+        self.it.one("SELECT value FROM notes WHERE name = ?1", [name], |row| row.get(0))
     }
     fn set_note(&mut self, name: &str, value: i64) {
         self.change("REPLACE INTO notes VALUES (?1, ?2)", params![name, value]);
     }
 
     fn commit(&mut self) -> Vec<Block> {
-        if std::mem::take(&mut self.begun) {
-            self.file.execute_batch("COMMIT").expect("the database keeps a turn");
-        }
+        self.it.commit();
         Vec::new()
     }
 

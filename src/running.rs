@@ -5,8 +5,9 @@
 //!
 //! A turn that fails takes its core with it, half changed as it may be. Whoever runs it opens another from what was
 //! kept, which has everything but that turn.
+use crate::blocks::Block;
 use crate::calls::Outcome;
-use crate::chats::{Block, Chats};
+use crate::chats::Chats;
 use crate::rail;
 use crate::wire::{In, Out, Put, Take};
 use crate::{calls, wire};
@@ -139,7 +140,7 @@ pub struct Core {
     pub me: String,
     pub rail: Part<rail::Order>,
     pub chats: Part<Chats>,
-    /// What was kept in blocks, for the part that begins next.
+    /// What was kept in blocks, each engine's until it begins with them.
     pub blocks: Vec<Block>,
     open: bool,
     kept: HashMap<String, String>,

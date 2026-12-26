@@ -7,7 +7,8 @@ use crate::files::hex;
 use crate::{calls, wire};
 use zeroize::Zeroizing;
 
-const BOUND: &[u8] = b"ghost-net-v1";
+/// What everything sealed by a key alone is bound to, a box too.
+pub const BOUND: &[u8] = b"ghost-net-v1";
 
 wire! {
     /// Where a device takes boxes.
