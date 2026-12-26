@@ -137,7 +137,7 @@ pub struct Upload {
     sides: (i64, i64),
     /// Whether its small picture is being made.
     drawing: bool,
-    tries: u32,
+    pub(super) tries: u32,
     clashes: u32,
     have: i64,
     /// The largest that the space takes.
@@ -199,6 +199,7 @@ pub enum Do {
 
 pub struct Uploads {
     pub all: Vec<Upload>,
+    pub(super) chunks: i64,
     numbers: u64,
     keeping: Pace,
     moving: Pace,
@@ -265,7 +266,7 @@ impl Upload {
         out.into()
     }
 
-    fn read(j: &Json, id: u64) -> Option<Self> {
+    pub(super) fn read(j: &Json, id: u64) -> Option<Self> {
         const OWN: [&str; 17] = ["c", "p", "n", "z", "m", "d", "own", "h", "k", "x", "b", "mt", "th", "w", "ht", "err", "nr"];
         let space = j.get("c").filter(|it| it.get("s").and_then(Json::str).is_some_and(|it| is_hex(it, 64)))?;
         let mut new = Self::new(id, space.clone(), j.get_text("p"), &j.get_text("n")?, j.get("z")?.whole()?);
@@ -352,7 +353,7 @@ impl Uploads {
     /// What was going up when the app last closed.
     pub fn read(queue: &str) -> Self {
         let kept = Json::read(queue);
-        let mut new = Self { all: Vec::new(), numbers: 0, keeping: Pace::new(KEEP), moving: Pace::new(MOVE), out: Vec::new() };
+        let mut new = Self { all: Vec::new(), chunks: PIECE, numbers: 0, keeping: Pace::new(KEEP), moving: Pace::new(MOVE), out: Vec::new() };
         for j in kept.as_ref().and_then(Json::list).unwrap_or_default() {
             new.numbers += 1;
             new.all.extend(Upload::read(j, new.numbers));
@@ -596,9 +597,22 @@ impl Uploads {
         self.pass(now);
     }
 
-    /// The queue is kept, or can't be: then it goes on without, and nothing of it is picked up later.
+    /// Without its saved key the upload must stop. A later retry starts a new blob.
+    pub(super) fn not_kept(&mut self, number: u64, now: i64) {
+        while let Some(i) = self.at_keep(number) {
+            self.all[i].seal = None;
+            self.all[i].have = 0;
+            self.stop(i, Stop::Relay(Why::Unreached.into()), true);
+        }
+        self.pass(now);
+    }
+
+    fn at_keep(&self, number: u64) -> Option<usize> {
+        self.all.iter().position(|it| matches!(it.step, Step::Keeping(waits) if waits <= number))
+    }
+
     pub fn kept(&mut self, number: u64, now: i64) {
-        while let Some(i) = self.all.iter().position(|it| matches!(it.step, Step::Keeping(waits) if waits <= number)) {
+        while let Some(i) = self.at_keep(number) {
             self.send(i);
         }
         self.pass(now);
@@ -618,14 +632,14 @@ impl Uploads {
         it.step = Step::Sending;
         // Where the relay has a part of a chunk, only the rest of that goes. Sealed again it is the same.
         let (first, skip) = (it.have / step, it.have % step);
-        let next = first + PIECE;
+        let next = first + self.chunks;
         let of_no_use: Vec<_> = it.pieces.extract_if(.., |it| (it.first, it.skip) != (first, skip) && (it.first, it.skip) != (next, 0)).collect();
         let (id, has) = (it.id, |pieces: &[Piece], first| pieces.iter().any(|it| it.first == first));
         for (first, skip) in [(first, skip), (next, 0)] {
             if first < total && !has(&self.all[i].pieces, first) {
                 let number = self.number();
                 self.all[i].pieces.push(Piece { number, first, skip, ready: None });
-                self.out.push(Do::Seal { number, upload: id, first, count: PIECE.min(total - first), skip });
+                self.out.push(Do::Seal { number, upload: id, first, count: self.chunks.min(total - first), skip });
             }
         }
         self.forget(&of_no_use);

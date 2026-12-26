@@ -123,6 +123,9 @@ pub struct Space {
     /// The last revision that was put in the log, or that the relay wouldn't have there. It is not tried again.
     tried: Option<i64>,
     step: Option<(u64, Step)>,
+    /// A relay page stays private until every entry in it has been checked.
+    pending: Option<(Reading, Page, usize, i64)>,
+    pub(super) slice: usize,
     numbers: u64,
     /// Whether someone waits for the room to be open, and whether the log is to be read on.
     opening: bool,
@@ -164,6 +167,8 @@ impl Space {
             told: None,
             tried: None,
             step: None,
+            pending: None,
+            slice: usize::MAX,
             numbers: 0,
             opening: false,
             wanted: false,
@@ -208,11 +213,15 @@ impl Space {
 
     /// The space's roster is another. Where this person signs rosters, the relay and the log hear of it at once: until then
     /// someone put down could still write under the one before, and be judged by it for good.
-    pub fn rules(&mut self, rules: Rules, with: With) {
-        let before = self.revision();
+    pub(super) fn revise(&mut self, rules: Rules) {
         self.rules = rules;
         self.make_list();
         self.out.push(Do::Changed);
+    }
+
+    pub fn rules(&mut self, rules: Rules, with: With) {
+        let before = self.revision();
+        self.revise(rules);
         if self.revision() > before && self.roster().is_some_and(|it| it.can_manage(&self.me)) {
             self.wanted = true;
             self.line_up(None, None);
@@ -243,6 +252,10 @@ impl Space {
 
     /// Reads the log on: it is opened, the relay is there again, or a key has come.
     pub fn read(&mut self, with: With) {
+        // A signer can be waiting for this very reading. Sign again for where it leaves the log.
+        if matches!(self.step, Some((_, Step::Sign { .. }))) {
+            self.step = None;
+        }
         self.wanted = true;
         self.go(with);
     }
@@ -260,6 +273,9 @@ impl Space {
     }
 
     pub fn wake(&self) -> Option<i64> {
+        if self.pending.is_some() {
+            return Some(0);
+        }
         let work = self.opening || self.wanted || !self.writes.is_empty();
         let next = if work { self.rests_until } else { self.next_read() };
         ((work || self.shown) && self.step.is_none()).then_some(next)
@@ -272,6 +288,13 @@ impl Space {
 
     /// The hour it wanted to be woken at.
     pub fn pass(&mut self, with: With) {
+        if let Some((reading, page, from, before)) = self.pending.take() {
+            if let Err(why) = self.check_page(reading, page, from, before, with) {
+                self.failed(why.into(), with);
+            }
+            self.go(with);
+            return;
+        }
         self.wanted |= self.shown && with.now >= self.next_read();
         self.go(with);
     }
@@ -280,6 +303,16 @@ impl Space {
     pub fn write(&mut self, op: Op, with: With) -> u64 {
         let after = if let Op::Delete(id) = &op { self.list.get(id).map(|it| self.removal(id, &it.by)) } else { None };
         let number = self.line_up(Some(op), after.flatten());
+        self.go(with);
+        number
+    }
+
+    pub(super) fn reading(&self) -> bool {
+        self.pending.is_some() || self.wanted || matches!(self.step, Some((_, Step::Read(_) | Step::Info(_))))
+    }
+
+    pub(super) fn push_roster(&mut self, with: With) -> u64 {
+        let number = self.line_up(None, None);
         self.go(with);
         number
     }
@@ -335,7 +368,7 @@ impl Space {
             self.opening = false;
             self.out.push(Do::Opened(Ok(())));
         }
-        if self.step.is_some() || with.now < self.rests_until {
+        if self.pending.is_some() || self.step.is_some() || with.now < self.rests_until {
             return;
         }
         // An entry that is in the log is told once the list has it.
@@ -454,6 +487,10 @@ impl Space {
     }
 
     fn opened(&mut self, said: Result<Json, Refusal>, with: With) {
+        if said.as_ref().is_ok_and(|json| ["seq", "used", "maxFile", "quota", "files"].iter().any(|k| json.get(k).is_some_and(|v| v.int().is_none())))
+        {
+            return self.failed(Why::Strange.into(), with);
+        }
         let info = match said.as_ref().map(Info::read) {
             Err(no) => return self.failed(no.clone(), with),
             Ok(it) if ![&*it.owner, &*self.owner].contains(&"") && it.owner != self.owner => {
@@ -510,7 +547,7 @@ impl Space {
     }
 
     /// Takes in a page. An answer that no relay gives, such as one with an entry missing, counts for nothing.
-    fn take(&mut self, mut reading: Reading, said: &Json, with: With) -> Result<(), Why> {
+    fn take(&mut self, reading: Reading, said: &Json, with: With) -> Result<(), Why> {
         let page = Page::read(said).map_err(|it| it.why)?;
         let before = self.seq() + reading.fresh.len() as i64;
         if page.seq < before {
@@ -521,8 +558,13 @@ impl Space {
             self.read_on(Reading { again: true, ..Reading::default() });
             return Ok(());
         }
-        let mut at = before;
-        for line in &page.lines {
+        self.check_page(reading, page, 0, before, with)
+    }
+
+    fn check_page(&mut self, mut reading: Reading, page: Page, from: usize, before: i64, with: With) -> Result<(), Why> {
+        let mut at = self.seq() + reading.fresh.len() as i64;
+        let until = page.lines.len().min(from.saturating_add(self.slice));
+        for line in &page.lines[from..until] {
             let seq = line.get("s").and_then(Json::whole).ok_or(Why::Strange)?;
             // One from before pages hands over the whole log each time.
             if seq <= at {
@@ -541,6 +583,10 @@ impl Space {
             };
             reading.fresh.push(Entry::of(line, &sealed, body, &self.place.room).ok_or(Why::Strange)?);
             at = seq;
+        }
+        if !reading.needs_key && until < page.lines.len() {
+            self.pending = Some((reading, page, until, before));
+            return Ok(());
         }
         match (page.more && !reading.needs_key, page.info) {
             (true, _) if at == before => return Err(Why::Strange),

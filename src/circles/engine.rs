@@ -122,7 +122,7 @@ pub struct Circles {
     pub(super) all: Vec<Circle>,
     pub(super) rooms: BTreeMap<String, Room>,
     /// None where they could not be read: then nothing is sealed, and nothing is written over them.
-    pub(super) keys: Option<CircleKeys>,
+    pub(crate) keys: Option<CircleKeys>,
     pub(super) people: BTreeMap<String, People>,
     pub(super) relays: BTreeMap<String, Relays>,
     /// An old id, and the one that person has now, as they said in a circle.

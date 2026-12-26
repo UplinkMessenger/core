@@ -35,7 +35,7 @@ pub struct Listed {
 
 impl Listed {
     /// None where anything in it can't hold.
-    fn read(j: &Json, by: &str, at: i64, verified: bool) -> Option<Self> {
+    pub(super) fn read(j: &Json, by: &str, at: i64, verified: bool) -> Option<Self> {
         let file = File::read(j)?;
         let at = j.get("at").and_then(Json::whole).unwrap_or(at);
         Some(Self { file, by: by.into(), by_name: j.get_text("u").unwrap_or_default(), at, verified })
@@ -123,7 +123,7 @@ impl Op {
     }
 
     /// What `by` wrote, with its names cleaned. None for what does nothing here, such as a kind from a later version.
-    fn read(j: &Json, by: &str, at: i64, verified: bool) -> Option<Self> {
+    pub(super) fn read(j: &Json, by: &str, at: i64, verified: bool) -> Option<Self> {
         let folder = |key| j.get_text(key).and_then(|it| clean_folder(&it));
         let id = || j.get_text("id");
         Some(match j.get("t")?.str()? {
@@ -268,6 +268,10 @@ pub struct Entry {
 }
 
 impl Entry {
+    pub(super) fn added(&self) -> Option<&str> {
+        if let Some(Op::Add(it)) = &self.op { Some(&it.file.id) } else { None }
+    }
+
     /// One of the relay's lines, with what it opened as, checked.
     pub fn of(line: &Json, sealed: &[u8], body: Option<Json>, room: &str) -> Option<Self> {
         let (seq, by) = (line.get("s")?.whole()?, line.get("by").map(crate::spaces::said).unwrap_or_default());
@@ -369,7 +373,7 @@ pub fn is_trusted(roster: &Roster, owner: &str) -> bool {
 /// An admin whom the owner put down can still sign one that checks out, naming themselves again. So the owner's word stands
 /// at any revision, and an admin's only where the roster before it, one revision back at most, has them as one. For a
 /// revision that this device has or is past, it goes by its own.
-fn follows(roster: &Roster, last: Option<&Roster>, held: Option<&Roster>) -> bool {
+pub(super) fn follows(roster: &Roster, last: Option<&Roster>, held: Option<&Roster>) -> bool {
     let Some(by) = &roster.by else { return false };
     if roster.is_owner(by) {
         return true;

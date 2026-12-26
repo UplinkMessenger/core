@@ -1111,3 +1111,79 @@ fn an_entry_says_where_it_goes_and_is_worth_nothing_elsewhere() {
     let body = |it: &Body| matches!(it, Body::Bytes(it) if *it == sealed);
     assert!(body(&super::super::client::Request::write(sealed.clone(), 3).body) && unhex("zz").is_none());
 }
+
+#[test]
+fn an_unsaved_key_is_never_used_even_after_retry() {
+    let mut queue = Uploads::read("");
+    let new = New { space: json!({"s": SEED}), path: Some("/doc".into()), name: "doc", size: 1, folder: None, owned: false, chat: false };
+    let id = queue.add(new, 0);
+    queue.looked(id, Some((1, 1)), 0);
+    queue.opened(SEED, Ok(&Default::default()), 0);
+    queue.hashed(id, Some("0".repeat(64)), 0);
+    let request = queue
+        .todo()
+        .into_iter()
+        .find_map(|it| match it {
+            uploads::Do::Ask { number, .. } => Some(number),
+            _ => None,
+        })
+        .unwrap();
+    queue.answered(request, &answer(200, &json!({"id": "b".repeat(32)}).to_string()), 0);
+    let Step::Keeping(number) = queue.get(id).unwrap().step else { panic!() };
+    assert!(!queue.todo().iter().any(|it| matches!(it, uploads::Do::Seal { .. })));
+    queue.not_kept(number, 0);
+    queue.kept(number, 0);
+    assert!(queue.get(id).unwrap().blob().is_none());
+    assert!(matches!(queue.get(id).unwrap().state, State::Failed { again: true, .. }));
+    queue.retry(id, 1);
+    assert!(!queue.todo().iter().any(|it| matches!(it, uploads::Do::Seal { .. })));
+}
+
+#[test]
+fn a_relay_page_is_not_published_in_pieces() {
+    let mut device = Device::new(own());
+    device.space.slice = 1;
+    device.relay.others(4);
+    device.space.read(device.with());
+    for _ in 0..2 {
+        let (number, request) = device
+            .space
+            .todo()
+            .into_iter()
+            .find_map(|it| match it {
+                Do::Ask { number, request } => Some((number, request)),
+                _ => None,
+            })
+            .unwrap();
+        let said = device.relay.answer(&request, None);
+        device.space.answered(number, &said, device.with());
+    }
+    assert!(device.space.reading());
+    assert_eq!(device.space.seq(), 0);
+    device.space.pass(device.with());
+    assert_eq!(device.space.seq(), 0);
+    device.settle();
+    assert_eq!(device.space.seq(), 4);
+    assert_eq!(device.space.list.folders.len(), 4);
+}
+
+#[test]
+fn a_bad_open_cannot_roll_the_log_back_to_zero() {
+    let mut device = Device::new(own());
+    device.relay.others(1);
+    device.space.read(device.with());
+    device.settle();
+    device.space.open(true, device.with());
+    let number = device
+        .space
+        .todo()
+        .into_iter()
+        .find_map(|it| match it {
+            Do::Ask { number, .. } => Some(number),
+            _ => None,
+        })
+        .unwrap();
+    device.space.answered(number, &answer(200, r#"{"seq":"0","used":0}"#), device.with());
+    assert_eq!(device.space.seq(), 1);
+    assert!(device.space.trouble.is_some());
+}

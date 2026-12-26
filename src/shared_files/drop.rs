@@ -57,7 +57,7 @@ impl Pin {
 }
 
 /// Whether this may be handed over: a place, or else some words or some files.
-fn fits(body: &Json, location: bool) -> bool {
+pub(super) fn fits(body: &Json, location: bool) -> bool {
     if location {
         return Pin::read(body).is_some();
     }
@@ -95,7 +95,7 @@ pub struct Ask {
     peer: String,
     device: String,
     id: String,
-    until: i64,
+    pub(super) until: i64,
     key: String,
 }
 
@@ -238,7 +238,9 @@ impl Drop {
                 self.sessions.insert(slot, session);
                 self.reply(peer, "ready", from, id, until, [("key", key)]);
             } else if own && !self.location {
-                let ask = Ask { peer: peer.into(), device: from.into(), id: id.into(), until, key: key_of(packet)?.into() };
+                let key = key_of(packet)?;
+                crate::crypto::p256::public_point(&base64::exactly::<33>(key)?)?;
+                let ask = Ask { peer: peer.into(), device: from.into(), id: id.into(), until, key: key.into() };
                 self.out.push(Do::Clipboard(ask));
             }
             return Some(());

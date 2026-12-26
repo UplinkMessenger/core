@@ -27,6 +27,9 @@ use crate::open_chat::{self, OpenChats};
 use crate::people::outside::{FriendNews, Way, Went, WhoIs};
 use crate::people::{Did, NameChange, People};
 use crate::rail;
+use crate::shared_files::book::{FileAnswer, FileFailure, FileRequest};
+use crate::shared_files::receive::DownloadJob;
+use crate::shared_files::send::{UploadPiece, UploadView};
 use crate::spaces::room::{RoomKey, RoomMessage, RoomSent, RoomWay, Rooms};
 use crate::wire::{In, Out, Put, Take};
 use crate::{calls, wire};
@@ -150,6 +153,29 @@ pub struct Question {
 }
 
 questions! {
+    /// A request to the relay of a space, or the signature of the next entry in its log.
+    pub fn file_request(space: u32, request: FileRequest) -> FileAnswer;
+    pub fn file_sign(space: u32, words: &[u8]) -> Vec<u8>;
+    /// A change or a reading is over.
+    pub fn file_done(space: u32, task: u32, failure: Option<FileFailure>);
+    /// The people in the space should read on.
+    pub fn file_tell(space: u32, seq: i64);
+    /// A circle key is missing.
+    pub fn file_locked(space: u32);
+    /// Local uploads, by the handles of their queue and file.
+    pub fn download_do(handle: u32, job: DownloadJob);
+    pub fn upload_show(queue: u32, changed: Vec<UploadView>, gone: Vec<u32>);
+    pub fn upload_look(queue: u32, handle: u32);
+    pub fn upload_hash(queue: u32, handle: u32, check: bool);
+    pub fn upload_draw(queue: u32, handle: u32);
+    pub fn upload_keep(queue: u32, number: i64, text: &str);
+    pub fn upload_seal(queue: u32, piece: UploadPiece);
+    pub fn upload_send(queue: u32, space: u32, number: i64, request: FileRequest, piece: Option<i64>);
+    pub fn upload_forget(queue: u32, number: i64);
+    pub fn upload_release(queue: u32, path: &str);
+    pub fn upload_up(queue: u32, handle: u32, file: &str, author: &str, at: i64);
+    /// An offer was answered, cancelled or expired.
+    pub fn drop_finished(wire: u32, id: &str, taken: bool);
     /// Sends `body`, a JSON object, to the account's own devices as a `kind` of envelope: kept for those that are away,
     /// or for those that are there alone. Whether it went.
     pub fn send_mine(kind: &str, body: &str, keep: bool) -> bool;
@@ -426,6 +452,8 @@ macro_rules! engines {
 }
 
 engines! {
+    /// The files of spaces, and what nearby devices exchange.
+    files: crate::shared_files::engine::SharedFiles,
     /// The order of the rail.
     rail: rail::Order,
     /// Conversations with friends.

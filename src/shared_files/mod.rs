@@ -2,15 +2,20 @@
 //! what is asked of the relay that has them, files on their way up and down, a folder on a computer kept the same, and what
 //! two devices nearby hand each other.
 #![allow(dead_code)] // until the app asks it
+pub(crate) mod book;
 mod client;
-mod deals;
+pub(crate) mod deals;
 mod downloads;
 mod drop;
+pub(crate) mod engine;
+pub(crate) mod folder;
 mod inside;
 mod kept;
 mod kinds;
 mod list;
 mod log;
+pub(crate) mod receive;
+pub(crate) mod send;
 mod sync;
 #[cfg(test)]
 mod tests;

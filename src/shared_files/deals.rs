@@ -200,3 +200,78 @@ fn browser(name: &str) -> String {
     ];
     [what, first(&on)].into_iter().flatten().collect::<Vec<_>>().join(" ")
 }
+
+use super::book::FileRequest;
+use crate::{calls, wire};
+
+wire! {
+    pub struct LinkFile {
+        pub name: String,
+        pub size: i64,
+    }
+    pub struct SharedLink {
+        pub id: String,
+        pub key: Vec<u8>,
+        pub created: i64,
+        pub expires: Option<i64>,
+        pub last: Option<i64>,
+        pub views: i64,
+        pub revoked: bool,
+        pub gone: Option<String>,
+        pub title: String,
+        pub files: Vec<LinkFile>,
+        pub watermark: bool,
+        pub downloads: bool,
+    }
+    pub struct LinkVisit {
+        pub at: i64,
+        pub name: String,
+        pub email: String,
+        pub file: Option<i64>,
+        pub browser: String,
+    }
+}
+
+fn visit(it: View) -> LinkVisit {
+    LinkVisit { at: it.at, name: it.name, email: it.email, file: it.file, browser: it.browser }
+}
+
+calls! {
+    now {
+        /// The bytes to give the device that signs a file or link request.
+        pub fn file_words(method:&str,path:&str,time:i64,sha:&str)->Vec<u8>{
+            crate::relays::request::words_to_sign("files",method,path,time,sha)
+        }
+        /// A link to the viewer. The key never goes to the relay.
+        pub fn deal_url(id:&str,key:&[u8],host:&str)->String {
+            let origin=if host.is_empty(){SITE.into()}else{format!("https://{host}")};
+            url(id,key,&Base {origin,path:String::new()})
+        }
+        /// Make the sealed request for a new link, omitting the file descriptions outside it.
+        pub fn deal_make(room:&str,key:&[u8],end:i64,title:&str,from:&str,files:Vec<String>,watermark:bool,downloads:bool)->Option<FileRequest> {
+            let entries=files.iter().map(|s| Listed::read(&Json::read(s)?,"",0,true)).collect::<Option<Vec<_>>>()?;
+            let files=entries.iter().collect::<Vec<_>>();
+            Some(Deal{title,from,files:&files,watermark,downloads}.make(room,key.try_into().ok()?,end).into())
+        }
+        pub fn deal_list()->FileRequest { list().into() }
+        pub fn deal_looks(id:&str)->FileRequest { looks(id).into() }
+        pub fn deal_change(id:&str,on:Option<bool>,end:Option<i64>)->FileRequest {change(id,on,end).into()}
+        pub fn deal_remove(id:&str)->FileRequest { remove(id).into() }
+        pub fn deal_visit(record:&str,key:&[u8])->Option<LinkVisit> {view(&Json::read(record)?,key).map(visit)}
+    }
+    aside {
+        /// Only the descriptions the device has a key for.
+        pub fn deal_links(answer:&str,keys:&str)->Vec<SharedLink> {
+            let Some(keys)=Json::read(keys) else {return Vec::new()};
+            let Some(keys)=keys.map() else {return Vec::new()};
+            links(&Json::read(answer).unwrap_or(Json::Null),keys).into_iter().map(|it| SharedLink{
+                id:it.id,key:it.key,created:it.created,expires:it.expires,last:it.last,views:it.views,revoked:it.revoked,
+                gone:it.gone,title:it.title,files:it.files.into_iter().map(|(name,size)|LinkFile{name,size}).collect(),
+                watermark:it.watermark,downloads:it.downloads,
+            }).collect()
+        }
+        pub fn deal_views(answer:&str,key:&[u8])->Vec<LinkVisit> {
+            views(&Json::read(answer).unwrap_or(Json::Null),key).into_iter().map(visit).collect()
+        }
+    }
+}

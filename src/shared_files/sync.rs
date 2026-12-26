@@ -332,7 +332,7 @@ impl Record {
         Some(write)
     }
 
-    fn whole(&mut self) -> Write {
+    pub(super) fn whole(&mut self) -> Write {
         let mark = hex(&random::<12>());
         let files = Map(self.steps.iter().map(|(path, step)| (path.clone(), step.write())).collect());
         let record = json!({"v": 1, "root": &*self.root, "n": &*mark, "files": files});
@@ -411,7 +411,7 @@ impl Report {
 }
 
 /// What is to be done with each path, before anything moves. What is new of the record is set in it.
-fn plan(seen: &Seen, record: &mut Record, said: &Said, report: &mut Report) -> (Vec<(String, What)>, HashMap<String, There>) {
+fn plan(seen: &Seen, record: &mut Record, said: &Said, report: &mut Report, hold: usize) -> (Vec<(String, What)>, HashMap<String, There>) {
     said.keep.iter().for_each(|it| record.set(it, None));
     seen.left.iter().for_each(|it| report.leave(*it));
     report.capped = seen.capped;
@@ -460,7 +460,7 @@ fn plan(seen: &Seen, record: &mut Record, said: &Said, report: &mut Report) -> (
     let in_step = record.steps.values().filter(|it| !it.id.is_empty()).count();
     for (gone, held, what) in [(gone_here, &mut report.held_here, What::RemoveThere), (gone_there, &mut report.held_there, What::RemoveHere)] {
         let (allowed, asked): (Vec<_>, Vec<_>) = gone.iter().cloned().partition(|it| said.allow.contains(it));
-        let too_many = asked.len() > GONE_MOST || (asked.len() > 3 && asked.len() * 2 > in_step);
+        let too_many = asked.len() > hold || (asked.len() > 3 && asked.len() * 2 > in_step);
         todo.extend(if too_many { &allowed } else { &gone }.iter().map(|it| (it.clone(), what)));
         if too_many {
             *held = asked;
@@ -576,6 +576,7 @@ pub struct Pass {
     waits: Waits,
     older: Vec<String>,
     count: usize,
+    most: usize,
     is_over: bool,
     pub report: Report,
     out: Vec<Do>,
@@ -583,9 +584,13 @@ pub struct Pass {
 
 impl Pass {
     /// `name` is what the space is called in the name of a second copy.
-    pub fn new(name: &str, seen: Seen, mut record: Record, said: &Said) -> Self {
+    pub fn new(name: &str, seen: Seen, record: Record, said: &Said) -> Self {
+        Self::limited(name, seen, record, said, MOVES_MOST, GONE_MOST)
+    }
+
+    pub(super) fn limited(name: &str, seen: Seen, mut record: Record, said: &Said, most: usize, hold: usize) -> Self {
         let mut report = Report::default();
-        let (todo, there) = plan(&seen, &mut record, said, &mut report);
+        let (todo, there) = plan(&seen, &mut record, said, &mut report, hold);
         let name = if is_plain(name) && units::length(name) <= 40 { name } else { "the space" };
         Self {
             mark: format!(" (from {name}"),
@@ -597,6 +602,7 @@ impl Pass {
             waits: Waits::Nothing,
             older: Vec::new(),
             count: 0,
+            most,
             is_over: false,
             report,
             out: Vec::new(),
@@ -663,8 +669,8 @@ impl Pass {
             self.waits = Waits::Older;
             return self.out.push(Do::Remove(id));
         }
-        self.report.capped |= self.count >= MOVES_MOST && !self.todo.is_empty();
-        let Some(next) = self.todo.pop_front().filter(|_| self.count < MOVES_MOST) else {
+        self.report.capped |= self.count >= self.most && !self.todo.is_empty();
+        let Some(next) = self.todo.pop_front().filter(|_| self.count < self.most) else {
             if self.record.due {
                 let whole = self.record.whole();
                 self.out.push(Do::Keep(whole));
