@@ -1,6 +1,6 @@
 //! Short talks with relays this app is not signed in to: whether there is one at an address, and who a username is there.
 //! Each is a [`Visit`] on a connection of its own.
-use super::{own_number, run};
+use super::own_number;
 use crate::relays::visit::{Answer, Next, Visit, Why};
 use crate::relays::wire::{RelayAt, RelayIs, Said};
 use crate::running::{Core, link_close, link_dial, link_given, link_say, relay_met};
@@ -48,7 +48,6 @@ calls! {
         pub fn relay_visit(core: &mut Core, link: u32, address: &str, within: i64) {
             let then = move |core: &mut Core, met: Met| relay_met(core, link, (&met).into());
             begin(core, link, address, Visit::check(address), within, Box::new(then));
-            run(core);
         }
     }
 }
@@ -105,7 +104,6 @@ fn begin_own(core: &mut Core, address: &str, visit: Visit, within: i64, then: Th
     link_given(core, address, within, move |core, given| {
         let link = own_number(core);
         begin(core, link, &url, visit, given.unwrap_or(within), then);
-        run(core);
     });
 }
 

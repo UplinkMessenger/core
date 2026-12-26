@@ -64,7 +64,7 @@ pub fn ask(core: &mut Core) {
     let body = json!({"n": my_name(core), "d": device});
     let asking = envelope(core, ASK, body);
     core.friends.history.asking = Some(asking.clone());
-    to_own(core, &asking.clone(), true, Way::KEPT, move |core, sent| {
+    to_own(core, asking.clone(), true, Way::KEPT, move |core, sent| {
         let history = &mut core.friends.history;
         // Another account may have been signed in to since.
         if history.asking.as_ref() != Some(&asking) {
@@ -86,7 +86,7 @@ pub fn ask(core: &mut Core) {
 pub fn ask_again(core: &mut Core) {
     let history = &core.friends.history;
     if let Some(asking) = history.asking.clone().filter(|_| history.asked && !is_done(core)) {
-        to_own(core, &asking, true, Way::ROOM, |_, _| {});
+        to_own(core, asking, true, Way::ROOM, |_, _| {});
     }
 }
 
@@ -120,7 +120,7 @@ fn ended(core: &mut Core, end: i64, body: &Map) {
     if let Some(me) = &me {
         let body = json!({"n": my_name(core), "d": me.as_str()});
         let got = envelope(core, GOT, body);
-        to_own(core, &got, true, Way::KEPT, |_, _| {});
+        to_own(core, got, true, Way::KEPT, |_, _| {});
     }
     if end == 2 {
         // Said anew: the person may have put it away since another device said so.

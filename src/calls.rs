@@ -213,7 +213,7 @@ pub fn contract() -> u32 {
         for call in all() {
             said += &format!("{} {:?} {:?}\n", call.name, call.way, (call.shape)(&mut book));
         }
-        for question in running::QUESTIONS {
+        for question in running::questions() {
             said += &format!("{} {:?}\n", question.name, (question.shape)(&mut book));
         }
         running::Parcel::shape(&mut book);

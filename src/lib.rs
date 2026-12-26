@@ -84,6 +84,7 @@ static PARTS: &[&[&[calls::Call]]] = &[
     friends::groups::CALLS,
     circles::CALLS,
     net::CALLS,
+    net::board::CALLS,
     net::fallback::CALLS,
     net::homes::CALLS,
     net::links::CALLS,

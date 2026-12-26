@@ -4,7 +4,7 @@
 //! A device that takes one it has not seen keeps it, and passes it on once to those on its relay. The message's own name
 //! tells copies of one from one another.
 use super::outside::{NetSent, Way, again, envelope, is_one, is_true, number, one, says, says_some, to_own, tune};
-use super::{is_name, resend_after, texts, watch};
+use super::{is_name, resend_after, texts, waits_to_be_written, watch};
 use crate::chats::{ChatState, chat_in, chat_out};
 use crate::json;
 use crate::json::{Json, Map};
@@ -13,7 +13,7 @@ use crate::running::{Core, friend_notice};
 use crate::time::MINUTE;
 
 pub const COPY: &str = "mine";
-const OUT: &str = "copies_out";
+pub const OUT: &str = "copies_out";
 /// The most that are kept to be sent again. A device that missed more asks for it when it is back.
 const MOST: usize = 300;
 /// The longest a copy may be to fit a packet once it is sealed.
@@ -108,9 +108,11 @@ pub fn load(core: &mut Core) {
     core.friends.copies = Copies { waiting: all, ..Default::default() };
 }
 
-fn keep(core: &mut Core) {
-    let all: Vec<_> = core.friends.copies.waiting.iter().map(Copy::write).collect();
-    core.keep(OUT, if all.is_empty() { String::new() } else { Json::from(all).to_string() });
+pub fn keep(core: &mut Core) {
+    if !waits_to_be_written(core, OUT, core.friends.copies.waiting.len(), keep) {
+        let all: Vec<_> = core.friends.copies.waiting.iter().map(Copy::write).collect();
+        core.keep(OUT, if all.is_empty() { String::new() } else { Json::from(all).to_string() });
+    }
 }
 
 /// Writes down a copy of a message in the conversation with `address`, and sends it.
@@ -143,7 +145,7 @@ fn go(core: &mut Core, id: &str, looked: bool) {
     // One that is passed on goes to this relay's devices alone: that which it was made from is kept for the rest.
     let way = if is_one(one.body.get("p")) { Way::HERE } else { Way::KEPT };
     let id = id.to_owned();
-    to_own(core, &envelope, false, way, move |core, sent| went(core, &id, &sent, looked));
+    to_own(core, envelope, false, way, move |core, sent| went(core, &id, &sent, looked));
 }
 
 fn went(core: &mut Core, id: &str, sent: &NetSent, looked: bool) {

@@ -30,11 +30,11 @@ mod room;
 mod shown;
 #[cfg(test)]
 mod tests;
-mod turns;
+pub mod turns;
 pub(crate) mod welcome;
 
 pub use blend::{Place, Tag, may_moderate};
-pub use engine::{Circles, Moved};
+pub use engine::{Circles, Moved, invited};
 pub use people::circles_moved;
 pub use record::{HUES, Record, Space, SpaceKind, SpaceWriters, owner_move_words};
 pub use rights::CircleRight;

@@ -192,6 +192,39 @@ fn what_waited_when_the_app_closed_goes_as_it_opens() {
 }
 
 #[test]
+fn a_rush_does_not_write_out_all_that_waits_for_each_message() {
+    let (mut world, maya, mac, sam) = World::of_three();
+    world.wait(5000);
+    world.close(sam);
+    world.close(mac);
+    let count = |world: &World, name: &str| Json::read(world.kept(maya, name)).and_then(|it| it.list().map(<[_]>::len)).unwrap_or(0);
+    let mut written = 0;
+    for n in 0..100 {
+        let before = world.kept(maya, "friends_out").to_owned();
+        world.write(maya, "@sam", &format!("rush {n}"));
+        written += i32::from(world.kept(maya, "friends_out") != before);
+    }
+    assert!((SHORT as i32..SHORT as i32 + 10).contains(&written), "{written}: those of a short list, and hardly one more");
+    // All of them are written out before the second is over, and whatever is left when it stops.
+    world.wait(1000);
+    assert_eq!((count(&world, "friends_out"), world.kept(maya, "copies_out")), (100, ""));
+    for n in 100..110 {
+        world.write(maya, "@sam", &format!("rush {n}"));
+    }
+    world.turn(maya, friends_end);
+    assert_eq!(count(&world, "friends_out"), 110);
+
+    // Those to a number are kept nowhere else.
+    let phone = world.add("ben", "phone", &["5550001111"]);
+    world.all[phone].phone = true;
+    world.open(phone);
+    for n in 0..30 {
+        world.write(phone, "5550001111", &format!("by number {n}"));
+        assert_eq!(Json::read(world.kept(phone, "friends_out")).unwrap().list().unwrap().len(), n + 1);
+    }
+}
+
+#[test]
 fn a_friend_by_number_has_their_messages_with_the_phones_own() {
     let mut world = World::new();
     let maya = world.add("maya", "phone", &["+1 (555) 000-2222"]);

@@ -2,6 +2,7 @@ use super::outside::*;
 use super::*;
 use crate::chats::{ChatState, PastRow, chat_in, chat_keep_history, chat_read, chat_rows, chat_with, chats_friends, chats_notes};
 use crate::json::{Json, Map};
+use crate::net::own::OwnHow;
 use crate::running::tests::Device;
 use crate::running::{Asked, QUESTIONS, signed_in};
 use crate::time::{DAY, HOUR, MINUTE};
@@ -119,6 +120,16 @@ fn name_of(id: &str) -> String {
     if id.starts_with("0000") { format!("+{}", id.trim_start_matches('0')) } else { id.into() }
 }
 
+/// What the network does with something that came. False where it waits, as friends can't take it yet.
+fn friends_heard(core: &mut Core, from: &str, mine: bool, device: Option<&str>, via: Option<&str>, bytes: &[u8]) -> bool {
+    let Some(envelope) = Envelope::read(bytes) else { return true };
+    let ready = can_hear(core, from, &envelope.kind);
+    if ready {
+        hear(core, from, mine, device, via.unwrap_or_default(), envelope);
+    }
+    ready
+}
+
 impl World {
     fn new() -> Self {
         Self { now: T0, all: Vec::new(), letters: Vec::new(), way: |_| Some(20), refuses: None, waits: false }
@@ -193,7 +204,16 @@ impl World {
         it.device.now = self.now + it.ahead;
         let said = it.device.turn(what);
         self.serve(node);
+        self.hear_again(node);
         said
+    }
+    /// What waited comes now, where friends can take it.
+    fn hear_again(&mut self, node: usize) {
+        let now = self.now;
+        let ready = |it: &mut Letter| can_hear(&self.all[node].device.core, self.all[it.from].id, &it.envelope().kind);
+        let mut early = self.all[node].early.clone();
+        self.letters.extend(early.extract_if(.., ready).map(|it| Letter { at: now, ..it }));
+        self.all[node].early = early;
     }
 
     /// Opens the app on a device, with what it kept.
@@ -278,7 +298,8 @@ impl World {
             return;
         }
         if let Some(id) = letter.ack {
-            return self.turn(to, |core| friends_acked(core, &id));
+            let (who, mine) = (self.all[from].id, self.all[from].id == self.all[to].id);
+            return self.turn(to, |core| acked(core, who, mine, &id));
         }
         let envelope = letter.envelope();
         let (id, hub, mine) = (self.all[from].id, self.all[from].hub.clone(), self.all[from].id == self.all[to].id);
@@ -327,13 +348,9 @@ impl World {
                 self.send(node, &to, bytes);
             }
             "net_send_own" => {
-                given!(bytes: &[u8], hub: bool, room: Option<String>, relay: bool);
+                given!(bytes: &[u8], hub: bool, room: Option<OwnHow>, relay: bool);
                 let _ = hub;
-                self.send_own(node, bytes, room.as_deref(), relay).put(out);
-            }
-            "friends_hear_again" => {
-                let now = self.now;
-                self.letters.extend(self.all[node].early.drain(..).map(|it| Letter { at: now, ..it }));
+                self.send_own(node, bytes, room, relay).put(out);
             }
             _ => return self.all[node].answer(name, from, out),
         }
@@ -371,11 +388,11 @@ impl World {
         sent
     }
 
-    fn send_own(&mut self, from: usize, bytes: &[u8], room: Option<&str>, relay: bool) -> NetSent {
+    fn send_own(&mut self, from: usize, bytes: &[u8], room: Option<OwnHow>, relay: bool) -> NetSent {
         let how = match (room, relay) {
-            (Some("kept"), true) => "kept",
-            (Some("kept"), false) => "room",
-            (Some(_), _) => "live",
+            (Some(OwnHow::Kept), true) => "kept",
+            (Some(OwnHow::Kept), false) => "room",
+            (Some(OwnHow::Live), _) => "live",
             (None, _) => "here",
         };
         self.log(from, how, bytes);
@@ -390,17 +407,17 @@ impl World {
             let letter = |via, kept| Letter { at: 0, from, to, via, ack: None, bytes: bytes.into(), kept };
             if relay && near(self, to) {
                 self.post(letter("hub", false));
-            } else if room == Some("kept") {
+            } else if room == Some(OwnHow::Kept) {
                 let there = self.is_there(to);
                 if there { self.post(letter("own", false)) } else { self.letters.push(letter("own", true)) }
-            } else if room == Some("live") && self.is_there(to) {
+            } else if room == Some(OwnHow::Live) && self.is_there(to) {
                 self.post(letter("own-live", false));
             } else if relay && !any_near {
                 self.letters.push(letter("hub", true));
             }
         }
         sent.sent = true;
-        sent.held = room == Some("kept") || (relay && !any_near);
+        sent.held = room == Some(OwnHow::Kept) || (relay && !any_near);
         sent
     }
 

@@ -6,7 +6,7 @@ use super::outside::{FriendRecord, FriendRecords, Stands, envelope, says, to_fri
 use super::{CHANGED, FriendNow, FriendsNow, SECOND, all_that_waits, heard_typing, resend_after, texts};
 use crate::json;
 use crate::packets::envelope::Envelope;
-use crate::running::{Core, friend_offer_keys, friend_records, friend_set, friend_sound, friends_did, friends_hear_again, relay_answers};
+use crate::running::{Core, friend_offer_keys, friend_records, friend_set, friend_sound, friends_did, relay_answers};
 use crate::text::units;
 use crate::time::MINUTE;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -210,7 +210,7 @@ pub fn refresh(core: &mut Core, then_go: bool) {
         let phone = core.friends.phone;
         let people = &mut core.friends.people;
         people.reading = false;
-        let (stale, first) = (std::mem::take(&mut people.stale), !people.known);
+        let stale = std::mem::take(&mut people.stale);
         let Some(records) = records else {
             // Nobody is told anything by records that are not known. The app may have slept as it read them.
             people.failed += 1;
@@ -222,9 +222,6 @@ pub fn refresh(core: &mut Core, then_go: bool) {
         people.failed = 0;
         people.take(records, phone);
         read_again(core);
-        if first {
-            friends_hear_again(core);
-        }
         for (from, envelope) in std::mem::take(&mut core.friends.people.unknown) {
             if !heard_from(core, &from, &envelope) {
                 no_friend(core, &from, &envelope);
@@ -327,7 +324,7 @@ pub fn say(core: &mut Core, address: &str, what: &str, metered: bool) {
 
 fn tell(core: &mut Core, id: &str, what: &str, metered: bool) {
     let said = envelope(core, "friend", json!({"do": what}));
-    to_friend(core, id, &said, metered, |_, _| {});
+    to_friend(core, id, said, metered, |_, _| {});
 }
 
 /// Something came from an install that is not this account.

@@ -13,25 +13,30 @@ use crate::circles::{CircleDid, Circles};
 use crate::database::Database;
 use crate::friends::Friends;
 use crate::friends::groups::Groups;
-use crate::friends::outside::{FriendRecords, GroupMember, GroupRecord, NetSent, SpaceRead, Stands};
-use crate::net::Net;
-use crate::net::board::{NetCame, NetWent, RouteBy, RouteTo, RouteTook};
+#[cfg(test)]
+use crate::friends::outside::NetSent;
+use crate::friends::outside::{FriendRecords, GroupMember, GroupRecord, SpaceRead, Stands};
+use crate::net::board::{Logged, NetCame, NetWent, RouteBy, RouteTo, RouteTook};
 use crate::net::fallback::CircleHop;
-use crate::net::homes::Whois;
 use crate::net::links::{LinkSent, RoomNews};
 use crate::net::outside::{CirclesReach, MayMove};
+#[cfg(test)]
+use crate::net::own::OwnHow;
 use crate::net::using::{RelayNotAdded, RelayUse};
 use crate::net::visits::{RelayMet, RelayWhy};
+use crate::net::{self, Net};
 use crate::open_chat::later::{Later, ScheduledMessage};
 use crate::open_chat::{self, OpenChats};
-use crate::people::outside::{FriendNews, Way, Went, WhoIs};
+use crate::people::outside::{FriendNews, WhoHere};
+#[cfg(test)]
+use crate::people::outside::{Way, Went, WhoIs};
 use crate::people::{Did, NameChange, People};
 use crate::rail;
 use crate::spaces::room::{RoomKey, RoomMessage, RoomSent, RoomWay, Rooms};
 use crate::wire::{In, Out, Put, Take};
 use crate::{calls, wire};
 use std::cell::Cell;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::ops::{Deref, DerefMut};
 use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
 
@@ -109,11 +114,12 @@ const PATIENCE: i64 = 60_000;
 /// What is asked of whoever runs the core. Each is asked as a function, whose `then` has the answer in a later turn, or
 /// none where it could not be done or was too long in coming. One that gives nothing back is only told.
 macro_rules! questions {
-    ($( $(#[doc = $doc:literal])* pub fn $name:ident($($arg:ident: $t:ty),*) $(-> $r:ty)?; )*) => {
-        $( questions!(@ask [$($doc)*] $name($($arg: $t),*) $(-> $r)?); )*
-        pub static QUESTIONS: &[Question] = &[$( Question {
+    ($( $(#[doc = $doc:literal])* $(#[cfg($when:meta)])? pub fn $name:ident($($arg:ident: $t:ty),*) $(-> $r:ty)?; )*) => {
+        $( $(#[cfg($when)])? questions!(@ask [$($doc)*] $name($($arg: $t),*) $(-> $r)?); )*
+        pub static QUESTIONS: &[Question] = &[$( $(#[cfg($when)])? Question {
             name: stringify!($name),
             doc: concat!($($doc, "\n"),*),
+            of_a_test: questions!(@when $($when)?),
             shape: |book| (vec![$( (stringify!($arg), <$t as wire::Shaped>::shape(book)) ),*], questions!(@shape book $($r)?)),
         } ),*];
     };
@@ -137,23 +143,27 @@ macro_rules! questions {
             core.ask(stringify!($name), given.0, None);
         }
     };
+    (@when) => { false };
+    (@when $when:meta) => { true };
     (@shape $book:ident) => { { let _ = $book; None } };
     (@shape $book:ident $r:ty) => { Some(<$r as wire::Shaped>::shape($book)) };
+}
+
+/// The questions of the list, but for those that only a test of the core is asked.
+pub fn questions() -> impl Iterator<Item = &'static Question> {
+    QUESTIONS.iter().filter(|it| !it.of_a_test)
 }
 
 /// A question as it looks from outside.
 pub struct Question {
     pub name: &'static str,
     pub doc: &'static str,
+    of_a_test: bool,
     /// What is given, and what is given back.
     pub shape: fn(&mut wire::Book) -> (calls::Given, Option<wire::Shape>),
 }
 
 questions! {
-    /// Sends `body`, a JSON object, to the account's own devices as a `kind` of envelope: kept for those that are away,
-    /// or for those that are there alone. Whether it went.
-    pub fn send_mine(kind: &str, body: &str, keep: bool) -> bool;
-
     /// Has `words` signed in a space's room by whoever goes by the id `by`: the room's own person, or by a key they had
     /// before. None where they can't, or the person let ten seconds go by.
     pub fn room_sign(room: u32, by: &str, words: &[u8]) -> Vec<u8>;
@@ -244,10 +254,6 @@ questions! {
     pub fn relay_met(link: u32, how: RelayMet);
     /// What was asked for under this number is seen to (`homes_ensure`, `homes_move`).
     pub fn homes_done(number: u32);
-    /// Who has the username that was asked for (`homes_whois`).
-    pub fn whois_said(number: u32, who: Whois);
-    /// The account's own room has handed over all it kept for this device. Whether all of it is kept here now.
-    pub fn own_kept() -> bool;
 
     /// Which of the routes that are not a link's reach someone.
     pub fn route_reaches(who: &str) -> Vec<RouteTo>;
@@ -258,34 +264,20 @@ questions! {
     pub fn keep_secret(name: &str, value: &str) -> bool;
     /// What became of an envelope, by the number it was sent under (`net_send`).
     pub fn net_sent(number: u32, how: NetWent);
-    /// A route took something to someone that they are to answer, and `held` it for them or handed it to them.
-    pub fn net_handed(to: &str, id: &str, kind: &str, route: &str, held: bool);
-    /// Someone has the envelope of this id.
-    pub fn net_answered(who: &str, id: &str);
-    /// Something came that is new.
+    /// What the switchboard saw of an envelope that is to be answered, while someone keeps a ledger of it ([`net_log`]).
+    /// [`net_log`]: crate::net::net_log
+    pub fn net_logged(what: Logged, who: &str, id: &str, route: &str);
+    /// Something came that is new, of a kind that no part of the core takes.
     pub fn net_came(it: NetCame);
-    /// Someone whose key is not held, or who asks again, asks to be a friend. Nothing says that it is from whom it says.
-    pub fn net_greeting(it: NetCame);
-    /// Something came that this device can't open.
-    pub fn net_unopened(from: &str, route: &str);
-    /// A device of someone's offered a newer key. `replaces`: the device it says it took the place of, which is only a
-    /// claim. `unnamed_old`: they had, of late, a device that couldn't say which it was, and this may be the same.
-    pub fn net_device(who: &str, device: &str, replaces: Option<&str>, unnamed_old: bool);
-    /// Someone has a device of a version from before those keys, which can't say which it is.
-    pub fn net_old_device(who: &str);
-    /// Sends `body`, a JSON object, to the account `to` as a `kind` of envelope. What became of it.
-    pub fn say(to: &str, kind: &str, body: &str, way: Way) -> Went;
-    /// Who has the username `name` on the relay `host`; where that is empty, on the network this account is on. `dial` where
-    /// the person waits for it, so that a relay that is not connected is dialled.
-    pub fn who_is(name: &str, host: &str, dial: bool) -> WhoIs;
+    /// Has the key of `who` told (`net_keys`), who was not known a moment ago or is this account itself: something is to be
+    /// sealed for them. Whether there is one.
+    pub fn net_key(who: &str) -> bool;
+    /// Who has the username `name` in the directory of this account's own relay.
+    pub fn whois_here(name: &str) -> WhoHere;
     /// What the relay has as the hash of this account's username; empty where it has none.
     pub fn held_name() -> String;
     /// Whether the person lets people who are no friends write to them for nothing, and so may be introduced.
     pub fn may_introduce() -> bool;
-    /// Which of these accounts are there now.
-    pub fn friends_here(ids: Vec<String>) -> Vec<String>;
-    /// Whether this account's devices are handing messages over to each other.
-    pub fn handing_over() -> bool;
     /// A part of the person's own profile, as its other devices are told of it: in pieces, JSON objects, that each fit in a
     /// packet.
     pub fn my_part(part: &str) -> Vec<String>;
@@ -300,8 +292,6 @@ questions! {
     /// What the person did came out so. `number` is the one it was begun with.
     pub fn friend_did(number: u32, did: Did);
 
-    /// What could not be taken before ([`crate::friends::friends_heard`]) is to be given once more.
-    pub fn friends_hear_again();
     /// Everyone encryption is on or meant to be on with, and the list of friends by username.
     pub fn friend_records() -> FriendRecords;
     /// Keeps where this device stands with someone.
@@ -310,14 +300,6 @@ questions! {
     pub fn friend_offer_keys(address: &str) -> bool;
     /// Looks whether a relay answers where the app would look for one.
     pub fn relay_answers() -> bool;
-    /// Sends an envelope, sealed, to an install by the name of its key. `metered`: by a text too, where nothing else is up.
-    pub fn net_send(to: &str, envelope: &[u8], metered: bool) -> NetSent;
-    /// Sends one to someone who is using the app now, and to nobody who is not.
-    pub fn net_send_now(to: &str, envelope: &[u8]);
-    /// Sends one to the account's other devices, sealed. `hub`: by the relay alone, which says which device it is from.
-    /// `room`: by the account's own room too, `kept` for each device or `live` for those that are there. `relay` false: by
-    /// the room and by nothing else.
-    pub fn net_send_own(envelope: &[u8], hub: bool, room: Option<&str>, relay: bool) -> NetSent;
     /// One text with nothing in it to the number of an install, whose app is closed and has something waiting.
     pub fn friend_wake(id: &str, address: &str);
     /// The name on the account's list of the device with this number, where the relay calls that device `hub`.
@@ -368,6 +350,29 @@ questions! {
     pub fn planned_due(message: ScheduledMessage);
     /// A chat that was put away is back, or the message `id` of it with its words. The person is told.
     pub fn snooze_over(chat: &str, id: Option<&str>, title: &str, words: &str);
+
+    // A test of friends, of people or of the rail alone stands for the network itself (`net::is_played`), and is asked these.
+    /// To a friend, by their name.
+    #[cfg(test)]
+    pub fn net_send(to: &str, envelope: &[u8], metered: bool) -> NetSent;
+    /// To one who is there now.
+    #[cfg(test)]
+    pub fn net_send_now(to: &str, envelope: &[u8]);
+    /// To the account's other devices.
+    #[cfg(test)]
+    pub fn net_send_own(envelope: &[u8], hub: bool, room: Option<OwnHow>, relay: bool) -> NetSent;
+    /// To them for people and the rail, kept for those that are away too or not.
+    #[cfg(test)]
+    pub fn send_mine(kind: &str, body: &str, keep: bool) -> bool;
+    /// To an account, for people.
+    #[cfg(test)]
+    pub fn say(to: &str, kind: &str, body: &str, way: Way) -> Went;
+    /// Who has a username.
+    #[cfg(test)]
+    pub fn who_is(name: &str, host: &str, dial: bool) -> WhoIs;
+    /// Which of these accounts are there now.
+    #[cfg(test)]
+    pub fn friends_here(ids: Vec<String>) -> Vec<String>;
 }
 
 /// What is asked of an engine at the end of a turn that changed it.
@@ -398,6 +403,7 @@ macro_rules! engines {
             open: bool,
             kept: HashMap<String, String>,
             timers: BTreeMap<&'static str, (i64, Due)>,
+            soon: VecDeque<Next>,
             questions: u32,
             waiting: BTreeMap<u32, Waiting>,
             watches: Vec<Watch>,
@@ -540,6 +546,11 @@ impl Core {
         self.timers.contains_key(name)
     }
 
+    /// Does `then` once what is being done now is done, still in this turn.
+    pub fn soon(&mut self, then: impl FnOnce(&mut Core) + Send + 'static) {
+        self.soon.push_back(Box::new(then));
+    }
+
     fn ask(&mut self, question: &str, given: Vec<u8>, then: Option<Then>) {
         let question = QUESTIONS.iter().position(|it| it.name == question).expect("a question of the list") as u32;
         let mut ticket = 0;
@@ -563,9 +574,26 @@ impl Core {
         }
     }
 
+    /// Does what was put off to the end of the turn, and what the network has to do by then.
+    fn finish(&mut self) {
+        loop {
+            while let Some(next) = self.soon.pop_front() {
+                next(self);
+            }
+            net::kinds::go_on(self);
+            if self.net.mark.changed.get() {
+                net::run(self);
+            }
+            if self.soon.is_empty() {
+                return;
+            }
+        }
+    }
+
     /// What this turn changed. A watch that was worked out from any of it is worked out again, and sent where it is another
     /// than it was.
     fn hand_over(&mut self) -> Parcel {
+        self.finish();
         open_chat::follow(self);
         let blocks = self.commit();
         let mut seen = Vec::new();

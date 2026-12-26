@@ -1,5 +1,4 @@
 //! What the network asks of other parts of the core that are still whoever runs it.
-use super::run;
 use crate::running::{Core, circle_relays, may_move as ask_may_move};
 use crate::wire;
 
@@ -40,7 +39,6 @@ wire! {
 pub fn may_move(core: &mut Core, then: impl FnOnce(&mut Core, bool) + Send + 'static) {
     ask_may_move(core, move |core, said| {
         then(core, said.is_some_and(|it| it.picks && !it.in_call));
-        run(core);
     });
 }
 
@@ -48,7 +46,6 @@ pub fn may_move(core: &mut Core, then: impl FnOnce(&mut Core, bool) + Send + 'st
 pub fn in_a_call(core: &mut Core, then: impl FnOnce(&mut Core, bool) + Send + 'static) {
     ask_may_move(core, move |core, said| {
         then(core, said.is_none_or(|it| it.in_call));
-        run(core);
     });
 }
 
@@ -56,6 +53,5 @@ pub fn in_a_call(core: &mut Core, then: impl FnOnce(&mut Core, bool) + Send + 's
 pub fn circles(core: &mut Core, then: impl FnOnce(&mut Core, Option<CirclesReach>) + Send + 'static) {
     circle_relays(core, move |core, said| {
         then(core, said);
-        run(core);
     });
 }

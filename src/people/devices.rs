@@ -1,9 +1,10 @@
 //! What the account's own devices tell each other of the person: their profile, a part at a time, and whom they vouched
 //! for. The newer of each stands.
-use super::outside::{handing_over, my_part, my_words_due, send_mine, take_my_part};
+use super::outside::{my_part, my_words_due, send_mine, take_my_part};
 use super::{homes, profile};
 use crate::json;
 use crate::json::{Json, Map};
+use crate::net::own;
 use crate::running::Core;
 use crate::time::MINUTE;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
@@ -119,8 +120,8 @@ fn tell_piece(core: &mut Core, part: &'static str, at: i64, pieces: Vec<String>,
     if let (Json::Map(body), Some(Json::Map(piece))) = (&mut body, Json::read(piece)) {
         body.0.extend(piece.0);
     }
-    send_mine(core, "profile-mine", &body.to_string(), kept, move |core, sent| {
-        if sent == Some(true) {
+    send_mine(core, "profile-mine", body, kept, move |core, sent| {
+        if sent {
             tell_piece(core, part, at, pieces, i + 1, kept);
         }
     });
@@ -133,7 +134,7 @@ fn ask_profile(core: &mut Core, kept: bool) {
     if kept {
         body.set("k", 1);
     }
-    send_mine(core, "profile-mine", &Json::from(body).to_string(), kept, |core, sent| core.people.devices.asked_profile |= sent == Some(true));
+    send_mine(core, "profile-mine", body, kept, |core, sent| core.people.devices.asked_profile |= sent);
 }
 
 /// Another device told a part of the profile, or asks for what is newer here.
@@ -203,9 +204,7 @@ pub fn tell_vouches(core: &mut Core, ask: bool, kept: bool) {
     if ask && kept {
         body.set("k", 1);
     }
-    send_mine(core, "vouch-mine", &Json::from(body).to_string(), kept, move |core, sent| {
-        core.people.devices.asked_vouches |= ask && sent == Some(true)
-    });
+    send_mine(core, "vouch-mine", body, kept, move |core, sent| core.people.devices.asked_vouches |= ask && sent);
 }
 
 pub fn heard_vouches(core: &mut Core, body: &Json) {
@@ -261,17 +260,15 @@ fn still_quiet(core: &mut Core) {
 }
 
 fn ask_who_came(core: &mut Core) {
-    handing_over(core, |core, busy| {
-        if busy == Some(true) && core.people.devices.put_off < 6 {
-            core.people.devices.put_off += 1;
-            return core.later(ASK, QUIET, ask_who_came);
-        }
-        core.people.devices.asked_at = core.now;
-        if !core.people.devices.heard_vouches {
-            tell_vouches(core, true, true);
-        }
-        if !core.people.devices.heard_profile {
-            ask_profile(core, true);
-        }
-    });
+    if own::is_handing(core) && core.people.devices.put_off < 6 {
+        core.people.devices.put_off += 1;
+        return core.later(ASK, QUIET, ask_who_came);
+    }
+    core.people.devices.asked_at = core.now;
+    if !core.people.devices.heard_vouches {
+        tell_vouches(core, true, true);
+    }
+    if !core.people.devices.heard_profile {
+        ask_profile(core, true);
+    }
 }

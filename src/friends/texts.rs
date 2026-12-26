@@ -6,7 +6,7 @@
 //! wrote, until the phone has it.
 use super::outside::{NetSent, again, envelope, one, says, says_some, to_friend, tune};
 use super::standing::{self, is_placeholder};
-use super::{STORE, at_time, copies, resend_after, watch};
+use super::{STORE, at_time, copies, resend_after, waits_to_be_written, watch};
 use crate::chats::{ChatState, NOTES, chat_in, chat_out, chat_state, chat_take_back};
 use crate::json;
 use crate::json::Json;
@@ -15,8 +15,8 @@ use crate::running::{Core, friend_notice, friend_wake, friends_did, phone_text_d
 use crate::time::{DAY, HOUR, MINUTE};
 use std::collections::{HashMap, HashSet, VecDeque};
 
-const OUT: &str = "friends_out";
-const IN: &str = "friends_in";
+pub const OUT: &str = "friends_out";
+pub const IN: &str = "friends_in";
 /// How long something is sent again for before it has failed, and how long the phone is asked to keep something for.
 const GIVE_UP: i64 = 3 * DAY;
 /// How often someone whose app is closed is sent a wake.
@@ -197,11 +197,16 @@ pub fn end(core: &mut Core) {
     going.into_iter().for_each(|ticket| friends_did(core, ticket, true, None));
 }
 
-/// Keeps what waits where versions before this one look for it.
-fn keep(core: &mut Core) {
+/// Keeps what waits where versions before this one look for it. One to a number is kept nowhere else, and so at once.
+pub fn keep(core: &mut Core) {
     let texts = &core.friends.texts;
-    let all: Vec<_> = texts.waiting.iter().chain(&texts.shut).map(Waiting::write).collect();
-    core.keep(OUT, Json::from(all).to_string());
+    let all = || texts.waiting.iter().chain(&texts.shut);
+    let len = if all().all(Waiting::is_username) { all().count() } else { 0 };
+    if !waits_to_be_written(core, OUT, len, keep) {
+        let texts = &core.friends.texts;
+        let all: Vec<_> = texts.waiting.iter().chain(&texts.shut).map(Waiting::write).collect();
+        core.keep(OUT, Json::from(all).to_string());
+    }
 }
 
 /// Takes one from what waits, wherever that is kept.
@@ -228,8 +233,14 @@ fn remember(texts: &mut Texts, id: String) {
 /// The message of that name is kept here, or is this device's own.
 pub fn see(core: &mut Core, id: &str) {
     remember(&mut core.friends.texts, id.into());
-    let all = core.friends.texts.seen.make_contiguous().join(",");
-    core.keep(IN, all);
+    keep_seen(core);
+}
+
+pub fn keep_seen(core: &mut Core) {
+    if !waits_to_be_written(core, IN, core.friends.texts.seen.len(), keep_seen) {
+        let all = core.friends.texts.seen.make_contiguous().join(",");
+        core.keep(IN, all);
+    }
 }
 
 /// What became of a message of the person's.
@@ -286,10 +297,10 @@ fn set_off(core: &mut Core, one: Waiting) {
 fn go(core: &mut Core, id: &str) {
     let Some(one) = core.friends.texts.one(id) else { return };
     let (to, envelope, id) = (one.to.clone().unwrap_or_default(), one.envelope(), id.to_owned());
-    to_friend(core, &to, &envelope, false, move |core, sent| went(core, &id, sent));
+    to_friend(core, &to, envelope, false, move |core, sent| went(core, &id, sent));
 }
 
-/// The routes say what became of one, or nothing: it may be with the friend, and goes again as if it were not.
+/// It is known what became of one, or nobody can say: it may be with the friend, and goes again as if it were not.
 fn went(core: &mut Core, id: &str, sent: Option<NetSent>) {
     if core.friends.texts.going.as_deref() == Some(id) {
         core.friends.texts.going = None;
@@ -347,6 +358,13 @@ fn first_time(core: &mut Core, id: &str, held: bool) {
     if let Some(ticket) = ticket {
         friends_did(core, ticket, true, None);
     }
+}
+
+/// Whether the text of that name went to the install `who`, and waits or has failed.
+pub fn is_for(core: &Core, who: &str, id: &str) -> bool {
+    let friends = &*core.friends;
+    let mut all = friends.texts.waiting.iter().chain(&friends.texts.failed).filter(|it| it.id == id);
+    all.any(|it| it.to.as_deref() == Some(who) || friends.people.names(&it.address, who))
 }
 
 /// The friend's app has it.

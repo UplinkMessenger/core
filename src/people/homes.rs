@@ -75,11 +75,11 @@ fn keep(core: &mut Core) {
 fn tell_own(core: &mut Core, again: bool) {
     let had = core.people.homes.own;
     let Some(mine) = net::homes::mine(core).filter(|mine| again || had != i64::from(mine.count)) else { return };
-    let (count, body) = (i64::from(mine.count), json!({"rec": mine.to_json()}).to_string());
+    let (count, body) = (i64::from(mine.count), json!({"rec": mine.to_json()}));
     core.people.homes.own = count;
     keep(core);
-    send_mine(core, "home-mine", &body, !again, move |core, sent| {
-        if sent != Some(true) && core.people.homes.own == count {
+    send_mine(core, "home-mine", body, !again, move |core, sent| {
+        if !sent && core.people.homes.own == count {
             core.people.homes.own = 0;
         }
     });
@@ -161,9 +161,9 @@ fn tell_next(core: &mut Core) {
 pub fn tell(core: &mut Core, id: &str, then: impl FnOnce(&mut Core) + Send + 'static) {
     let (Some(mine), Some(friend)) = (net::homes::mine(core), core.people.friend(id)) else { return then(core) };
     let (count, id) = (mine.count.into(), id.to_owned());
-    let body = json!({"rec": mine.to_json(), "has": friend.home_count()}).to_string();
-    say(core, &id.clone(), "home", &body, Way::Sealed, move |core, went| {
-        if went.is_some_and(|it| it.sent) {
+    let body = json!({"rec": mine.to_json(), "has": friend.home_count()});
+    say(core, &id.clone(), "home", body, Way::Sealed, move |core, went| {
+        if went.sent {
             core.people.homes.sent.insert(id, count);
             keep(core);
         }

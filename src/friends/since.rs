@@ -9,6 +9,7 @@ use super::{Came, SECOND, SINCE, at_time, history, resend_after, watch};
 use crate::chats::{HANDED, chat_keep_history};
 use crate::json;
 use crate::json::{Json, Map};
+use crate::net::own::OwnHow;
 use crate::packets::envelope::Envelope;
 use crate::running::Core;
 use crate::text::units;
@@ -292,7 +293,7 @@ pub fn ask(core: &mut Core, now: bool, in_turn: bool) {
     let (name, envelope) = (asking.name.clone(), asking.envelope(&device));
     // Open before it goes: an answer may come before the routes say what became of it.
     since.askings.push(asking);
-    to_own(core, &envelope, true, Way::KEPT, move |core, sent| asked(core, &name, &sent));
+    to_own(core, envelope, true, Way::KEPT, move |core, sent| asked(core, &name, &sent));
 }
 
 fn asked(core: &mut Core, name: &str, sent: &NetSent) {
@@ -349,7 +350,7 @@ pub fn ask_again(core: &mut Core, all: bool, shown: bool) {
     asking.next = now + resend_after(asking.tries);
     let envelope = asking.envelope(&device);
     since.going = true;
-    to_own(core, &envelope, true, Way::KEPT, move |core, sent| {
+    to_own(core, envelope, true, Way::KEPT, move |core, sent| {
         let since = &mut core.friends.since;
         let Some(asking) = since.one(&name) else { return };
         if sent.sent {
@@ -487,7 +488,7 @@ fn end_if_all_came(core: &mut Core, name: &str, who: &str) {
     });
     let body = body.and("by", asking.say_by());
     let more = envelope(core, MORE, body);
-    to_own(core, &more, true, Way::back(&end.via, "live"), |core, sent| {
+    to_own(core, more, true, Way::back(&end.via, OwnHow::Live), |core, sent| {
         if !sent.sent {
             fell_short(core);
         }

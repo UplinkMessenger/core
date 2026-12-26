@@ -245,8 +245,7 @@ fn ask(core: &mut Core, id: &str, then: impl FnOnce(&mut Core, Went) + Send + 's
         body.set("pay", friend.pay.as_str());
     }
     let id = id.to_owned();
-    say(core, &id.clone(), "hello", &Json::from(body).to_string(), Way::Clear, move |core, went| {
-        let went = went.unwrap_or(Went { sent: false, passed_on: false, held: false, here: false });
+    say(core, &id.clone(), "hello", body, Way::Clear, move |core, went| {
         let elsewhere = core.people.held(&id).is_some_and(|it| it.place != Place::Here);
         core.people.set_unreached(&id, elsewhere && !(went.sent && went.passed_on));
         then(core, went);
@@ -270,7 +269,7 @@ pub fn ask_again(core: &mut Core, in_turn: bool) {
     let (due, held): (Vec<_>, Vec<_>) = open.into_iter().partition(|id| is_due(core, id, &says));
     due.iter().for_each(|id| ask_in_turn(core, id, says.clone()));
     if !held.is_empty() {
-        friends_here(core, held, move |core, here| here.unwrap_or_default().iter().for_each(|id| ask_in_turn(core, id, says.clone())));
+        friends_here(core, held, move |core, here| here.iter().for_each(|id| ask_in_turn(core, id, says.clone())));
     }
 }
 
@@ -355,7 +354,7 @@ fn say_yes(core: &mut Core, friend: Friend, then: impl FnOnce(&mut Core, &str) +
 /// Says something to someone that they are let go of with, and does `then` once it went: after that they have no key here
 /// to say anything with.
 fn part(core: &mut Core, id: &str, word: &str, then: impl FnOnce(&mut Core) + Send + 'static) {
-    say(core, id, "buddy", &json!({"s": word}).to_string(), Way::Sealed, |core, _| then(core));
+    say(core, id, "buddy", json!({"s": word}), Way::Sealed, |core, _| then(core));
 }
 
 pub fn decline(core: &mut Core, number: u32, id: String) {
@@ -417,6 +416,14 @@ pub fn choose(core: &mut Core, id: &str, new: &str) {
         block(core, &other.id, &other.key, &friend.username, at);
     }
     moves::choose(core, &old, new);
+}
+
+/// Tells a friend in the clear that this account goes on under new keys, by its signed word.
+pub fn tell_move(core: &mut Core, number: u32, id: &str, statement: &str) {
+    let done = move |core: &mut Core, did| friend_did(core, number, did);
+    let Some(word) = Json::read(statement) else { return done(core, Did::no(No::Trouble)) };
+    let told = Did::of(id);
+    say(core, id, "moved", json!({"m": word}), Way::Clear, move |core, went| done(core, if went.sent { told } else { Did::no(No::Trouble) }));
 }
 
 /// Somebody asks to be friends, in the clear: they may be nobody known.

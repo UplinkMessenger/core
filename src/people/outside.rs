@@ -1,24 +1,34 @@
 //! What people ask of the parts of the app that this core does not know yet, and what is told of them here: the relay and
 //! the routes, the accounts that moved to new keys, the person's own profile, and what the app shows, sounds and counts.
+use crate::json::Json;
+use crate::net;
+use crate::net::board::{self, Letter, NetWent};
+use crate::net::homes::{link, whois};
+use crate::net::own::{self, By, OwnHow};
+use crate::packets::envelope::Envelope;
+use crate::packets::{Name, digits};
 use crate::relays::address::{Hosted, canonical, hub_of_host};
 use crate::relays::choice::{is_home, official};
-pub use crate::running::{
-    friend_did, friend_news, friends_here, handing_over, held_name, may_introduce, my_part, my_words_due, name_notice, say, send_mine, sign,
-    take_my_part, who_is,
-};
+use crate::relays::here::relay_names;
+use crate::relays::link::{Link, LinkPhase};
+use crate::running::{Core, net_key, whois_here};
+pub use crate::running::{friend_did, friend_news, held_name, may_introduce, my_part, my_words_due, name_notice, sign, take_my_part};
 use crate::{names, wire};
+use std::vec::IntoIter;
+
+/// The relay this account is signed in to.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RelayHere {
+    /// Where it says it is, and where it was dialled.
+    pub address: String,
+    pub dialled: String,
+    /// Whether the account is signed in to it now.
+    pub up: bool,
+    /// Since when it runs, in milliseconds; 0 where it does not say.
+    pub since: i64,
+}
 
 wire! {
-    /// The relay this account is signed in to.
-    pub struct RelayHere {
-        /// Where it says it is, and where it was dialled. Both are empty where there is none.
-        pub address: String,
-        pub dialled: String,
-        /// Whether the account is signed in to it now.
-        pub up: bool,
-        /// Since when it runs, in milliseconds; 0 where it does not say.
-        pub since: i64,
-    }
     /// An account, and its key in base64.
     pub struct AccountKey {
         pub id: String,
@@ -88,6 +98,11 @@ wire! {
         /// It could not, because this account has asked too often within the hour.
         pub too_many: bool,
     }
+    /// What the directory of this account's own relay answered: whose the name is, or in words why it could not be asked.
+    pub struct WhoHere {
+        pub who: Option<AccountKey>,
+        pub trouble: String,
+    }
 }
 
 names! {
@@ -130,7 +145,135 @@ impl Default for AccountKey {
     }
 }
 
+/// Sends something to the account `to`, as an envelope of this kind.
+pub fn say(core: &mut Core, to: &str, kind: &str, body: impl Into<Json>, way: Way, then: impl FnOnce(&mut Core, Went) + Send + 'static) {
+    #[cfg(test)]
+    if net::is_played(core) {
+        let then = |core: &mut Core, went: Option<Went>| then(core, went.unwrap_or_else(Went::not));
+        return crate::running::say(core, to, kind, &body.into().to_string(), way, then);
+    }
+    let Some(to) = digits(to) else { return then(core, Went::not()) };
+    let envelope = Envelope::new(kind, body.into().into_map(), core.now);
+    let only = vec![board::RELAY.into()];
+    if way == Way::Clear {
+        let letter = Letter { sealed: false, only: Some(only), ..Letter::new(to, None, envelope) };
+        return post(core, vec![letter].into_iter(), false, then);
+    }
+    with_key(core, to, move |core, key| {
+        let letter = Letter { quiet: way == Way::Quiet, only: Some(only), ..Letter::new(to, key, envelope) };
+        if way != Way::Every {
+            return post(core, vec![letter].into_iter(), false, then);
+        }
+        // Each on its own: they take it once.
+        let by = |way: String| Letter { links_only: true, only: Some(vec![way]), ..letter.clone() };
+        let letters = Vec::from_iter(board::free(core).into_iter().map(by));
+        post(core, letters.into_iter(), false, then);
+    });
+}
+
+/// Sends these, which are all to one account, one after the other. `sent`: one before them went.
+fn post(core: &mut Core, mut left: IntoIter<Letter>, sent: bool, then: impl FnOnce(&mut Core, Went) + Send + 'static) {
+    let Some(letter) = left.next() else { return then(core, Went { sent, ..Went::not() }) };
+    let to = letter.to;
+    let went = move |core: &mut Core, went: NetWent| {
+        let sent = sent || went.via.is_some();
+        if left.len() > 0 {
+            return post(core, left, sent, then);
+        }
+        let (passed_on, here) = net::person(core, &to).map_or((false, false), |it| (it.crossed, it.here));
+        then(core, Went { sent, passed_on, held: went.held, here });
+    };
+    board::send(core, letter, Box::new(went));
+}
+
+/// The key that something is sealed with for `who`. That of someone who was only just made a friend may not be told yet.
+fn with_key(core: &mut Core, who: Name, then: impl FnOnce(&mut Core, Option<[u8; 32]>) + Send + 'static) {
+    let key = move |core: &Core| core.net.board.keys.get(&who).copied();
+    match key(core) {
+        None if core.net.board.is_begun() => net_key(core, &crate::files::hex(&who), move |core, _| then(core, key(core))),
+        key => then(core, key),
+    }
+}
+
+/// Tells the account's other devices something of this kind: those that are away too, or only those that are there. Whether
+/// it went.
+pub fn send_mine(core: &mut Core, kind: &str, body: impl Into<Json>, keep: bool, then: impl FnOnce(&mut Core, bool) + Send + 'static) {
+    #[cfg(test)]
+    if net::is_played(core) {
+        return crate::running::send_mine(core, kind, &body.into().to_string(), keep, |core, sent| then(core, sent == Some(true)));
+    }
+    let envelope = Envelope::new(kind, body.into().into_map(), core.now);
+    let room = if keep { OwnHow::Kept } else { OwnHow::Live };
+    own::tell(core, envelope, By::Any, Some(room), |core, went| then(core, went.via.is_some()));
+}
+
+/// Which of these accounts are there now.
+pub fn friends_here(core: &mut Core, ids: Vec<String>, then: impl FnOnce(&mut Core, Vec<String>) + Send + 'static) {
+    #[cfg(test)]
+    if net::is_played(core) {
+        return crate::running::friends_here(core, ids, |core, here| then(core, here.unwrap_or_default()));
+    }
+    let here = |id: &String| link(core).and_then(|it| it.person(id)).is_some_and(|it| it.here);
+    let here = ids.into_iter().filter(here).collect();
+    then(core, here);
+}
+
+/// Who has the username `name` on the relay `host`; where that is empty, on the network this account is on, where one name
+/// is one person on all of its relays. `dial` where the person waits for it, so that a relay that is not connected is
+/// dialled. None where it could not be asked at all.
+pub fn who_is(core: &mut Core, name: &str, host: &str, dial: bool, then: impl FnOnce(&mut Core, Option<WhoIs>) + Send + 'static) {
+    #[cfg(test)]
+    if net::is_played(core) {
+        return crate::running::who_is(core, name, host, dial, then);
+    }
+    let names = || link(core).and_then(|it| relay_names(it.here()));
+    let Some(at) = Some(host.to_owned()).filter(|it| !it.is_empty()).or_else(names) else {
+        return whois_here(core, name, |core, said| {
+            let who = |WhoHere { who, trouble }| WhoIs { who, home: String::new(), here: true, talks: true, ..WhoIs::no(trouble) };
+            then(core, said.map(who));
+        });
+    };
+    let through = !dial && !host.is_empty();
+    whois(
+        core,
+        name,
+        &at,
+        through,
+        Box::new(|core, said| {
+            let who = match said {
+                Ok(None) => WhoIs::no(String::new()),
+                Ok(Some(it)) => {
+                    let home = it.home.map(|home| home.to_json().to_string()).unwrap_or_default();
+                    WhoIs { who: Some(AccountKey { id: it.id, key: it.key }), home, here: it.here, talks: it.talks, ..WhoIs::no(String::new()) }
+                }
+                Err(trouble) => WhoIs::no(trouble),
+            };
+            then(core, Some(who));
+        }),
+    );
+}
+
+impl Went {
+    pub fn not() -> Self {
+        Self { sent: false, passed_on: false, held: false, here: false }
+    }
+}
+
+impl WhoIs {
+    /// Nobody, or why not, where that has words.
+    fn no(trouble: String) -> Self {
+        let too_many = trouble.contains("Too many lookups");
+        Self { who: None, home: String::new(), here: false, talks: true, trouble, too_many }
+    }
+}
+
 impl RelayHere {
+    /// The one that a link goes to.
+    pub fn of(link: &Link) -> Self {
+        let address = link.here().address().unwrap_or_default();
+        Self { address, dialled: link.url.clone(), up: link.state == LinkPhase::Up, since: link.started_at }
+    }
+
     /// Whether `address` is this relay, under any of its names.
     pub fn is_at(&self, address: &str) -> bool {
         let same = |here: &str| match (Hosted::read(here), Hosted::read(address)) {

@@ -6,18 +6,17 @@
 //!
 //! An envelope is sealed once and tried by one route after another, until the one it is for has answered. What nobody
 //! answered is held for some minutes: a device of theirs that couldn't open it asks for it again.
-use super::{Net, NetDevice, links, own, run};
+use super::{Net, NetDevice, kinds, links, own};
 use crate::files::hex;
 use crate::packets::envelope::Envelope;
 use crate::packets::packet::{Form, pieces, split, wrap};
 use crate::packets::prekeys::SECRETS;
 use crate::packets::{Came, Known, Name, Packets, Pass, What};
+use crate::people::new_devices;
 use crate::relays::link::Sent;
-use crate::running::{
-    Core, keep_secret, net_answered, net_came, net_device, net_greeting, net_handed, net_old_device, net_unopened, route_reaches, route_send,
-};
+use crate::running::{Core, keep_secret, net_logged, route_reaches, route_send};
 use crate::time::MINUTE;
-use crate::{names, wire};
+use crate::{calls, friends, names, wire};
 use std::collections::HashMap;
 
 wire! {
@@ -121,6 +120,10 @@ names! {
         Failed,
     }
 
+    /// What a ledger is told of an envelope: a route handed it to them or kept it for them; it came from them, or they have
+    /// it; or something of theirs came that this device can't open.
+    pub enum Logged { Passed, Held, Came, Answered, Unopened }
+
     /// Why something did not go.
     pub enum NotSent {
         NoRoute,
@@ -157,6 +160,45 @@ names! {
     }
 }
 
+calls! {
+    now {
+        /// That in words to show.
+        pub fn not_sent_words(why: NotSent) -> String {
+            why.words().into()
+        }
+    }
+}
+
+impl NotSent {
+    pub fn words(self) -> &'static str {
+        match self {
+            Self::NoRoute => "no route reaches them now",
+            Self::StartedOver => "they started over with new keys",
+            Self::OwnStartedOver => "this account started over with new keys on another device",
+            Self::NoKey => "no key is held for them, and it was to be sealed",
+            Self::NotConnected => "not connected to the relay server",
+            Self::Silent => "the relay server did not answer",
+            Self::Lost => "the connection was lost",
+            Self::Full => "their relay, or yours, is holding too much for them already",
+            Self::Far => "their relay can't be reached from yours",
+            Self::Refused => "their relay would not take it",
+            Self::NoHome => "your relay didn't know where you live yet; it has been told, and it goes again",
+            Self::Busy => "you have sent a lot to other relays just now; it goes again in a while",
+            Self::NotTaken | Self::Failed => "the relay server would not take it",
+            Self::NotThere => "not in that room",
+            Self::NoOwnRoom => "not in the account's own room",
+            Self::NotKept => "the room did not confirm storage",
+        }
+    }
+}
+
+impl NetTry {
+    /// Why the route did not take it, in words to show.
+    pub fn words(&self) -> Option<&str> {
+        self.why.map(|why| if why == NotSent::Failed { &*self.said } else { why.words() })
+    }
+}
+
 impl NetWent {
     /// It went by no route.
     pub fn not(why: NotSent) -> Self {
@@ -167,7 +209,7 @@ impl NetWent {
 /// A route that takes no more than this at a time carries envelopes with nothing added to them.
 const SMALL: usize = 512;
 /// The route of the account's own relay.
-const RELAY: &str = "hub";
+pub const RELAY: &str = "hub";
 
 /// How long, and how many of, what nobody answered is held to be sent again.
 const HELD: i64 = 5 * MINUTE;
@@ -366,6 +408,10 @@ pub struct Board {
     used: Vec<(Name, Use)>,
     /// Whether all of these are news.
     all_used: bool,
+    /// What came and waits for the part it is for.
+    pub waits: kinds::Line,
+    /// Whether someone keeps a ledger of what goes and comes.
+    pub logs: bool,
 }
 
 impl Default for Board {
@@ -393,6 +439,8 @@ impl Board {
             again: HashMap::new(),
             used: Vec::new(),
             all_used: false,
+            waits: kinds::Line::default(),
+            logs: false,
         }
     }
 
@@ -402,8 +450,14 @@ impl Board {
         all.into_iter().map(|it| NetDevice { device: hex(&it.device), made: it.made, wants_pq: it.wants }).collect()
     }
 
+    /// Whose it is; no name's before it is told.
     pub fn me(&self) -> Name {
         self.me
+    }
+
+    /// Whether the network of an account has begun.
+    pub fn is_begun(&self) -> bool {
+        self.me != Name::default()
     }
 
     /// Adds a route, or puts it as it is now.
@@ -429,7 +483,7 @@ impl Board {
         self.routes.sort_by_key(|it| order.iter().position(|id| *id == it.id).unwrap_or(order.len()));
     }
 
-    fn route(&self, id: &str) -> Option<&Route> {
+    pub fn route(&self, id: &str) -> Option<&Route> {
         self.routes.iter().find(|it| it.id == id)
     }
 
@@ -560,6 +614,21 @@ impl Net {
     }
 }
 
+/// The routes that something goes by which is to reach them though one of them be the one at fault: those that cost nothing
+/// and carry what is large.
+pub fn free(core: &Core) -> Vec<String> {
+    let net = &core.net;
+    let open = |it: &&Route| !it.named && !it.metered && it.is_large() && !net.board.off.contains(&it.id) && net.is_up(it);
+    net.board.routes.iter().filter(open).map(|it| it.id.clone()).collect()
+}
+
+/// Tells whoever keeps a ledger.
+pub fn log(core: &mut Core, what: Logged, who: &Name, id: &str, route: &str) {
+    if core.net.board.logs {
+        net_logged(core, what, &hex(who), id, route);
+    }
+}
+
 /// The route that goes by a link.
 pub fn route_of(core: &Core, link: u32) -> Option<String> {
     core.net.board.routes.iter().find(|it| it.link == Some(link) && it.own.is_none()).map(|it| it.id.clone())
@@ -591,8 +660,8 @@ pub fn save(core: &mut Core) {
 
 /// Begins with an account. What was on its way for the one before goes no further.
 pub fn begin(core: &mut Core, board: Board) {
-    let before = core.net.board.jobs;
-    let old = std::mem::replace(&mut core.net.board, Board { jobs: before, before, ..board });
+    let Board { jobs: before, logs, .. } = core.net.board;
+    let old = std::mem::replace(&mut core.net.board, Board { jobs: before, before, logs, ..board });
     let stood = old.awaited.into_iter().filter_map(|it| it.stands).map(|(.., job)| job);
     old.renewing.into_iter().flatten().chain(stood).collect::<Vec<_>>().into_iter().for_each(|job| end(core, job));
 }
@@ -655,7 +724,6 @@ pub fn renew(core: &mut Core) {
             board.packets.prekeys.renewed(now);
         }
         board.renewing.take().into_iter().flatten().for_each(|job| ask_routes(core, job));
-        run(core);
     });
 }
 
@@ -666,7 +734,6 @@ fn ask_routes(core: &mut Core, job: Job) {
     }
     route_reaches(core, &hex(&job.letter.to), |core, said| {
         set_out(core, job, said.unwrap_or_default());
-        run(core);
     });
 }
 
@@ -752,8 +819,9 @@ fn carried(core: &mut Core, mut job: Job, route: Route, waits: bool, took: Took)
         if !route.named {
             core.net.board.uses(to).sent = Some((route.id.clone(), now));
         }
-        if envelope.ack && envelope.kind != "ping" {
-            net_handed(core, &hex(to), &envelope.id, &envelope.kind, &route.id, held);
+        if is_listed(envelope) {
+            let (to, id) = (*to, envelope.id.clone());
+            log(core, if held { Logged::Held } else { Logged::Passed }, &to, &id, &route.id);
         }
     }
     if held {
@@ -791,8 +859,15 @@ fn end(core: &mut Core, job: Job) {
 fn done(core: &mut Core, job: Job, via: Option<(String, bool)>, acked: bool) {
     core.net.board.awaited.retain(|it| it.job != job.number);
     let held = via.as_ref().is_some_and(|(_, held)| *held);
-    (job.then)(core, NetWent { via: via.map(|(route, _)| route), held, acked, tried: job.tried });
+    let went = NetWent { via: via.map(|(route, _)| route), held, acked, tried: job.tried };
+    core.soon(|core| (job.then)(core, went));
 }
+
+/// Whether a ledger lists it: what is to be answered and is no test, under a name like those the app makes.
+pub fn is_listed(envelope: &Envelope) -> bool {
+    envelope.ack && envelope.kind != "ping" && envelope.id.len() <= LISTED_ID
+}
+const LISTED_ID: usize = 32;
 
 /// A packet that a route is to carry, in the pieces left of it.
 struct Hand {
@@ -849,7 +924,6 @@ fn carry(core: &mut Core, mut hand: Hand, then: Next) {
                 None => Took::Failed(NotSent::Silent, String::new()),
             };
             next(core, took);
-            run(core);
         });
     };
     let answered = |core: &mut Core, how| {
@@ -874,19 +948,23 @@ pub fn came(core: &mut Core, from: Option<Name>, way: Way, bytes: &[u8]) {
     let Net { board: Board { packets, keys, .. }, moves, .. } = &mut *core.net;
     let known = |who: &Name| keys.get(who).map(|key| Known { key: *key, gone: moves.retired(&hex(who)) });
     let Some(taken) = packets.take(now, &Came { bytes, from, small, passes }, known) else { return };
-    let (from, who) = (taken.from, hex(&taken.from));
-    if let Some(it) = taken.device {
-        net_device(core, &who, &hex(&it.device), it.replaces.map(|it| hex(&it)).as_deref(), it.unnamed_old);
-    }
-    if taken.unnamed {
-        net_old_device(core, &who);
+    let from = taken.from;
+    // The account's own are watched by others.
+    if from != core.net.board.me {
+        let who = hex(&from);
+        if let Some(it) = taken.device {
+            new_devices::heard(core, &who, &hex(&it.device), it.replaces.map(|it| hex(&it)).as_deref(), it.unnamed_old);
+        }
+        if taken.unnamed {
+            new_devices::heard_unnamed(core, &who);
+        }
     }
     if !named && !matches!(taken.what, What::Shut { .. } | What::Greeting(_)) {
         core.net.board.uses(&from).came = Some((way.route.clone(), now));
     }
     match taken.what {
         What::Shut { ask, pass } => {
-            net_unopened(core, &who, &way.route);
+            log(core, Logged::Unopened, &from, "", &way.route);
             if let Some(pass) = pass {
                 pass_on(core, to_pass_by(core, &way.route), pass);
             }
@@ -894,32 +972,23 @@ pub fn came(core: &mut Core, from: Option<Name>, way: Way, bytes: &[u8]) {
                 answer(core, from, way, ask);
             }
         }
-        What::Greeting(envelope) => net_greeting(core, told(&who, way, envelope)),
+        What::Greeting(envelope) => kinds::greeted(core, from, way, envelope),
         What::Again => match core.net.board.again.get_mut(&from) {
             Some((at, asked)) if now - *at < AGAIN => *asked = true,
             _ => send_again(core, from),
         },
-        What::Answered(id) => {
-            answered(core, &from, &id);
-            net_answered(core, &who, &id);
-        }
-        What::Said { envelope, new } => {
-            if let Some(it) = envelope.answer(now) {
-                answer(core, from, way.clone(), it);
-            }
-            if new {
-                net_came(core, told(&who, way, envelope));
-            }
-        }
+        What::Answered(id) => answered(core, &from, &id),
+        What::Said { envelope, new: true } => kinds::came(core, from, way, envelope, taken.once),
+        What::Said { envelope, .. } => say_it_came(core, from, way, &envelope),
         What::Dropped => {}
     }
 }
 
-/// As it is handed on: without the key that was offered with it, which is taken in here.
-fn told(from: &str, way: Way, envelope: Envelope) -> NetCame {
-    let Way { route, device, address, line } = way;
-    let envelope = Envelope { fs: None, ..envelope }.write();
-    NetCame { from: from.into(), route, device, address, line, envelope }
+/// Answers an envelope, where it is to be.
+pub fn say_it_came(core: &mut Core, to: Name, way: Way, envelope: &Envelope) {
+    if let Some(it) = envelope.answer(core.now) {
+        answer(core, to, way, it);
+    }
 }
 
 /// Answers something by the way it came.
@@ -952,6 +1021,8 @@ pub fn answered(core: &mut Core, who: &Name, id: &str) {
         board.late.push((held, now));
     }
     no_longer_awaited(core, |it| it.to == *who && it.id == id);
+    log(core, Logged::Answered, who, id, "");
+    friends::acked(core, &hex(who), *who == core.net.board.me(), id);
 }
 
 /// Lets go of all that is held for someone, who is no friend any more.

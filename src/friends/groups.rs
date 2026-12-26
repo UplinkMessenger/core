@@ -6,7 +6,7 @@
 //!
 //! What a member was not handed is owed to them, and goes in the order it was written once a route reaches them, under the
 //! name it first had, so that nothing is kept twice. Of a change to the group what goes is the group as it is then.
-use super::outside::{GroupMember, GroupRecord, NetSent, envelope, is_true, number, says, says_some, to_friend};
+use super::outside::{GroupMember, GroupRecord, NetSent, envelope, is_true, number, says, says_some, to_friend, to_friend_now};
 use super::{resend_after, texts};
 use crate::calls;
 use crate::chats::ChatState;
@@ -16,8 +16,8 @@ use crate::json;
 use crate::json::{Json, Map};
 use crate::packets::envelope::Envelope;
 use crate::running::{
-    Core, Engine, friend_sound, friends_did, friends_hear_again, group_draft, group_member, group_note, group_save, group_text_in, group_text_out,
-    group_text_state, group_typing, groups_kept, net_send_now,
+    Core, Engine, friend_sound, friends_did, group_draft, group_member, group_note, group_save, group_text_in, group_text_out, group_text_state,
+    group_typing, groups_kept,
 };
 use crate::text::units;
 use crate::time::DAY;
@@ -119,8 +119,8 @@ calls! {
         pub fn group_types(core: &mut Core, id: &str, on: bool) {
             let up = core.friends.routes.up;
             let Some(to) = core.groups.here(id).filter(|_| up).map(others) else { return };
-            let said = Envelope { ack: false, ..envelope(core, "group", json!({"g": id, "do": "typing", "on": on})) }.write();
-            to.iter().for_each(|to| net_send_now(core, to, &said));
+            let said = Envelope { ack: false, ..envelope(core, "group", json!({"g": id, "do": "typing", "on": on})) };
+            to.iter().for_each(|to| to_friend_now(core, to, said.clone()));
         }
     }
 }
@@ -322,9 +322,7 @@ fn read(core: &mut Core) {
         };
         groups.failed = 0;
         groups.all = all.into_iter().map(|one| (one.id.clone(), one)).collect();
-        if !std::mem::replace(&mut groups.read, true) {
-            friends_hear_again(core);
-        }
+        groups.read = true;
         settle(core);
     });
 }
@@ -355,7 +353,7 @@ fn tell(core: &mut Core, group: &GroupRecord, to: &[String]) {
     for to in to {
         let said = envelope(core, "group", body.clone());
         let owed = Owed { group: group.id.clone(), to: to.clone(), id: said.id.clone(), at: said.at, words: None };
-        to_friend(core, to, &said, false, move |core, sent| {
+        to_friend(core, to, said, false, move |core, sent| {
             let sent = sent.unwrap_or_else(NetSent::lost);
             if sent.sent {
                 woken(core, &owed.to, &sent);
@@ -380,7 +378,7 @@ fn fan_out(core: &mut Core, group: &GroupRecord, body: Json, after: After, ticke
     for to in to {
         let said = envelope(core, "group", body.clone());
         let (group, id, at) = (group.id.clone(), said.id.clone(), said.at);
-        to_friend(core, &to.clone(), &said, false, move |core, sent| {
+        to_friend(core, &to.clone(), said, false, move |core, sent| {
             let sent = sent.unwrap_or_else(NetSent::lost);
             woken(core, &to, &sent);
             if let Some(Fan { after: After::Text { missed, took, words, .. }, .. }) = core.groups.fans.iter_mut().find(|it| it.ticket == ticket) {
@@ -479,7 +477,7 @@ fn settle_on(core: &mut Core) {
         if core.groups.owed.len() != had {
             keep_owed(core);
         }
-        return to_friend(core, &one.to.clone(), &said, false, move |core, sent| {
+        return to_friend(core, &one.to.clone(), said, false, move |core, sent| {
             let sent = sent.unwrap_or_else(NetSent::lost);
             if sent.sent {
                 core.groups.owed.retain(|it| it.id != one.id);

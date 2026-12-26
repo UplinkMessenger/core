@@ -7,7 +7,7 @@
 //!
 //! A relay's word alone moves nothing: a newer record it says it has is asked for, and held to this account's key.
 use super::links::{self, LinkAbout};
-use super::{fallback, own_number, run, using, visits};
+use super::{fallback, own_number, using, visits};
 use crate::crypto::random;
 use crate::json;
 use crate::json::Json;
@@ -16,11 +16,11 @@ use crate::relays::address::{canonical, hub_of_host, is_ghost_relay, may_ask};
 use crate::relays::here::RelayInUse;
 use crate::relays::link::{Link, LinkMode, LinkPhase};
 use crate::relays::visit::{Answer, Found, Why};
-use crate::running::{Core, homes_done, link_given, link_sign, whois_said};
+use crate::running::{Core, homes_done, link_given, link_sign};
 use crate::signed::{GOOD_FOR, HomeIs, HomeRecord, MOST_HOMES};
 use crate::text::base64;
 use crate::time::{DAY, MINUTE, SECOND};
-use crate::{calls, names, wire};
+use crate::{calls, wire};
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, HashMap, VecDeque};
 
@@ -46,46 +46,6 @@ wire! {
         /// The age at which a record is made anew.
         pub renew: i64,
     }
-    /// Who has a username on a relay.
-    pub struct Whois {
-        /// Why nobody could be asked; none where the relay answered.
-        pub no: Option<WhoisNo>,
-        /// That in the relay's own words, where it had any.
-        pub said: Option<String>,
-        pub who: Option<WhoThere>,
-    }
-    pub struct WhoThere {
-        pub id: String,
-        /// In base64.
-        pub key: String,
-        /// Where they live, where the relay has that by their own signature: without it they can't be reached from another.
-        pub home: Option<HomeIs>,
-        /// The relay asked is this app's own.
-        pub here: bool,
-        /// Their relay passes messages on to others.
-        pub talks: bool,
-    }
-}
-
-names! {
-    pub enum WhoisNo {
-        /// It is no relay's address, or none that may be asked.
-        NoAddress,
-        MayNot,
-        /// This app's relay passes nothing on to it, or it takes nothing from this app's.
-        Off,
-        Refused,
-        /// This app's relay did not answer, and nobody else is to be asked.
-        NotNow,
-        /// What this app's relay said was wrong.
-        Said,
-        /// What came of asking the relay itself.
-        Unreached,
-        TurnedAway,
-        Closed,
-        Silent,
-        Unknown,
-    }
 }
 
 calls! {
@@ -97,7 +57,9 @@ calls! {
             let count = core.kept(COUNT).parse().unwrap_or(0);
             let others = Json::read(core.kept(OTHERS)).map(|it| it.members().iter().filter_map(|(at, when)| Some((at.clone(), when.int()?))).collect());
             let (me, key, others) = (me.into(), base64::encode(key), others.unwrap_or_default());
-            core.net.homes = Homes { me, key, mine, count, others, pace: pace.unwrap_or(PACE), touched: true, ..Homes::default() };
+            let homes = Homes { me, key, mine, count, others, pace: pace.unwrap_or(PACE), touched: true, ..Homes::default() };
+            let before = std::mem::replace(&mut core.net.homes, homes);
+            before.asks.into_iter().for_each(|ask| (ask.then)(core, Err(CLOSED.into())));
             people::homes::route_all(core);
         }
         /// The link to the relay the account uses; none where it lets go of it.
@@ -105,41 +67,23 @@ calls! {
             core.net.homes.link = link;
             let url = link.and_then(|link| core.net.links.link(link)).map(|it| it.url.clone());
             using::is(core, url.as_deref());
+            people::relay_is(core);
             let up = link.is_some_and(|link| core.net.links.is_up(link));
             fallback::state(core, up);
             if up {
                 queue(core, Job::Ensure(0, false));
             }
-            run(core);
         }
         /// Sees to it that there is a record that names the relay in use, and is new enough. `homes_done` says under `number`
         /// that it was seen to.
         pub fn homes_ensure(core: &mut Core, number: u32) {
             queue(core, Job::Ensure(number, false));
-            run(core);
         }
         /// The account is about to move to the relay with this address, dialled at `url` with this pass phrase. That relay is
         /// given the record first, then the one that is left, and then the friends whose relay that is. `homes_done` says
         /// under `number` that the move can be made.
         pub fn homes_move(core: &mut Core, number: u32, address: &str, url: &str, pass: Option<&str>) {
             queue(core, Job::Move(Move { number, address: address.into(), url: url.into(), pass: pass.map(Into::into) }));
-            run(core);
-        }
-        /// Who has a username on the relay at `host`: this account's relay is asked, where it talks to others; and that relay
-        /// itself where it does not or got no answer, unless `through` says to ask no one else. `whois_said` says it.
-        pub fn homes_whois(core: &mut Core, number: u32, name: &str, host: &str, through: bool) {
-            let ask = Ask { number, name: name.into(), host: host.into(), through, until: core.now + core.net.homes.pace.answer };
-            let Some(url) = hub_of_host(host) else { return whois_said(core, number, Whois::no(WhoisNo::NoAddress)) };
-            if !may_ask(host) {
-                return whois_said(core, number, Whois::no(WhoisNo::MayNot));
-            }
-            let asked = json!({"dir": "whois", "name": name, "at": host}).to_string();
-            if talks(core) && say(core, asked) {
-                core.net.homes.asks.push(ask);
-            } else {
-                itself(core, ask, &url);
-            }
-            run(core);
         }
     }
     feed {
@@ -154,6 +98,9 @@ const COUNT: &str = "net_home_n";
 const OTHERS: &str = "net_home_others";
 
 const PACE: HomesPace = HomesPace { busy: 3 * SECOND, answer: 12 * SECOND, arrive: 10 * SECOND, leave: 4 * SECOND, renew: 10 * DAY };
+/// Why a relay could not be asked for a username, in words for the person.
+const CLOSED: &str = "That relay closed the connection.";
+
 /// How long friends are told of a move before it is made.
 const TELL: i64 = 5 * SECOND;
 /// How often a record that a relay is too busy for is given again.
@@ -201,12 +148,30 @@ struct Moving {
     until: i64,
 }
 
+/// Whom a relay has under a username.
+#[derive(Debug, PartialEq)]
+pub struct WhoThere {
+    pub id: String,
+    /// In base64.
+    pub key: String,
+    /// Where they live, where the relay has that by their own signature: without it they can't be reached from another.
+    pub home: Option<HomeRecord>,
+    /// The relay asked is this app's own.
+    pub here: bool,
+    /// Their relay passes messages on to others.
+    pub talks: bool,
+}
+
+/// What is done once it is known who has a username, or that nobody has; or else why nobody could be asked, in words for the
+/// person.
+type Told = Box<dyn FnOnce(&mut Core, Result<Option<WhoThere>, String>) + Send>;
+
 struct Ask {
-    number: u32,
     name: String,
     host: String,
     through: bool,
     until: i64,
+    then: Told,
 }
 
 struct Busy {
@@ -334,19 +299,13 @@ impl Homes {
     }
 }
 
-impl Whois {
-    fn no(why: WhoisNo) -> Self {
-        Self { no: Some(why), said: None, who: None }
-    }
-}
-
 /// The link of the account, and that link's relay.
-fn link(core: &Core) -> Option<&Link> {
+pub fn link(core: &Core) -> Option<&Link> {
     core.net.links.link(core.net.homes.link?)
 }
 
 impl Link {
-    fn here(&self) -> RelayInUse<'_> {
+    pub fn here(&self) -> RelayInUse<'_> {
         let relay = self.hello.relay.as_ref();
         RelayInUse {
             url: &self.url,
@@ -479,7 +438,6 @@ fn sign(core: &mut Core, here: &str, number: u32, then: impl FnOnce(&mut Core, H
                 done(core, number);
             }
         }
-        run(core);
     });
 }
 
@@ -532,7 +490,6 @@ fn arrive(core: &mut Core, record: HomeRecord, to: Move) {
             it.pass = to.pass;
             it.start();
         });
-        run(core);
     });
 }
 
@@ -572,7 +529,6 @@ fn left(core: &mut Core) {
     people::homes::tell_before_leaving(core, move |core| {
         if core.net.homes.moving.as_ref().is_some_and(|it| it.number == number && matches!(it.stage, Stage::Telling)) {
             done(core, number);
-            run(core);
         }
     });
 }
@@ -584,6 +540,7 @@ pub fn state(core: &mut Core, link: u32, now: LinkPhase) {
     }
     if core.net.homes.link == Some(link) {
         fallback::state(core, now == LinkPhase::Up);
+        people::relay_is(core);
     }
     arrived(core);
 }
@@ -666,7 +623,6 @@ pub fn heard_own(core: &mut Core, record: &Json) {
     if let Some(it) = HomeRecord::check(record, core.now, Some(&homes.me), Some(&homes.key)) {
         of_mine(core, &it);
     }
-    run(core);
 }
 
 /// A friend lives there, by a record that was checked: the relay is given it where that is another.
@@ -675,7 +631,6 @@ pub fn friend_lives(core: &mut Core, record: &Json) {
         let (id, one) = (it.name, (it.homes, record.to_string()));
         give(core, &one);
         core.net.homes.friends.insert(id, one);
-        run(core);
     }
 }
 
@@ -747,56 +702,63 @@ pub fn named(core: &mut Core, link: u32, words: &str) -> bool {
     for ask in all {
         let who = said.get_str("id").zip(said.get_str("key"));
         let answer = match (who, said.get("why").filter(|it| !it.is_null()).map(Json::str)) {
-            _ if wrong => Whois { said: said.get_text("err"), ..Whois::no(WhoisNo::Said) },
+            _ if wrong => Err(said.get_text("err").unwrap_or_else(|| "That did not work.".into())),
             (Some((id, key)), _) => {
                 let home = said.get("home").and_then(|it| HomeRecord::check(it, core.now, Some(id), Some(key)));
                 let here = said.get("here") == Some(&Json::Bool(true));
-                Whois { no: None, said: None, who: Some(WhoThere { id: id.into(), key: key.into(), home: home.map(Into::into), here, talks: true }) }
+                Ok(Some(WhoThere { id: id.into(), key: key.into(), home, here, talks: true }))
             }
-            (None, None) => Whois { no: None, said: None, who: None },
-            (None, Some(Some("off"))) => Whois::no(WhoisNo::Off),
-            (None, Some(Some("refused"))) => Whois::no(WhoisNo::Refused),
+            (None, None) => Ok(None),
+            (None, Some(Some("off"))) => Err(format!("Your relay doesn't pass messages to {}.", ask.host)),
+            (None, Some(Some("refused"))) => Err(format!("{} doesn't take messages from your relay.", ask.host)),
             _ => {
-                not_through(core, ask);
+                itself(core, ask);
                 continue;
             }
         };
-        whois_said(core, ask.number, answer);
+        (ask.then)(core, answer);
     }
     answered
 }
 
-/// The account's relay could not say.
-fn not_through(core: &mut Core, ask: Ask) {
-    if let Some(url) = hub_of_host(&ask.host) {
-        itself(core, ask, &url);
+/// Who has a username on the relay at `host`: this account's relay is asked, where it talks to others; and that relay itself
+/// where it does not or got no answer, unless `through` says to ask no one else.
+pub fn whois(core: &mut Core, name: &str, host: &str, through: bool, then: Told) {
+    if hub_of_host(host).is_none() {
+        return then(core, Err(format!("\"{host}\" isn't a relay's address.")));
     }
+    if !may_ask(host) {
+        let why = "isn't a relay this app can ask: a relay's address is a name on the internet, on the usual port.";
+        return then(core, Err(format!("\"{host}\" {why}")));
+    }
+    let ask = Ask { name: name.into(), host: host.into(), through, until: core.now + core.net.homes.pace.answer, then };
+    let asked = json!({"dir": "whois", "name": name, "at": host}).to_string();
+    if talks(core) && say(core, asked) { core.net.homes.asks.push(ask) } else { itself(core, ask) }
 }
 
-/// Asks the relay itself, as nobody.
-fn itself(core: &mut Core, ask: Ask, url: &str) {
-    if ask.through {
-        return whois_said(core, ask.number, Whois::no(WhoisNo::NotNow));
-    }
-    let key = random::<32>();
-    visits::whois(core, url, &ask.name, &key, move |core, met| {
-        let no = |why| Whois::no(why);
+/// Asks the relay itself, as nobody. The account's could not say.
+fn itself(core: &mut Core, ask: Ask) {
+    let Ask { name, host, then, .. } = ask;
+    let Some(url) = hub_of_host(&host).filter(|_| !ask.through) else {
+        return then(core, Err(format!("{host} can't be asked through your relay just now.")));
+    };
+    visits::whois(core, &url, &name, &random::<32>(), move |core, met| {
         let answer = match met.what {
-            Ok(Answer::Found(who)) => Whois { no: None, said: None, who: who.map(|it| there(core.now, it)) },
-            Err(Why::Unreached) => no(WhoisNo::Unreached),
-            Err(Why::Refused) => no(WhoisNo::TurnedAway),
-            Err(Why::Closed) => no(WhoisNo::Closed),
-            Err(Why::Silent) => no(WhoisNo::Silent),
-            Err(Why::Unknown(said)) => Whois { said, ..no(WhoisNo::Unknown) },
-            _ => no(WhoisNo::Unknown),
+            Ok(Answer::Found(who)) => Ok(who.map(|it| there(core.now, it))),
+            Err(Why::Unreached) => Err("That relay couldn't be reached.".into()),
+            Err(Why::Refused) => Err("That relay refused this app.".into()),
+            Err(Why::Closed) => Err(CLOSED.into()),
+            Err(Why::Silent) => Err("That relay didn't answer.".into()),
+            Err(Why::Unknown(Some(said))) => Err(said),
+            _ => Err("That relay couldn't say.".into()),
         };
-        whois_said(core, ask.number, answer);
+        then(core, answer);
     });
 }
 
 fn there(now: i64, it: Found) -> WhoThere {
     let home = it.home.and_then(|home| HomeRecord::check(&home, now, Some(&it.id), Some(&it.key)));
-    WhoThere { id: it.id, key: it.key, home: home.map(Into::into), here: false, talks: it.talks }
+    WhoThere { id: it.id, key: it.key, home, here: false, talks: it.talks }
 }
 
 /// Goes on with what was waited for long enough.
@@ -821,7 +783,7 @@ pub fn woke(core: &mut Core) {
             links::tell(core, link, &said);
         }
     }
-    late.into_iter().for_each(|ask| not_through(core, ask));
+    late.into_iter().for_each(|ask| itself(core, ask));
     for id in again {
         let homes = &core.net.homes;
         let own = homes.mine.as_ref().filter(|_| id == homes.me).map(telling);

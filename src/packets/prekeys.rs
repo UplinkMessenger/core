@@ -502,6 +502,12 @@ impl Prekeys {
         self.left += 1;
     }
 
+    /// Takes back the last packet that was opened: it is to be new when it comes again.
+    pub fn unnote(&mut self) {
+        self.seen.pop_back();
+        self.left -= 1;
+    }
+
     pub fn was_passed(&self, tag: u64) -> bool {
         self.passed.iter().any(|it| it.0 == tag)
     }

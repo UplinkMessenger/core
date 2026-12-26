@@ -407,7 +407,7 @@ fn send(core: &mut Core, to: &str, word: &str, it: &Intro, more: Json) {
         body.0.extend(more.0);
     }
     let first = matches!(word, "ask" | "offer" | "invite") && it.attempts == 1;
-    say(core, to, KIND, &body.to_string(), if first { Way::Sealed } else { Way::Quiet }, |_, _| {});
+    say(core, to, KIND, body, if first { Way::Sealed } else { Way::Quiet }, |_, _| {});
 }
 
 /// One is over: the others are told, but for the one who said so.
@@ -434,7 +434,7 @@ fn tell_stops(core: &mut Core) {
     for (which, until) in core.people.intros.stops.clone() {
         let to = which.split('/').next().unwrap_or_default().to_owned();
         let id = which.split('/').next_back().unwrap_or_default();
-        let body = json!({"op": "stop", "id": id, "at": until - LASTS}).to_string();
+        let body = json!({"op": "stop", "id": id, "at": until - LASTS});
         let heard = move |core: &mut Core| {
             core.people.intros.stops.retain(|(had, _)| *had != which);
             keep(core);
@@ -443,8 +443,8 @@ fn tell_stops(core: &mut Core) {
             heard(core);
             continue;
         }
-        say(core, &to, KIND, &body, Way::Quiet, move |core, went| {
-            if went.is_some_and(|it| it.sent) {
+        say(core, &to, KIND, body, Way::Quiet, move |core, went| {
+            if went.sent {
                 heard(core);
             }
         });

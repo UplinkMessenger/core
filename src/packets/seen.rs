@@ -104,6 +104,13 @@ impl Seen {
         new
     }
 
+    /// Takes back the last that was noted, where it is this one.
+    pub fn unnote(&mut self, tag: u64) {
+        if let Some(day) = self.days.values_mut().find(|day| day.tags.last() == Some(&tag)) {
+            day.tags.pop();
+        }
+    }
+
     /// What isn't kept yet, by name, in the order it is to be written: of today the short list alone while that has room.
     pub fn save(&mut self, now: i64) -> Vec<(String, String)> {
         if self.save_at.take().is_none() {

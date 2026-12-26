@@ -500,9 +500,9 @@ fn heard_friends(core: &mut Core, id: &str, name: &str, here: &str, who: Option<
     relay.changes.insert(id.into(), NameChange { username: name.into(), other: who.id.clone(), at, kind: NameKind::Friend, by: None });
     if now - relay.told.get(id).copied().unwrap_or(0) >= DAY {
         relay.told.insert(id.into(), now);
-        let body = json!({"u": name, "i": who.id, "at": at}).to_string();
+        let body = json!({"u": name, "i": who.id, "at": at});
         // By every way there is: a relay that gives the name to someone else may not want them to know.
-        say(core, id, "name", &body, Way::Every, |_, _| {});
+        say(core, id, "name", body, Way::Every, |_, _| {});
     }
 }
 

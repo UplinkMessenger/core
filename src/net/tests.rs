@@ -2,10 +2,11 @@
 //! kinds. What the app's Dart did before the core had its network is done again in the tests of `packets` and `relays`.
 mod living;
 mod moves;
+mod parts;
 
-use super::board::{NetCame, NetTry, NetWent, NotSent, RouteBy, RouteHow, RouteTo, RouteTook};
+use super::board::{Logged, NetCame, NetTry, NetWent, NotSent, RouteBy, RouteHow, RouteTo, RouteTook};
 use super::fallback::CircleHop;
-use super::homes::{Whois, homes_at};
+use super::homes::homes_at;
 use super::links::*;
 use super::moves::moves_heard;
 use super::outside::{CirclesReach, MayMove};
@@ -14,8 +15,10 @@ use super::visits::{RelayMet, RelayWhy};
 use super::*;
 use crate::crypto::{name_of, public_key, sha256, sign, verify};
 use crate::files::{hex, unhex};
+use crate::friends::outside::FriendRecord;
 use crate::json;
 use crate::json::{Json, Map};
+use crate::people::outside::AccountKey;
 use crate::relays::link::LinkPhase;
 use crate::relays::wire::RoomNo;
 use crate::running::QUESTIONS;
@@ -50,18 +53,12 @@ pub enum Told {
     Carry(String, String, Vec<u8>, RouteBy, u32),
     Secret(String, String),
     Sent(u32, NetWent),
-    Handed(String, String, String, String, bool),
-    Answered(String, String),
+    /// For the ledger: what, of whom, its name and its route.
+    Logged(Logged, String, String, String),
     Came(NetCame),
-    Greeting(NetCame),
-    Unopened(String, String),
-    NewDevice(String, String, Option<String>, bool),
-    OldDevice(String),
     Given(String, i64),
     Met(u32, RelayMet),
     HomesDone(u32),
-    Whois(u32, Whois),
-    OwnKept,
     Measure(Vec<String>),
     Added(u32, Option<RelayNotAdded>, Option<RelayWhy>, Option<String>),
     MayMove,
@@ -70,6 +67,8 @@ pub enum Told {
     Circles,
     AskCircle(String),
     Hop(Option<CircleHop>),
+    /// A question of another part of the core.
+    Other(&'static str),
 }
 
 pub fn told(question: u32, given: &[u8]) -> Told {
@@ -94,18 +93,11 @@ pub fn told(question: u32, given: &[u8]) -> Told {
         "route_send" => Told::Carry(it(f), it(f), it(f), it(f), it(f)),
         "keep_secret" => Told::Secret(it(f), it(f)),
         "net_sent" => Told::Sent(it(f), it(f)),
-        "net_handed" => Told::Handed(it(f), it(f), it(f), it(f), it(f)),
-        "net_answered" => Told::Answered(it(f), it(f)),
+        "net_logged" => Told::Logged(it(f), it(f), it(f), it(f)),
         "net_came" => Told::Came(it(f)),
-        "net_greeting" => Told::Greeting(it(f)),
-        "net_unopened" => Told::Unopened(it(f), it(f)),
-        "net_device" => Told::NewDevice(it(f), it(f), it(f), it(f)),
-        "net_old_device" => Told::OldDevice(it(f)),
         "link_given" => Told::Given(it(f), it(f)),
         "relay_met" => Told::Met(it(f), it(f)),
         "homes_done" => Told::HomesDone(it(f)),
-        "whois_said" => Told::Whois(it(f), it(f)),
-        "own_kept" => Told::OwnKept,
         "relays_measure" => Told::Measure(it(f)),
         "relay_added" => Told::Added(it(f), it(f), it(f), it(f)),
         "may_move" => Told::MayMove,
@@ -113,7 +105,7 @@ pub fn told(question: u32, given: &[u8]) -> Told {
         "circle_relays" => Told::Circles,
         "circle_ask" => Told::AskCircle(it(f)),
         "circle_hop" => Told::Hop(it(f)),
-        other => panic!("{other}"),
+        other => return Told::Other(other),
     };
     assert!(f.finished());
     told
@@ -168,12 +160,14 @@ struct Phone {
     routes: BTreeMap<String, (bool, Says)>,
     waits: Vec<u32>,
     told: Vec<Told>,
-    /// What the rest of the app says: whether it moves by itself (none where nothing is said), which circles have relays, whether a move worked out (none:
-    /// it did, though that is never said), and whether all is kept that was handed over.
+    /// What the rest of the app says: whether it moves by itself (none where nothing is said), which circles have relays,
+    /// and whether a move worked out (none: it did, though that is never said).
     may: Option<MayMove>,
     circles: CirclesReach,
     went: Option<bool>,
-    has_kept: bool,
+    /// Whom it is friends with, and who is in the directory of its relay ([`parts`]).
+    friends: Vec<FriendRecord>,
+    directory: Vec<(String, AccountKey)>,
 }
 
 fn may(picks: bool, in_call: bool) -> Option<MayMove> {
@@ -256,7 +250,8 @@ impl Phone {
             may,
             circles,
             went: Some(true),
-            has_kept: true,
+            friends: Vec::new(),
+            directory: Vec::new(),
         };
         phone.begin();
         phone
@@ -274,6 +269,7 @@ impl Phone {
         self.waits.clear();
         let (me, device, keys) = (self.me.clone(), self.device.clone(), self.keys.clone());
         assert!(self.turn(|core| net_begin(core, &me, &device, None, 0)));
+        self.turn(|core| net_log(core, true));
         self.turn(|core| net_keys(core, true, keys.iter().map(|(who, key)| NetKey { who, key: Some(key) }).collect()));
     }
 
@@ -336,7 +332,6 @@ impl Phone {
                         Some(bytes(RouteTook { how, why: if how == RouteHow::Failed { "it broke".into() } else { String::new() } }))
                     }
                     Told::Given(_, within) => Some(bytes(*within)),
-                    Told::OwnKept => Some(bytes(self.has_kept)),
                     Told::MayMove => {
                         let may = self.may.as_ref().map(|it| bytes(it.clone()));
                         self.told.push(what);
@@ -351,6 +346,12 @@ impl Phone {
                         let went = self.went.map(bytes);
                         self.told.push(what);
                         self.it.answer(one.ticket, went.as_deref());
+                        continue;
+                    }
+                    Told::Other(name) => {
+                        let said = self.answers_a_part(name, &one.given);
+                        self.told.push(what);
+                        self.it.answer(one.ticket, said.as_deref());
                         continue;
                     }
                     _ => None,
@@ -408,6 +409,18 @@ impl Phone {
         self.told.iter().find_map(|it| if let Told::Sent(it, how) = it { Some(how).filter(|_| *it == number) } else { None })
     }
 
+    /// What the ledger was told since this was last asked.
+    fn logged(&mut self) -> Vec<(Logged, String, String, String)> {
+        let is = |it: &mut Told| matches!(it, Told::Logged(..));
+        let one = |it| if let Told::Logged(what, who, id, route) = it { (what, who, id, route) } else { unreachable!() };
+        self.told.extract_if(.., is).map(one).collect()
+    }
+
+    /// Whether something is sealed for a device of theirs that said its name.
+    fn knows_device_of(&self, who: &str) -> bool {
+        !self.it.core.net.board.packets.prekeys.devices(self.it.now, &digits(who).unwrap()).is_empty()
+    }
+
     fn came(&mut self, route: &str, from: Option<&str>, line: u32, packet: &[u8]) {
         self.turn(|core| route_came(core, RouteCame { route, from, device: None, address: None, line, packet }));
     }
@@ -420,7 +433,7 @@ fn says(phone: &mut Phone, line: u32, what: Json) {
 }
 
 fn words(id: &str, at: i64) -> Envelope {
-    Envelope::read(json!({"i": id, "k": "text", "a": at, "b": json!({"t": "hello"})}).to_string().as_bytes()).unwrap()
+    Envelope::read(json!({"i": id, "k": "vault.v1", "a": at, "b": json!({"t": "hello"})}).to_string().as_bytes()).unwrap()
 }
 
 /// As the app shows it: a route's name where it took something, and with why where it didn't.
@@ -580,11 +593,12 @@ fn two_people_talk_by_a_relay() {
     world.send(0, 7, &ben, "m1");
     let sent =
         NetWent { via: Some("hub".into()), held: false, acked: true, tried: vec![NetTry { route: "hub".into(), why: None, said: String::new() }] };
-    let told = world.phones[0].told();
-    assert!(told.contains(&Told::Sent(7, sent)) && told.contains(&Told::Answered(ben.clone(), "m1".into())));
-    assert!(told.contains(&Told::Handed(ben.clone(), "m1".into(), "text".into(), "hub".into(), false)));
+    assert_eq!(world.phones[0].sent(7), Some(&sent));
+    let one = |what, who: &String, route: &str| (what, who.clone(), "m1".to_owned(), route.to_owned());
+    assert_eq!(world.phones[0].logged(), [one(Logged::Passed, &ben, "hub"), one(Logged::Answered, &ben, "")]);
+    assert_eq!(world.phones[1].logged(), [one(Logged::Came, &ann, "hub")]);
     // It was sealed the old way, since nothing was known of their devices yet. The answer said that.
-    assert!(told.contains(&Told::NewDevice(ben.clone(), hex(&[0x22; 16]), None, false)));
+    assert!(world.phones[0].knows_device_of(&ben));
     let told = world.phones[1].told();
     let Some(Told::Came(came)) = told.iter().find(|it| matches!(it, Told::Came(_))) else { panic!("{told:?}") };
     assert_eq!((&came.from, &*came.route, came.device.as_deref()), (&ann, "hub", None));
@@ -601,11 +615,11 @@ fn two_people_talk_by_a_relay() {
     world.send(0, 8, &ben, "m3");
     let sent = world.phones[0].sent(8).unwrap();
     assert!(sent.held && !sent.acked && tried(sent) == ["hub"]);
+    assert_eq!(world.phones[0].logged(), [(Logged::Held, ben.clone(), "m3".into(), "hub".into())]);
     world.wait(HOUR);
-    world.phones[0].told();
     world.open(1);
     assert_eq!(world.came(1), ["m3"]);
-    assert!(world.phones[0].told.contains(&Told::Answered(ben, "m3".into())));
+    assert_eq!(world.phones[0].logged(), [(Logged::Answered, ben, "m3".into(), String::new())]);
 }
 
 #[test]
@@ -737,7 +751,7 @@ fn routes_are_tried_in_their_order_until_one_is_answered() {
     // It doesn't. A route of connections that has none open is then passed over, and one that costs is never asked.
     phone.wait(1);
     let told = phone.told();
-    let [Told::Carry(first, _, _, RouteBy::Linked, _), Told::Carry(next, _, _, RouteBy::Any, _), Told::Handed(..)] = &told[..] else {
+    let [Told::Carry(first, _, _, RouteBy::Linked, _), Told::Carry(next, _, _, RouteBy::Any, _), Told::Logged(..)] = &told[..] else {
         panic!("{told:?}")
     };
     assert_eq!((&**first, &**next), ("p2p", "hub"));
@@ -778,6 +792,17 @@ fn routes_are_tried_in_their_order_until_one_is_answered() {
 }
 
 #[test]
+fn only_what_is_to_be_answered_is_logged() {
+    let (mut phone, ben) = ann();
+    phone.route(RELAY, false, Says::Passed);
+    let test = Envelope { kind: "ping".into(), ..words("p1", NOW) };
+    for it in [words("m1", NOW), test, Envelope { ack: false, ..words("t1", NOW) }, words(&"x".repeat(33), NOW)] {
+        phone.send(0, &ben, &it, |_| {});
+    }
+    assert_eq!(phone.logged(), [(Logged::Passed, ben, "m1".into(), "hub".into())]);
+}
+
+#[test]
 fn what_is_kept_for_them_goes_by_an_open_connection_too() {
     let (mut phone, _) = ann();
     phone.turn(|core| routes_are(core, ["hub", "lan", "p2p", "sms"].map(String::from).into(), vec![]));
@@ -805,7 +830,7 @@ fn what_is_kept_for_them_goes_by_an_open_connection_too() {
     // What nobody wrote wakes no one.
     let ben = someone(2).1;
     phone.told();
-    for (kind, quiet) in [("typing", false), ("text", true)] {
+    for (kind, quiet) in [("typing", false), ("vault.v1", true)] {
         let envelope = Envelope { kind: kind.into(), ack: false, ..words("t1", NOW) };
         phone.send(2, &ben, &envelope, |it| (it.only, it.quiet) = (Some(vec!["hub".into()]), quiet));
         assert!(matches!(&phone.told()[..], [Told::Reaches(_), Told::Carry(_, _, _, RouteBy::Quiet, 0), Told::Sent(2, _)]));
@@ -863,7 +888,7 @@ fn nothing_is_sealed_with_a_key_the_store_does_not_have() {
         let packet = phone.carried().pop().unwrap().2;
         let mut other = Phone::new(2, 0x22, &[1]);
         other.came("hub", None, 0, &packet);
-        other.told().iter().any(|it| matches!(it, Told::NewDevice(..)))
+        other.knows_device_of(&someone(1).1)
     };
     // The store takes nothing, and they go without. The next one tries it again.
     phone.told();
@@ -989,7 +1014,7 @@ fn a_device_that_cannot_open_something_asks_for_it_and_passes_it_on() {
     other.route(DIRECT, true, Says::Passed);
     other.came("p2p", Some(&me), 7, &packet);
     let told = other.told();
-    assert!(told.contains(&Told::Unopened(me.clone(), "p2p".into())));
+    assert!(told.contains(&Told::Logged(Logged::Unopened, me.clone(), String::new(), "p2p".into())));
     let carried: Vec<_> = told
         .iter()
         .filter_map(|it| if let Told::Carry(route, to, packet, by, line) = it { Some((&**route, &**to, packet.clone(), *by, *line)) } else { None })
@@ -1048,9 +1073,9 @@ fn nothing_that_comes_from_outside_can_break_or_fill_it() {
             LinkHeard { words: true, what: &packet },
         ];
         phone.turn(|core| link_heard(core, 1, line, all.into()));
-        phone.told.retain(|it| matches!(it, Told::Came(_) | Told::Greeting(_)));
+        phone.told.retain(|it| matches!(it, Told::Came(_)));
     }
-    assert!(phone.told().iter().all(|it| matches!(it, Told::Greeting(_))), "only what is in the clear is from whoever says so");
+    assert_eq!(phone.told(), [], "nothing is from whoever only says that it is");
     // Answers that a slow route never takes are not piled up.
     phone.waits.clear();
     for n in 0..500 {
@@ -1169,7 +1194,7 @@ fn a_link_that_is_let_go_leaves_nobody_waiting() {
     phone.told();
     phone.turn(|core| link_drop(core, 1));
     let told = phone.told();
-    assert!(told.iter().any(|it| matches!(it, Told::LinkSent(5, LinkSent { why: Some(NotSent::Lost), .. }))));
+    assert!(told.iter().any(|it| matches!(it, Told::LinkSent(5, LinkSent { why: Some(NotSent::Lost), .. }))), "{told:?}");
     assert!(told.contains(&Told::Yes(6, false)));
     assert!(told.iter().any(|it| matches!(it, Told::Sent(7, NetWent { via: None, .. }))));
     phone.turn(|core| {
@@ -1228,6 +1253,8 @@ fn nothing_goes_on_for_an_account_that_was_left() {
     phone.turn(net_forget);
     assert_eq!((phone.secrets.as_str(), phone.sent(2)), ("", None));
     assert!(phone.sent(1).is_some_and(|it| !it.acked));
+    // What people noted of a friend's devices is theirs to forget.
+    phone.it.kept.remove("friend_devices");
     assert!(phone.it.kept.values().all(String::is_empty), "{:?}", phone.it.kept);
     for ticket in waits {
         phone.it.answer(ticket, Some(&bytes(RouteTook { how: RouteHow::NotLinked, why: String::new() })));

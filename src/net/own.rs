@@ -8,7 +8,7 @@
 //! has the room keep it for whoever comes later, the other is for those that are there now. What the relay doesn't say is
 //! from this account is not taken.
 use super::board::{self, Letter, NetWent, NotSent, Route, Then, Way};
-use super::{Net, links, run};
+use super::{Net, links};
 use crate::crypto::sha256;
 use crate::files::{hex, unhex};
 use crate::json;
@@ -18,7 +18,7 @@ use crate::packets::envelope::Envelope;
 use crate::packets::packet::MOST;
 use crate::relays::link::{Join, Link, LinkPhase, News};
 use crate::relays::wire::How;
-use crate::running::{Core, Next, net_sent, own_kept};
+use crate::running::{Core, Next, net_sent};
 use crate::time::{DAY, HOUR, MINUTE, SECOND};
 use crate::{calls, names, wire};
 use std::collections::{HashMap, VecDeque};
@@ -86,7 +86,6 @@ calls! {
             if let Some((link, key)) = link.zip(key.try_into().ok()).filter(|_| named) {
                 begin(core, link, key, device, pace);
             }
-            run(core);
         }
         /// Sends something to the account's other devices.
         pub fn own_send(core: &mut Core, it: OwnSend) {
@@ -99,7 +98,6 @@ calls! {
                 }
                 None => then(core, NetWent::not(NotSent::NoRoute)),
             }
-            run(core);
         }
     }
     feed {
@@ -127,7 +125,7 @@ const KEEPS_MOST: usize = 1000;
 
 /// By which of the account's other routes something goes.
 #[derive(Clone, Copy, PartialEq)]
-enum By {
+pub enum By {
     No,
     Relay,
     Any,
@@ -151,6 +149,8 @@ struct There {
     owner: Vec<u8>,
     joined: bool,
     handing: bool,
+    /// How far the room has handed over what it kept, until all of that is taken in here.
+    handed: Option<u32>,
     heard: Vec<Heard>,
     keeps: VecDeque<String>,
     /// Those being put there to be kept now, and who waits for what becomes of them.
@@ -256,7 +256,8 @@ fn begin(core: &mut Core, link: u32, key: [u8; 32], device: &str, pace: OwnPace)
     let heard = heard.into_iter().map(|(name, at)| Heard { device: name.clone(), at, kept_at: at }).collect();
     let (keeps, keeping, waiting, hello) = Default::default();
     let device = device.to_owned();
-    let mut there = There { link, key, device, room, token, base, owner, joined: false, handing: false, heard, keeps, keeping, waiting, hello };
+    let mut there =
+        There { link, key, device, room, token, base, owner, joined: false, handing: false, handed: None, heard, keeps, keeping, waiting, hello };
     there.forget(core.now);
     let own = &mut core.net.own;
     (own.there, own.pace) = (Some(there), pace);
@@ -345,19 +346,29 @@ pub fn news(core: &mut Core, news: News) {
     }
 }
 
-/// All that the room kept for this device has come. The place it asks from next moves on once whoever was handed something
-/// has it kept; else the next join is handed it all again.
+/// All that the room kept for this device has come.
 fn caught_up(core: &mut Core, tag: u32) {
-    let link = core.net.own.there.as_ref().map(|it| it.link);
-    own_kept(core, move |core, kept| {
-        let Some(it) = core.net.own.there.as_mut().filter(|it| Some(it.link) == link) else { return };
-        it.handing = false;
-        let (link, room) = (it.link, it.room.clone());
-        if kept == Some(true) {
-            links::with(core, link, |it, _| it.room_kept(&room, tag));
-        }
-        run(core);
-    });
+    if let Some(it) = &mut core.net.own.there {
+        it.handed = Some(tag);
+    }
+    taken_in(core);
+}
+
+/// The place the room is asked from next moves on once nothing of what it handed over waits any more. Where some of that
+/// found no room to wait, the room is gone into anew, and hands it all over again.
+pub fn taken_in(core: &mut Core) {
+    let Net { board, own, .. } = &mut *core.net;
+    let Some(it) = own.there.as_mut().filter(|_| !board.waits.has_of(&board.me())) else { return };
+    let Some(tag) = it.handed.take() else { return };
+    it.handing = std::mem::take(&mut board.waits.full);
+    let (link, room, again) = (it.link, it.room.clone(), it.handing);
+    it.joined &= !again;
+    if again {
+        links::with(core, link, |it, _| it.leave(&room));
+        join(core);
+    } else {
+        links::with(core, link, |it, _| it.room_kept(&room, tag));
+    }
 }
 
 /// Goes on with what waited for the join.
@@ -446,6 +457,18 @@ pub fn put(core: &mut Core, keeps: bool, packet: &[u8], then: impl FnOnce(&mut C
         let went = links::with(core, link, |it, _| it.send_room(&room, &frame, How::Now));
         then(core, if went == Some(true) { Ok(false) } else { Err(NotSent::NotThere) });
     }
+}
+
+/// Whether the account's devices are handing messages over to each other.
+pub fn is_handing(core: &Core) -> bool {
+    core.net.own.there.as_ref().is_some_and(|it| it.handing)
+}
+
+/// Sends an envelope to the account's other devices, with the key they share.
+pub fn tell(core: &mut Core, envelope: Envelope, by: By, room: Option<OwnHow>, then: impl FnOnce(&mut Core, NetWent) + Send + 'static) {
+    let board = &core.net.board;
+    let key = board.keys.get(&board.me()).copied();
+    send(core, envelope, key, by, room, Box::new(then));
 }
 
 /// Sends an envelope to the account's other devices: by the relay, which keeps it for those that are away from it; and by

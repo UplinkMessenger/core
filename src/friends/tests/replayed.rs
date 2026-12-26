@@ -99,14 +99,15 @@ impl Replay {
                 }
                 "net_send_own" => {
                     let bytes = <&[u8]>::take(from).unwrap();
-                    let (hub, room, relay) = (bool::take(from).unwrap(), <Option<String> as Take>::take(from).unwrap(), bool::take(from).unwrap());
+                    let (hub, room, relay) = (bool::take(from).unwrap(), <Option<OwnHow> as Take>::take(from).unwrap(), bool::take(from).unwrap());
+                    let room = room.map(|it| if it == OwnHow::Kept { "kept" } else { "live" }.to_owned());
                     self.said.push((Json::read(str::from_utf8(bytes).unwrap()).unwrap(), room, relay, hub));
                     NetSent { known: true, sent: true, held: false, acked: !self.lost, waits: false, why: Vec::new() }.put(&mut out);
                 }
                 "device_vouch" => Some(format!("Device {}", String::take(from).unwrap())).put(&mut out),
                 "history_sent" => self.told.push(String::take(from).unwrap()),
                 "spaces_read_marks" => Vec::<SpaceRead>::new().put(&mut out),
-                "friend_notice" | "friend_notice_gone" | "friends_did" | "friends_hear_again" => {}
+                "friend_notice" | "friend_notice_gone" | "friends_did" => {}
                 other => panic!("{other} is not asked here"),
             }
             if asked.ticket != 0 {
