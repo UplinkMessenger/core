@@ -22,6 +22,7 @@ mod packets;
 mod pictures;
 mod rail;
 mod recording;
+mod relays;
 mod running;
 pub mod search;
 mod spaces;

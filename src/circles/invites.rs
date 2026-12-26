@@ -1,7 +1,6 @@
 //! Invite words: a short word a circle can be found by, in place of its long link. The relay keeps the link by the word's
 //! hash and sealed with a key made from the word, so that it knows neither. The website's page for such a link does the
 //! same, so all that is here has to stay as it is there.
-#![allow(dead_code)] // until the app asks it
 use crate::crypto::{pbkdf2, seal, sha256, unseal};
 use crate::files::hex;
 use crate::json;

@@ -1,6 +1,5 @@
 //! Inboxes: the keys each member's device has a circle's new key sealed to. A device makes its own, says it in the
 //! circle's room signed by the person it is of, and makes another each week, so that a copy of the device is closed out.
-#![allow(dead_code)] // until the app asks it
 use crate::crypto::{kem_fits, name_of, sha256, verify};
 use crate::files::{hex, unhex};
 use crate::json;

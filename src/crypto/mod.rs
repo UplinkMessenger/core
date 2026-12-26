@@ -11,14 +11,15 @@ mod stretch;
 pub use boxes::CALLS as BOXES;
 pub use boxes::{BOUND, Inbox as BoxTo, box_for, unbox};
 pub use chain::CALLS as CHAIN;
+#[cfg(test)]
+pub use chain::chain_sign;
+pub use chain::chain_signer;
 pub use kem::CALLS as KEM;
 pub use kem::{kem_fits, kem_public};
 pub use p256::CALLS as P256;
-#[cfg(test)]
-pub use p256::sign;
-pub use p256::{key_fits, new_key, public_key, verify};
+pub use p256::{key_fits, new_key, public_key, sign, verify};
 pub use seals::CALLS as SEALS;
-pub use seals::{hkdf, hmac, seal, sha256, unseal};
+pub use seals::{hkdf, hmac, keccak256, seal, seal_at, sha256, unseal};
 pub use stretch::CALLS as STRETCH;
 pub use stretch::pbkdf2;
 
