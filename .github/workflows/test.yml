@@ -1,0 +1,44 @@
+# The core's own tests, on every push and pull request. The actions are named by commit, so a tag moved later cannot
+# change what runs here. The Dart is the one of the Flutter the app is built with.
+name: Core
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: test-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  test:
+    name: ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-latest, macos-26]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      # Its own tests, and that its Dart side is what it writes. The jni feature is Android's way in.
+      - run: cargo test --quiet --locked --all-features
+      - name: Formatting and clippy
+        if: runner.os == 'Linux'
+        run: |
+          rustup component add clippy rustfmt --toolchain "$(rustup show active-toolchain | cut -d' ' -f1)"
+          make check
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2
+        with:
+          flutter-version: 3.47.6
+          channel: stable
+          cache: true
+      - name: From Dart, by the library Dart builds
+        working-directory: dart
+        run: dart pub get && dart analyze --fatal-infos && dart test
+      - name: For a browser
+        if: runner.os == 'Linux'
+        run: mkdir page && node web/build.mjs page

@@ -72,10 +72,10 @@ mod tests {
     use super::*;
     use crate::crypto::seals::unhex;
 
-    /// Go's standard library made the vectors (tool/ml_kem_vectors.go).
+    /// Go's standard library made the vectors (vectors/ml_kem_vectors.go).
     #[test]
     fn it_is_the_standards() {
-        let kept: serde_json::Value = serde_json::from_str(include_str!("../../../../test/vectors/ml_kem_768.json")).unwrap();
+        let kept: serde_json::Value = serde_json::from_str(include_str!("../../vectors/ml_kem_768.json")).unwrap();
         let bytes = |from: &serde_json::Value, name: &str| unhex(from[name].as_str().unwrap());
         let wraps = |key: &[u8], one: &serde_json::Value| {
             assert_eq!(wrap(key, bytes(one, "m").try_into().unwrap()), Some(Wrapped { sent: bytes(one, "c"), secret: bytes(one, "k") }));

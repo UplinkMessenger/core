@@ -1,5 +1,5 @@
 // Builds the core for `flutter run`, tests and packaged apps alike. Flutter bundles, signs and finds the library;
-// lib/src/door_io.dart calls it. A browser's is built by the app's tool/build/build-core-web.mjs instead.
+// lib/src/door_io.dart calls it. A browser's is built by web/build.mjs instead.
 import 'dart:io';
 
 import 'package:code_assets/code_assets.dart';

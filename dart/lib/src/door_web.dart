@@ -1,5 +1,5 @@
 // The way into the core in a browser, which has it as WebAssembly (web/uplink_core.wasm, built by
-// tool/build/build-core-web.mjs). The page has a copy of its own for what is answered at once. What may take its time
+// web/build.mjs). The page has a copy of its own for what is answered at once. What may take its time
 // goes to a worker with a second one (web/uplink_core.js), so that the page never waits for it.
 import 'dart:async';
 import 'dart:js_interop';

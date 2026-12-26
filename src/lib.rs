@@ -1,6 +1,6 @@
-//! Uplink's core: what the app does that is not drawing, on its way into one library (docs/development/rust-core.md).
+//! Uplink's core: what the app does that is not drawing, on its way into one library (README.md).
 //! There is one way in ([`door`], a few C functions that carry bytes), one form for what goes through it ([`wire`]) and
-//! one list of what can be asked ([`calls`]), from which `make core` writes the Dart side. Everything else here is plain
+//! one list of what can be asked ([`calls`]), from which `make` writes the Dart side. Everything else here is plain
 //! Rust that knows of none of the three but the `calls!` it is listed in.
 #![deny(unsafe_code)]
 

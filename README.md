@@ -1,0 +1,50 @@
+# Uplink's core
+
+What [Uplink](https://github.com/UplinkMessenger/Uplink) knows and does, in one Rust library, for any screen to sit on. The app's screens are Flutter. A command line, a native app or a widget could use the same core, because nothing in here knows what draws it.
+
+It is being moved out of the app's Dart piece by piece. So far it has the keys and seals, search, history pages, pictures, recordings, file sealing, updates, and the rules for texts from strangers. [The plan](https://github.com/UplinkMessenger/Uplink/blob/claude/rust-core/docs/development/rust-core-plan.md) says what comes next.
+
+```sh
+make          # writes the Dart side again and runs the tests
+make dart     # asks it from Dart
+make check    # formatting and clippy
+```
+
+Install Rust with [rustup](https://rustup.rs). The crate names its toolchain, and rustup fetches it.
+
+## How it works
+
+| Piece | What it does |
+| --- | --- |
+| [src/door.rs](src/door.rs) | The only way in: six C functions that carry bytes, the same for every call there is or will be. They hand out room for a request, answer it, and take the room back, wiped |
+| [src/calls.rs](src/calls.rs) | The table of calls. A call is a Rust function written once, inside `calls!` |
+| [src/wire.rs](src/wire.rs) | How numbers, texts, bytes, lists and records are written: little-endian, in order, with nothing between them |
+| [src/bindings.rs](src/bindings.rs) | Writes [core.g.dart](dart/lib/src/core.g.dart), the Dart function for each call, with its types and its doc |
+| [dart](dart/) | The Dart package that asks it, once for a library and once for a browser. Flutter and Dart build the library through [its hook](dart/hook/build.dart), for a Mac, Windows, Linux, Android and iPhone |
+| [web](web/) | The same core as WebAssembly, and the worker a browser runs it in |
+
+A call in `now` is answered at once, on the thread that asked. It is short and keeps nothing. A call in `aside` goes to a thread of the core's own and answers when it is done, so it may take its time, read files and keep things. In a browser the first kind runs in the page and the second in a worker.
+
+Both sides carry a number made from every name and type in the table, and compare it before the first call. A core of another build is an error the app stops at.
+
+A call can fail in two ways. `CoreRefusal` is the world outside: a full disk, a file that is gone. `CoreFault` is a mistake in the core or in what it was given. It ends that call and not the app, and says only where in the source it happened, never what was being worked on.
+
+### Adding a call
+
+1. Write the function inside `calls!` in the module it belongs to, with a doc comment. New record types go in `wire!`, lists of names in `names!`.
+2. Run `make`. It writes `core.g.dart` again and runs the tests, which fail if the file is out of date.
+3. Test what it answers in Rust. What an app does with it is tested in the app.
+
+The files in [vectors](vectors/) are what other implementations made, for the core to be held to. A comment that names a file under `lib/` means the app's.
+
+## In a browser
+
+A page has to fetch the core before it can ask it anything, so an app does three things:
+
+1. Awaits `core.open()` as it starts, before anything that signs, seals or reads a picture. On a computer or a phone this does nothing.
+2. Puts `uplink_core.wasm` and `uplink_core.js` beside its page: `node web/build.mjs FOLDER`.
+3. Lets the page run WebAssembly, with `'wasm-unsafe-eval'` in its content policy.
+
+## Licence
+
+[MIT](LICENSE). [NOTICE.md](NOTICE.md) has what the licences of others ask to be said.

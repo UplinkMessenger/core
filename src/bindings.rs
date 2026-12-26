@@ -1,5 +1,5 @@
 //! Writes the Dart side of every call (dart/lib/src/core.g.dart) from the same table that answers them. `cargo test`
-//! fails where the file there is another than this would write; `make core` writes it.
+//! fails where the file there is another than this would write; `make` writes it.
 use crate::calls::{Call, all, contract};
 use crate::wire::{Book, Record, Shape};
 use std::collections::BTreeSet;
@@ -19,7 +19,7 @@ pub fn dart() -> String {
         reach(answer, &book, &mut answered);
     }
     let mut to = format!(
-        "// Written by `make core` from native/core. Change it there.\n// ignore_for_file: type=lint\npart of '../uplink_core.dart';\n\nconst _contract = {:#010x};\n",
+        "// Written by `make`. Change it there.\n// ignore_for_file: type=lint\npart of '../uplink_core.dart';\n\nconst _contract = {:#010x};\n",
         contract()
     );
     for (name, record) in &book {
@@ -166,6 +166,6 @@ mod tests {
     #[test]
     fn the_dart_side_is_the_one_written_from_this() {
         let there = std::fs::read_to_string(super::DART).unwrap_or_default();
-        assert!(there == super::dart(), "dart/lib/src/core.g.dart is out of date: run `make core`");
+        assert!(there == super::dart(), "dart/lib/src/core.g.dart is out of date: run `make`");
     }
 }

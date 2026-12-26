@@ -1,4 +1,4 @@
-// What crosses between the app and its core, as native/core/src/wire.rs has it: little-endian numbers, texts and bytes
+// What crosses between the app and its core, as src/wire.rs has it: little-endian numbers, texts and bytes
 // behind their length, in the order core.g.dart writes and reads them.
 import 'dart:convert';
 import 'dart:math' show max;
@@ -12,7 +12,7 @@ class CoreRefusal implements Exception {
   String toString() => 'CoreRefusal: $why';
 }
 
-/// A fault in the core, by its place in native/core.
+/// A fault in the core, by its place in the source.
 class CoreFault extends Error {
   CoreFault(this.where);
   final String where;
@@ -150,7 +150,7 @@ class In {
   int _at = 0;
 
   /// Reads an answer with [read], or throws what it says went wrong. An answer begins with how it went and a ticket,
-  /// four bytes each (native/core/src/calls.rs).
+  /// four bytes each (src/calls.rs).
   static T answer<T>(Uint8List bytes, T Function(In) read, {bool lent = false}) {
     final i = In._(bytes, lent);
     final went = i.u32();

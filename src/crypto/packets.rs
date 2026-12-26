@@ -296,7 +296,7 @@ mod tests {
     /// What 0.16.6 sealed, when this was Dart.
     #[test]
     fn it_opens_what_was_sealed_before() {
-        let kept: serde_json::Value = serde_json::from_str(include_str!("../../../../test/vectors/seals_v1.json")).unwrap();
+        let kept: serde_json::Value = serde_json::from_str(include_str!("../../vectors/seals_v1.json")).unwrap();
         let own = |name: &str| sha256(format!("sealed forms: {name}").as_bytes());
         let (from, to) = (public_key(&own("me")).unwrap(), public_key(&own("them")).unwrap());
         let salt = if from < to { [&from[..], &to] } else { [&to[..], &from] }.concat();

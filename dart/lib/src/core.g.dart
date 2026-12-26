@@ -1,4 +1,4 @@
-// Written by `make core` from native/core. Change it there.
+// Written by `make`. Change it there.
 // ignore_for_file: type=lint
 part of '../uplink_core.dart';
 

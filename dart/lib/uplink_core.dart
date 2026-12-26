@@ -4,7 +4,7 @@
 /// One that gives a `Future` is worked out on a thread of the core's own, and may touch files. Several asked at once
 /// may be answered in any order. The rest are answered at once, on the thread that asked, and are short.
 ///
-/// Any of them can throw a [CoreRefusal]; docs/development/rust-core.md says how to add one.
+/// Any of them can throw a [CoreRefusal]; README.md says how to add one.
 library;
 
 import 'dart:typed_data';

@@ -35,7 +35,7 @@ struct Expected {
 
 #[test]
 fn finds_what_the_palette_shows() {
-    let fixture: Fixture = serde_json::from_str(include_str!("../fixtures/search_v1.json")).unwrap();
+    let fixture: Fixture = serde_json::from_str(include_str!("../vectors/search_v1.json")).unwrap();
     for case in fixture.snapshots {
         let search = search_open();
         let (mut ids, mut rows) = (Vec::new(), Vec::<Row>::new());

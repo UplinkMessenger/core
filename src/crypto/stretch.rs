@@ -48,7 +48,7 @@ mod tests {
 
     #[test]
     fn argon2_is_the_reference_implementations() {
-        let kept: serde_json::Value = serde_json::from_str(include_str!("../../../../test/vectors/argon2id.json")).unwrap();
+        let kept: serde_json::Value = serde_json::from_str(include_str!("../../vectors/argon2id.json")).unwrap();
         for one in kept["vectors"].as_array().unwrap() {
             let text = |name: &str| one[name].as_str().unwrap();
             let number = |name: &str| one[name].as_u64().unwrap() as u32;
