@@ -74,6 +74,22 @@ impl<'a> Asked<'a> {
         Some(Hit { place: place as u32, score, about, group: row.group, at: row.at, title: row.title })
     }
 
+    /// How well a text has all of it: 4 where it is that and no more, 3 where it begins with it, 2 where it is in it, and 0
+    /// where nothing was typed.
+    pub fn score_in(&self, text: &[u8]) -> Option<u8> {
+        let query = self.query.needle();
+        match () {
+            _ if query.is_empty() => Some(0),
+            _ if text == query => Some(4),
+            _ if text.starts_with(query) => Some(3),
+            _ => self.query.find(text).map(|_| 2),
+        }
+    }
+
+    pub fn words(&self) -> &[Finder<'a>] {
+        &self.words
+    }
+
     /// How well a row answers, and whether only what is said about it does.
     fn score(&self, matching: Matching, row: &SearchRow) -> Option<(u8, bool)> {
         let (text, about) = (row.text.as_bytes(), row.about.as_bytes());
@@ -81,11 +97,11 @@ impl<'a> Asked<'a> {
         let has = |all: &[u8], some: &Finder| some.find(all).is_some();
         let either = |some: &Finder| has(text, some) || has(about, some);
         let score = match matching {
-            Matching::Ranked | Matching::Every if query.is_empty() => 0,
-            Matching::Ranked | Matching::Every if text == query => 4,
-            Matching::Ranked | Matching::Every if text.starts_with(query) => 3,
-            Matching::Ranked | Matching::Every if has(text, &self.query) => 2,
-            Matching::Ranked | Matching::Every if self.words.iter().all(|word| has(about, word)) => 1,
+            Matching::Ranked | Matching::Every => match self.score_in(text) {
+                Some(score) => score,
+                None if self.words.iter().all(|word| has(about, word)) => 1,
+                None => return None,
+            },
             Matching::Phrase if row.group != 0 || either(&self.query) => 0,
             Matching::Words if self.words.iter().all(either) => self.words.first().is_some_and(|word| text.starts_with(word.needle())).into(),
             Matching::Menu => {

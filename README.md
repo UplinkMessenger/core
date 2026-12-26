@@ -59,6 +59,7 @@ Two things live in one so far: the order of the app's rail ([src/rail.rs](src/ra
 | [src/linked](src/linked/) | The chats of accounts at other apps: what is held, shown and kept of them, and which of them deserve an alert |
 | [src/talk](src/talk/) | Calls: who is in one and connected to whom, what rings, whispers, and the music played to it |
 | [src/shared_files](src/shared_files/) | The files that a space's people share and those an account keeps for itself: their list, files on their way up and down, a folder on a computer kept the same, and what two devices nearby hand each other |
+| [src/search](src/search/) | What someone looks for: messages among all that a device holds, people, settings and emoji, what a search is narrowed to, and the searches they saved |
 | [src/list](src/list/) | The list of all of a person's chats, whatever they came by: its order, its tabs, what is counted, and which chats are one person's |
 | [src/automod](src/automod/) | What in a text or a name breaks the rules of the space it is said in, however it is hidden |
 | [src/crypto](src/crypto/) | Keys, signatures, hashes and seals, for all of these |

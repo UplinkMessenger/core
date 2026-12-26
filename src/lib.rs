@@ -4,18 +4,18 @@
 //! Rust that knows of none of the three but the `calls!` it is listed in.
 #![deny(unsafe_code)]
 
-mod account;
 pub mod bindings;
 pub mod calls;
-mod chats;
-mod circles;
-mod crypto;
 #[allow(unsafe_code)]
 mod door;
 pub mod wire;
 
+mod account;
 mod automod;
 mod blocks;
+mod chats;
+mod circles;
+mod crypto;
 #[cfg(not(target_family = "wasm"))]
 mod database;
 mod files;
