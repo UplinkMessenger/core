@@ -22,6 +22,7 @@ mod files;
 mod json;
 mod linked;
 mod list;
+mod open_chat;
 mod packets;
 mod pictures;
 mod rail;

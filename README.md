@@ -53,6 +53,7 @@ Two things live in one so far: the order of the app's rail ([src/rail.rs](src/ra
 | [src/account](src/account/) | What one account's devices keep the same: which of two changes stays, and how the relay keeps it sealed |
 | [src/signed](src/signed/) | What an account signs for others to believe: where it lives, that it moved, whom it vouches for |
 | [src/chats](src/chats/) | Conversations with friends |
+| [src/open_chat](src/open_chat/) | One chat as it is read and written in, of any kind: the rows its messages make, where a message goes and what a failure does, and what waits for later |
 | [src/spaces](src/spaces/) | What is said in a space and who may say it, and what a device keeps of it |
 | [src/circles](src/circles/) | A circle's signed record, every change to it, and the keys its members share |
 | [src/linked](src/linked/) | The chats of accounts at other apps: what is held, shown and kept of them, and which of them deserve an alert |
