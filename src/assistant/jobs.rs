@@ -4,15 +4,16 @@ use super::Assistant;
 use super::desk::{Brought, Desk, Job, Kept};
 use super::dm::Chat;
 use super::engine::{finish, room};
-use super::run::{Do, End};
+use super::run::{Do, End, Run};
 use super::setup::Setup;
+use super::talk::{Stop, Talk, Turn};
 use crate::json::Json;
 use crate::running::Core;
 use crate::{calls, names, wire};
 use std::collections::BTreeMap;
 
 names! {
-    pub enum TaskStep { Begin, Bring, Keep, Close, Ask, LetGo, Save, Command, Restart, Interrupt, Edit, Browse, SendFiles, Over }
+    pub enum TaskStep { Begin, Bring, Keep, Close, Ask, LetGo, Save, Command, Restart, Interrupt, Edit, Browse, SendFiles, Over, Doing, Said, Hear }
     pub enum TaskEnd { Said, Stopped, AtBudget, AtSteps, Declined, NoKey, WrongKey, KeyRefused, NoCredit, Unreached, Unreadable, Refused }
 }
 wire! {
@@ -31,6 +32,20 @@ wire! {
         pub body: Vec<u8>,
         pub end: Option<TaskEnd>,
         pub status: u32,
+        pub cost: f64,
+    }
+    /// One conversation outside the device's own chats, such as a circle's fix.
+    pub struct TaskInput {
+        pub settings: String,
+        pub turns: Vec<u8>,
+        pub model: String,
+        pub effort: String,
+        pub system: String,
+        pub tools: String,
+        pub folder: String,
+        pub can_send: bool,
+        pub rounds: u32,
+        pub tries: u32,
     }
     pub struct TaskHistory {
         pub turns: Vec<u8>,
@@ -60,20 +75,35 @@ wire! {
 
 pub(super) struct Device {
     desk: Desk,
+    separate: Option<Run>,
     next: u32,
     pending: BTreeMap<String, u32>,
     ends: BTreeMap<String, End>,
 }
 
 impl Device {
+    fn new(desk: Desk) -> Self {
+        Self { desk, separate: None, next: u32::from_le_bytes(crate::crypto::random()), pending: BTreeMap::new(), ends: BTreeMap::new() }
+    }
+
+    fn run(&mut self, task: &str) -> Option<&mut Run> {
+        if task.is_empty() { self.separate.as_mut() } else { self.desk.run(task) }
+    }
+
     pub(super) fn look(&mut self, chat: &mut Chat, now: i64) -> (Vec<TaskJob>, Option<i64>) {
+        if let Some(run) = &mut self.separate {
+            run.wake(now);
+            let next = run.next();
+            let jobs = std::mem::take(&mut run.dos).into_iter().map(|it| self.job(String::new(), Job::Do(it), chat.assistant)).collect();
+            return (jobs, next);
+        }
         self.desk.look(chat, now);
         let jobs = std::mem::take(&mut self.desk.jobs).into_iter().map(|(task, job)| self.job(task, job, chat.assistant)).collect();
         (jobs, self.desk.next(chat, now))
     }
 
     fn history(&mut self, task: &str) -> Vec<u8> {
-        let Some(run) = self.desk.run(task) else { return Vec::new() };
+        let Some(run) = self.run(task) else { return Vec::new() };
         let mut out = String::from("[");
         for (i, turn) in run.turns.iter().enumerate() {
             if i > 0 {
@@ -88,7 +118,8 @@ impl Device {
     fn job(&mut self, task: String, job: Job, who: Assistant) -> TaskJob {
         self.next = self.next.wrapping_add(1);
         let id = TaskStepId { who, task: task.clone(), number: self.next };
-        let mut out = TaskJob { id, step: TaskStep::Begin, words: String::new(), args: Vec::new(), body: Vec::new(), end: None, status: 0 };
+        let mut out =
+            TaskJob { id, step: TaskStep::Begin, words: String::new(), args: Vec::new(), body: Vec::new(), end: None, status: 0, cost: 0.0 };
         out.step = match job {
             Job::Begin => TaskStep::Begin,
             Job::Bring(ids) => {
@@ -166,14 +197,26 @@ impl Device {
                             TaskEnd::Refused
                         }
                     });
-                    self.ends.insert(task.clone(), end);
-                    out.body = self.history(&task);
+                    if let Some(run) = &self.separate {
+                        out.cost = run.cost;
+                    } else {
+                        self.ends.insert(task.clone(), end);
+                        out.body = self.history(&task);
+                    }
                     TaskStep::Over
                 }
-                Do::Doing(_) | Do::Said(_) | Do::Hear => unreachable!("the desk does this"),
+                Do::Doing(words) => {
+                    out.words = words;
+                    TaskStep::Doing
+                }
+                Do::Said(words) => {
+                    out.words = words;
+                    TaskStep::Said
+                }
+                Do::Hear => TaskStep::Hear,
             },
         };
-        if !matches!(out.step, TaskStep::Keep | TaskStep::Save | TaskStep::Interrupt | TaskStep::Close) {
+        if !matches!(out.step, TaskStep::Keep | TaskStep::Save | TaskStep::Interrupt | TaskStep::Close | TaskStep::Doing | TaskStep::Said) {
             self.pending.insert(task, self.next);
         }
         out
@@ -205,6 +248,41 @@ fn list(text: &str) -> Vec<Json> {
 
 calls! {
     now {
+        /// The provider's full name for the model in settings.
+        pub fn assistant_model(who: Assistant, name: &str) -> String {
+            who.model_id(name).to_owned()
+        }
+        /// The charge for one reply, including reads from the provider's cache.
+        pub fn assistant_cost(who: Assistant, model: &str, usage: &str) -> f64 {
+            let talk = Talk { assistant: who, model: model.into(), effort: String::new(), system: String::new(), tools: vec![] };
+            talk.cost(&Turn { content: vec![], stop: Stop::Said, model: None, usage: Json::read(usage).unwrap_or(Json::Null) })
+        }
+        /// The tools in a new or resumed task.
+        pub fn assistant_tools(old: bool, browser: bool) -> String {
+            Json::List(super::tools::tools(old, browser)).to_string()
+        }
+        /// Prepare a saved conversation before asking again. Nothing comes back if it is unchanged.
+        pub fn assistant_trim(messages: &str, pictures: bool) -> Option<String> {
+            let mut turns = list(messages);
+            let changed = if pictures { super::turns::leave_out_pictures(&mut turns) } else { super::turns::drop_empty(&mut turns) };
+            changed.then(|| Json::List(turns).to_string())
+        }
+        /// A non-streaming request for an answer in a circle.
+        pub fn codex_question(model: &str, effort: &str, system: &str, messages: &str, tools: &str, most: i64) -> String {
+            let talk = Talk { assistant: Assistant::Codex, model: model.into(), effort: effort.into(), system: system.into(), tools: list(tools) };
+            super::openai::request(&talk, &list(messages), most, false)
+        }
+        /// A reply in the same shape as a circle's other conversations.
+        pub fn codex_reply(body: &str) -> Option<String> {
+            let answer = super::openai::turn(&Json::read(body)?)?;
+            let stop = match answer.stop {
+                Stop::TooLong => "max_tokens",
+                Stop::Declined => "refusal",
+                Stop::Said if answer.calls().next().is_some() => "tool_use",
+                Stop::Said => "end_turn",
+            };
+            Some(crate::json!({"content":answer.content, "stop_reason":stop,"usage":answer.usage,"model":answer.model}).to_string())
+        }
         /// Checks the service before a key is put into a request.
         pub fn assistant_wrong_key(who: Assistant, key: &str) -> bool {
             who.is_for_another(key)
@@ -213,10 +291,6 @@ calls! {
         pub fn assistant_system(who: Assistant, settings: &str, folder: &str, task: &str, tools: &str, request: &str) -> String {
             let setup = Setup::read(who, &Json::read(settings).unwrap_or(Json::Null));
             super::told::system(&setup, folder, task, &list(tools), request)
-        }
-        /// The beginning and end of unusually long output.
-        pub fn assistant_cut(words: &str, most: u32) -> String {
-            super::tools::cut(words, most as usize)
         }
         /// A short description of what the computer is doing.
         pub fn assistant_doing(tool: &str, input: &str, browser: bool) -> String {
@@ -267,6 +341,42 @@ calls! {
         }
     }
     turn {
+        /// A single task with its own tools and conversation, isolated from the person's private chats.
+        pub fn assistant_work(core: &mut Core, who: Assistant, input: TaskInput) -> bool {
+            if who == Assistant::Local || room(core, who).is_some() { return false; }
+            super::engine::assistant_begin(core, who, "");
+            let setup = Setup::read(who, &Json::read(&input.settings).unwrap_or(Json::Null));
+            let talk = Talk::new(&setup, &input.model, &input.effort, input.system, list(&input.tools));
+            let turns = std::str::from_utf8(&input.turns).map(list).unwrap_or_default();
+            let mut run = Run::new(turns, talk, setup.clone(), &input.folder, input.can_send);
+            run.rounds = input.rounds.min(250);
+            run.tries = input.tries.min(8);
+            let mut device = Device::new(Desk::new("", setup));
+            device.separate = Some(run);
+            if let Some(it) = room(core, who) {
+                it.desk = Some(device);
+                finish(core, who);
+                return true;
+            }
+            false
+        }
+        /// New words or cancellation during a separate task.
+        pub fn assistant_poke(core: &mut Core, id: TaskStepId, stop: bool) {
+            take(core, &id, false, |device, _, _| {
+                if let Some(run) = &mut device.separate {
+                    if stop { run.stop(); } else { run.poke(); }
+                }
+            });
+            finish(core, id.who);
+        }
+        /// What was written since the last step.
+        pub fn assistant_told(core: &mut Core, id: TaskStepId, words: Vec<String>, pictures: &str) {
+            take(core, &id, true, |device, _, _| {
+                if let Some(run) = &mut device.separate {
+                    run.told(&words, list(pictures));
+                }
+            });
+        }
         /// This computer starts taking tasks, or has new settings.
         pub fn assistant_desk(core: &mut Core, who: Assistant, device: &str, settings: &str, has_key: bool, times: DeskTimes) {
             let now = core.now;
@@ -276,15 +386,7 @@ calls! {
             if let Some(it) = room(core, who) {
                 let setup = Setup::read(who, &Json::read(settings).unwrap_or(Json::Null));
                 let is_new = it.desk.is_none();
-                let desk = &mut it
-                    .desk
-                    .get_or_insert_with(|| Device {
-                        desk: Desk::new(device, setup.clone()),
-                        next: u32::from_le_bytes(crate::crypto::random()),
-                        pending: BTreeMap::new(),
-                        ends: BTreeMap::new(),
-                    })
-                    .desk;
+                let desk = &mut it.desk.get_or_insert_with(|| Device::new(Desk::new(device, setup.clone()))).desk;
                 desk.setup = setup;
                 desk.claim_wait = times.claim.clamp(0, 1500);
                 desk.beat = times.beat.clamp(1, 20_000);
@@ -336,7 +438,7 @@ calls! {
         /// A piece of a response. Only the first piece needs the status code.
         pub fn assistant_answer(core: &mut Core, id: TaskStepId, status: Option<u32>, bytes: &[u8], done: bool, lost: bool, retry: Option<i64>) {
             take(core, &id, done, |device, _, now| {
-                if let Some(run) = device.desk.run(&id.task) {
+                if let Some(run) = device.run(&id.task) {
                     if let Some(status) = status {
                         run.answered(status as u16);
                     }
@@ -354,7 +456,7 @@ calls! {
         /// With a command, error says if the shell was interrupted while it ran.
         pub fn assistant_used(core: &mut Core, id: TaskStepId, content: &str, error: bool, code: Option<i64>) {
             take(core, &id, true, |device, _, _| {
-                if let Some(run) = device.desk.run(&id.task) {
+                if let Some(run) = device.run(&id.task) {
                     if let Some(code) = code {
                         run.shell_result(code, content, error);
                     } else {
@@ -374,5 +476,68 @@ calls! {
                 device.desk.over(&id.task, &end, words, chat, now);
             });
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::running::{QUESTIONS, tests::Device};
+    use crate::wire::{In, Take};
+
+    fn input() -> TaskInput {
+        TaskInput {
+            settings: r#"{"push":false}"#.into(),
+            turns: br#"[{"role":"user","content":"Read a local file"}]"#.to_vec(),
+            model: "gpt-5.5".into(),
+            effort: "low".into(),
+            system: "An isolated task".into(),
+            tools: assistant_tools(true, false),
+            folder: "/fixture".into(),
+            can_send: false,
+            rounds: 10,
+            tries: 1,
+        }
+    }
+
+    fn jobs(it: &mut Device) -> Vec<TaskJob> {
+        std::mem::take(&mut it.asked)
+            .iter()
+            .map(|ask| {
+                assert_eq!(QUESTIONS[ask.question as usize].name, "assistant_job");
+                let mut read = In::new(&ask.given);
+                assert_eq!(Assistant::take(&mut read), Some(Assistant::Codex));
+                TaskJob::take(&mut read).unwrap()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_circles_fix_never_takes_the_place_of_a_private_chat() {
+        let mut it = Device::new([]);
+        it.turn(|core| super::super::engine::assistant_begin(core, Assistant::Codex, "owner"));
+        assert!(!it.turn(|core| assistant_work(core, Assistant::Codex, input())));
+        assert!(jobs(&mut it).is_empty());
+    }
+
+    #[test]
+    fn a_separate_task_has_its_own_instructions_tools_and_cost() {
+        let mut it = Device::new([]);
+        assert!(it.turn(|core| assistant_work(core, Assistant::Codex, input())));
+        let ask = jobs(&mut it).pop().unwrap();
+        assert_eq!(ask.step, TaskStep::Ask);
+        let sent = Json::read(std::str::from_utf8(&ask.body).unwrap()).unwrap();
+        assert_eq!(sent.get_str("instructions"), Some("An isolated task"));
+        assert_eq!(sent.get("tools").unwrap().list().unwrap().len(), 2);
+        assert_eq!(ask.args[0], "Authorization");
+        let body = br#"{"usage":{"input_tokens":2000},"output":[{"type":"message","content":[{"type":"output_text","text":"Ready"}]}]}"#;
+        it.turn(|core| assistant_answer(core, ask.id, Some(200), body, true, false, None));
+        let mut got = jobs(&mut it);
+        assert_eq!(got[0].step, TaskStep::Save);
+        let over = got.pop().unwrap();
+        assert_eq!(over.end, Some(TaskEnd::Said));
+        assert_eq!(over.words, "Ready");
+        assert!((over.cost - 0.01).abs() < 0.000001);
+        assert!(!it.kept("codex_dm").contains("Ready"));
     }
 }

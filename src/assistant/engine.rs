@@ -12,6 +12,18 @@ use crate::{calls, wire};
 use std::collections::BTreeSet;
 
 wire! {
+    pub struct LocalWord {
+        pub role: String,
+        pub content: String,
+    }
+    pub struct LocalToken {
+        pub text: String,
+        pub done: bool,
+    }
+    pub struct LocalDownload {
+        pub percent: Option<u32>,
+        pub done: bool,
+    }
     pub struct AssistantDraft<'a> {
         pub text: &'a str,
         pub root: Option<&'a str>,
@@ -218,6 +230,28 @@ pub(super) fn finish(core: &mut Core, who: Assistant) {
 
 calls! {
     now {
+        /// The progress of a model download.
+        pub fn local_download(line: &str) -> Option<LocalDownload> {
+            match local::pulled(line) {
+                local::Pulled::Part(percent) => Some(LocalDownload { percent: percent.map(u32::from), done: false }),
+                local::Pulled::All => Some(LocalDownload { percent: None, done: true }),
+                local::Pulled::Failed => None,
+            }
+        }
+        /// Words received from the local model.
+        pub fn local_token(line: &str) -> Option<LocalToken> {
+            let (text, done) = local::token(&Json::read(line)?)?;
+            Some(LocalToken { text, done })
+        }
+        /// A conversation with a model verified by the loopback client.
+        pub fn local_chat(tag: &str, messages: Vec<LocalWord>, context: Option<i64>) -> Option<String> {
+            let turns: Vec<_> = messages.iter().map(|it| (it.role.as_str(), it.content.as_str())).collect();
+            local::Question::new(tag, &turns, context, true).ok().map(|it| it.chat)
+        }
+        /// A short question without the conversation or any tools.
+        pub fn local_summary(system: &str, words: &str, threads: Option<i64>) -> String {
+            local::Question::summary(system, words, threads, true).map(|it| it.chat).unwrap_or_default()
+        }
         /// Which models in the list are installed here.
         pub fn local_installed(tags: &str) -> Vec<String> {
             local::installed(&Json::read(tags).unwrap_or(Json::Null))
@@ -233,6 +267,10 @@ calls! {
         /// Whether this key is of the right form for this service.
         pub fn assistant_accepts(who: Assistant, key: &str) -> bool {
             who.accepts(key)
+        }
+        /// The desk settings used both for drawing the switches and when working on a task.
+        pub fn assistant_settings(who: Assistant, settings: &str) -> String {
+            Setup::read(who, &Json::read(settings).unwrap_or(Json::Null)).json().to_string()
         }
         /// What this computer may not do.
         pub fn assistant_refusal(who: Assistant, settings: &str, command: &str) -> Option<String> {
