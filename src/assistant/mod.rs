@@ -9,10 +9,16 @@ mod carry;
 mod database;
 mod desk;
 mod dm;
+mod engine;
+pub mod jobs;
+mod outside;
+pub use dm::TaskWay;
+pub use engine::{Assistants, CALLS};
 #[cfg(not(target_family = "wasm"))]
 mod editor;
 mod local;
 mod openai;
+pub mod painting;
 mod pictures;
 mod run;
 #[cfg(test)]
@@ -30,17 +36,16 @@ mod views;
 #[cfg(not(target_family = "wasm"))]
 pub use database::TABLES;
 
+crate::names! {
 /// Whose model it is. Each has a chat, a set of keys and a folder of its own.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Assistant {
     Claude,
     Codex,
     Local,
 }
 
+}
 impl Assistant {
-    pub const ALL: [Self; 3] = [Self::Claude, Self::Codex, Self::Local];
-
     /// Its name in what is sent and kept.
     pub fn name(self) -> &'static str {
         ["claude", "codex", "local"][self as usize]

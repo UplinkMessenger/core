@@ -616,7 +616,7 @@ mod tests {
             assert_eq!((Assistant::Claude.accepts(&key), Assistant::Codex.accepts(&key)), (row.is_at(2), row.is_at(3)), "{row}");
         }
         for (name, row) in super::super::tests::recorded("names").members() {
-            let it = Assistant::ALL.into_iter().find(|it| it.name() == name).unwrap();
+            let it = Assistant::ALL.iter().find(|it| it.name() == name).unwrap();
             let own: [Json; 4] = [it.label().into(), it.models().to_vec().into(), it.efforts().to_vec().into(), it.default_model().into()];
             assert_eq!(own.each_ref(), [0, 3, 4, 5].map(|at| row.nth(at)));
         }

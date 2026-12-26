@@ -50,7 +50,7 @@ pub enum LocalProblem {
 /// A question to a model, which begins with whether it is on this computer, and stays there.
 pub struct Question {
     tag: String,
-    chat: String,
+    pub(super) chat: String,
     step: Step,
     lines: Lines,
     said: String,
@@ -177,7 +177,7 @@ impl Question {
 }
 
 /// Whether Ollama runs it itself, and doesn't pass it on.
-fn is_here(model: &Json) -> bool {
+pub(super) fn is_here(model: &Json) -> bool {
     ["remote_host", "remote_model"].iter().all(|key| model.get(key).is_none_or(Json::is_null))
 }
 
