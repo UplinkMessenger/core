@@ -2,7 +2,7 @@
 
 What [Uplink](https://github.com/UplinkMessenger/Uplink) knows and does, in one Rust library, for any screen to sit on. The app's screens are Flutter. A command line, a native app or a widget could use the same core, because nothing in here knows what draws it.
 
-It is being moved out of the app's Dart piece by piece. So far it has the keys and seals, search, conversations with friends, pictures, recordings, file sealing, updates, and the rules for texts from strangers. [The plan](https://github.com/UplinkMessenger/Uplink/blob/claude/rust-core/docs/development/rust-core-plan.md) says what comes next.
+It is being moved out of the app's Dart piece by piece. So far the app asks it for keys and seals, search, conversations with friends, pictures, recordings, file sealing, updates, and the rules for texts from strangers. The rules of the network, spaces and circles are here too, and the app is being switched to them. [The plan](https://github.com/UplinkMessenger/Uplink/blob/claude/rust-core/docs/development/rust-core-plan.md) says what comes next.
 
 ```sh
 make          # writes the Dart side again and runs the tests
@@ -43,6 +43,19 @@ What has to be remembered lives in a [`Core`](src/running.rs). An app has one, a
 So the same turns in the same order always end the same way, and a test can play days of them in a moment. A turn that fails takes with it all that core knew. The app opens it again from what was kept, and its watches go on.
 
 Two things live in one so far: the order of the app's rail ([src/rail.rs](src/rail.rs)), and conversations with friends ([src/chats](src/chats/)).
+
+### Where things are
+
+| Folder | What it knows |
+| --- | --- |
+| [src/packets](src/packets/) | What goes from one device to another: how it is sealed, cut and joined, and what came before |
+| [src/relays](src/relays/) | A connection to a relay, which relays there are, and which to use |
+| [src/signed](src/signed/) | What an account signs for others to believe: where it lives, that it moved, whom it vouches for |
+| [src/chats](src/chats/) | Conversations with friends |
+| [src/spaces](src/spaces/) | What is said in a space and who may say it, and what a device keeps of it |
+| [src/circles](src/circles/) | A circle's signed record, every change to it, and the keys its members share |
+| [src/crypto](src/crypto/) | Keys, signatures, hashes and seals, for all of these |
+| [src/database.rs](src/database.rs) | One file on a device, in which each of these has tables of its own. What a turn changes is kept together or not at all |
 
 ### Adding to it
 
