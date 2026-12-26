@@ -2,7 +2,9 @@ use super::super::amount::Amount;
 use super::super::cards::{Card, Money, Payment};
 use super::super::chain::{Asset, MON, STARDUST, STARDUST_TOKEN, TEST_MON, USDC, Way, moved_inside};
 use super::super::connect::{self, Connect, SIGN};
-use super::super::payments::{Call, Do, Order, Payments, Quote, Signed, Stands, State, claim_of};
+use super::super::payments::{Do, Order, PaymentStands, Payments, Quote, Signed, State, claim_of};
+use super::super::shown::Shown;
+use super::super::stardust::signed::{deposit, whole};
 use super::super::told::{Ask, Why};
 use super::connect::{Phone, WALLET};
 use super::*;
@@ -169,7 +171,7 @@ fn over(id: i64, why: Why) -> Do {
 }
 /// The hash of what the person agreed to, once it is signed.
 fn hash_of(quote: &Quote) -> String {
-    let signature = super::super::tx::read_signature(text(&signed(&quote.tx.hash_to_sign()))).unwrap();
+    let signature = super::super::tx::read_signature(text(&signed(&super::super::tx::keccak(&quote.bytes)))).unwrap();
     quote.tx.signed(&signature).1
 }
 
@@ -180,11 +182,12 @@ fn the_person_sees_what_it_costs_before_anything_is_signed() {
     let id = host.send(&TEST_MON, 1000);
     assert_eq!(host.done(), [over(id, Why::Declined)]);
     assert!(host.log.contains(&"agree".into()) && !host.log.iter().any(|it| it == "sign" || it == "eth_sendRawTransaction"));
-    let Quote { tx, fee, held, order } = host.quotes.pop().unwrap();
+    let Quote { tx, fee, held, shown, bytes, .. } = host.quotes.pop().unwrap();
     // Twice what gas costs now, and what is given on top.
     assert_eq!((tx.gas, tx.most, tx.nonce), (21_000.into(), 202.into(), 7.into()));
     assert_eq!((fee, tx.most_fee(), held.digits()), ((21_000 * 102).into(), Some((21_000 * 202).into()), "1000000000000000000".into()));
-    assert_eq!((tx.to.as_str(), tx.value, order.money.to.as_str()), (MAYA, 1000.into(), MAYA));
+    assert_eq!((tx.to.as_str(), tx.value, &bytes), (MAYA, 1000.into(), &tx.unsigned()));
+    assert_eq!(shown, Shown { asset: &TEST_MON, to: MAYA.into(), value: 1000.into(), what: "" });
     assert_eq!(host.waits(), 0);
 }
 
@@ -199,23 +202,23 @@ fn a_payment_is_kept_before_it_leaves_the_device() {
     // It goes by the hash made here, whatever the server answers.
     let hash = hash_of(&host.quotes[0]);
     let card = card(&order(&TEST_MON, 1000), &hash);
-    let written = Do::Write { chat: "@maya".into(), card: Card::Payment(card.clone()).write() };
-    assert_eq!(host.done(), [Do::Payment(id, State::Sent(hash)), written, Do::Card(claim_of(&card), Stands::Awaited)]);
+    let written = Do::Write { id, hash: hash.clone(), chat: "@maya".into(), card: Card::Payment(card.clone()).write() };
+    assert_eq!(host.done(), [Do::Payment(id, State::Sent(hash)), written, Do::Card(claim_of(&card), PaymentStands::Awaited)]);
 
     // It is followed over a restart until it is deep enough, and its card isn't written again.
     host.restart();
     assert_eq!((host.done().len(), host.waits()), (1, 1));
     host.takes(MAYA, 1000, 2);
     host.wait(NOW + 10_000);
-    assert_eq!(host.done(), [Do::Card(claim_of(&card), Stands::There)]);
+    assert_eq!(host.done(), [Do::Card(claim_of(&card), PaymentStands::There)]);
     host.takes(MAYA, 1000, 3);
     host.wait(NOW + 20_000);
-    assert_eq!(host.done(), [Do::Card(claim_of(&card), Stands::In), Do::Payment(id, State::Stands(Stands::In))]);
+    assert_eq!(host.done(), [Do::Card(claim_of(&card), PaymentStands::Confirmed), Do::Payment(id, State::Stands(PaymentStands::Confirmed))]);
     assert_eq!((host.waits(), host.it.next()), (0, None));
     // And a card that was found true stays so without asking.
     host.restart();
     host.it.check(&card, host.now + DAY);
-    assert_eq!((host.it.stands(&claim_of(&card)), host.it.take()), (Stands::In, vec![]));
+    assert_eq!((host.it.stands(&claim_of(&card)), host.it.take()), (PaymentStands::Confirmed, vec![]));
 }
 
 #[test]
@@ -225,7 +228,7 @@ fn a_payment_that_nobody_answered_for_is_not_sent_again_but_looked_for() {
     let id = host.send(&TEST_MON, 1000);
     assert_eq!(
         host.done(),
-        [Do::Payment(id, State::Unsure), Do::Card(claim_of(&card(&order(&TEST_MON, 1000), &hash_of(&host.quotes[0]))), Stands::Awaited)]
+        [Do::Payment(id, State::Unsure), Do::Card(claim_of(&card(&order(&TEST_MON, 1000), &hash_of(&host.quotes[0]))), PaymentStands::Awaited)]
     );
     host.restart();
     host.done();
@@ -269,7 +272,7 @@ fn a_payment_whose_place_another_took_is_replaced() {
     assert_eq!(host.done(), []);
     host.chain.insert("eth_getTransactionCount", "0x8".into());
     host.wait(NOW + 2 * MINUTE);
-    assert_eq!(host.done().pop(), Some(Do::Payment(id, State::Stands(Stands::Replaced))));
+    assert_eq!(host.done().pop(), Some(Do::Payment(id, State::Stands(PaymentStands::Replaced))));
     assert_eq!((host.waits(), host.it.next()), (0, None));
 }
 
@@ -293,7 +296,7 @@ fn a_payment_that_came_in_between_two_questions_is_not_replaced() {
     assert_eq!((host.done(), host.waits()), (vec![], 1));
     host.takes(MAYA, 1000, 3);
     host.wait(NOW + 2 * MINUTE);
-    assert_eq!(host.done().pop(), Some(Do::Payment(id, State::Stands(Stands::In))));
+    assert_eq!(host.done().pop(), Some(Do::Payment(id, State::Stands(PaymentStands::Confirmed))));
 }
 
 #[test]
@@ -304,7 +307,7 @@ fn a_payment_that_never_shows_up_is_missing_and_followed_for_a_day() {
     host.wait(NOW + 9 * MINUTE);
     host.done();
     host.wait(NOW + 11 * MINUTE);
-    assert!(matches!(host.done()[..], [Do::Card(_, Stands::Missing)]));
+    assert!(matches!(host.done()[..], [Do::Card(_, PaymentStands::Missing)]));
     host.log.clear();
     host.wait(NOW + DAY);
     // Seldom by then.
@@ -321,7 +324,7 @@ fn a_payment_that_failed_in_its_block_moved_nothing() {
     host.takes(MAYA, 1000, 5);
     host.chain.insert("eth_getTransactionReceipt", json!({"status": "0x0", "blockNumber": "0x5", "logs": json!([])}));
     host.wait(NOW + MINUTE);
-    assert_eq!(host.done().pop(), Some(Do::Payment(id, State::Stands(Stands::Failed))));
+    assert_eq!(host.done().pop(), Some(Do::Payment(id, State::Stands(PaymentStands::Failed))));
 }
 
 #[test]
@@ -378,18 +381,28 @@ fn a_wallet_that_holds_too_little_is_not_asked_to_sign() {
 fn a_contract_is_called_as_was_shown_from_the_own_wallet_alone() {
     let mut host = Host::connected();
     host.chain.insert("eth_sendRawTransaction", HASH.into());
-    let call = Call { contract: STARDUST_TOKEN.into(), data: "0x1234".into(), what: "deposit".into() };
-    let money = Money { to: "Uplink".into(), ..order(&STARDUST, 5).money };
-    let id = host.it.send(Order { money, chat: String::new(), request: None, call: Some(call) }, NOW).unwrap();
+    let data = deposit([7; 32], 5).unwrap();
+    let id = host.it.send(Order::call(STARDUST_TOKEN, data.clone()).unwrap(), NOW).unwrap();
     host.go();
     let quote = &host.quotes[0];
-    assert_eq!((quote.tx.to.as_str(), quote.tx.data.as_str(), quote.tx.value, quote.tx.chain), (STARDUST_TOKEN, "0x1234", 0.into(), 10143));
-    assert_eq!(quote.order.money.to, "Uplink");
+    assert_eq!((quote.tx.to.as_str(), quote.tx.data.as_str(), quote.tx.value, quote.tx.chain), (STARDUST_TOKEN, &*data, 0.into(), 10143));
+    assert_eq!(quote.shown, Shown { asset: &STARDUST, to: STARDUST_TOKEN.into(), value: whole(5).unwrap(), what: "deposit" });
     // No card is written of it. It is kept, and in once it went through, whatever moved.
     assert_eq!(host.done()[0], Do::Payment(id, State::Sent(hash_of(&host.quotes[0]))));
     host.takes(STARDUST_TOKEN, 0, 9);
     host.restart();
-    assert_eq!(host.done().pop(), Some(Do::Payment(id, State::Stands(Stands::In))));
+    assert_eq!(host.done().pop(), Some(Do::Payment(id, State::Stands(PaymentStands::Confirmed))));
+}
+
+#[test]
+fn what_is_not_what_was_asked_for_is_never_shown() {
+    let mut host = Host::new();
+    let mut other = Order::call(STARDUST_TOKEN, deposit([7; 32], 5).unwrap()).unwrap();
+    other.money.value = whole(4).unwrap();
+    let id = host.it.send(other, NOW).unwrap();
+    host.go();
+    assert_eq!((host.done(), host.quotes.len()), (vec![over(id, Why::Silent)], 0));
+    assert!(!host.log.contains(&"sign".into()));
 }
 
 #[test]
@@ -425,13 +438,16 @@ fn a_connected_wallet_is_asked_once_it_is_kept_what_for() {
     assert_eq!(host.log[..3], ["eth_getCode", "keep", "irn_publish"]);
     let card = Card::Payment(card(&order(&MON, 5), HASH)).write();
     let done = host.done();
-    assert_eq!(done[..3], [Do::Payment(id, State::Asked), Do::Payment(id, State::Sent(HASH.into())), Do::Write { chat: "@maya".into(), card }]);
+    assert_eq!(
+        done[..3],
+        [Do::Payment(id, State::Asked), Do::Payment(id, State::Sent(HASH.into())), Do::Write { id, hash: HASH.into(), chat: "@maya".into(), card }]
+    );
     // It says what it will: only the chain's word ends it.
     assert_eq!(host.waits(), 1);
     host.takes(OWN, 5, 9);
     host.chain.insert("debug_traceTransaction", json!({"type": "CALL", "to": OWN, "value": "0x5"}));
     host.wait(NOW + MINUTE);
-    assert_eq!(host.done().pop(), Some(Do::Payment(id, State::Stands(Stands::Unmatched))));
+    assert_eq!(host.done().pop(), Some(Do::Payment(id, State::Stands(PaymentStands::Unmatched))));
 }
 
 #[test]
@@ -496,7 +512,7 @@ fn a_late_yes_still_writes_its_card() {
     host.phone.held.push(at(at(&frame, "params"), "data").clone());
     host.restart();
     let card = Card::Payment(card(&order(&USDC, 5), HASH)).write();
-    assert_eq!(host.done()[..2], [Do::Payment(id, State::Sent(HASH.into())), Do::Write { chat: "@maya".into(), card }]);
+    assert_eq!(host.done()[..2], [Do::Payment(id, State::Sent(HASH.into())), Do::Write { id, hash: HASH.into(), chat: "@maya".into(), card }]);
     // Asked for longer ago than fifteen minutes, it isn't waited for.
     let mut host = Host::connected();
     host.send(&USDC, 5);
@@ -534,7 +550,7 @@ fn a_text_is_signed_by_the_wallet_in_use() {
     host.phone.says = Some(("result", "0xab".into()));
     let id = host.it.sign_text("hello", NOW).unwrap();
     host.go();
-    assert_eq!(host.done(), [Do::Signed(id, Err(Why::Silent))]);
+    assert_eq!(host.done(), [Do::Signed(id, Err(Why::Refused(String::new())))]);
 
     // One connected before it was asked to sign must be connected again.
     let mut host = Host::new();
@@ -546,11 +562,11 @@ fn a_text_is_signed_by_the_wallet_in_use() {
 #[test]
 fn what_a_wallet_holds_is_asked_where_it_is() {
     let mut host = Host::new();
-    host.it.ask_held(&TEST_MON, NOW);
-    host.it.ask_held(&MON, NOW);
+    host.it.ask_held(1, &TEST_MON, NOW);
+    host.it.ask_held(2, &MON, NOW);
     host.go();
     let done = host.done();
-    assert!(done.contains(&Do::Holds(&TEST_MON, Some(1_000_000_000_000_000_000.into()))) && done.contains(&Do::Holds(&MON, None)));
+    assert!(done.contains(&Do::Holds(1, Ok(1_000_000_000_000_000_000.into()))) && done.contains(&Do::Holds(2, Err(Why::NoAccount))));
 }
 
 #[test]
@@ -570,7 +586,7 @@ fn another_server_is_asked_where_one_says_nothing() {
     }
     assert_eq!(servers, MON.chain.servers);
     // It isn't known then, and asked again in a while, and not before.
-    assert_eq!(it.stands(&claim_of(&card(&order(&MON, 5), HASH))), Stands::Unknown);
+    assert_eq!(it.stands(&claim_of(&card(&order(&MON, 5), HASH))), PaymentStands::Unknown);
     it.check(&card(&order(&MON, 5), HASH), NOW + 3_999);
     assert_eq!(it.take(), []);
     it.check(&card(&order(&MON, 5), HASH), NOW + 4_000);
@@ -599,7 +615,7 @@ fn what_one_server_said_is_more_than_that_another_was_silent() {
         it.stands(&claim_of(&card))
     };
     // A chain that tells of no calls inside leaves the card unproved. One that wasn't reached leaves it as it was.
-    assert_eq!((stands(Some("no such method")), stands(None)), (Stands::Unmatched, Stands::Unknown));
+    assert_eq!((stands(Some("no such method")), stands(None)), (PaymentStands::Unmatched, PaymentStands::Unknown));
 }
 
 #[test]
@@ -613,7 +629,7 @@ fn only_so_many_cards_are_looked_up_at_a_time() {
         it.take();
     }
     let stands = [0, 1, 500].map(|at: usize| it.stands(&claim_of(&cards[at])));
-    assert_eq!(stands, [Stands::Unknown, Stands::Awaited, Stands::Awaited]);
+    assert_eq!(stands, [PaymentStands::Unknown, PaymentStands::Awaited, PaymentStands::Awaited]);
 }
 
 /// The shape of what is said: what is random or of its time stands as one mark.

@@ -4,7 +4,6 @@ use super::*;
 use crate::crypto::curve25519::shared_public;
 use crate::crypto::tests::fix;
 use crate::json;
-use crate::relays::address::escaped;
 use crate::time::{DAY, HOUR};
 
 /// What whoever runs the connection hears of the line.
@@ -301,8 +300,6 @@ fn a_pairing_that_nobody_takes_ends_in_five_minutes() {
     let mut line = Line::new();
     line.phone.agrees = false;
     line.pair();
-    let link = line.it.link().unwrap();
-    assert_eq!(line.it.link_in("https://wallet.example/app"), Some(format!("https://wallet.example/app/wc?uri={}", escaped(&link))));
     line.wait(NOW + 299_000);
     assert_eq!(line.done(), []);
     line.wait(NOW + 300_000);

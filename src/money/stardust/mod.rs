@@ -6,9 +6,8 @@ pub mod relay;
 pub mod signed;
 pub mod tips;
 
-use super::cards::Money;
-use super::chain::{Fault, OWN, STARDUST, STARDUST_TOKEN, same_address};
-use super::payments::{Call, Order};
+use super::chain::{Fault, OWN, STARDUST_TOKEN, same_address};
+use super::payments::Order;
 use super::told::{Ask, Halt, Runs, Told, Why};
 use super::tx::{hexed, text_hash};
 use crate::crypto::random;
@@ -98,8 +97,6 @@ pub enum Do {
     Answer(u64, Result<Json, Why>),
     /// The account's Stardust isn't as the relay last said: it is to be asked for ([`Request::account`]).
     Changed,
-    /// More tips are known to be paid.
-    Tips,
 }
 
 enum Job {
@@ -156,11 +153,11 @@ impl Stardust {
     }
     /// When [`Self::tick`] is due.
     pub fn next(&self) -> Option<i64> {
-        self.runs.wake().into_iter().chain(self.tips.ask_at).min()
+        self.runs.wake().into_iter().chain(self.tips.next()).min()
     }
     pub fn tick(&mut self, now: i64) {
-        while self.tips.ask_at.is_some_and(|at| at <= now) {
-            let some = self.tips.take_wanted();
+        while self.tips.next().is_some_and(|at| at <= now) {
+            let some = self.tips.take_wanted(now);
             self.start(Job::Tips(some), now);
         }
         for number in self.runs.numbers() {
@@ -180,12 +177,20 @@ impl Stardust {
         self.said = said;
         self.link_unasked(now);
     }
-    pub fn on_chain(&self) -> Option<&OnChain> {
-        self.said.as_ref()
-    }
     /// Whether what this device holds the key of is the account's wallet, so that it can be spent from here.
     pub fn is_linked_here(&self) -> bool {
         self.said.as_ref().zip(self.wallet.as_ref()).is_some_and(|(said, wallet)| said.is_linked_to(wallet))
+    }
+    /// The same where the relay counts Stardust itself, and has `linked` as the account's wallet.
+    pub fn is_linked_by_relay(&self, linked: &str) -> bool {
+        self.said.is_none() && self.wallet.as_ref().is_some_and(|wallet| wallet.eq_ignore_ascii_case(linked))
+    }
+    /// The account has another wallet than this device's.
+    pub fn is_linked_elsewhere(&self) -> bool {
+        self.wallet.is_some() && !self.is_linked_here() && self.said.as_ref().is_some_and(|said| said.wallet.is_some())
+    }
+    pub fn is_linking(&self) -> bool {
+        self.runs.jobs().any(|job| matches!(job, Job::Link { .. }))
     }
     /// Whether it may be linked with nobody asking: where no wallet is, and that wasn't tried just now.
     fn may_link(&mut self, now: i64) -> bool {
@@ -304,6 +309,10 @@ impl Stardust {
                 if matches!(spent, Ok(Spent::Done(_) | Spent::Owned)) || spent == why("failed") {
                     self.out.push(Do::Changed);
                 }
+                if let (What::Tip { to, of, id }, Ok(Spent::Done(_))) = (&it.what, &spent) {
+                    let (from, to, of) = (it.link.account.clone(), to.clone(), Some(of.clone()));
+                    self.tips.made(tips::Paid { id: id.clone(), from, to, count: it.count, of });
+                }
                 self.out.push(Do::Spent(number, spent));
             }
             Job::Withdraw { count, id, wallet } => {
@@ -325,19 +334,14 @@ impl Stardust {
                 let order = told.run(now, |told| {
                     let code = told.relay(Request::deposit, relay::read_code)??;
                     let data = deposit(code, *count).ok_or(Why::NoAmount)?;
-                    call("deposit", STARDUST_TOKEN, data, *count, "Uplink")
+                    Ok(Order::call(STARDUST_TOKEN, data).ok_or(Why::NoAmount)?)
                 })?;
                 self.out.push(Do::Pay(number, order));
             }
             Job::Tips(ids) => {
-                let said = told.run(now, |told| told.relay(|| Request::tips(ids), |said| Some(said.clone())))?.ok()?;
-                // One that wasn't reached is asked again when the tips are next shown. One that has no such list knows none.
-                let said = match said {
-                    Err(Why::Silent) => None,
-                    said => Some(said.unwrap_or(Json::Null)),
-                };
-                if self.tips.hear(ids, said.as_ref(), now) {
-                    self.out.push(Do::Tips);
+                let said = told.run(now, |told| Ok(told.relay(|| Request::tips(ids), |said| Some(said.clone()))??))?;
+                if let Ok(said) = said {
+                    self.tips.hear(ids, &said);
                 }
             }
             Job::Read(request) => {
@@ -445,12 +449,5 @@ fn claim(told: &mut Told, voucher: &Voucher, wallet: &str) -> Result<Order, Halt
     if voucher.wrong(&signer, wallet, told.heard()).is_some() {
         return Err(bad_voucher().into());
     }
-    let count = signed::count_of(voucher.amount).ok_or_else(bad_voucher)?;
-    call("withdraw", BRIDGE, voucher.claim(), count, wallet)
-}
-
-fn call(what: &str, contract: &str, data: String, count: i64, to: &str) -> Result<Order, Halt> {
-    let money = Money { asset: &STARDUST, value: whole(count).ok_or(Why::NoAmount)?, to: to.into(), note: String::new() };
-    let call = Call { contract: contract.into(), data, what: what.into() };
-    Ok(Order { money, chat: String::new(), request: None, call: Some(call) })
+    Ok(Order::call(BRIDGE, voucher.claim()).ok_or_else(bad_voucher)?)
 }

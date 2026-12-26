@@ -1,15 +1,14 @@
 //! What the relay that keeps an account's Stardust is asked, and what its answers say. They are read, and not yet
 //! believed: what is signed after them is checked against what the person chose.
 use super::signed::{Typed, Voucher};
-use crate::crypto::sha256;
-use crate::files::{hex, is_hex};
+use crate::files::is_hex;
 use crate::json;
 use crate::json::Json;
-use crate::money::chain::{Fault, beside, same_address};
+use crate::money::chain::{Fault, same_address};
 use crate::money::tx::{Word, is_address, read_word};
 use crate::relays::address::escaped;
 use crate::signed::read_wallet;
-use crate::text::base64;
+use crate::wire;
 
 /// Something asked of the relay.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -74,26 +73,6 @@ impl Request {
         Self::post("/dm", &json!({"op": what, "id": id}))
     }
 
-    /// Where it goes, by the relay's hub; and that without the host, as it is signed.
-    pub fn place(&self, hub: &str) -> Option<(String, String)> {
-        let all = format!("{}/stardust{}", beside(hub)?, self.path);
-        let host = all.find("://")? + 3;
-        let path = all[host + all[host..].find('/')?..].into();
-        Some((all, path))
-    }
-    /// What the account signs. `path`: as [`Self::place`] gives it.
-    pub fn words_to_sign(&self, path: &str) -> String {
-        let body = hex(&sha256(self.body.as_deref().unwrap_or_default().as_bytes()));
-        format!("ghost-stardust v1\nPOST\n{path}\n{}\n{body}", self.time)
-    }
-    pub fn headers(&self, key: &[u8], signature: &[u8]) -> [(&'static str, String); 4] {
-        [
-            ("content-type", "application/json; charset=utf-8".into()),
-            ("x-ghost-key", base64::encode(key)),
-            ("x-ghost-time", self.time.to_string()),
-            ("x-ghost-sig", base64::encode(signature)),
-        ]
-    }
     /// What its answer says, or the relay's word for why not.
     pub fn read_answer(&self, status: u16, body: &[u8]) -> Result<Json, Fault> {
         let most = if self.path.is_empty() { 16 } else { 64 } * 1024;
@@ -142,17 +121,20 @@ pub struct Contracts {
     pub hold: Option<Hold>,
 }
 
-/// The wallet in which tips and paid first messages wait, and on what terms.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Hold {
-    pub wallet: String,
-    /// Uplink's share, in hundredths of a percent.
-    pub fee: i64,
-    /// How long a first message may go unanswered.
-    pub days: i64,
-    /// The least and the most of a tip, and of a price for a first message.
-    pub tip: (i64, i64),
-    pub price: (i64, i64),
+wire! {
+    /// The wallet in which tips and paid first messages wait, and on what terms.
+    pub struct Hold {
+        pub wallet: String,
+        /// Uplink's share, in hundredths of a percent.
+        pub fee: i64,
+        /// How long a first message may go unanswered.
+        pub days: i64,
+        pub least_tip: i64,
+        pub most_tip: i64,
+        /// The bounds of a price for a first message.
+        pub least_price: i64,
+        pub most_price: i64,
+    }
 }
 
 impl Info {
@@ -178,8 +160,10 @@ impl Hold {
             wallet: address(said, "wallet").filter(|_| is_on)?,
             fee: said.get("feeBps")?.int().filter(|fee| (0..=1000).contains(fee))?,
             days: said.get("refundDays")?.int()?,
-            tip: pair("tip")?,
-            price: pair("dm")?,
+            least_tip: pair("tip")?.0,
+            most_tip: pair("tip")?.1,
+            least_price: pair("dm")?.0,
+            most_price: pair("dm")?.1,
         })
     }
     /// What of a tip reaches the one it is for.
@@ -222,8 +206,9 @@ impl Standing {
             vouchers: said.get("vouchers").and_then(Json::list).unwrap_or_default().iter().filter_map(voucher).collect(),
         })
     }
-    pub fn open(&self, now: i64) -> impl Iterator<Item = &Voucher> {
-        self.vouchers.iter().filter(move |it| it.2 == "open" && !it.0.is_over(now)).map(|it| &it.0)
+    /// What may still be claimed, with the count of each.
+    pub fn open(&self, now: i64) -> impl Iterator<Item = (&Voucher, i64)> {
+        self.vouchers.iter().filter(move |it| it.2 == "open" && !it.0.is_over(now)).map(|it| (&it.0, it.1))
     }
 }
 
@@ -236,21 +221,36 @@ pub fn read_price(said: &Json) -> Option<i64> {
     said.get("n")?.int()
 }
 
-/// What the relay says of the account's Stardust on the chain, where the chain alone says who has what.
-#[derive(Clone, Debug, PartialEq)]
-pub struct OnChain {
-    pub chain: i64,
-    pub token: String,
-    /// The account's wallet, in small letters.
-    pub wallet: Option<String>,
-    pub balance: i64,
-    /// On its way to the wallet, and on its way out of it.
-    pub coming: i64,
-    pub spending: i64,
-    /// Kept by the relay until there is a wallet.
-    pub locked: i64,
-    /// What was earned and comes later: how much, and when.
-    pub held: Vec<(i64, i64)>,
+wire! {
+    /// What the relay says of the account's Stardust on the chain, where the chain alone says who has what.
+    pub struct OnChain {
+        pub chain: i64,
+        pub token: String,
+        /// The account's wallet, in small letters.
+        pub wallet: Option<String>,
+        pub balance: i64,
+        /// On its way to the wallet, and on its way out of it.
+        pub coming: i64,
+        pub spending: i64,
+        /// Kept by the relay until there is a wallet.
+        pub locked: i64,
+        /// What was earned and comes later.
+        pub held: Vec<Earned>,
+    }
+    pub struct Earned {
+        pub count: i64,
+        pub until: i64,
+    }
+    /// A first message to a stranger that was paid for.
+    pub struct FirstMessage {
+        pub id: String,
+        pub from: String,
+        pub to: String,
+        pub count: i64,
+        /// `held` until it is answered (`refunded`) or not wanted (`kept`).
+        pub state: String,
+        pub until: i64,
+    }
 }
 
 impl OnChain {
@@ -265,12 +265,12 @@ impl OnChain {
             coming: count(said, "coming"),
             spending: count(said, "spending"),
             locked: count(said, "locked"),
-            held: held.filter_map(|it| Some((it.get("n")?.int().filter(|n| *n > 0)?, it.get("until")?.int()?))).collect(),
+            held: held.filter_map(|it| Some(Earned { count: it.get("n")?.int().filter(|n| *n > 0)?, until: it.get("until")?.int()? })).collect(),
         })
     }
     /// As it is kept for the next start.
     pub fn write(&self) -> Json {
-        let held: Vec<_> = self.held.iter().map(|(n, until)| json!({"n": *n, "until": *until})).collect();
+        let held: Vec<_> = self.held.iter().map(|it| json!({"n": it.count, "until": it.until})).collect();
         json!({
             "chain": self.chain, "token": self.token.as_str(), "wallet": self.wallet.clone(), "balance": self.balance,
             "coming": self.coming, "spending": self.spending, "locked": self.locked, "held": held,
@@ -279,18 +279,6 @@ impl OnChain {
     pub fn is_linked_to(&self, address: &str) -> bool {
         self.wallet.as_ref().is_some_and(|it| same_address(it, address))
     }
-}
-
-/// A first message to a stranger that was paid for.
-#[derive(Clone, Debug, PartialEq)]
-pub struct FirstMessage {
-    pub id: String,
-    pub from: String,
-    pub to: String,
-    pub count: i64,
-    /// `held` until it is answered (`refunded`) or not wanted (`kept`).
-    pub state: String,
-    pub until: i64,
 }
 
 impl FirstMessage {

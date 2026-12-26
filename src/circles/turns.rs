@@ -31,11 +31,6 @@ names! {
 }
 
 wire! {
-    /// Until when someone paid for a circle, in seconds since 1970, or -1 for always.
-    pub struct PaidUntil<'a> {
-        pub id: &'a str,
-        pub until: i64,
-    }
     pub struct NewCircle<'a> {
         pub name: &'a str,
         /// One of the circles' colours; none for one by its seed.
@@ -283,11 +278,6 @@ calls! {
             finish(core);
         }
 
-        /// Until when some people have paid for a circle, as `read_access` asked.
-        pub fn circle_access(core: &mut Core, seed: &str, until: Vec<PaidUntil>) {
-            room::heard_access(core, seed, until.into_iter().map(|it| (it.id.to_owned(), it.until)).collect());
-            finish(core);
-        }
         /// People who were heard of in a circle's spaces. `all`: nobody is missing among those heard of so far.
         pub fn circle_people(core: &mut Core, seed: &str, people: Vec<SeenPerson>, all: bool) {
             let now = core.now;

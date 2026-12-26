@@ -15,6 +15,10 @@ use crate::database::Database;
 use crate::friends::Friends;
 use crate::friends::groups::Groups;
 use crate::friends::outside::{FriendRecords, GroupMember, GroupRecord, NetSent, SpaceRead, Stands};
+use crate::money::Money;
+use crate::money::holders::{NameHolder, NameStands};
+use crate::money::outside::{MoneyRelay, WebHeader, WebSaid};
+use crate::money::wallet::{MoneyNo, PaymentAsked};
 use crate::net::Net;
 use crate::net::board::{NetCame, NetWent, RouteBy, RouteTo, RouteTook};
 use crate::net::fallback::CircleHop;
@@ -205,8 +209,6 @@ questions! {
     pub fn tell_pair(what: &str);
     /// Asks any relay about an invite word. Both ways a JSON object.
     pub fn ask_invite_word(ask: &str) -> String;
-    /// Looks up until when these people have paid for a circle, and tells it by `circle_access`.
-    pub fn read_access(seed: &str, ids: Vec<String>);
     /// Someone came into a circle just now, and the person may be told.
     pub fn circle_joined(seed: &str, id: &str, name: &str);
     /// The person was put out of the circle of this name.
@@ -292,8 +294,6 @@ questions! {
     pub fn who_is(name: &str, host: &str, dial: bool) -> WhoIs;
     /// What the relay has as the hash of this account's username; empty where it has none.
     pub fn held_name() -> String;
-    /// Whether the person lets people who are no friends write to them for nothing, and so may be introduced.
-    pub fn may_introduce() -> bool;
     /// Which of these accounts are there now.
     pub fn friends_here(ids: Vec<String>) -> Vec<String>;
     /// Whether this account's devices are handing messages over to each other.
@@ -374,6 +374,42 @@ questions! {
     pub fn group_text_in(group: &str, from: &str, words: &str, at: i64);
     pub fn group_note(group: &str, words: &str);
     pub fn group_typing(group: &str, id: &str, on: bool, at: i64);
+
+    /// Posts a question to a chain's server: `straight` from this device, or through the relay, which the server then sees
+    /// in its place.
+    pub fn chain_ask(server: &str, straight: bool, body: &str) -> WebSaid;
+    /// The relay that keeps the account's Stardust.
+    pub fn money_relay() -> MoneyRelay;
+    /// Asks a relay over https: posts `body` where there is one, and else only reads.
+    pub fn relay_ask(url: &str, headers: Vec<WebHeader>, body: Option<&str>) -> WebSaid;
+    /// Signs a hash with the key of the account's own wallet, which has this address.
+    pub fn wallet_sign(address: &str, hash: &[u8]) -> Vec<u8>;
+    /// Shows the person what their own wallet will sign: `wallet_agreed` has what they say to it.
+    pub fn wallet_agree(number: u32, asked: PaymentAsked);
+    /// What came of what was asked for under this number: what there is to say of it, or why it didn't happen.
+    pub fn money_did(number: u32, no: Option<MoneyNo>, said: &str);
+    /// Dials WalletConnect's relay, as the line with this number. `wallet_opened` or `wallet_closed` says how it went.
+    pub fn wallet_dial(line: u32, url: &str);
+    pub fn wallet_say(line: u32, words: &str);
+    pub fn wallet_hang_up(line: u32);
+    /// Puts a payment's card in a chat. Whether it is there.
+    pub fn wallet_write(chat: &str, card: &str) -> bool;
+    /// The account's Stardust isn't as the relay last said: it is to be asked for.
+    pub fn stardust_due();
+    /// This device's wallet is the account's: since then or, in milliseconds, from when on Stardust may leave the app for
+    /// it; and how much moved to it at once.
+    pub fn stardust_linked(number: u32, ready: i64, moved: i64);
+    /// Whether the chain has what was paid for a circle, once `money_did` said that it went.
+    pub fn pass_confirmed(number: u32, there: bool);
+    /// What goes with a post that is paid for, as JSON (`pass_stamp`); none where it may not be posted.
+    pub fn pass_receipt(number: u32, receipt: Option<&str>);
+    /// Whether a post was paid for (`pass_check`).
+    pub fn post_paid(number: u32, paid: bool);
+    pub fn name_compared(number: u32, stands: NameStands, holder: Option<NameHolder>);
+    /// The hash of the name that an identity holds on the chain, and how many acts its key signed there.
+    pub fn name_holding_said(number: u32, name: Option<&str>, nonce: i64);
+    /// Who holds a name on the chain, if anyone does, and the transaction by which they claimed it, where that was found.
+    pub fn name_proved(number: u32, holder: Option<NameHolder>, claim: Option<&str>);
 
     /// The time of a message has come that was to go later: it is sent, and the core told how that went
     /// ([`crate::open_chat::later::schedule_went`]).
@@ -456,6 +492,8 @@ engines! {
     friends: Friends,
     /// Groups of friends.
     groups: Groups,
+    /// Wallets, Stardust, circles that cost something, and names on the chain.
+    money: Money,
     /// The chats that are open in front of the person.
     open_chats: OpenChats,
     /// Messages that go later, and what is put away until then.

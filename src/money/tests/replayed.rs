@@ -1,14 +1,14 @@
 use super::super::amount::{Amount, coins, coins_about, parse_coins};
 use super::super::cards::{Address, Card, Money, Payment, Request, is_like_card, preview};
-use super::super::chain::{Asset, Fault, OWN as OWN_CHAIN, Way, balance_call, quantity, read_hash, read_reply, short_address, transfer_call};
+use super::super::chain::{Asset, Fault, OWN as OWN_CHAIN, Way, balance_call, quantity, read_hash, read_reply, transfer_call};
 use super::super::connect::{Peer, SIGN, Session};
 use super::super::names::{self, Names, read_holder};
-use super::super::payments::{Do, Order, Payments, Quote, Stands, State, claim_of};
+use super::super::payments::{Do, Order, PaymentStands, Payments, Quote, State, claim_of};
 use super::super::stardust::relay::{FirstMessage, Info, OnChain};
 use super::super::stardust::signed::{Chosen, Typed, Voucher, deposit, link_words};
 use super::super::stardust::{self, Request as Asked, Spent, Stardust, What, tips};
 use super::super::told::{Ask, Why};
-use super::super::tx::{Tx, call, hexed, read_signature, text_hash};
+use super::super::tx::{Tx, call, hexed, keccak, read_signature, text_hash};
 use super::*;
 use crate::crypto::name_of;
 use crate::json;
@@ -56,10 +56,9 @@ fn amounts_are_read_and_written_as_they_were() {
 #[test]
 fn addresses_and_hashes_are_read_as_they_were() {
     for case in all("addresses") {
-        let [said, read, short] = list(case) else { panic!() };
+        let [said, read] = list(case) else { panic!() };
         let said = said.text().unwrap();
         assert_eq!(Json::from(read_wallet(&said)), *read, "{said:?}");
-        assert_eq!(short_address(&said), short.text().unwrap());
     }
     for case in all("hashes") {
         assert_eq!(Json::from(read_hash(text(&case.list().unwrap()[0]))), case.list().unwrap()[1]);
@@ -117,7 +116,7 @@ fn transactions_and_calls_are_the_same_bytes() {
             value: get("value"),
             data: words("data"),
         };
-        let hash = tx.hash_to_sign();
+        let hash = keccak(&tx.unsigned());
         assert_eq!(hex(&hash), words("digest"));
         let signature = read_signature(text(&signed_by(&words("key"), &hash))).unwrap();
         assert_eq!(tx.signed(&signature), (words("raw"), words("hash")));
@@ -238,7 +237,7 @@ fn a_payment_costs_and_is_signed_as_it_was() {
             continue;
         }
         let Quote { tx, fee, held, .. } = quoted.unwrap();
-        let hash = tx.signed(&read_signature(text(&signed(&tx.hash_to_sign()))).unwrap()).1;
+        let hash = tx.signed(&read_signature(text(&signed(&keccak(&tx.unsigned())))).unwrap()).1;
         let made = json!({
             "nonce": tx.nonce.digits(), "tip": tx.tip.digits(), "most": tx.most.digits(), "gas": tx.gas.digits(), "to": tx.to, "value": tx.value.digits(),
             "data": tx.data, "fee": fee.digits(), "held": held.digits(), "raw": raw.unwrap(), "hash": hash,
@@ -271,12 +270,12 @@ fn a_card_stands_as_it_did() {
             }
         }
         let stands = match it.stands(&claim_of(&card)) {
-            Stands::Unknown => "unknown",
-            Stands::Awaited | Stands::There => "pending",
-            Stands::In => "confirmed",
-            Stands::Failed => "failed",
-            Stands::Unmatched => "unmatched",
-            Stands::Missing | Stands::Replaced => "other",
+            PaymentStands::Unknown => "unknown",
+            PaymentStands::Awaited | PaymentStands::There => "pending",
+            PaymentStands::Confirmed => "confirmed",
+            PaymentStands::Failed => "failed",
+            PaymentStands::Unmatched => "unmatched",
+            PaymentStands::Missing | PaymentStands::Replaced => "other",
         };
         assert_eq!(stands, text(at(case, "state")), "{case}");
         assert_eq!(Json::from(asked), *at(case, "asked"), "{case}");
@@ -302,27 +301,7 @@ fn a_wallet_is_known_and_kept_as_it_was() {
 }
 
 #[test]
-fn what_the_relay_is_asked_is_as_it_was() {
-    let base = |all: &(String, String)| all.0.clone();
-    for case in all("relay_requests") {
-        let hub = text(at(case, "hub"));
-        if let Some(url) = case.get_str("price_of") {
-            assert_eq!(base(&Asked::price_of("u1234").place(hub).unwrap()), url);
-        } else if let Some(url) = case.get_str("tips") {
-            assert_eq!(base(&Asked::tips(&["a".repeat(32), "b".repeat(32)]).place(hub).unwrap()), url);
-        } else {
-            let body = Json::read(text(at(case, "body"))).unwrap();
-            let words = text(&list(at(case, "words"))[0]);
-            let time = words.split('\n').nth(3).unwrap().parse().unwrap();
-            let request = Asked { time, ..Asked::set_price(number(at(&body, "n"))) };
-            let (url, path) = request.place(hub).unwrap();
-            assert_eq!((&*url, request.body.as_deref()), (text(at(case, "url")), case.get_str("body")));
-            assert_eq!(request.words_to_sign(&path), words);
-            let public = [&[2][..], &[0; 32]].concat();
-            let headers = request.headers(&public, &[0; 64]).into_iter().map(|(name, it)| (name.to_owned(), it.into())).collect();
-            assert_eq!(Json::Map(json::Map(headers)), *at(case, "headers"));
-        }
-    }
+fn what_the_relay_answers_is_read_as_it_was() {
     for case in all("relay_answers") {
         let [status, body, read] = list(case) else { panic!() };
         let said = match Asked::account().read_answer(number(status) as u16, text(body).as_bytes()) {
@@ -340,8 +319,9 @@ fn what_the_relay_says_is_read_as_it_was() {
         let [said, read] = list(case) else { panic!() };
         let info = Info::read(&json!({"v2": said.clone()})).unwrap().chain.map(|it| {
             let hold = it.hold.map(|hold| {
-                let (tip, price) = (hold.tip, hold.price);
-                let parts = [hold.fee, hold.days, tip.0, tip.1, price.0, price.1].into_iter().chain([1, 19, 20, 100, 999].map(|n| hold.after_fee(n)));
+                let parts = [hold.fee, hold.days, hold.least_tip, hold.most_tip, hold.least_price, hold.most_price]
+                    .into_iter()
+                    .chain([1, 19, 20, 100, 999].map(|n| hold.after_fee(n)));
                 Json::from([Json::from(hold.wallet.as_str())].into_iter().chain(parts.map(Json::from)).collect::<Vec<_>>())
             });
             json!({"chain": it.chain, "token": it.token, "bridge": Json::from(it.bridge), "hold": Json::from(hold)})
@@ -390,7 +370,7 @@ fn stardust_is_spent_as_it_was() {
                     stardust::Do::Ask(run, number, Ask::Relay(request)) => {
                         let body = Json::from(request.body.as_deref().and_then(Json::read));
                         let [status, said] = list(&answers[asked.len().min(answers.len() - 1)]) else { panic!() };
-                        asked.push(json!([request.place("wss://a.example/hub").unwrap().1, body]));
+                        asked.push(json!([format!("/stardust{}", request.path), body]));
                         let answer = request.read_answer(self::number(status) as u16, said.to_string().as_bytes());
                         it.hear(run, number, answer, now);
                     }
@@ -420,17 +400,7 @@ fn stardust_is_spent_as_it_was() {
 }
 
 #[test]
-fn tips_are_said_and_found_as_they_were() {
-    for case in all("tip_texts") {
-        let [body, line] = list(case) else { panic!() };
-        assert_eq!(tips::Line::write(25, &body.text().unwrap(), &"ab".repeat(16)), line.text().unwrap());
-    }
-    for case in all("tip_lines") {
-        let [said, read] = list(case) else { panic!() };
-        let said = said.text().unwrap();
-        let line = tips::Line::read(&said).map(|it| json!([it.count, Json::from(it.quote), it.id]));
-        assert_eq!(Json::from(line), whole(read), "{said:?}");
-    }
+fn tips_are_found_as_they_were() {
     let id = "c".repeat(32);
     let hashes = [
         tips::hash_in_space("room", "message"),
@@ -439,18 +409,6 @@ fn tips_are_said_and_found_as_they_were() {
         tips::hash_in_chat("Z", "a", &id),
     ];
     assert_eq!(Json::from(hashes.to_vec()), *at(&FILE, "tip_hashes"));
-    for case in all("tip_folds") {
-        let messages: Vec<_> = list(at(case, "messages")).iter().map(list).collect();
-        let messages: Vec<_> =
-            messages.iter().map(|it| tips::Message { body: text(&it[0]), by: text(&it[1]), has_files: it[2].bool().unwrap() }).collect();
-        let folded = tips::fold(&messages, |quote, body| list(at(case, "quotes")).contains(&json!([quote, body])));
-        let left: Vec<_> = (0..messages.len()).filter(|at| folded.iter().all(|it| it.line != *at)).map(|at| at as i64).collect();
-        assert_eq!(Json::from(left), *at(case, "left"));
-        let mut hung: Vec<_> = folded.iter().filter_map(|it| Some((it.message, it.tip.clone()?))).collect();
-        hung.sort_by_key(|it| it.0);
-        let hung: Vec<_> = hung.into_iter().map(|(on, tip)| json!([on as i64, tip.id, tip.by, tip.count])).collect();
-        assert_eq!(hung, list(at(case, "tips")));
-    }
 }
 
 #[test]
@@ -517,7 +475,6 @@ fn the_claim_of_a_name_is_found_as_it_was() {
         };
         let proof = proof.unwrap();
         assert_eq!(Json::from(proof.claim.clone()), *at(case, "found"), "{case}");
-        assert_eq!(it.proof(text(at(case, "name"))), Some(&proof));
         assert_eq!(name_of(&proof.holder.key).as_ref(), Some(&proof.holder.id));
         assert_eq!(asked, list(at(case, "asked")));
     }

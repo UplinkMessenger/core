@@ -110,8 +110,27 @@ impl Tx {
         // The last is the list of what it says ahead that it will read: nothing.
         [before, bytes(&self.to), number(self.value), bytes(&self.data), rlp_list(&[])].concat()
     }
-    pub fn hash_to_sign(&self) -> Word {
-        keccak(&[&[2][..], &rlp_list(&self.fields())].concat())
+    /// The bytes whose hash is signed.
+    pub fn unsigned(&self) -> Vec<u8> {
+        [&[2][..], &rlp_list(&self.fields())].concat()
+    }
+    /// What such bytes say. None for any that this version wouldn't have written.
+    pub fn read(unsigned: &[u8]) -> Option<Self> {
+        let mut rest = read_list(unsigned.strip_prefix(&[2])?)?;
+        let mut next = || {
+            let one;
+            (one, rest) = read_one(rest)?;
+            Some(one)
+        };
+        let mut number = || {
+            let bytes = next().filter(|it| it.len() <= 32 && it.first() != Some(&0))?;
+            Some(Amount::from_word(&word(&hex(bytes))))
+        };
+        let [chain, nonce, tip, most, gas] = [number()?, number()?, number()?, number()?, number()?];
+        let to = checksummed(&hex(next().filter(|it| it.len() == 20)?));
+        let value = Amount::from_word(&word(&hex(next().filter(|it| it.len() <= 32)?)));
+        let it = Self { chain: chain.int()?, nonce, tip, most, gas, to, value, data: hexed(next()?) };
+        (it.unsigned() == unsigned).then_some(it)
     }
     /// It as it is sent, and the hash that it goes by.
     pub fn signed(&self, signature: &Signature) -> (String, String) {
@@ -135,6 +154,28 @@ pub fn rlp(bytes: &[u8]) -> Vec<u8> {
 /// A list of what is written so already.
 pub fn rlp_list(inside: &[u8]) -> Vec<u8> {
     [length(inside.len(), 0xc0), inside.into()].concat()
+}
+
+/// What is in a list, where nothing follows it.
+fn read_list(bytes: &[u8]) -> Option<&[u8]> {
+    let (inside, rest) = read_length(bytes, 0xc0)?;
+    rest.is_empty().then_some(inside)
+}
+/// The first of what is written one after another, and the rest.
+fn read_one(bytes: &[u8]) -> Option<(&[u8], &[u8])> {
+    if *bytes.first()? < 0x80 { bytes.split_at_checked(1) } else { read_length(bytes, 0x80) }
+}
+fn read_length(bytes: &[u8], kind: u8) -> Option<(&[u8], &[u8])> {
+    let (first, rest) = bytes.split_first()?;
+    match first.checked_sub(kind)? {
+        short @ 0..56 => rest.split_at_checked(short.into()),
+        long @ 56..64 => {
+            let (length, rest) = rest.split_at_checked(usize::from(long) - 55)?;
+            let length = length.iter().try_fold(0usize, |sum, byte| Some(sum.checked_mul(256)? + usize::from(*byte)))?;
+            rest.split_at_checked(length)
+        }
+        _ => None,
+    }
 }
 
 fn length(of: usize, kind: u8) -> Vec<u8> {

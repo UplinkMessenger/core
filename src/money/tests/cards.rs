@@ -1,7 +1,7 @@
 use super::super::amount::{Amount, coins, coins_about, parse_coins};
 use super::super::book::Book;
 use super::super::cards::{Address, Card, Money, Payment, Request, tidy_note};
-use super::super::chain::{Asset, MON, STARDUST, USDC, Way, place, quantity, read_payee, read_reply, short_address};
+use super::super::chain::{Asset, MON, STARDUST, USDC, Way, quantity, read_payee, read_reply};
 use super::super::payments::{claim_of, read_amount, read_target};
 use super::super::told::Why;
 use super::*;
@@ -138,12 +138,6 @@ fn the_newest_address_of_a_friend_counts() {
 }
 
 #[test]
-fn a_transfer_is_shown_on_its_own_chains_site() {
-    assert_eq!(MON.chain.transfer_page(HASH), format!("https://monadscan.com/tx/{HASH}"));
-    assert_eq!(STARDUST.chain.address_page(MAYA), format!("https://testnet.monadscan.com/address/{MAYA}"));
-}
-
-#[test]
 fn a_relay_that_did_not_ask_is_not_the_chain() {
     let body = b"{\"result\":\"0x1\"}";
     assert_eq!(read_reply(Way::Relay, 200, Some("chain"), body), Ok("0x1".into()));
@@ -155,13 +149,4 @@ fn a_relay_that_did_not_ask_is_not_the_chain() {
         let read = |most| read_reply(way, 200, Some("chain"), long(most).as_bytes());
         assert!(read(most).is_ok() && read(most + 1) == Err(Fault::Silent));
     }
-}
-
-#[test]
-fn what_is_paid_is_asked_by_the_relay_and_names_are_not() {
-    let server = "https://rpc.monad.xyz";
-    let asked = place(Way::Relay, "wss://satellite.im/hub", server).unwrap();
-    assert_eq!(asked, "https://satellite.im/chain?u=https%3A%2F%2Frpc.monad.xyz");
-    assert_eq!(place(Way::Straight, "wss://satellite.im/hub", server).unwrap(), server);
-    assert_eq!(short_address("é".repeat(13).as_str()), format!("{}…{}", "é".repeat(6), "é".repeat(4)));
 }

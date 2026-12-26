@@ -561,16 +561,19 @@ pub(super) fn answer_unseen(core: &mut Core, seed: &str, theirs: VecDeque<(Strin
 }
 
 /// The time some people paid for is known now.
-pub(super) fn heard_access(core: &mut Core, seed: &str, until: Vec<(String, i64)>) {
+pub(super) fn heard_access(core: &mut Core, seed: &str, id: String, until: i64) {
+    let now = core.now;
     let circles = &mut *core.circles;
     if circles.held(seed).is_none() {
         return;
     }
-    circles.access.entry(seed.into()).or_default().extend(until);
-    if let Some(room) = circles.rooms.get_mut(seed) {
-        let unseen = std::mem::take(&mut room.unseen);
-        answer_unseen(core, seed, unseen);
-    }
+    circles.access.entry(seed.into()).or_default().insert(id, until);
+    let Some(room) = circles.rooms.get_mut(seed) else { return };
+    let unseen = std::mem::take(&mut room.unseen);
+    // Whoever didn't pay isn't looked up again for that.
+    let (paid, others) = unseen.into_iter().partition(|(who, _)| circles.may_have_key(seed, who, now));
+    circles.rooms.get_mut(seed).expect("it was there").unseen = others;
+    answer_unseen(core, seed, paid);
 }
 
 /// A key is handed out, to this device or to others.

@@ -13,6 +13,7 @@ pub use boxes::CALLS as BOXES;
 pub use boxes::{BOUND, Inbox as BoxTo, box_for, unbox};
 pub use chain::CALLS as CHAIN;
 pub use chain::{chain_key, chain_public, chain_sign, chain_signer, checksummed};
+pub use curve25519::CALLS as TUNNEL;
 pub use kem::CALLS as KEM;
 pub use kem::{kem_fits, kem_public};
 pub use p256::CALLS as P256;

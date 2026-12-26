@@ -17,6 +17,7 @@ use crate::crypto::{BOUND, public_key, seal, sign, unseal};
 use crate::files::{hex, unhex};
 use crate::json;
 use crate::json::{Json, Map};
+use crate::money::outside::WebSaid;
 use crate::net::moves::{self, moves_begin};
 use crate::running::tests::Device;
 use crate::running::{Asked, Core, QUESTIONS};
@@ -270,6 +271,8 @@ struct Town {
     keeps: bool,
     /// The words the relay holds: whose each is, and the link sealed with it.
     words: BTreeMap<String, (&'static str, String)>,
+    /// Until when people paid, by what the chain says, in seconds.
+    paid: BTreeMap<String, i64>,
     works: u32,
 }
 
@@ -281,8 +284,17 @@ const MEMBER: usize = 3;
 impl Town {
     /// The owner's phone and computer, an admin to be, and a member to be.
     fn new() -> Self {
-        let mut town =
-            Self { now: NOW, phones: vec![], rooms: BTreeMap::new(), heard: vec![], raw: vec![], keeps: true, words: BTreeMap::new(), works: 0 };
+        let mut town = Self {
+            now: NOW,
+            phones: vec![],
+            rooms: BTreeMap::new(),
+            heard: vec![],
+            raw: vec![],
+            keeps: true,
+            words: BTreeMap::new(),
+            paid: BTreeMap::new(),
+            works: 0,
+        };
         for (who, name) in [("owner", "phone"), ("owner", "desk"), ("admin", "a"), ("member", "m")] {
             town.phones.push(Phone::new(who, name, NOW));
         }
@@ -526,9 +538,20 @@ impl Town {
                 let (_, _, name) = (text(&mut from), text(&mut from), text(&mut from));
                 told(phone, &name);
             }
-            "read_access" => {
-                let (_, ids) = (text(&mut from), <Vec<String>>::take(&mut from).unwrap());
-                told(phone, &ids.join(" "));
+            "chain_ask" => {
+                let (_, straight, asked) = (text(&mut from), bool::take(&mut from).unwrap(), Json::read(&text(&mut from)).unwrap());
+                let data = asked.get("params").unwrap().list().unwrap()[0].get_str("data").unwrap().to_owned();
+                let circles = phone.device.core.circles.all.iter().filter_map(|circle| circle.record.terms());
+                let is_for = |name: &&&str| circles.clone().any(|terms| terms.access_until_call(&id(name)) == data);
+                let asked = id(WHO.iter().find(is_for).expect("one of the circle's"));
+                assert!(!straight);
+                told(phone, &asked);
+                let until = self.paid.get(&asked).copied().unwrap_or(0);
+                let body = json!({"result": format!("0x{until:064x}")}).to_string().into_bytes();
+                let mut said = Out::default();
+                WebSaid { status: 200, body, passed: Some("chain".into()) }.put(&mut said);
+                phone.device.answer(ticket, Some(&said.0));
+                phone.look();
             }
             _ => told(phone, &text(&mut from)),
         }
@@ -1319,6 +1342,15 @@ fn a_blend_goes_through_the_records_of_its_circles() {
     assert!(town.phones[MEMBER].record(&seed).space(&space).is_none());
 }
 
+/// A circle that costs something, for the tests of what is paid: its seed, and what a member's device keeps of it.
+pub fn paid_circle() -> (String, String) {
+    let (mut town, seed) = Town::with_circle();
+    let terms = super::record_tests::at(&super::record_tests::RECORDED, &["pay", "terms"]).to_string();
+    assert_eq!(town.work(OWNER, |core, work| circle_pay(core, work, &seed, Some(&terms))).0, CircleDid::Done);
+    town.wait(MINUTE);
+    (seed, town.phones[MEMBER].device.kept("circles").into())
+}
+
 #[test]
 fn a_paid_circles_keys_go_to_those_who_paid() {
     let (mut town, seed) = Town::with_circle();
@@ -1331,14 +1363,11 @@ fn a_paid_circles_keys_go_to_those_who_paid() {
     assert_eq!((town.phones[ADMIN].key(&seed), town.phones[MEMBER].key(&seed)), (1, 0));
     assert!(town.phones[MEMBER].face.circles[&seed].line.as_ref().unwrap().lacking);
     town.turn(MEMBER, |core| circle_ask_key(core, &seed, true));
-    assert!(town.phones[OWNER].told.contains(&format!("read_access {}", id("member"))));
-    let paid = |town: &mut Town, until| {
-        for one in [OWNER, DESK, ADMIN] {
-            town.turn(one, |core| circle_access(core, &seed, vec![PaidUntil { id: &id("member"), until }]));
-        }
-    };
-    let until = town.now / 1000 + 30 * 86400;
-    paid(&mut town, until);
+    assert!(town.phones[OWNER].told.contains(&format!("chain_ask {}", id("member"))));
+    assert_eq!(town.phones[MEMBER].key(&seed), 0);
+    town.paid.insert(id("member"), town.now / 1000 + 30 * 86400);
+    town.wait(5 * MINUTE);
+    town.turn(MEMBER, |core| circle_ask_key(core, &seed, true));
     town.wait(MINUTE);
     town.agree(&seed, &ALL);
     // Within the hour after their time ran out the circle has another key.
@@ -1359,11 +1388,12 @@ fn a_paid_circles_keys_go_to_those_who_paid() {
     // Nobody looks up what a stranger or someone who is out has paid.
     let asks = town.raw.iter().rfind(|said| said.get_str("t") == Some("k?")).cloned().unwrap();
     let looked_up = |town: &mut Town, id: &str| {
-        town.wait(MINUTE);
+        // What the chain said is good for five minutes.
+        town.wait(5 * MINUTE);
         let sealed = seal(&town.phones[ADMIN].held(&seed).key(), BOUND, asks.to_string().as_bytes());
-        let before = town.phones[ADMIN].heard("read_access");
+        let before = town.phones[ADMIN].heard("chain_ask");
         town.turn(ADMIN, |core| circle_heard(core, &seed, id, &sealed));
-        town.phones[ADMIN].heard("read_access") > before
+        town.phones[ADMIN].heard("chain_ask") > before
     };
     assert!(looked_up(&mut town, &id("member")));
     assert_eq!(town.work(OWNER, |core, work| circle_member(core, work, &seed, &id("member"), MemberStep::Ban)).0, CircleDid::Done);

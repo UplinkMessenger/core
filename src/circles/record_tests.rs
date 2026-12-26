@@ -23,13 +23,13 @@ pub(super) const WHO: [&str; 7] = ["owner", "admin", "keeper", "member", "guest"
 pub(super) const NOW: i64 = 1_800_000_000_000;
 
 /// Someone's private key, public key and id.
-pub(super) fn who(name: &str) -> (Vec<u8>, Vec<u8>, String) {
+pub fn who(name: &str) -> (Vec<u8>, Vec<u8>, String) {
     let own = vec![7 + 2 * WHO.iter().position(|one| *one == name).unwrap() as u8; 32];
     let key = public_key(&own).unwrap();
     let id = name_of(&key).unwrap();
     (own, key, id)
 }
-pub(super) fn id(name: &str) -> String {
+pub fn id(name: &str) -> String {
     who(name).2
 }
 pub(super) fn seed(n: u8) -> String {

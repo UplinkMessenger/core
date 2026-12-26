@@ -4,9 +4,6 @@ use crate::text::units;
 use k256::U256;
 use k256::elliptic_curve::bigint::CheckedAdd;
 
-/// The places after the point in most coins.
-pub const PLACES: usize = 18;
-
 #[derive(Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Amount(U256);
 
