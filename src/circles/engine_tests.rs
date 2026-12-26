@@ -1,9 +1,10 @@
 //! Whole circles: the devices of several people with a relay between them, all in one test. What every face is told is
 //! put together as a face does it, and is at every moment what the device itself holds.
 use super::change::RoleStep;
-use super::engine::Due;
+use super::engine::{Due, Moved};
 use super::kept::Part;
 use super::keys::CircleKeys;
+use super::people::circles_moved;
 use super::record::{Circle, Record, SpaceKind, SpaceWriters};
 use super::record_tests::{NOW, WHO, id, who};
 use super::rights::{CircleRight, Rights};
@@ -16,6 +17,7 @@ use crate::crypto::{BOUND, public_key, seal, sign, unseal};
 use crate::files::{hex, unhex};
 use crate::json;
 use crate::json::{Json, Map};
+use crate::net::moves::{self, moves_begin};
 use crate::running::tests::Device;
 use crate::running::{Asked, Core, QUESTIONS};
 use crate::signed::Move;
@@ -76,7 +78,6 @@ struct Phone {
     /// It runs a version from before circles had keys of their own.
     old: bool,
     /// The accounts it knows to have gone on under another key.
-    moves: Vec<(String, String)>,
     /// What it was asked to sign and did not: the ticket, by which key, and the words.
     unsigned: Vec<(u32, Vec<u8>, Vec<u8>)>,
 }
@@ -156,7 +157,6 @@ impl Phone {
             drawn: 0,
             wrote: 0,
             old: false,
-            moves: vec![],
             unsigned: vec![],
         };
         phone.begin();
@@ -169,6 +169,7 @@ impl Phone {
         (self.face, self.rooms) = (Face::default(), BTreeMap::new());
         self.device.open_again();
         self.device.turn(|core| circles_begin(core, keys.as_deref(), &name, true));
+        self.device.turn(moves_begin);
         self.device.feed(1, |core, first, _, out| {
             circles(core, first).into_iter().for_each(|all| all.put(out));
             Outcome::Done
@@ -177,14 +178,12 @@ impl Phone {
         self.look();
     }
 
-    fn tell_moves(&mut self) {
-        let moves = self.moves.clone();
-        let all = moves.iter().map(|(old, now)| AccountMove { old, now: Some(now), contested: false }).collect();
-        self.turn(|core| circles_moved(core, all));
-    }
-
     /// Every turn that is made here has its face looked at.
     fn turn<T>(&mut self, what: impl FnOnce(&mut Core) -> T) -> T {
+        if self.device.wake.is_some_and(|at| at <= self.device.now) {
+            self.device.turn(|_| ());
+            self.look();
+        }
         let said = self.device.turn(what);
         self.look();
         said
@@ -519,19 +518,6 @@ impl Town {
                 phone.device.answer(ticket, Some(&out.0));
                 phone.look();
             }
-            "take_move" => {
-                let moved = Move::check(&Json::read(&text(&mut from)).unwrap(), self.now, None).unwrap();
-                told(phone, "");
-                let mut out = Out::default();
-                let others = phone.moves.iter().filter(|(old, new)| *old == moved.old && *new != moved.new);
-                others.map(|(_, new)| new.clone()).collect::<Vec<String>>().put(&mut out);
-                phone.device.answer(ticket, Some(&out.0));
-                phone.look();
-                if phone.moves.iter().all(|(old, _)| *old != moved.old) {
-                    phone.moves.push((moved.old, moved.new));
-                    phone.tell_moves();
-                }
-            }
             "circle_done" => {
                 let (work, did, said) = (u32::take(&mut from).unwrap(), CircleDid::take(&mut from).unwrap(), text(&mut from));
                 assert!(phone.done.insert(work, (did, said)).is_none(), "told once");
@@ -539,10 +525,6 @@ impl Town {
             "circle_joined" => {
                 let (_, _, name) = (text(&mut from), text(&mut from), text(&mut from));
                 told(phone, &name);
-            }
-            "choose_move" => {
-                let both = format!("{} {}", text(&mut from), text(&mut from));
-                told(phone, &both);
             }
             "read_access" => {
                 let (_, ids) = (text(&mut from), <Vec<String>>::take(&mut from).unwrap());
@@ -1076,8 +1058,7 @@ fn an_owner_starts_over_and_everyone_follows() {
     town.say_plain(OWNER, &seed, json!({"t": "joined", "n": "@Olive", "at": town.now}), false);
     town.go(MEMBER);
     // The admin had heard of it before.
-    town.phones[ADMIN].moves.push((id("owner"), id("next")));
-    town.phones[ADMIN].tell_moves();
+    town.turn(ADMIN, |core| moves::hear(core, &statement));
     // The person's computer is signed in to the new account by hand, as after every start over.
     town.go(DESK);
     town.phones[DESK].who = "next";
@@ -1143,7 +1124,9 @@ fn a_circle_that_two_claim_stands_still_until_the_person_says_whose_it_is() {
     assert_eq!(claims(&town).len(), 2);
     assert!(!town.turn(MEMBER, |core| circle_choose_owner(core, &seed, &hex(&who("guest").1))));
     assert!(town.turn(MEMBER, |core| circle_choose_owner(core, &seed, &next)));
-    assert_eq!((claims(&town).len(), town.phones[MEMBER].heard("choose_move")), (0, 1));
+    town.wait(SECOND);
+    let goes_on = town.phones[MEMBER].device.core.circles.moves[&id("owner")].now.clone();
+    assert_eq!((claims(&town).len(), goes_on), (0, Some(id("next"))));
     town.restart(MEMBER);
     town.wait(MINUTE);
     assert_eq!(town.phones[MEMBER].record(&seed).name, "Owls");
@@ -1523,14 +1506,14 @@ fn an_account_that_two_go_on_from_is_handed_no_key() {
     town.work(OWNER, |core, work| circle_new_key(core, work, &seed));
     town.wait(MINUTE);
     for one in [OWNER, DESK, ADMIN] {
-        town.turn(one, |core| circles_moved(core, vec![AccountMove { old: &id("member"), now: None, contested: true }]));
+        town.turn(one, |core| circles_moved(core, [(id("member"), Moved { now: None, contested: true })].into()));
     }
     town.phones[MEMBER].keys = Some(String::new());
     town.restart(MEMBER);
     town.wait(MINUTE);
     assert_eq!(town.phones[MEMBER].key(&seed), 0);
     for one in [OWNER, DESK, ADMIN] {
-        town.turn(one, |core| circles_moved(core, vec![]));
+        town.turn(one, |core| circles_moved(core, BTreeMap::new()));
     }
     town.turn(MEMBER, |core| circle_ask_key(core, &seed, true));
     town.wait(MINUTE);
@@ -1808,28 +1791,14 @@ fn what_is_heard_is_kept_as_the_app_always_kept_it() {
     let (own, link) = (unhex(&text(&all, "own")).unwrap(), text(&all, "link"));
     let seed = Circle::from_link(&link).unwrap().seed;
     let mut device = Device::new([]);
-    let mut moves: Vec<(String, String)> = vec![];
     let mut answer = |device: &mut Device| {
         while !device.asked.is_empty() {
             for Asked { ticket, question, given } in std::mem::take(&mut device.asked) {
                 let (mut from, mut said) = (In::new(&given), Out::default());
-                match QUESTIONS[question as usize].name {
-                    "sign" => {
-                        let _ = String::take(&mut from);
-                        sign(&own, &<Vec<u8>>::take(&mut from).unwrap()).unwrap().put(&mut said);
-                        device.answer(ticket, Some(&said.0));
-                    }
-                    "take_move" => {
-                        let moved = Move::check(&Json::read(&String::take(&mut from).unwrap()).unwrap(), i64::MAX, None).unwrap();
-                        moves.push((moved.old, moved.new));
-                        moves.dedup();
-                        Vec::<String>::new().put(&mut said);
-                        device.answer(ticket, Some(&said.0));
-                        let all = |old: &String| moves.iter().filter(|(one, _)| one == old).count() > 1;
-                        let told = moves.iter().map(|(old, now)| AccountMove { old, now: Some(now), contested: all(old) }).collect();
-                        device.turn(|core| circles_moved(core, told));
-                    }
-                    _ => {}
+                if QUESTIONS[question as usize].name == "sign" {
+                    let _ = String::take(&mut from);
+                    sign(&own, &<Vec<u8>>::take(&mut from).unwrap()).unwrap().put(&mut said);
+                    device.answer(ticket, Some(&said.0));
                 }
             }
         }

@@ -80,7 +80,7 @@ pub(super) struct AdminAsk {
 }
 
 /// An account that went on under another key.
-pub(super) struct Moved {
+pub struct Moved {
     /// The id it has now; none where that can't be said.
     pub now: Option<String>,
     /// More than one say they are it.

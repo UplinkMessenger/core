@@ -1,7 +1,7 @@
 //! What can be asked of the circles. What a person changes is given a `work` of the caller's choosing, and how it came out
 //! is told by `circle_done` under the same: a signature may be long in coming.
 use super::change::{Change, Picture, RoleStep};
-use super::engine::{self, AdminAsk, Moved, Signer, finish};
+use super::engine::{self, AdminAsk, Signer, finish};
 use super::invites::{self, WordProblem};
 use super::keys::{Opened, Purpose, Ring};
 use super::links::Invite;
@@ -16,6 +16,7 @@ use super::{blends, doing, links, owner, paired, people, room};
 use crate::crypto::{name_of, random};
 use crate::files::{hex, is_hex};
 use crate::json::{Json, Map};
+use crate::net::moves;
 use crate::running::Core;
 use crate::{calls, names, wire};
 use std::collections::BTreeSet;
@@ -30,14 +31,6 @@ names! {
 }
 
 wire! {
-    /// An account that went on under another key.
-    pub struct AccountMove<'a> {
-        pub old: &'a str,
-        /// The id it has now; none where that can't be said.
-        pub now: Option<&'a str>,
-        /// More than one say they are it, and the person has not said who is.
-        pub contested: bool,
-    }
     /// Until when someone paid for a circle, in seconds since 1970, or -1 for always.
     pub struct PaidUntil<'a> {
         pub id: &'a str,
@@ -223,6 +216,7 @@ calls! {
         /// the key store could not be read. `quantum`: keys are handed to this device safe from a quantum computer too.
         pub fn circles_begin(core: &mut Core, keys: Option<&str>, device: &str, quantum: bool) {
             engine::begin(core, keys, device, quantum);
+            moves::tell_soon(core);
             finish(core);
         }
         /// Lets go of every circle's key, and of this device's inbox for them: the person signed out.
@@ -289,13 +283,6 @@ calls! {
             finish(core);
         }
 
-        /// All accounts that are known to have gone on under another key.
-        pub fn circles_moved(core: &mut Core, all: Vec<AccountMove>) {
-            let one = |it: AccountMove| (it.old.to_owned(), Moved { now: it.now.map(str::to_owned), contested: it.contested });
-            core.circles.moves = all.into_iter().map(one).collect();
-            people::fold(core);
-            finish(core);
-        }
         /// Until when some people have paid for a circle, as `read_access` asked.
         pub fn circle_access(core: &mut Core, seed: &str, until: Vec<PaidUntil>) {
             room::heard_access(core, seed, until.into_iter().map(|it| (it.id.to_owned(), it.until)).collect());

@@ -5,12 +5,16 @@
 //! may name it as new. A later one to another account makes it contested, since whoever copied its key may have signed
 //! either: neither is taken for it until the person says which.
 use super::run;
+use crate::circles::{self, circles_moved};
+use crate::files::hex;
 use crate::json;
 use crate::json::Json;
+use crate::people::{self, outside::AccountKey, people_moved};
 use crate::running::Core;
 use crate::signed::{Move, MoveIs};
+use crate::text::base64;
 use crate::{calls, names, wire};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 names! {
     /// What came of a move that was heard.
@@ -53,6 +57,7 @@ calls! {
         pub fn moves_begin(core: &mut Core) {
             let kept = Json::read(core.kept(KEPT));
             core.net.moves = Moves::read(kept.as_ref());
+            tell_soon(core);
         }
         /// Moves were heard together, as JSON, from anywhere: each is known before anything is done about one. `old`: whose
         /// they are, where whoever passed them on said that. `checked`: when they were made has been looked at before, and
@@ -66,9 +71,7 @@ calls! {
         }
         /// The person says that `old` went to `to`, having compared a number with them. False where no such move was heard.
         pub fn move_chosen(core: &mut Core, old: &str, to: &str) -> bool {
-            let chosen = core.net.moves.choose(old, to);
-            keep(core);
-            chosen
+            choose(core, old, to)
         }
     }
     feed {
@@ -82,6 +85,7 @@ calls! {
     }
 }
 
+const TOLD: &str = "net: who moved";
 /// What they are kept under.
 pub const KEPT: &str = "net_moves";
 
@@ -253,6 +257,47 @@ fn take(core: &mut Core, said: &Json, by: i64, old: Option<&str>) -> MoveTook {
     Move::check(said, by, old).map_or(MoveTook::Refused, |it| core.net.moves.heard(now, it))
 }
 
+/// Takes in what was checked where it was heard, which may have been long after it was made.
+pub fn hear(core: &mut Core, said: &Json) {
+    heard(core, said, i64::MAX, None);
+}
+
+/// Takes one in like that. The keys, in hex, of the others who are said to go on for the same account, as long as the person
+/// has not said which it is.
+pub fn rivals(core: &mut Core, said: &Json) -> Vec<String> {
+    hear(core, said);
+    let (old, new) = (said.get_str("o").unwrap_or_default(), said.get_str("n").unwrap_or_default());
+    let one = core.net.moves.of(old).filter(|one| one.next().is_none());
+    let others = one.iter().flat_map(|one| &one.claims).filter(|other| other.new != new);
+    others.map(|other| hex(&other.new_key)).collect()
+}
+
+/// The person says that `old` went to `new`, having compared a number with them. False where no such move was heard.
+pub fn choose(core: &mut Core, old: &str, new: &str) -> bool {
+    let chosen = core.net.moves.choose(old, new);
+    keep(core);
+    chosen
+}
+
+/// Has the friends and the circles go by who moved, in a moment: once however many were heard.
+pub fn tell_soon(core: &mut Core) {
+    core.later(TOLD, 0, tell);
+}
+
+fn tell(core: &mut Core) {
+    let moves = &core.net.moves;
+    let key = |it: &Move| AccountKey { id: it.new.clone(), key: base64::encode(&it.new_key) };
+    let (mut friends, mut circles) = (Vec::new(), BTreeMap::new());
+    for one in &moves.all {
+        let (old, last, contested) = (&one.claims[0].old, moves.last(&one.claims[0].old), one.next().is_none());
+        let claims = if contested { one.claims.iter().map(key).collect() } else { Vec::new() };
+        friends.push(people::outside::Moved { old: old.clone(), to: last.map(key), claims });
+        circles.insert(old.clone(), circles::Moved { now: last.map(|it| it.new.clone()), contested });
+    }
+    people_moved(core, friends);
+    circles_moved(core, circles);
+}
+
 /// The same of one that a relay said.
 pub fn heard(core: &mut Core, said: &Json, by: i64, old: Option<&str>) -> MoveTook {
     let took = take(core, said, by, old);
@@ -264,5 +309,6 @@ fn keep(core: &mut Core) {
     if core.net.moves.touched {
         let kept = core.net.moves.kept();
         core.keep(KEPT, kept);
+        tell_soon(core);
     }
 }

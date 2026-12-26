@@ -17,6 +17,7 @@ mod requests;
 mod tests;
 
 use crate::json::{Json, Map};
+use crate::net::moves;
 use crate::running::{Core, Engine};
 use crate::signed::{Move, Vouches};
 use crate::time::MINUTE;
@@ -209,6 +210,7 @@ calls! {
             for friend in friend::read_list(list) {
                 core.people.set(friend);
             }
+            moves::tell_soon(core);
         }
         /// Has what waits be said, in a moment and then every few minutes: the app runs with this account from now on.
         pub fn people_start(core: &mut Core) {
@@ -255,12 +257,6 @@ calls! {
                 homes::arrive(core);
             }
             homes::tell_soon(core);
-            list::changed(core);
-        }
-        /// Every account known to have started over with new keys.
-        pub fn people_moved(core: &mut Core, moved: Vec<Moved>) {
-            core.people.moved = moved;
-            list::fold_moves(core);
             list::changed(core);
         }
         /// Something came that is for here: an envelope's kind and body, and whether it was `sealed` by the account `from`.
@@ -406,13 +402,22 @@ calls! {
     }
 }
 
+/// Every account known to have started over with new keys.
+pub fn people_moved(core: &mut Core, moved: Vec<Moved>) {
+    core.people.moved = moved;
+    if core.people.ready {
+        list::fold_moves(core);
+        list::changed(core);
+    }
+}
+
 /// An account said that it started over with new keys. Only that of somebody known here is of any use.
 fn heard_move(core: &mut Core, body: &Json) {
     let Some(moved) = body.get("m") else { return };
     let old = moved.get_str("o").unwrap_or_default();
     let known = old == core.people.me.id || core.people.all.iter().any(|it| it.friend.id == old || it.friend.was.iter().any(|was| was == old));
     if known && Move::check(moved, core.now, None).is_some() {
-        outside::take_move(core, &moved.to_string(), |_, _| {});
+        moves::hear(core, moved);
     }
 }
 

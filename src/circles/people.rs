@@ -2,13 +2,14 @@
 //! another id.
 use super::change::Change;
 use super::doing::change;
-use super::engine::{AdminAsk, Circles, People};
+use super::engine::{AdminAsk, Circles, Moved, People, finish};
 use super::kept::Part;
-use super::outside::{circle_joined, heard_move};
+use super::outside::circle_joined;
 use super::record::{Circle, Record};
 use super::shown::CircleDid;
 use super::welcome::{CircleNews, Note};
 use crate::json::Json;
+use crate::net::moves;
 use crate::running::Core;
 use crate::signed::Move;
 use crate::text::units;
@@ -247,8 +248,15 @@ impl Circles {
 /// A move that both keys signed was heard in a circle that knows the old one.
 pub(super) fn heard_moved(core: &mut Core, seed: &str, moved: &Move, statement: &Json) {
     if core.circles.knows(seed, &moved.old) {
-        heard_move(core, statement, Box::new(|_, _| ()));
+        moves::hear(core, statement);
     }
+}
+
+/// All accounts that are known to have gone on under another key.
+pub fn circles_moved(core: &mut Core, all: BTreeMap<String, Moved>) {
+    core.circles.moves = all;
+    fold(core);
+    finish(core);
 }
 
 /// Has each circle follow the accounts that go on under another key: the new id takes the name and the roles of the old

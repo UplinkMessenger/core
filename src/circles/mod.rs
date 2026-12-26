@@ -34,7 +34,8 @@ mod turns;
 pub(crate) mod welcome;
 
 pub use blend::Tag;
-pub use engine::Circles;
+pub use engine::{Circles, Moved};
+pub use people::circles_moved;
 pub use record::{HUES, Record, Space, SpaceKind, SpaceWriters, owner_move_words};
 pub use rights::CircleRight;
 pub use room::was_words;

@@ -4,7 +4,7 @@ use super::change::Change;
 use super::doing::{self, change, sign_draft};
 use super::engine::{Circles, Due, SECOND, Signer, changed, put, tell_pair};
 use super::kept::Part;
-use super::outside::{choose_move, circle_done, heard_move, signed};
+use super::outside::{circle_done, signed};
 use super::people::fold;
 use super::record::{Circle, Move, Record, owner_move_words};
 use super::room;
@@ -13,6 +13,7 @@ use crate::crypto::name_of;
 use crate::files::{hex, unhex};
 use crate::json;
 use crate::json::Json;
+use crate::net::moves;
 use crate::running::Core;
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
@@ -110,17 +111,13 @@ fn took_owner(core: &mut Core, have: &Circle, next: &Circle) {
     for hop in next.record.hops() {
         let made = hop.get("mv").and_then(|made| Move::read(made, i64::MAX));
         let (Some(made), Some(statement)) = (made.filter(|made| all.contains(made)), hop.get("mv")) else { continue };
-        let seed = seed.clone();
-        let then = move |core: &mut Core, others: Vec<String>| {
-            for other in others.into_iter().filter(|other| *other != made.to) {
-                core.circles.owner_moves.entry(seed.clone()).or_default().others.entry(other).or_insert(Json::Null);
-                core.circles.owner_moves_changed(&seed);
-            }
-            // Where the move was known before, nothing else has the circle follow it.
-            fold(core);
-        };
-        heard_move(core, statement, Box::new(then));
+        for other in moves::rivals(core, statement).into_iter().filter(|other| *other != made.to) {
+            core.circles.owner_moves.entry(seed.clone()).or_default().others.entry(other).or_insert(Json::Null);
+            core.circles.owner_moves_changed(seed);
+        }
     }
+    // Where the moves were known before, nothing else has the circle follow them.
+    moves::tell_soon(core);
 }
 
 /// Another says the circle is theirs now, by a move of the same key that this device followed elsewhere.
@@ -137,7 +134,7 @@ fn claimed(core: &mut Core, have: &Circle, record: &Record) {
     moves.others.insert(record.owner.clone(), record.write());
     core.circles.owner_moves_changed(seed);
     for statement in record.hops().iter().filter_map(|hop| hop.get("mv")) {
-        heard_move(core, statement, Box::new(|_, _| ()));
+        moves::hear(core, statement);
     }
 }
 
@@ -162,7 +159,7 @@ pub(super) fn choose(core: &mut Core, seed: &str, key: &str) -> bool {
     circles.owner_moves_changed(seed);
     for made in made {
         if let [Some(old), Some(new)] = [&made.from, &made.to].map(|key| name_of(&unhex(key)?)) {
-            choose_move(core, &old, &new);
+            moves::choose(core, &old, &new);
         }
     }
     match next {

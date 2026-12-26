@@ -2,11 +2,12 @@
 //! again. One that came in counts only once the directory says that the username is theirs.
 use super::friend::{ASKED, BLOCKED, Friend, INVITED, NOBODYS, OTHERS, Said, THEIRS, YES, mark, payment};
 use super::list::{Place, block, fold_moves, let_go, put, route};
-use super::outside::{FriendNews, Way, Went, WhoIs, choose_move, friend_did, friend_news, friends_here, say, who_is};
+use super::outside::{FriendNews, Way, Went, WhoIs, friend_did, friend_news, friends_here, say, who_is};
 use super::{Did, No, homes, name_watch, profile};
 use crate::crypto::name_of;
 use crate::json;
 use crate::json::{Json, Map};
+use crate::net::moves;
 use crate::relays::address::{is_relay_host, may_ask};
 use crate::running::Core;
 use crate::signed::{is_username, split_username, tidy_username};
@@ -415,7 +416,7 @@ pub fn choose(core: &mut Core, id: &str, new: &str) {
         let at = core.people.after(&other.id, core.now);
         block(core, &other.id, &other.key, &friend.username, at);
     }
-    choose_move(core, &old, new);
+    moves::choose(core, &old, new);
 }
 
 /// Somebody asks to be friends, in the clear: they may be nobody known.

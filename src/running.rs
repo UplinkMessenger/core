@@ -167,11 +167,6 @@ questions! {
     pub fn tell_pair(what: &str);
     /// Asks any relay about an invite word. Both ways a JSON object.
     pub fn ask_invite_word(ask: &str) -> String;
-    /// An account goes on under another key, as this statement says that both signed. The keys, in hex, of the others that
-    /// are said to go on for the same account, as long as the person has not said which it is.
-    pub fn take_move(statement: &str) -> Vec<String>;
-    /// Of those that claim to be the account `old` now, the person says it is `to`.
-    pub fn choose_move(old: &str, to: &str);
     /// Looks up until when these people have paid for a circle, and tells it by `circle_access`.
     pub fn read_access(seed: &str, ids: Vec<String>);
     /// Someone came into a circle just now, and the person may be told.

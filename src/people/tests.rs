@@ -75,7 +75,7 @@ struct Phone {
     notices: Vec<NameChange>,
     homes: BTreeMap<String, String>,
     parts: BTreeMap<String, String>,
-    /// What came for the host: moves heard, records of its own home, a chosen move.
+    /// What came for the host: records of its own home.
     heard: Vec<(String, String)>,
     /// What it said, by the kind of envelope.
     said: Vec<(String, String, String, Way)>,
@@ -704,9 +704,7 @@ fn a_friend_who_starts_over_goes_on_under_the_new_keys() {
     let home = json!({"rec": Json::read(&strange).unwrap()}).to_string();
     world.waiting.push_back((0, old.id.clone(), "home".into(), home, true));
     world.settle();
-    assert_eq!(world.phones[0].heard.len(), 2);
-
-    world.phones[0].turn(|core| people_moved(core, vec![moved(&old, &[&new], true)]));
+    world.phones[0].turn(|_| ());
     let row = &world.phones[0].friends[&new.id];
     assert_eq!((&*row.state, &*row.username, &*row.name, &*row.key), (YES, "bnna", "BNNA", &*new.key));
     assert_eq!((&row.was[..], world.phones[0].friends.len()), (&[old.id.clone()][..], 1));
@@ -752,7 +750,6 @@ fn where_two_claim_to_be_a_friend_the_person_chooses() {
     assert_eq!(world.phones[0].said.len(), had);
 
     world.act(0, |core| friend_choose(core, &old.id, &two.id));
-    assert_eq!(world.phones[0].heard, [("choose_move".into(), old.id.clone())]);
     world.phones[0].turn(|core| people_moved(core, vec![moved(&old, &[&two], true)]));
     assert_eq!([&old, &one, &two].map(|it| world.phones[0].state(&it.id)), ["", BLOCKED, YES]);
     assert_eq!(world.phones[0].friends[&one.id].username, "bnna");
