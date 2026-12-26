@@ -107,6 +107,10 @@ impl From<Write> for RecordWrite {
 
 calls! {
     now {
+        /// Inspect the entries a pass would resume with, without starting a pass.
+        pub fn folder_entries(record: Option<&str>, journal: Option<&[u8]>) -> String {
+            Record::read("", record, journal).shown().to_string()
+        }
         /// A folder's kept name is tied to the room and the full local path.
         pub fn folder_record(room: &str, root: &str) -> String {
             Record::name(room, root)

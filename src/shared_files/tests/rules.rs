@@ -1208,3 +1208,32 @@ fn a_bad_open_cannot_roll_the_log_back_to_zero() {
     assert_eq!(device.space.seq(), 1);
     assert!(device.space.trouble.is_some());
 }
+
+#[test]
+fn the_host_can_return_a_queue_without_losing_the_seal_or_a_newer_field() {
+    let entry = json!({
+        "c": json!({"s": SEED, "k": "files", "ci": "group"}), "p": "/old", "n": "plan.txt", "z": 9, "m": "text/plain",
+        "h": "b".repeat(64), "k": base64::encode(&[1;32]), "x": base64::encode(&[2;8]), "b": "a".repeat(32),
+        "mt": 42, "err": "Waiting for room.", "nr": 1, "extra": json!({"z": 7})
+    });
+    let queued = uploads::Upload::read(&entry, 1).unwrap().record();
+    let reopened = uploads::Upload::restore(2, queued).unwrap();
+    assert_eq!(reopened.write(), entry);
+}
+
+#[test]
+fn a_reopened_log_keeps_its_mark_and_appends_only_new_entries() {
+    use super::super::kept::{Files, Write, read};
+    let old = json!({"s": 1, "by": "A", "op": json!({"t":"x","stuff":"z".repeat(70_000)})});
+    let start = json!({"n": 12, "seq": 1, "log":json!([old]), "sa": 0}).to_string();
+    let fresh = json!({"s":2,"by":"A","op":json!({"t":"dir","d":"New"})});
+    let (mut log, files) = read(&start, Some(""), "room").unwrap();
+    let mut resumed = Files::resume(files.stamp().unwrap(), &log);
+    log.log.push(super::super::list::Entry::read(&fresh, "room").unwrap());
+    let Write::Line(line) = resumed.next(&log, 23) else { panic!() };
+    assert!(line.len() < 250);
+    assert_eq!(read(&start, Some(&line), "room").unwrap().0.log.len(), 2);
+    let (mut short, _) = read(&start, None, "room").unwrap();
+    short.log.clear();
+    assert!(matches!(resumed.next(&short, 24), Write::Whole(_)));
+}

@@ -7,6 +7,7 @@
 //! under its number until it is told to forget it.
 use super::client::{Answer, Body, Info, Refusal, Request, Why, number};
 use super::kinds::Kind;
+use super::send::UploadRecord;
 use super::{CHUNK, Pace, TAG, chunks, sealed_size};
 use crate::crypto::random;
 use crate::files::SealedFile;
@@ -241,7 +242,7 @@ impl Upload {
     }
 
     /// As the queue has it. Older versions read the same fields.
-    fn write(&self) -> Json {
+    pub(super) fn write(&self) -> Json {
         let mut out = Map::default();
         out.set("c", self.space.clone());
         out.set("p", self.path.as_deref().unwrap_or_default());
@@ -264,6 +265,63 @@ impl Upload {
         }
         out.0.extend(self.other.0.iter().cloned());
         out.into()
+    }
+
+    pub(super) fn record(self) -> UploadRecord {
+        let (error, retryable) = match self.state {
+            State::Failed { why, again } => (Some(why.words()), again),
+            _ => (None, true),
+        };
+        let mut record = UploadRecord {
+            channel: self.space.to_string(),
+            path: self.path,
+            name: self.name,
+            size: self.size,
+            mime: self.mime,
+            folder: self.folder,
+            owned: self.owned,
+            sha: self.sha,
+            key: None,
+            prefix: None,
+            blob: None,
+            modified: self.modified,
+            thumb: self.picture,
+            width: self.sides.0,
+            height: self.sides.1,
+            error,
+            retryable,
+            other: (!self.other.0.is_empty()).then(|| Json::from(self.other).to_string()),
+        };
+        if let Some(seal) = self.seal {
+            record.key = Some(seal.key.to_vec());
+            record.prefix = Some(seal.prefix.to_vec());
+            record.blob = Some(seal.blob);
+        }
+        record
+    }
+
+    pub(super) fn restore(id: u64, record: UploadRecord) -> Option<Self> {
+        let space = Json::read(&record.channel)?;
+        let mut new = Self::new(id, space, record.path, &record.name, record.size);
+        new.mime = record.mime;
+        new.folder = record.folder.as_deref().and_then(clean_folder);
+        new.owned = record.owned;
+        new.sha = record.sha.filter(|it| is_hex(it, 64));
+        if let (Some(key), Some(prefix), Some(blob)) = (record.key, record.prefix, record.blob) {
+            if new.sha.is_some() && is_hex(&blob, 32) {
+                new.seal = Some(Seal { key: key.try_into().ok()?, prefix: prefix.try_into().ok()?, blob });
+            }
+        }
+        new.modified = record.modified;
+        new.picture = record.thumb;
+        new.sides = (record.width, record.height);
+        if let Some(why) = record.error {
+            new.state = State::Failed { why: Stop::Said(why), again: record.retryable };
+        }
+        if let Some(Json::Map(other)) = record.other.as_deref().and_then(Json::read) {
+            new.other = other;
+        }
+        Some(new)
     }
 
     pub(super) fn read(j: &Json, id: u64) -> Option<Self> {

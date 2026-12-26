@@ -56,11 +56,11 @@ calls! {
             change(core, handle, |it, now| it.list.reading(number as u64, got, now));
         }
         /// The host has opened a lot or reports why it couldn't.
-        pub fn download_came(core: &mut Core, handle: u32, number: i64, status: i64) {
+        pub fn download_came(core: &mut Core, handle: u32, number: i64, status: i64, pause: Option<i64>) {
             let result = match status {
                 200 | 206 => Ok(()),
                 -2 => Err(Fault::Shut),
-                _ => Err(Fault::Relay(Answer { status, ..Default::default() }.read().err().unwrap_or_else(|| Why::Strange.into()))),
+                _ => Err(Fault::Relay(Answer { status, pause, ..Default::default() }.read().err().unwrap_or_else(|| Why::Strange.into()))),
             };
             change(core, handle, |it, now| it.list.came(number as u64, result, now));
         }

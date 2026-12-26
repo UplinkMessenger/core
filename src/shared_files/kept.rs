@@ -11,7 +11,7 @@ use std::collections::HashSet;
 
 /// From how long on a log has a tail, and how long a tail may always get before it goes into the whole. Past that it may be
 /// half as long as the whole, so what is written in all stays within a few times what came.
-const LONG: usize = 64 << 10;
+pub(super) const LONG: usize = 64 << 10;
 
 /// All that is kept.
 #[derive(Clone, Debug, Default)]
@@ -78,6 +78,24 @@ pub fn read(whole_file: &str, tail: Option<&str>, room: &str) -> Option<(Kept, F
 }
 
 impl Files {
+    pub(super) fn stamp(&self) -> Option<super::book::FileStamp> {
+        (self.entries > 0).then_some(super::book::FileStamp { mark: self.mark, whole: self.whole as i64, tail: self.tail as i64 })
+    }
+
+    pub(super) fn resume(stamp: super::book::FileStamp, kept: &Kept) -> Self {
+        Self {
+            mark: stamp.mark,
+            whole: stamp.whole.max(0) as usize,
+            tail: stamp.tail.max(0) as usize,
+            entries: kept.log.len(),
+            strict_after: kept.strict_after,
+        }
+    }
+
+    pub(super) fn mark(&self) -> i64 {
+        self.mark
+    }
+
     /// What to write for the files to hold `kept`: what came since the last write, or the whole, under a `mark` no whole
     /// before it had. Whoever begins the log again, or fails to write, goes on from no files at all.
     pub fn next(&mut self, kept: &Kept, mark: i64) -> Write {

@@ -2,7 +2,7 @@
 use super::Place;
 use super::client::{Answer, Body, Refusal, Request, Why};
 use super::kept;
-use super::list::{List, Op, Rules};
+use super::list::{Entry, FileDenial, List, Op, Rules};
 use super::log::{Do, Space, With};
 use crate::crypto::name_of;
 use crate::json::Json;
@@ -11,7 +11,18 @@ use crate::spaces::{roster::Roster, unhex};
 use crate::{calls, wire};
 use std::collections::HashMap;
 
+crate::names! {
+    pub enum FileCommand { Rename, Move, Delete, NewFolder, MoveFolder, RenameFolder, RemoveFolder, DeleteFolder }
+}
 wire! {
+    pub struct FileAuthor {
+        pub folder: String,
+        pub by: String,
+    }
+    pub struct FileEdit {
+        pub entry: String,
+        pub removed: Option<String>,
+    }
     pub struct FileOpWords {
         pub unsigned: String,
         pub words: Vec<u8>,
@@ -32,6 +43,13 @@ wire! {
         pub wait: i64,
         pub most: i64,
     }
+    pub struct FileRange {
+        pub path: String,
+        pub wait: i64,
+        pub header: Option<String>,
+        pub skip_if_whole: i64,
+        pub length: Option<i64>,
+    }
     pub struct FileAnswer {
         pub status: i64,
         pub body: Vec<u8>,
@@ -48,6 +66,20 @@ wire! {
         pub folder: Option<String>,
         pub entry: u32,
     }
+    pub struct FileStamp {
+        pub mark: i64,
+        pub whole: i64,
+        pub tail: i64,
+    }
+    pub struct FileWrite {
+        pub mark: i64,
+        pub whole: Option<String>,
+        pub tail: String,
+    }
+    pub struct FileRead {
+        pub stamp: Option<FileStamp>,
+        pub view: FileChanges,
+    }
     pub struct FileChanges {
         pub after: i64,
         pub entries: Vec<String>,
@@ -59,7 +91,7 @@ wire! {
         pub strict: Option<i64>,
         pub info: Option<String>,
         pub locked: bool,
-        pub keep: bool,
+        pub keep: Option<FileWrite>,
     }
     pub struct FileRoom {
         pub seed: String,
@@ -82,7 +114,7 @@ pub(super) struct Book {
     opens: Vec<u32>,
     writes: HashMap<u64, u32>,
     changed: bool,
-    keep: bool,
+    keep: Option<FileWrite>,
     before: List,
     count: usize,
     last: Option<String>,
@@ -106,7 +138,7 @@ impl Book {
             self.count = self.space.kept.log.len();
             self.last = self.space.kept.log.last().and_then(|it| it.hash.clone());
             self.changed = false;
-            self.keep = false;
+            self.keep = None;
         }
     }
 
@@ -116,29 +148,41 @@ impl Book {
     }
 
     fn changes(&self, first: bool) -> FileChanges {
-        let list = &self.space.list;
         let after = if first { 0 } else { self.after() };
-        let empty = List::default();
-        let before = if after == 0 { &empty } else { &self.before };
-        let rows = list
-            .indexed()
-            .filter(|(_, it)| before.get(&it.file.id) != Some(*it))
-            .map(|(&entry, it)| FileRow { id: it.file.id.clone(), name: it.file.name.clone(), folder: it.file.folder.clone(), entry: entry as u32 })
-            .collect();
-        FileChanges {
-            after: after as i64,
-            entries: self.space.kept.log[after..].iter().map(|it| it.write().to_string()).collect(),
-            rows,
-            removed: before.files().filter(|it| list.get(&it.file.id).is_none()).map(|it| it.file.id.clone()).collect(),
-            folders: list.folders.difference(&before.folders).cloned().collect(),
-            lost: before.folders.difference(&list.folders).cloned().collect(),
-            revision: list.revision,
-            strict: self.space.kept.strict_after,
-            info: self.space.info().map(|it| it.write().to_string()),
-            locked: self.space.needs_key,
-            keep: self.keep,
-        }
+        let mut change = view(&self.space.list, &self.before, after, self.space.kept.strict_after);
+        change.entries = self.space.kept.log[after..].iter().map(|it| it.write().to_string()).collect();
+        change.info = self.space.info().map(|it| it.write().to_string());
+        change.locked = self.space.needs_key;
+        change.keep.clone_from(&self.keep);
+        change
     }
+}
+
+fn view(list: &List, before: &List, after: usize, strict: Option<i64>) -> FileChanges {
+    let empty = List::default();
+    let before = if after == 0 { &empty } else { before };
+    let rows = list
+        .indexed()
+        .filter(|(_, it)| before.get(&it.file.id) != Some(*it))
+        .map(|(&entry, it)| FileRow { id: it.file.id.clone(), name: it.file.name.clone(), folder: it.file.folder.clone(), entry: entry as u32 })
+        .collect();
+    FileChanges {
+        after: after as i64,
+        entries: Vec::new(),
+        rows,
+        removed: before.files().filter(|it| list.get(&it.file.id).is_none()).map(|it| it.file.id.clone()).collect(),
+        folders: list.folders.difference(&before.folders).cloned().collect(),
+        lost: before.folders.difference(&list.folders).cloned().collect(),
+        revision: list.revision,
+        strict,
+        info: None,
+        locked: false,
+        keep: None,
+    }
+}
+
+fn opening(id: Option<&str>, roster: Option<&str>) -> Rules {
+    roster.and_then(read_rules).map_or_else(|| Rules::Own(id.map(String::from)), |it| Rules::Roster(it.into()))
 }
 
 fn checked(room: &str, entry: FileOpCheck) -> FileBelief {
@@ -149,6 +193,65 @@ fn checked(room: &str, entry: FileOpCheck) -> FileBelief {
 
 calls! {
     now {
+        /// Explain a folder move from the rows already on screen.
+        pub fn folder_denial(folders: Vec<String>, files: Vec<FileAuthor>, id: Option<&str>, roster: Option<&str>, me: &str, from: &str, to: Option<&str>) -> Option<FileDenial> {
+            let authors = files.iter().map(|it| (it.folder.as_str(), it.by.as_str()));
+            List::folder_move(&folders.into_iter().collect(), authors, &opening(id,roster), me, from, to).err()
+        }
+        /// The same requests for a single operation as for a transfer or a reading.
+        pub fn files_ensure(owner: &str, roster: Option<&str>, circle: Option<&str>) -> FileRequest {
+            Request::open(owner, roster.and_then(Json::read), circle).into()
+        }
+        pub fn files_info() -> FileRequest { Request::info().into() }
+        pub fn files_log(after: i64) -> FileRequest { Request::log(after).into() }
+        pub fn files_append(sealed: Vec<u8>, after: Option<i64>) -> FileRequest {
+            match after {
+                Some(n) => Request::write(sealed, n),
+                None => Request::new("POST", "/log", Body::Bytes(sealed)),
+            }.into()
+        }
+        pub fn files_reserve(size: i64) -> FileRequest { Request::room_for(size).into() }
+        pub fn files_state(blob: &str) -> FileRequest { Request::state(blob).into() }
+        pub fn files_piece(blob: &str, offset: i64, length: i64) -> FileRequest {
+            Request::piece(blob, offset, Body::Piece { number: 0, sha: String::new(), length }).into()
+        }
+        pub fn files_finish(blob: &str) -> FileRequest { Request::done(blob).into() }
+        pub fn files_remove(blob: &str, roster: Option<&str>) -> FileRequest {
+            Request::remove(blob, roster.and_then(Json::read)).into()
+        }
+        pub fn files_range(blob: &str, start: i64, end: Option<i64>) -> FileRange {
+            let request = Request::read(blob, start, end);
+            let header = request.headers(None, None).into_iter().find(|it| it.0 == "range").map(|it| it.1);
+            FileRange { wait: request.patience(), header, skip_if_whole: request.passed_over(200),
+                length: end.map(|_| request.most()), path: request.path }
+        }
+
+        pub fn file_tail_from() -> i64 { kept::LONG as i64 }
+
+        /// Read the two files together before there is a signer or a connection.
+        pub fn files_load(whole: &str, tail: Option<&str>, room: &str, owner: &str, id: Option<&str>, roster: Option<&str>) -> Option<FileRead> {
+            let (kept, files) = kept::read(whole, tail, room)?;
+            let list = List::read(&kept.log, owner, &opening(id, roster), kept.strict_after);
+            let mut change = view(&list, &List::default(), 0, kept.strict_after);
+            change.entries = kept.log.iter().map(|it| it.write().to_string()).collect();
+            change.info = kept.info.map(|it| it.write().to_string());
+            Some(FileRead { stamp: files.stamp(), view: change })
+        }
+
+        /// Show the same entries under a changed roster, including when offline.
+        pub fn files_replay(entries: Vec<String>, owner: &str, id: Option<&str>, roster: Option<&str>, strict: Option<i64>) -> Option<FileChanges> {
+            let log = entries.iter().map(|it| Entry::from_json(&Json::read(it)?, None)).collect::<Option<Vec<_>>>()?;
+            let list = List::read(&log, owner, &opening(id, roster), strict);
+            Some(view(&list, &List::default(), 0, strict))
+        }
+
+        /// Replace the whole after a failed append, including any lines still on their way.
+        pub fn files_repair(held: &str, mark: i64) -> Option<String> {
+            let (log, _) = kept::read(held, None, "")?;
+            let kept::Write::Whole(text) = kept::Files::default().next(&log, mark) else {return None};
+            Some(text)
+        }
+
         /// Check the device's roster or a roster that came in the log against the room owner.
         pub fn files_trusted(roster: &str, owner: &str) -> bool {
             read_rules(roster).is_some_and(|it| super::list::is_trusted(&it, owner))
@@ -156,9 +259,8 @@ calls! {
         pub fn files_follows(roster: &str, last: Option<&str>, held: Option<&str>) -> bool {
             read_rules(roster).is_some_and(|it| super::list::follows(&it, last.and_then(read_rules).as_ref(), held.and_then(read_rules).as_ref()))
         }
-        pub fn files_permits(roster: &str, by: &str, adder: Option<&str>) -> bool {
-            let Some(roster) = read_rules(roster) else { return false };
-            let rules = Rules::Roster(roster.into());
+        pub fn files_permits(roster: Option<&str>, id: Option<&str>, by: &str, adder: Option<&str>) -> bool {
+            let rules = opening(id, roster);
             adder.map_or_else(|| rules.may_add(by), |adder| rules.may_change(by, adder))
         }
         /// Words for the holder of the device key.
@@ -183,9 +285,12 @@ calls! {
     }
     turn {
         /// Begins with the signed log this device has already shown.
-        pub fn files_begin(core: &mut Core, space: u32, room: FileRoom, held: &str) -> bool {
+        pub fn files_begin(core: &mut Core, space: u32, room: FileRoom, held: &str, stamp: Option<FileStamp>) -> bool {
             let Some(place) = Place::of(&room.seed) else { return false };
-            let kept = kept::read(held, None, &place.room);
+            let kept = kept::read(held, None, &place.room).map(|(kept, files)| {
+                let files = stamp.map_or(files, |it| kept::Files::resume(it, &kept));
+                (kept, files)
+            });
             let rules = rules(&room.owner, room.roster.as_deref());
             let mut log = Space::new(place, &room.owner, room.key, room.room_hash, rules, kept);
             log.slice = 32;
@@ -199,7 +304,7 @@ calls! {
                 opens: Vec::new(),
                 writes: HashMap::new(),
                 changed: true,
-                keep: false,
+                keep: None,
                 before: List::default(),
                 count: 0,
                 last: None,
@@ -230,6 +335,26 @@ calls! {
                 book.space.read(with);
             });
         }
+        /// Check the entire change before the first entry is written.
+        pub fn files_plan(core: &mut Core, space: u32, command: FileCommand, target: &str, value: Option<&str>) -> Vec<FileEdit> {
+            let Some(book) = core.files.books.get(&space) else {return Vec::new()};
+            let log = &book.space;
+            let (list, rules, me) = (&log.list, &log.rules, log.me.as_str());
+            let ops = match command {
+                FileCommand::DeleteFolder | FileCommand::RemoveFolder => list.remove_folder(rules, me, target, command == FileCommand::DeleteFolder),
+                _ => match command {
+                    FileCommand::Rename => list.rename(rules, me, target, value.unwrap_or_default()),
+                    FileCommand::Move => list.put_in(rules, me, target, value),
+                    FileCommand::Delete => list.remove(rules, me, target),
+                    FileCommand::NewFolder => list.new_folder(rules, me, value, target),
+                    FileCommand::MoveFolder => list.put_folder(rules, me, target, value),
+                    FileCommand::RenameFolder => list.rename_folder(rules, me, target, value.unwrap_or_default()),
+                    _ => return Vec::new(),
+                }.map(|it| vec![it]),
+            };
+            ops.unwrap_or_default().into_iter().map(|op| FileEdit { entry: op.write().to_string(), removed: if let Op::Delete(id) = op { Some(id) } else { None } }).collect()
+        }
+
         /// Adds an entry, or just the newest roster.
         pub fn files_write(core: &mut Core, space: u32, task: u32, entry: Option<&str>) -> bool {
             let mut accepted = false;
@@ -322,7 +447,15 @@ fn drain(core: &mut Core, space: u32) {
     let mut outside = Vec::new();
     for action in work {
         match action {
-            Do::Keep(_) => book.keep = true,
+            Do::Keep(write) => {
+                let mark = book.space.files.mark();
+                match write {
+                    kept::Write::Whole(text) => book.keep = Some(FileWrite { mark, whole: Some(text), tail: String::new() }),
+                    kept::Write::Line(line) => {
+                        book.keep.get_or_insert_with(|| FileWrite { mark, whole: None, tail: String::new() }).tail.push_str(&line)
+                    }
+                }
+            }
             Do::Changed => {
                 book.changed = true;
             }

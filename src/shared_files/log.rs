@@ -110,7 +110,7 @@ pub struct Space {
     circle: Option<String>,
     pub rules: Rules,
     pub kept: Kept,
-    files: Files,
+    pub(super) files: Files,
     pub list: List,
     /// Why the relay couldn't be read, as of the last time.
     pub trouble: Option<Refusal>,

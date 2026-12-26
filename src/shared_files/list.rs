@@ -291,6 +291,11 @@ impl Entry {
 
     /// One kept on this device, with how far it was believed as it came.
     pub fn read(kept: &Json, room: &str) -> Option<Self> {
+        Self::from_json(kept, Some(room))
+    }
+
+    /// Replaying a list already in memory leaves its trust decisions alone.
+    pub(super) fn from_json(kept: &Json, room: Option<&str>) -> Option<Self> {
         let body = kept.get("op").filter(|it| it.map().is_some()).cloned();
         let (seq, by) = (kept.get("s")?.int()?, kept.get_text("by")?);
         let has = |key| body.as_ref().is_some_and(|it| it.get(key).is_some());
@@ -314,7 +319,7 @@ impl Entry {
             seal: None,
             roster: OnceLock::new(),
         };
-        if trust == Trust::Unchecked {
+        if let Some(room) = room.filter(|_| trust == Trust::Unchecked) {
             (entry.trust, entry.revision) = entry.body.as_ref().map_or((Trust::Unsigned, None), |it| check(it, room, seq, &entry.by));
         }
         Some(entry.understood())
@@ -674,9 +679,9 @@ impl Sort {
     }
 }
 
+crate::names! {
 /// Why something is not done to the list.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum No {
+pub enum FileDenial {
     /// It would change nothing, or has no name.
     Nothing,
     /// This person's role doesn't let them.
@@ -691,6 +696,8 @@ pub enum No {
     /// Someone else's files are in it, which this person may not move.
     Others,
 }
+}
+pub use FileDenial as No;
 
 /// What a person does to the list, as the entries to write. What every other device would pass over is refused here.
 impl List {
@@ -729,18 +736,31 @@ impl List {
 
     /// With all it holds; with no place to go, that goes up into the folder it is in.
     pub fn put_folder(&self, rules: &Rules, me: &str, from: &str, to: Option<&str>) -> Result<Op, No> {
+        let files = self.files().filter_map(|it| Some((it.file.folder.as_deref()?, it.by.as_str())));
+        Self::folder_move(&self.folders, files, rules, me, from, to)
+    }
+
+    /// Also used for the explanation before a move, when the space is offline.
+    pub(super) fn folder_move<'a>(
+        folders: &BTreeSet<String>,
+        mut files: impl Iterator<Item = (&'a str, &'a str)>,
+        rules: &Rules,
+        me: &str,
+        from: &str,
+        to: Option<&str>,
+    ) -> Result<Op, No> {
         let to = to.map(|it| clean_folder(it).ok_or(No::Nothing)).transpose()?;
         let depth = |path: &str| names(Some(path)).count();
-        let inside = self.folders.iter().filter(|it| is_in(it, from)).map(|it| depth(it) - depth(from)).max();
+        let inside = folders.iter().filter(|it| is_in(it, from)).map(|it| depth(it) - depth(from)).max();
         let base = names(to.as_deref().or(parent(from))).count();
         match (&to, inside) {
             (Some(to), _) if to == from => Err(No::Nothing),
             _ if !rules.may_add(me) => Err(No::Role),
             (_, None) => Err(No::Gone),
             (Some(to), _) if is_in(to, from) => Err(No::Inside),
-            (Some(to), _) if self.folders.contains(to) => Err(No::Taken),
+            (Some(to), _) if folders.contains(to) => Err(No::Taken),
             (_, Some(inside)) if base + inside > DEEPEST => Err(No::Deep),
-            _ if self.files().any(|it| it.in_folder(from) && !rules.may_change(me, &it.by)) => Err(No::Others),
+            _ if files.any(|(folder, by)| is_in(folder, from) && !rules.may_change(me, by)) => Err(No::Others),
             _ => Ok(Op::MoveFolder { from: from.into(), to }),
         }
     }

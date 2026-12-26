@@ -292,7 +292,6 @@ impl Record {
         self.steps.keys().map(|it| &**it)
     }
 
-    #[cfg(test)]
     pub fn shown(&self) -> Json {
         Map(self.steps.iter().map(|(path, step)| (path.clone(), step.write())).collect()).into()
     }

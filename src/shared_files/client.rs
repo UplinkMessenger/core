@@ -148,7 +148,7 @@ impl Request {
     /// The most bytes of its answer to read.
     pub fn most(&self) -> i64 {
         match self.range {
-            Some((from, Some(last))) => last - from + 1,
+            Some((from, Some(last))) => last.saturating_sub(from).saturating_add(1).max(0),
             _ if self.path.starts_with("/log") => PAGE_MOST,
             _ => WORDS_MOST,
         }

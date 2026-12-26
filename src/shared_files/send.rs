@@ -13,10 +13,30 @@ names! {
 }
 
 wire! {
+    pub struct UploadRecord {
+        pub channel: String,
+        pub path: Option<String>,
+        pub name: String,
+        pub size: i64,
+        pub mime: String,
+        pub folder: Option<String>,
+        pub owned: bool,
+        pub sha: Option<String>,
+        pub key: Option<Vec<u8>>,
+        pub prefix: Option<Vec<u8>>,
+        pub blob: Option<String>,
+        pub modified: Option<i64>,
+        pub thumb: Option<Vec<u8>>,
+        pub width: i64,
+        pub height: i64,
+        pub error: Option<String>,
+        pub retryable: bool,
+        pub other: Option<String>,
+    }
     pub struct UploadInput {
         pub handle: u32,
         pub space: u32,
-        pub record: String,
+        pub record: UploadRecord,
         pub chat: bool,
         pub author: String,
     }
@@ -57,7 +77,7 @@ pub(super) struct Queue {
 impl Queue {
     fn add(&mut self, input: UploadInput) {
         let id = u64::from(input.handle);
-        let Some(mut item) = Json::read(&input.record).and_then(|it| Upload::read(&it, id)) else { return };
+        let Some(mut item) = Upload::restore(id, input.record) else { return };
         if self.input.contains_key(&id) {
             return;
         }
@@ -90,6 +110,16 @@ fn view(it: &Upload) -> UploadView {
 }
 
 calls! {
+    now {
+        pub fn uploads_read(text: &str) -> Vec<UploadRecord> {
+            Uploads::read(text).all.into_iter().filter(|it| it.path.is_some()).map(Upload::record).collect()
+        }
+        /// Rewrite a queue after signing out before the first upload starts.
+        pub fn uploads_keep(records: Vec<UploadRecord>) -> String {
+            let entries = records.into_iter().filter_map(|it| Upload::restore(0, it)).map(|it| it.write()).collect::<Vec<_>>();
+            Json::from(entries).to_string()
+        }
+    }
     turn {
         /// Adds local files, including any recovered from the kept queue, before the first one starts.
         pub fn upload_add(core: &mut Core, queue: u32, files: Vec<UploadInput>, chunks: u32) {
