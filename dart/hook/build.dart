@@ -48,6 +48,11 @@ Future<void> main(List<String> args) => build(args, (input, output) async {
   } else if (os == OS.iOS || os == OS.macOS) {
     final v = os == OS.iOS ? code.iOS.deploymentVersion : code.macOS.deploymentVersion;
     env[os == OS.iOS ? 'IPHONEOS_DEPLOYMENT_TARGET' : 'MACOSX_DEPLOYMENT_TARGET'] = '${v.major}.${v.minor}.${v.patch}';
+    // Inside Xcode `cc` is the bare compiler, and SQLite's C then finds no stdio.h unless it is told where the SDK is.
+    if (os == OS.macOS) {
+      final sdk = await Process.run('xcrun', ['--sdk', 'macosx', '--show-sdk-path']);
+      if (sdk.exitCode == 0) env['SDKROOT'] = '${sdk.stdout}'.trim();
+    }
   }
 
   final proc = await Process.run(

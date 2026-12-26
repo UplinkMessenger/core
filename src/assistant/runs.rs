@@ -309,6 +309,17 @@ fn a_service_that_is_not_reached_is_asked_again_ever_later_and_then_given_up() {
 }
 
 #[test]
+fn a_command_that_finished_before_the_interrupt_keeps_its_result() {
+    let mut run = begun(&setup(Assistant::Claude, 20.0), false);
+    let dos = answer(&mut run, "tool_use", vec![call("bash", json!({"command": "ls"}))]);
+    assert!(matches!(dos.last(), Some(Do::Run(_))));
+    run.poke();
+    run.shell_result(0, "finished", false);
+    run.told(&["another question".into()], Vec::new());
+    assert_eq!(told(&run), ["finished", "The person wrote in the thread while you worked:\n\nanother question"]);
+}
+
+#[test]
 fn a_reply_costs_no_more_than_the_person_allowed() {
     // An answer of so many tokens is dearer than a dollar.
     let mut run = begun(&setup(Assistant::Claude, 1.0), false);

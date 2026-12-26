@@ -50,7 +50,7 @@ pub enum LocalProblem {
 /// A question to a model, which begins with whether it is on this computer, and stays there.
 pub struct Question {
     tag: String,
-    chat: String,
+    pub(super) chat: String,
     step: Step,
     lines: Lines,
     said: String,
@@ -161,13 +161,10 @@ impl Question {
             Step::Shown if is_here(&it) => self.step = Step::Asked,
             Step::Shown => self.done(Err(LocalProblem::IsElsewhere)),
             Step::Asked => {
-                let message = it.get("message").filter(|it| !it.is_null());
-                if message.is_some_and(|it| it.map().is_none()) {
-                    return self.done(Err(LocalProblem::Unreadable));
-                }
-                self.said.push_str(&message.and_then(|it| it.get_text("content")).unwrap_or_default());
+                let Some((words, done)) = token(&it) else { return self.done(Err(LocalProblem::Unreadable)) };
+                self.said.push_str(&words);
                 let said = units::trim(&self.said);
-                if it.get("done") == Some(&Json::Bool(true)) && !said.is_empty() {
+                if done && !said.is_empty() {
                     let said = said.to_owned();
                     self.done(Ok(said));
                 }
@@ -176,8 +173,19 @@ impl Question {
     }
 }
 
+/// The words in one streamed line.
+pub(super) fn token(it: &Json) -> Option<(String, bool)> {
+    it.map()?;
+    let message = it.get("message").filter(|it| !it.is_null());
+    if message.is_some_and(|it| it.map().is_none()) {
+        return None;
+    }
+    let words = message.and_then(|it| it.get_text("content")).unwrap_or_default();
+    Some((words, it.get("done") == Some(&Json::Bool(true))))
+}
+
 /// Whether Ollama runs it itself, and doesn't pass it on.
-fn is_here(model: &Json) -> bool {
+pub(super) fn is_here(model: &Json) -> bool {
     ["remote_host", "remote_model"].iter().all(|key| model.get(key).is_none_or(Json::is_null))
 }
 

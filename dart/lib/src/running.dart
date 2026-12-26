@@ -25,6 +25,13 @@ class Core {
   /// Takes a part away: nothing more is kept for it.
   void remove(CorePart part) => _parts.remove(part);
 
+  /// A choice shared by another device while its part is already running.
+  Future<void> changed(CorePart part, String name, String value) async {
+    if (!_parts.contains(part) || !part._has(name) || part._kept[name] == value) return;
+    part._kept[name] = value;
+    await _know([(name: name, value: value)], const []);
+  }
+
   void _tell(CorePart part) {
     final kept = [for (final MapEntry(:key, :value) in part._kept.entries) (name: key, value: value)];
     final blocks = [for (final MapEntry(:key, :value) in part._blocks.entries) (name: key, bytes: value)];
