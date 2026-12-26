@@ -593,7 +593,7 @@ mod tests {
 
     #[test]
     fn an_earlier_mark_cannot_undo_a_read_on_another_device() {
-        use crate::running::{Kept, _know};
+        use crate::running::{_know, Kept};
         let mut it = Device::new([]);
         it.turn(|core| assistant_begin(core, CLAUDE, ""));
         let mark = |at: i64| Kept { name: CLAUDE.read_key().into(), value: at.to_string() };
