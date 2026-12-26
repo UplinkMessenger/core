@@ -1,10 +1,10 @@
 //! What an app and a relay say to each other. A packet goes as bytes, whose first says which kind it is; the rest is JSON,
 //! told by which key is there. Names are 16 bytes, written as 32 hex digits.
-use super::address::{ADDRESS_MOST, Hosted, is_hex};
+use super::address::{ADDRESS_MOST, Hosted, hub};
 use crate::crypto::{hmac, name_of, pbkdf2, sha256, verify};
-use crate::files::{hex, unhex};
+use crate::files::{hex, is_hex, unhex};
 use crate::json::{Json, Map};
-use crate::text::{base64, is_gap, units};
+use crate::text::{base64, units};
 
 /// The longest packet a relay takes, with its head.
 const FRAME_MOST: usize = (64 << 10) + 32;
@@ -198,13 +198,8 @@ pub struct Card {
 impl Card {
     pub fn read(said: &Json) -> Option<Self> {
         let (id, key) = (text(said, "id")?, base64::exactly::<33>(said.get("key")?.str()?)?);
-        let hub = |key: &str| {
-            text(said, key).filter(|it| {
-                let host = it.strip_prefix("wss://").or_else(|| it.strip_prefix("ws://")).and_then(|it| it.strip_suffix("/hub"));
-                units::length(it) <= ADDRESS_MOST && host.is_some_and(|host| !host.is_empty() && !host.contains(|c| is_gap(c) || "?#@".contains(c)))
-            })
-        };
-        (name_of(&key)? == id).then(|| Self { id, key: key.into(), url: hub("url"), via: hub("via"), talks: is(said, "fed") })
+        let place = |key: &str| text(said, key).filter(|it| it.starts_with("ws") && it.ends_with("/hub") && hub(it).is_some());
+        (name_of(&key)? == id).then(|| Self { id, key: key.into(), url: place("url"), via: place("via"), talks: is(said, "fed") })
     }
 }
 

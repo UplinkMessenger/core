@@ -1,7 +1,7 @@
 //! The rules of a circle's record in plain words, and what no one should be able to upset.
 use super::blend::{Guest, Host, MOST_CIRCLES, Roster, Said, Tag, greeting, open_said};
 use super::change::{Change, Draft, Not, Picture, Step};
-use super::links::{INVITE_LASTS, Invite, Offer, is_host, link_in, split_relay};
+use super::links::{INVITE_LASTS, Invite, Offer, link_in, split_relay};
 use super::pay::{Account, ChainTerms, Receipt, TakeBack, Terms, access_until};
 use super::record::{Circle, HUES, Kind, Record, TOP, Writers, owner_move_words};
 use super::record_tests::{NOW, RECORDED, WHO, at, base, change, finish, id, list, seed, text, who, with};
@@ -12,6 +12,7 @@ use crate::crypto::{name_of, public_key, sha256, sign};
 use crate::files::{hex, unhex};
 use crate::json;
 use crate::json::{Json, Map};
+use crate::relays::address::is_relay_host;
 use crate::text::{base64, units};
 
 const DAY: i64 = 86_400_000;
@@ -661,7 +662,7 @@ fn nothing_that_comes_can_upset_it() {
         }
         let link = dice.bent(&of(&links));
         if let Some(link) = link.str() {
-            let _ = (split_relay(link), link_in(link), Circle::from_link(link), Invite::from_link(link), is_host(link));
+            let _ = (split_relay(link), link_in(link), Circle::from_link(link), Invite::from_link(link), is_relay_host(link));
             read[1] += usize::from(link_in(link).is_some());
         }
         if let Some(roster) = Roster::read(&dice.bent(&of(&rosters))) {

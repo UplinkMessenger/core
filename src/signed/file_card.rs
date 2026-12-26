@@ -29,7 +29,7 @@ impl FileCard {
 
     pub fn from_json(json: &Json) -> Option<Self> {
         let (seed, files) = (super::text(json, "s")?, json.get("a")?.list()?);
-        let fits = is_hex(seed, 64..=64) && (1..=MOST).contains(&files.len()) && files.iter().all(|file| file.map().is_some());
+        let fits = is_hex(seed, 64) && (1..=MOST).contains(&files.len()) && files.iter().all(|file| file.map().is_some());
         fits.then(|| Self { seed: seed.into(), files: files.to_vec() })
     }
 

@@ -1,82 +1,191 @@
-//! Where a relay is: at a server's address, as `wss://relay.example/hub`, or in someone's app, as `ghost-relay://` and the
-//! relay's name, with the device it runs on (`n`) and the server it stays linked to (`via`).
+//! Where a relay is: at a server's address, its hub (`wss://relay.example.com/hub`), or in someone's app, behind another
+//! relay (`ghost-relay://NAME?n=...&via=...`); and the link that hands an address over. They are read strictly: an address
+//! that two readers could take for two places is no address.
+use crate::files::{is_hex, unhex};
 use crate::text::{is_gap, units};
-use std::borrow::Cow;
+use std::collections::HashMap;
+use std::fmt::Write;
+use std::net::{Ipv4Addr, Ipv6Addr};
 
 /// The longest a hub's address may be, and one of a relay in an app, which has a hub's in it.
 pub const ADDRESS_MOST: usize = 200;
-const LONGEST: usize = 400;
+pub const HOSTED_MOST: usize = 400;
+const HOST_MOST: usize = 120;
 
-/// An address taken apart. The host is in lower case, and an IPv6 one in its brackets.
+/// The last part of the names that lead nowhere but the network one is on.
+const LOCAL: [&str; 10] = ["localhost", "local", "internal", "intranet", "lan", "home", "corp", "localdomain", "arpa", "private"];
+
+/// A server's address in its parts. The scheme and the host are in small letters, and an IPv6 host has its brackets.
 struct Parts<'a> {
     scheme: String,
-    has_user: bool,
     host: String,
     port: Option<u16>,
     path: &'a str,
-    query: Option<&'a str>,
-    has_fragment: bool,
 }
 
 impl<'a> Parts<'a> {
-    fn of(address: &'a str) -> Option<Self> {
+    fn read(address: &'a str) -> Option<Self> {
         let (scheme, rest) = address.split_once("://")?;
-        let (rest, fragment) = rest.split_once('#').map_or((rest, None), |(rest, fragment)| (rest, Some(fragment)));
-        let (rest, query) = rest.split_once('?').map_or((rest, None), |(rest, query)| (rest, Some(query)));
         let (place, path) = rest.split_at(rest.find('/').unwrap_or(rest.len()));
-        let (user, place) = place.rsplit_once('@').map_or((None, place), |(user, place)| (Some(user), place));
-        let (host, port) = match place.rfind(':').filter(|at| !place[*at..].contains(']')) {
-            Some(at) => (&place[..at], &place[at + 1..]),
-            None => (place, ""),
-        };
-        let number = host.strip_prefix('[').and_then(|host| host.strip_suffix(']'));
-        let fits = match number {
-            Some(number) => number.parse::<std::net::Ipv6Addr>().is_ok(),
-            None => !host.is_empty() && host.bytes().all(|c| c.is_ascii_alphanumeric() || b"-._~".contains(&c)),
-        };
-        if !fits || !path.bytes().all(|c| c.is_ascii_graphic()) {
-            return None;
-        }
-        let port = if port.is_empty() { None } else { Some(port.parse().ok()?).filter(|port| *port != 0) };
-        let (scheme, host) = (scheme.to_ascii_lowercase(), host.to_ascii_lowercase());
-        Some(Self { scheme, has_user: user.is_some(), host, port, path, query, has_fragment: fragment.is_some() })
+        let (host, port) = read_place(place).filter(|_| is_path(path))?;
+        Some(Self { scheme: scheme.to_ascii_lowercase(), host, port, path })
     }
 
-    /// The host, and its port where that is not `usual`.
-    fn place(&self, usual: u16) -> String {
+    /// Those of a hub, each as it has to be.
+    fn of_hub(address: &'a str) -> Option<Self> {
+        let it = Self::read(address).filter(|_| address.len() <= ADDRESS_MOST)?;
+        let fits = matches!(&*it.scheme, "wss" | "ws") && !it.host.split('.').any(str::is_empty) && !it.path.contains('%');
+        fits.then_some(it)
+    }
+
+    /// The host, and the port where it is not the usual one.
+    fn place(&self) -> String {
+        let usual = if self.scheme == "wss" { 443 } else { 80 };
         self.port.filter(|port| *port != usual).map_or_else(|| self.host.clone(), |port| format!("{}:{port}", self.host))
     }
 
-    /// The last value of `key` in the query.
-    fn asked(&self, key: &str) -> Option<String> {
-        self.query?.split('&').rev().map(|one| one.split_once('=').unwrap_or((one, ""))).find(|(name, _)| *name == key).and_then(|(_, it)| plain(it))
+    fn is_local(&self) -> bool {
+        if let Some(v6) = self.host.strip_prefix('[').and_then(|host| host.strip_suffix(']')) {
+            return v6 == "::1" || v6.parse::<Ipv6Addr>().is_ok_and(|it| it.is_unique_local());
+        }
+        match self.host.parse::<Ipv4Addr>() {
+            Ok(v4) => v4.is_private() || v4.is_loopback(),
+            Err(_) => self.host.ends_with(".local"),
+        }
     }
 }
 
-/// A piece of a query without its escapes. None where one is none.
-fn plain(text: &str) -> Option<String> {
-    let mut out = Vec::with_capacity(text.len());
-    let mut from = text.bytes();
-    while let Some(c) = from.next() {
-        out.push(match c {
-            b'%' => crate::files::unhex(std::str::from_utf8(&[from.next()?, from.next()?]).ok()?)?[0],
-            b'+' => b' ',
-            _ => c,
-        });
+/// Whether every letter has its place in a path, and no part of it leads back.
+fn is_path(path: &str) -> bool {
+    path.bytes().all(|c| c.is_ascii_alphanumeric() || b"-._~!$&'()*+,;=:/%".contains(&c)) && !path.split('/').any(|part| part == "." || part == "..")
+}
+
+/// A host and the port after it, if there is one. A host whose last part is a number is an IPv4 address and must be a whole
+/// one, or some would take it for another than others do.
+fn read_place(place: &str) -> Option<(String, Option<u16>)> {
+    let end = if place.starts_with('[') { place.find(']')? + 1 } else { place.find(':').unwrap_or(place.len()) };
+    let (host, port) = (place[..end].to_ascii_lowercase(), &place[end..]);
+    let port = match port.strip_prefix(':') {
+        Some(digits) if !digits.starts_with(['0', '+']) => Some(digits.parse().ok()?),
+        None if port.is_empty() => None,
+        _ => return None,
+    };
+    let is_number = |last: &str| match last.strip_prefix("0x") {
+        Some(rest) => rest.bytes().all(|c| c.is_ascii_hexdigit()),
+        None => !last.is_empty() && last.bytes().all(|c| c.is_ascii_digit()),
+    };
+    let fits = match host.strip_prefix('[') {
+        Some(rest) => rest.strip_suffix(']')?.parse::<Ipv6Addr>().is_ok(),
+        None if host.rsplit('.').next().is_some_and(is_number) => host.parse::<Ipv4Addr>().is_ok(),
+        None => !host.is_empty() && host.bytes().all(|c| c.is_ascii_alphanumeric() || b"-_.".contains(&c)),
+    };
+    fits.then_some((host, port))
+}
+
+/// A hub's address in the one way it is kept and compared. None for what is none.
+pub fn canonical(address: &str) -> Option<String> {
+    let it = Parts::of_hub(address)?;
+    Some(format!("{}://{}{}", it.scheme, it.place(), it.path.trim_end_matches('/')))
+}
+
+/// The same for an address whose path ends in `/hub`, as a relay's does.
+pub fn hub(address: &str) -> Option<String> {
+    canonical(address).filter(|hub| hub.split_once("://").is_some_and(|(_, rest)| rest.ends_with("/hub")))
+}
+
+/// What the person typed, or a link that was shared, as a relay's address; empty for nothing, none for what is no address.
+/// A server's stands for its hub, over TLS where nothing else is said.
+pub fn tidy(typed: &str) -> Option<String> {
+    let typed = units::trim(typed);
+    if typed.is_empty() {
+        return Some(String::new());
     }
-    String::from_utf8(out).ok()
+    let (scheme, rest) = typed.split_once("://").unwrap_or(("wss", typed));
+    // A port that is the web's own goes without saying; any other is kept as it was typed.
+    let (scheme, implied) = match &*scheme.to_ascii_lowercase() {
+        "ghostmsg" => return relay_from_link(typed),
+        "ghost-relay" => return Hosted::read(typed).map(|it| it.to_string()),
+        "wss" => ("wss", None),
+        "https" => ("wss", Some(443)),
+        "ws" => ("ws", None),
+        "http" => ("ws", Some(80)),
+        _ => return None,
+    };
+    let rest = rest.split(['?', '#']).next()?;
+    let (place, path) = rest.split_at(rest.find('/').unwrap_or(rest.len()));
+    // A colon with nothing after it, or 0, names no port.
+    let bare = place.strip_suffix(":0").or(place.strip_suffix(':')).unwrap_or(place);
+    let (host, port) = read_place(bare).filter(|(_, port)| port.is_none() || bare == place)?;
+    let port = port.filter(|port| Some(*port) != implied).map(|port| format!(":{port}")).unwrap_or_default();
+    let path = path.trim_end_matches('/');
+    let address = format!("{scheme}://{host}{port}{path}{}", if path.ends_with("/hub") { "" } else { "/hub" });
+    (!typed.contains(is_gap) && is_path(path) && address.len() <= ADDRESS_MOST).then_some(address)
 }
 
-fn escaped(text: &str) -> String {
-    let one = |c: u8| if c.is_ascii_alphanumeric() || b"-._~".contains(&c) { (c as char).to_string() } else { format!("%{c:02X}") };
-    text.bytes().map(one).collect()
+/// What a sign-in at `address` is bound to.
+pub fn host_of(address: &str) -> String {
+    match Hosted::read(address) {
+        Some(hosted) => hosted.signed().into(),
+        None => Parts::read(address).map(|it| it.place()).unwrap_or_default(),
+    }
 }
 
-fn usual(scheme: &str) -> u16 {
-    if scheme == "wss" { 443 } else { 80 }
+/// The host alone of a server's address; empty for any other.
+pub fn bare_host(address: &str) -> String {
+    Parts::read(units::trim(address)).map(|it| it.host).unwrap_or_default()
 }
 
-/// A relay in someone's app.
+/// The host written after a username's `@` for someone on the relay at `hub`. None where it can't be written so.
+pub fn written(hub: &str) -> Option<String> {
+    Parts::read(hub).filter(|it| it.scheme == "wss").map(|it| it.place()).filter(|host| is_relay_host(host))
+}
+
+/// The host an account is shown at, of one of its homes, with its port where that is not the usual one.
+pub fn host_of_home(address: &str) -> Option<String> {
+    let address = if let Some(hosted) = Hosted::read(address) { hosted.via? } else { address.into() };
+    Some(Parts::of_hub(&address)?.place().replace(['[', ']'], ""))
+}
+
+/// Whether it can be the relay in `maya@relay.example.com`: a name of two parts or more in small letters, with a port if
+/// it needs one.
+pub fn is_relay_host(host: &str) -> bool {
+    let label = |label: &str| (1..=63).contains(&label.len()) && !label.starts_with('-') && !label.ends_with('-');
+    let small = host.bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || b".-:".contains(&c));
+    host.len() <= HOST_MOST && small && read_place(host).is_some_and(|(name, _)| name.contains('.') && name.split('.').all(label))
+}
+
+pub fn hub_of_host(host: &str) -> Option<String> {
+    canonical(&format!("wss://{host}/hub")).filter(|_| is_relay_host(host))
+}
+
+/// Whether a relay someone else named may be asked: one on the public internet, at the usual port.
+pub fn may_ask(host: &str) -> bool {
+    let Some((name, port)) = read_place(host).filter(|_| is_relay_host(host)) else { return false };
+    let public = match name.parse() {
+        Ok(v4) => is_public(v4),
+        Err(_) => !LOCAL.iter().any(|last| name.ends_with(&format!(".{last}"))),
+    };
+    port.is_none_or(|port| port == 443) && public
+}
+
+/// Whether an IPv4 address is one on the public internet.
+pub fn is_public(it: Ipv4Addr) -> bool {
+    !matches!(
+        it.octets(),
+        [0 | 10 | 127 | 224..=255, ..]
+            | [100, 64..=127, ..]
+            | [169, 254, ..]
+            | [172, 16..=31, ..]
+            | [192, 168, ..]
+            | [192, 0, 0 | 2, _]
+            | [192, 88, 99, _]
+            | [198, 18 | 19, ..]
+            | [198, 51, 100, _]
+            | [203, 0, 113, _]
+    )
+}
+
+/// The address of a relay in someone's app: its name, the device it runs on, and the hub it waits at.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Hosted {
     pub relay: String,
@@ -85,122 +194,102 @@ pub struct Hosted {
 }
 
 impl Hosted {
-    pub fn read(address: &str) -> Option<Self> {
-        let address = units::trim(address);
-        if address.len() > LONGEST {
-            return None;
-        }
-        let parts = Parts::of(address).filter(|it| it.scheme == "ghost-relay")?;
-        if !is_hex(&parts.host, 32) || parts.port.is_some() || parts.has_user || !matches!(parts.path, "" | "/") {
-            return None;
-        }
-        let node = parts.asked("n").map(|node| node.to_ascii_lowercase());
-        let via = parts.asked("via").map(|via| canonical(&via).filter(|via| via.ends_with("/hub")));
-        if node.as_ref().is_some_and(|node| !is_hex(node, 64)) || via == Some(None) {
-            return None;
-        }
-        Some(Self { relay: parts.host, node, via: via.flatten() })
+    pub fn read(text: &str) -> Option<Self> {
+        let text = units::trim(text);
+        let (relay, mut asked) = read_asked(text, "ghost-relay").filter(|(relay, _)| text.len() <= HOSTED_MOST && is_hex(relay, 32))?;
+        let node = asked.remove("n").map(|node| node.to_ascii_lowercase());
+        let via = asked.remove("via").map(|via| hub(&via));
+        let fits = node.as_ref().is_none_or(|node| is_hex(node, 64)) && via != Some(None);
+        fits.then(|| Self { relay, node, via: via.flatten() })
     }
 
     /// What a sign-in there is bound to: the device it was reached on, whose key the way there proves, or its own name
     /// where it runs in this app.
     pub fn signed(&self) -> &str {
-        self.node.as_deref().unwrap_or(&self.relay)
+        self.node.as_ref().unwrap_or(&self.relay)
     }
 }
 
+/// The address, as it is read back.
 impl std::fmt::Display for Hosted {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let node = self.node.as_ref().map(|node| format!("n={node}"));
+        let via = self.via.as_ref().map(|via| format!("via={}", escaped(via)));
         write!(f, "ghost-relay://{}", self.relay)?;
-        let node = self.node.iter().map(|node| format!("n={node}"));
-        let all: Vec<_> = node.chain(self.via.iter().map(|via| format!("via={}", escaped(via)))).collect();
-        if all.is_empty() { Ok(()) } else { write!(f, "?{}", all.join("&")) }
+        node.into_iter().chain(via).enumerate().try_for_each(|(i, one)| write!(f, "{}{one}", if i == 0 { '?' } else { '&' }))
     }
 }
 
-pub fn is_hex(text: &str, length: usize) -> bool {
-    text.len() == length && text.bytes().all(|c| matches!(c, b'0'..=b'9' | b'a'..=b'f'))
+pub fn is_ghost_relay(text: &str) -> bool {
+    units::trim(text).split_once("://").is_some_and(|(scheme, _)| scheme.eq_ignore_ascii_case("ghost-relay"))
 }
 
-/// A hub's address in the one way it is kept, signed and compared. None for what is no hub's address.
-pub fn canonical(address: &str) -> Option<String> {
-    let it = Parts::of(address).filter(|_| units::length(address) <= ADDRESS_MOST)?;
-    let fits = matches!(&*it.scheme, "wss" | "ws") && !it.has_user && it.query.is_none() && !it.has_fragment;
-    fits.then(|| format!("{}://{}{}", it.scheme, it.place(usual(&it.scheme)), it.path.trim_end_matches('/')))
+/// The hub of a relay on the network one is on.
+pub fn local_hub(address: &str, port: u16) -> String {
+    if address.contains(':') { format!("ws://[{address}]:{port}/hub") } else { format!("ws://{address}:{port}/hub") }
 }
 
-/// What the person typed, or a link that was shared, as a relay's address; empty for nothing, none for what is no address.
-/// A server's stands for its hub, over TLS where nothing else is said.
-pub fn tidy(typed: &str) -> Option<String> {
-    let mut typed = Cow::Borrowed(units::trim(typed));
-    if typed.is_empty() {
-        return Some(String::new());
+/// Whether a hub is on the network one is on, the only kind that is asked without TLS.
+pub fn is_local_hub(address: &str) -> bool {
+    Parts::of_hub(address).is_some_and(|hub| hub.scheme == "ws" && hub.is_local())
+}
+
+/// The link that hands over a relay's address.
+pub fn relay_link(address: &str) -> String {
+    format!("ghostmsg://relay?a={}", escaped(address))
+}
+
+/// The address such a link hands over: of a relay behind another, or of a hub on the network one is on.
+pub fn relay_from_link(text: &str) -> Option<String> {
+    let (_, asked) = read_asked(units::trim(text), "ghostmsg").filter(|(what, _)| what == "relay")?;
+    let address = asked.get("a")?;
+    let hosted = Hosted::read(address).map(|hosted| hosted.to_string());
+    hosted.or_else(|| hub(address).filter(|hub| is_local_hub(hub)))
+}
+
+/// Of `scheme://NAME?...`, the name in small letters and what is asked after it.
+fn read_asked(text: &str, scheme: &str) -> Option<(String, HashMap<String, String>)> {
+    let (_, rest) = text.split_once("://").filter(|(its, _)| its.eq_ignore_ascii_case(scheme))?;
+    let (name, query) = rest.split_once('?').unwrap_or((rest, ""));
+    Some((name.strip_suffix('/').unwrap_or(name).to_ascii_lowercase(), read_query(query)?))
+}
+
+/// What is asked after an address's `?`, by its names. None where a letter has no place in an address, an escape is no
+/// text, or a name is there twice.
+pub fn read_query(query: &str) -> Option<HashMap<String, String>> {
+    let mut all = HashMap::new();
+    for part in query.split('&').filter(|part| !part.is_empty()) {
+        let (name, said) = part.split_once('=').unwrap_or((part, ""));
+        if all.insert(unescaped(name)?, unescaped(said)?).is_some() {
+            return None;
+        }
     }
-    if typed.contains(is_gap) {
+    Some(all)
+}
+
+fn unescaped(text: &str) -> Option<String> {
+    if !text.bytes().all(|c| c.is_ascii_alphanumeric() || b"-._~!$'()*+,;=:@/?%[]".contains(&c)) {
         return None;
     }
-    let starts = |typed: &str, with: &str| typed.get(..with.len()).is_some_and(|it| it.eq_ignore_ascii_case(with));
-    if starts(&typed, "ghostmsg://") {
-        typed = from_link(&typed)?.into();
+    let spaced = text.replace('+', " ");
+    let mut parts = spaced.split('%');
+    let mut bytes = parts.next()?.as_bytes().to_vec();
+    for part in parts {
+        bytes.extend(unhex(part.get(..2)?)?);
+        bytes.extend(&part.as_bytes()[2..]);
     }
-    if starts(&typed, "ghost-relay://") {
-        return Hosted::read(&typed).map(|it| it.to_string());
-    }
-    if !typed.contains("://") {
-        typed = format!("wss://{typed}").into();
-    }
-    let it = Parts::of(&typed).filter(|it| !it.has_user)?;
-    // A port that is the web's own goes without saying; any other is kept as it was typed.
-    let (scheme, implied) = match &*it.scheme {
-        "wss" => ("wss", None),
-        "https" => ("wss", Some(443)),
-        "ws" => ("ws", None),
-        "http" => ("ws", Some(80)),
-        _ => return None,
-    };
-    let port = it.port.filter(|port| Some(*port) != implied).map(|port| format!(":{port}")).unwrap_or_default();
-    let path = it.path.trim_end_matches('/');
-    Some(format!("{scheme}://{}{port}{path}{}", it.host, if path.ends_with("/hub") { "" } else { "/hub" }))
+    String::from_utf8(bytes).ok()
 }
 
-/// The address in a link its keeper shared (`ghostmsg://relay?a=…`): a relay in an app, or one on the network here.
-fn from_link(link: &str) -> Option<String> {
-    let address = Parts::of(link).filter(|it| it.host == "relay")?.asked("a")?;
-    if let Some(hosted) = Hosted::read(&address) {
-        return Some(hosted.to_string());
+/// A text as a value after an address's `?`.
+pub fn escaped(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.bytes() {
+        match c {
+            b' ' => out.push('+'),
+            _ if c.is_ascii_alphanumeric() || b"-._~".contains(&c) => out.push(c as char),
+            _ => write!(out, "%{c:02X}").expect("room"),
+        }
     }
-    canonical(&address).filter(|hub| hub.ends_with("/hub") && is_near(hub))
-}
-
-/// Whether a hub is on this device or the network around it, where one goes without TLS.
-fn is_near(hub: &str) -> bool {
-    let Some(it) = Parts::of(hub).filter(|it| it.scheme == "ws") else { return false };
-    if let Ok(it) = it.host.parse::<std::net::Ipv4Addr>() {
-        return it.is_private() || it.is_loopback();
-    }
-    match it.host.trim_matches(['[', ']']).parse::<std::net::Ipv6Addr>() {
-        Ok(it) => it.is_loopback() || it.is_unique_local(),
-        Err(_) => it.host.strip_suffix(".local").is_some_and(|name| !name.is_empty()),
-    }
-}
-
-/// What a sign-in at `address` is bound to.
-pub fn host_of(address: &str) -> String {
-    match Hosted::read(address) {
-        Some(hosted) => hosted.signed().into(),
-        None => Parts::of(address).map(|it| it.place(usual(&it.scheme))).unwrap_or_default(),
-    }
-}
-
-/// The host of an address alone; empty where it has none.
-pub fn bare_host(address: &str) -> String {
-    Parts::of(units::trim(address)).map(|it| it.host).unwrap_or_default()
-}
-
-/// The host written after a username's `@` for someone on the relay at `hub`. None where it can't be written so.
-pub fn written(hub: &str) -> Option<String> {
-    let it = Parts::of(hub).filter(|it| it.scheme == "wss")?;
-    let label = |it: &str| (1..=63).contains(&it.len()) && !it.starts_with('-') && !it.ends_with('-') && !it.contains(['_', '~']);
-    let fits = !it.host.starts_with('[') && it.host.contains('.') && it.host.split('.').all(label);
-    fits.then(|| it.place(443)).filter(|host| host.len() <= 120)
+    out
 }

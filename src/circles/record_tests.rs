@@ -2,7 +2,7 @@
 //! the app's own code), done again here. Most of what came out then is there as the start of its hash.
 use super::blend::{Guest, Host, Invited, Place, Roster, Tag, blend_id, greeting, guest_words, may_moderate, open_said, seal_said};
 use super::change::{Change, Draft, Not, Picture, Step};
-use super::links::{INVITE_LASTS, Invite, Offer, is_host, link_in, split_relay};
+use super::links::{INVITE_LASTS, Invite, Offer, link_in, split_relay};
 use super::pay::{Account, ChainTerms, Receipt, Seen, TakeBack, Terms, access_until, approve_call, short};
 use super::record::{Circle, Kind, Record, Space, Writers, hue_of_seed, owner_move_words, picture_mark};
 use super::relays::{self, Limits, Offered, Relays};
@@ -12,6 +12,7 @@ use crate::crypto::{chain_sign, name_of, public_key, sha256, sign};
 use crate::files::{hex, unhex};
 use crate::json;
 use crate::json::{Json, Map};
+use crate::relays::address::is_relay_host;
 use crate::text::units;
 use std::collections::BTreeMap;
 use std::sync::LazyLock;
@@ -477,7 +478,7 @@ fn links_are_made_and_read_the_same() {
         let [host, good] = list(case) else { unreachable!() };
         let read = split_relay(&format!("x@{}", text(host))).1;
         assert_eq!(Some(read.is_some()), good.bool(), "{host}");
-        assert!(read.is_none_or(|host| is_host(&host)));
+        assert!(read.is_none_or(|host| is_relay_host(&host)));
     }
 }
 

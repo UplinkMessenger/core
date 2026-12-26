@@ -1,10 +1,10 @@
 //! Where an account can be reached, as it signed it itself: the addresses of its homes, the first the one it is best
 //! asked at. The newest record of an account is believed, for thirty days.
-use super::address::{host_of_home, hub};
 use super::{DAY, Key, MINUTE, Signature, bytes, is_one, name, name_bytes, text, time};
 use crate::crypto::verify;
 use crate::json;
 use crate::json::Json;
+use crate::relays::address::{canonical, host_of_home};
 use crate::text::base64;
 
 /// How far ahead of this device's clock a record may be signed.
@@ -84,7 +84,7 @@ impl HomeRecord {
 
     /// Whether `address` is one of its homes.
     pub fn is_at(&self, address: &str) -> bool {
-        self.homes.iter().any(|home| home == address || hub(home).as_deref() == Some(address))
+        self.homes.iter().any(|home| home == address || canonical(home).as_deref() == Some(address))
     }
 
     /// The host its account is shown at.

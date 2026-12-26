@@ -1,9 +1,9 @@
 //! The link that adds someone: `https://uplinkmessenger.com/add/maya#KEY@relay.example.com`. What is after the `#` is told
 //! to no server. It holds whoever answers for the username to the account the link was made by, whichever relay it is
 //! asked of.
-use super::address::{escaped, is_relay_host, read_query};
 use super::names::{is_username, tidy_username};
 use super::{NAME, is_hex};
+use crate::relays::address::{escaped, is_relay_host, read_query};
 use crate::text::units;
 
 const SITE: &str = "https://uplinkmessenger.com";
@@ -37,7 +37,7 @@ impl AddLink {
         let (query, fragment) = after.split_once('#').unwrap_or((after, ""));
         let fragment = fragment.to_ascii_lowercase();
         let (key, relay) = fragment.split_once('@').unwrap_or((&fragment, ""));
-        let key = is_hex(key, 8..=32).then(|| key.to_string());
+        let key = ((8..=NAME).contains(&key.len()) && is_hex(key, key.len())).then(|| key.to_string());
         let relay = (key.is_some() && is_relay_host(relay)).then(|| relay.to_string());
         // An invitation with a broken end is none.
         let whole = !after.contains('#') || (key.is_some() && relay.is_some() == fragment.contains('@'));

@@ -6,6 +6,7 @@ use super::record::{Circle, HUES, Kind, Record, hue_of_seed, is_hex, is_key, kno
 use crate::files::{hex, unhex};
 use crate::json;
 use crate::json::Json;
+use crate::relays::address::is_relay_host;
 use crate::text::{base64, is_gap, units};
 
 const SITE: &str = "https://uplinkmessenger.com";
@@ -169,20 +170,15 @@ pub fn link_in(text: &str) -> Option<&str> {
 /// A link without the relay it names, and that relay. What cannot be one's host stays in the link, which is then none.
 pub fn split_relay(link: &str) -> (&str, Option<String>) {
     let named = link.rfind('@').filter(|at| link.find('#').is_none_or(|hash| hash < *at));
-    let relay = named.map(|at| (&link[..at], link[at + 1..].to_lowercase())).filter(|(_, host)| is_host(host));
+    let relay = named.map(|at| (&link[..at], link[at + 1..].to_lowercase())).filter(|(_, host)| is_relay_host(host));
     relay.map_or((link, None), |(link, host)| (link, Some(host)))
 }
 
 fn marked(link: String, relay: Option<&str>) -> String {
-    match relay.map(str::to_lowercase).filter(|host| is_host(host)) {
+    match relay.map(str::to_lowercase).filter(|host| is_relay_host(host)) {
         Some(host) => format!("{link}@{host}"),
         None => link,
     }
-}
-
-/// Whether it can be a relay's host as links and usernames write one: a name with a dot in it, and a port if it has one.
-pub fn is_host(text: &str) -> bool {
-    text.len() <= 120 && host_at(text) == Some(text)
 }
 
 /// The host a text starts with.

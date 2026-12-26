@@ -1,6 +1,6 @@
 //! What the app's Dart did before the core had its relays (vectors/relays_v1.json), done again: whole conversations with a
 //! scripted relay, step by step. Then each rule that a recording does not show, in its own words.
-use super::address::{Hosted, bare_host, host_of, tidy};
+use super::address::{Hosted, bare_host, canonical, host_of, hub, tidy};
 use super::choice::{self, OFFICIAL, Reach, Relays, Shown, faster, for_links, is_behind, is_home, links, official, required, shared_hub};
 use super::link::{Do, Join, Link, Mode, News, Person, Sent, State, Trouble};
 use super::visit::{Answer, Next, Visit, Why};
@@ -1076,6 +1076,26 @@ fn an_address_of_a_relay_has_an_end() {
     assert_eq!(Hosted::read(&hosted(186)), None);
     let long = |more: usize| format!("ghost-relay://{ANA}?{}", "x".repeat(more));
     assert!(Hosted::read(&long(353)).is_some() && Hosted::read(&long(354)).is_none());
+}
+
+#[test]
+fn an_address_that_could_be_two_is_none() {
+    for place in ["r.test:080", "r.test:+80", "r.test:65536", "r~.test", "relay.7", "10.1", "1.2.3.256", "me@r.test", "[::1", "[::g]"] {
+        let address = format!("wss://{place}/hub");
+        assert_eq!(
+            (tidy(&address), canonical(&address), bare_host(&address), host_of(&address)),
+            (None, None, String::new(), String::new()),
+            "{place}"
+        );
+        assert_eq!(Hosted::read(&format!("ghost-relay://{ANA}?via={address}")), None, "{place}");
+    }
+    for path in ["/../hub", "/./hub", "/a@b/hub", "/<a>/hub", "/a|b/hub"] {
+        assert_eq!((tidy(&format!("r.test{path}")), canonical(&format!("wss://r.test{path}"))), (None, None), "{path}");
+    }
+    assert_eq!(tidy(&format!("{}.test", "r".repeat(200))), None);
+    // One that is only named so has no hub.
+    assert_eq!((canonical("wss://hub"), hub("wss://hub")), (Some("wss://hub".into()), None));
+    assert_eq!(Hosted::read(&format!("ghost-relay://{ANA}?via=wss://hub")), None);
 }
 
 #[test]

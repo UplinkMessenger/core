@@ -7,7 +7,8 @@ use super::welcome::{News, Note};
 use crate::crypto::{name_of, sha256, verify};
 use crate::files::{hex, unhex};
 use crate::json::{Json, Map};
-use crate::text::{base64, units};
+use crate::relays::address::{HOSTED_MOST, Hosted, bare_host};
+use crate::text::{base64, is_gap, units};
 use crate::{json, names};
 use std::cell::OnceCell;
 use std::collections::BTreeMap;
@@ -363,49 +364,22 @@ impl Circle {
 }
 
 /// Whether an address is that of `relay` by way of another: `ghost-relay://<relay>?via=wss://<host>/hub`. One that names
-/// a node is refused, for members are not to learn where in the world a relay is.
+/// a node is refused, for members are not to learn where in the world a relay is. Every version of the app has to judge
+/// one the same: what stands after a `#` says nothing, and the last of several `via` counts.
 pub fn is_address(address: &str, relay: &str) -> bool {
-    let by_way = || {
-        let text = units::trim(address);
-        let rest = text.get(14..).filter(|_| text[..14].eq_ignore_ascii_case("ghost-relay://"))?;
-        let named = rest.get(..32).filter(|named| named.eq_ignore_ascii_case(relay))?;
-        let asked = rest[named.len()..].split('#').next()?;
-        let asked = asked.strip_prefix('/').unwrap_or(asked).strip_prefix('?')?;
-        let hub = asked.split('&').rev().find_map(|one| Some(one.split_once('=')?.1).filter(|_| one.starts_with("via=")))?;
-        is_hub(&plain(hub)?).then_some(())
+    let address = units::trim(address);
+    let read = || {
+        let (name, asked) = address.split('#').next()?.split_once('?')?;
+        let (vias, mut asked): (Vec<_>, Vec<_>) = asked.split('&').partition(|one| one.starts_with("via="));
+        asked.push(vias.last().filter(|via| via.starts_with("via=ws"))?);
+        Hosted::read(&format!("{name}?{}", asked.join("&")))
     };
-    units::trim(address).len() <= 400 && !address.contains("n=") && by_way().is_some()
-}
-
-/// `ws://` or `wss://`, a host with a port or none, and a path that ends in `/hub`.
-fn is_hub(text: &str) -> bool {
-    let Some(rest) = text.strip_prefix("wss://").or_else(|| text.strip_prefix("ws://")) else { return false };
-    let (host, path) = rest.split_once('/').unwrap_or((rest, ""));
-    let (name, port) = host.rsplit_once(':').filter(|(name, _)| !name.starts_with('[') || name.ends_with(']')).unwrap_or((host, "0"));
-    let inner = name.strip_prefix('[').and_then(|name| name.strip_suffix(']'));
-    let good = match inner {
-        Some(numbers) => numbers.bytes().all(|c| c.is_ascii_hexdigit() || matches!(c, b':' | b'.')) && numbers.contains(':'),
-        None => name.bytes().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'.')),
-    };
-    let path = path.trim_end_matches('/');
-    let plain = path.bytes().all(|c| c.is_ascii_graphic() && !matches!(c, b'?' | b'#' | b'@'));
-    text.len() <= 200 && !name.is_empty() && good && port.parse::<u16>().is_ok() && plain && (path == "hub" || path.ends_with("/hub"))
-}
-
-/// A text without its `%`s, as an address's question has them.
-fn plain(text: &str) -> Option<String> {
-    let mut parts = text.split('%');
-    let mut all = parts.next()?.replace('+', " ").into_bytes();
-    for part in parts {
-        all.extend(unhex(part.get(..2)?)?);
-        all.extend(part[2..].replace('+', " ").bytes());
-    }
-    String::from_utf8(all).ok()
+    let fits = |it: Hosted| it.relay == relay && it.node.is_none() && it.via.is_some_and(|hub| !bare_host(&hub).contains('_'));
+    address.len() <= HOSTED_MOST && !address.contains("n=") && !address.contains(is_gap) && read().is_some_and(fits)
 }
 
 /// The address of a relay by way of another's hub.
 pub fn address_of(relay: &str, hub: &str) -> Option<String> {
-    let coded = |c: char| if c.is_ascii_alphanumeric() || "-._~".contains(c) { c.to_string() } else { format!("%{:02X}", c as u32) };
-    let address = format!("ghost-relay://{relay}?via={}", hub.trim_end_matches('/').chars().map(coded).collect::<String>());
-    (is_hex(relay, 32) && is_hub(hub)).then_some(address)
+    let address = Hosted { relay: relay.into(), node: None, via: Some(hub.trim_end_matches('/').into()) }.to_string();
+    is_address(&address, relay).then_some(address)
 }

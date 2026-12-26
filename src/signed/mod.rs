@@ -1,13 +1,12 @@
 //! What an account signs for others to believe, and the small rules about people: where an account lives and that it
-//! moved, whom it vouches for, which wallet is its own; usernames, links that add someone, safety numbers, cards of files
-//! and the addresses of relays.
+//! moved, whom it vouches for, which wallet is its own; usernames, links that add someone, safety numbers and
+//! cards of files.
 //!
 //! These are rules: nothing here holds a key, knows the time or keeps anything. What an account signs is made here with no
 //! signature on it, `words_to_sign` gives the bytes, and whoever holds the key puts the signature in. What others signed
 //! is believed only after it is read and checked here, and none of its letters are ever mended.
 #![allow(dead_code)] // until the app asks it
 mod add_link;
-mod address;
 mod file_card;
 mod home;
 mod moves;
@@ -19,10 +18,9 @@ mod vouches;
 mod wallet;
 
 use crate::crypto::{name_of, verify};
-use crate::files::unhex;
+use crate::files::{is_hex, unhex};
 use crate::json::Json;
 use crate::text::base64;
-use std::ops::RangeInclusive;
 
 const MINUTE: i64 = 60 * 1000;
 const DAY: i64 = 24 * 60 * MINUTE;
@@ -32,12 +30,7 @@ type Key = [u8; 33];
 type Signature = [u8; 64];
 
 /// The hex digits in the name of an account.
-const NAME: RangeInclusive<usize> = 32..=32;
-
-/// Whether a text is hex digits in lower case and nothing else, as many as `digits` allows.
-fn is_hex(text: &str, digits: RangeInclusive<usize>) -> bool {
-    digits.contains(&text.len()) && text.bytes().all(|c| matches!(c, b'0'..=b'9' | b'a'..=b'f'))
-}
+const NAME: usize = 32;
 
 fn name(key: &Key) -> String {
     name_of(key).expect("a key of its length")

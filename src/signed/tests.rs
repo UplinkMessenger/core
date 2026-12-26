@@ -1,7 +1,6 @@
 //! The rules held to what the app's Dart answered to the same (`vectors/signed_v1.json`, and a larger recording where
 //! SIGNED names one), to the vectors the relay is held to as well, and to what each rule is in words.
 use super::add_link::{AddLink, add_link};
-use super::address::*;
 use super::file_card::{FileCard, picture_room, preview, seed_of_sent};
 use super::home::HomeRecord;
 use super::moves::Move;
@@ -14,6 +13,7 @@ use crate::crypto::{public_key, sha256, sign};
 use crate::files::{hex, unhex};
 use crate::json;
 use crate::json::{Json, Map};
+use crate::relays::address::*;
 use crate::text::{base64, units};
 
 const NOW: i64 = 1_795_348_800_000;
@@ -117,12 +117,12 @@ fn an_address_is_read_as_in_dart_or_refused() {
     let yes = |it: bool| if it { true.into() } else { Json::Null };
     for row in rows(&all, "addresses") {
         let address = row[0].str().unwrap();
-        same("hub", address, or_null(hub(address)), row.get(1));
+        same("hub", address, or_null(canonical(address)), row.get(1));
         // No home has gaps around it, which a pasted address may.
         if units::trim(address) == address {
             same("host", address, or_null(host_of_home(address)), row.get(2));
         }
-        same("relay", address, or_null(GhostRelay::read(address).map(|it| it.to_string())), row.get(3));
+        same("relay", address, or_null(Hosted::read(address).map(|it| it.to_string())), row.get(3));
         same("link", address, or_null(relay_from_link(address)), row.get(4));
         same("local", address, if is_local_hub(address) { 1.into() } else { Json::Null }, row.get(5));
     }
@@ -401,7 +401,7 @@ fn the_home_records_the_relay_agrees_on() {
         assert!(newer.is_newer_than(&older) && !older.is_newer_than(&newer) && !newer.is_newer_than(&newer), "{one}");
     }
     for row in rows(&all, "hubs") {
-        assert_eq!(or_null(hub(row[0].str().unwrap())), row[1], "{row:?}");
+        assert_eq!(or_null(canonical(row[0].str().unwrap())), row[1], "{row:?}");
     }
 }
 
@@ -493,8 +493,8 @@ fn addresses_people_have_are_read_and_those_that_say_two_things_are_not() {
         ("wss://[2001:DB8::1]:8443/a/hub", "wss://[2001:db8::1]:8443/a/hub"),
         ("wss://my_nas.home/~maya/hub", "wss://my_nas.home/~maya/hub"),
     ] {
-        assert_eq!(hub(address).as_deref(), Some(is));
-        assert_eq!(hub(is).as_deref(), Some(is), "as it is kept");
+        assert_eq!(canonical(address).as_deref(), Some(is));
+        assert_eq!(canonical(is).as_deref(), Some(is), "as it is kept");
     }
     for address in [
         "https://gogho.st/hub",
@@ -529,9 +529,11 @@ fn addresses_people_have_are_read_and_those_that_say_two_things_are_not() {
         " wss://gogho.st/hub",
         "wss://gogho.st/hub\n",
     ] {
-        assert_eq!(hub(address), None, "{address}");
+        assert_eq!(canonical(address), None, "{address}");
     }
-    assert!(hub(&format!("wss://gogho.st/{}", "a".repeat(185))).is_some() && hub(&format!("wss://gogho.st/{}", "a".repeat(186))).is_none());
+    assert!(
+        canonical(&format!("wss://gogho.st/{}", "a".repeat(185))).is_some() && canonical(&format!("wss://gogho.st/{}", "a".repeat(186))).is_none()
+    );
 
     let part = |n: usize| "a".repeat(n);
     for (host, fits) in [
@@ -550,15 +552,15 @@ fn addresses_people_have_are_read_and_those_that_say_two_things_are_not() {
 
     // A relay's name may be digits alone, which a host's may not.
     let (relay, node) = ("1".repeat(32), "cd".repeat(32));
-    let hosted = GhostRelay { relay: relay.clone(), node: Some(node.clone()), via: Some("wss://gogho.st/hub".into()) };
+    let hosted = Hosted { relay: relay.clone(), node: Some(node.clone()), via: Some("wss://gogho.st/hub".into()) };
     assert_eq!(hosted.to_string(), format!("ghost-relay://{relay}?n={node}&via=wss%3A%2F%2Fgogho.st%2Fhub"));
-    assert_eq!(GhostRelay::read(&hosted.to_string()), Some(hosted.clone()));
-    assert_eq!((hosted.signed_host(), GhostRelay { node: None, ..hosted.clone() }.signed_host()), (&*node, &*relay));
+    assert_eq!(Hosted::read(&hosted.to_string()), Some(hosted.clone()));
+    assert_eq!((hosted.signed(), Hosted { node: None, ..hosted.clone() }.signed()), (&*node, &*relay));
     assert_eq!(host_of_home(&hosted.to_string()).as_deref(), Some("gogho.st"));
     assert_eq!(relay_from_link(&relay_link(&hosted.to_string())), Some(hosted.to_string()));
     assert!(is_ghost_relay(" GHOST-RELAY://x") && !is_ghost_relay("ghost-relay:x") && !is_ghost_relay("wss://gogho.st/hub"));
     let long = |units: usize| format!("ghost-relay://{relay}?x={}", part(units - 49));
-    assert!(GhostRelay::read(&long(400)).is_some());
+    assert!(Hosted::read(&long(400)).is_some());
     for wrong in [
         long(401),
         format!("ghost-relay://{relay}?n={node}&n={node}"),
@@ -567,7 +569,7 @@ fn addresses_people_have_are_read_and_those_that_say_two_things_are_not() {
         format!("ghost-relay://{relay}:80"),
         format!("ghost-relay://{relay}#x"),
     ] {
-        assert_eq!(GhostRelay::read(&wrong), None, "{wrong}");
+        assert_eq!(Hosted::read(&wrong), None, "{wrong}");
     }
 
     // Without TLS only on the network one is on.
@@ -933,8 +935,8 @@ fn nothing_anyone_sends_breaks_a_rule() {
     ] {
         for _ in 0..3000 {
             let text = dice.spoil(text);
-            assert!(hub(&text).is_none_or(|it| hub(&it) == Some(it.clone())));
-            assert!(GhostRelay::read(&text).is_none_or(|it| GhostRelay::read(&it.to_string()) == Some(it.clone())));
+            assert!(canonical(&text).is_none_or(|it| canonical(&it) == Some(it.clone())));
+            assert!(Hosted::read(&text).is_none_or(|it| Hosted::read(&it.to_string()) == Some(it.clone())));
             assert!(relay_from_link(&text).is_none_or(|it| relay_from_link(&relay_link(&it)) == Some(it.clone())));
             assert!(AddLink::read(&text).is_none_or(|it| is_username(&it.username) && it.relay.is_none_or(|relay| hub_of_host(&relay).is_some())));
             assert!(!may_ask(&text) || is_relay_host(&text));
