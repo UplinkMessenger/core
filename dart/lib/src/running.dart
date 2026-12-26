@@ -20,7 +20,7 @@ class Core {
   final Host _host;
   final void Function(Core) _onOpened;
 
-  final _id = Random.secure().nextInt(1 << 32);
+  final _id = Random.secure().nextInt(0x100000000);
   final _watches = <int, _Watch>{};
   int _watched = 0;
 
