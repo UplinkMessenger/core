@@ -391,6 +391,17 @@ fn a_damaged_database_is_put_aside_and_a_newer_one_refused() {
 }
 
 #[test]
+fn the_form_before_is_written_again_after_a_while() {
+    let mut device = Device::new([]);
+    let mut again = |now: i64| {
+        device.now = now;
+        device.turn(|core| chats_export_again(core, 100)).is_some()
+    };
+    // A clock put back is no reason to wait for it.
+    assert_eq!([1000, 1099, 1100, 1150, 900, 950].map(&mut again), [true, false, true, false, true, false]);
+}
+
+#[test]
 fn a_database_says_whether_what_was_kept_before_is_in_it() {
     let folder = Folder::new("begun");
     let mut device = Device::new([]);

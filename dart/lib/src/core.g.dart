@@ -2,7 +2,7 @@
 // ignore_for_file: type=lint
 part of '../uplink_core.dart';
 
-const _contract = 0x99d5eab6;
+const _contract = 0xaa90f755;
 
 /// Some of what a browser keeps for the core, sealed by whoever writes it. No bytes: it is to be deleted.
 typedef Block = ({
@@ -1176,22 +1176,25 @@ Future<bool> chatsBegin(String? file, int base) => _turn(97, (o) {
 /// `{}` for none. Whether they can be read.
 Future<bool> chatsImport(Uint8List text) => _turn(98, (o) => o.bytes(text), (i) => i.flag());
 
-/// All of them in the form they had before, for an older version to find.
+/// All of them in the form they had before.
 Future<Uint8List> chatsExport() => _turn(99, (o) {}, (i) => i.bytes());
+
+/// The same, to be kept for an older version to find; none where that was done less than `after` milliseconds ago.
+Future<Uint8List?> chatsExportAgain(int after) => _turn(100, (o) => o.i64(after), (i) => i.maybe(() => i.bytes()));
 
 /// Tells who the friends are: the usernames of those who said yes, and all that are in the list for any reason.
 /// Whether two conversations became one, where a friend was known by another name for a while.
-Future<bool> chatsFriends(List<String> yes, List<String> all) => _turn(100, (o) {
+Future<bool> chatsFriends(List<String> yes, List<String> all) => _turn(101, (o) {
       o.list(yes, (v) => o.text(v));
       o.list(all, (v) => o.text(v));
     }, (i) => i.flag());
 
 /// Tells whether the person's notes to themself are kept here.
-Future<void> chatsNotes(bool here) => _turn(101, (o) => o.flag(here), (i) {});
+Future<void> chatsNotes(bool here) => _turn(102, (o) => o.flag(here), (i) {});
 
 /// Something a friend wrote. `fresh`: it comes from the friend, and is news whatever its time says; else it is
 /// a copy another device of the account passed on. `mid` is its own name, and one that is here is not kept again.
-Future<ChatKept> chatIn({required String address, required String body, required int at, required bool fresh, String? mid}) => _turn(102, (o) {
+Future<ChatKept> chatIn({required String address, required String body, required int at, required bool fresh, String? mid}) => _turn(103, (o) {
       o.text(address);
       o.text(body);
       o.i64(at);
@@ -1201,7 +1204,7 @@ Future<ChatKept> chatIn({required String address, required String body, required
 
 /// Something the person wrote; the row it is. `at`: when, for one written on another device of the account, whose
 /// `state` it then has.
-Future<int> chatOut({required String address, required String body, int? at, String? mid, ChatState? state}) => _turn(103, (o) {
+Future<int> chatOut({required String address, required String body, int? at, String? mid, ChatState? state}) => _turn(104, (o) {
       o.text(address);
       o.text(body);
       o.maybe(at, (v) => o.i64(v));
@@ -1210,26 +1213,26 @@ Future<int> chatOut({required String address, required String body, int? at, Str
     }, (i) => i.i64());
 
 /// Something the person wrote that no way would take.
-Future<int> chatNotSent(String address, String body) => _turn(104, (o) {
+Future<int> chatNotSent(String address, String body) => _turn(105, (o) {
       o.text(address);
       o.text(body);
     }, (i) => i.i64());
 
 /// What became of a message of the person's. That it was sent is news only of one on its way: another device
 /// that passes it back knows no more than that it went.
-Future<void> chatState(int id, ChatState state) => _turn(105, (o) {
+Future<void> chatState(int id, ChatState state) => _turn(106, (o) {
       o.i64(id);
       o.u8(state.index);
     }, (i) {});
 
 /// Takes back a message that is still on its way.
-Future<void> chatTakeBack(int id) => _turn(106, (o) => o.i64(id), (i) {});
+Future<void> chatTakeBack(int id) => _turn(107, (o) => o.i64(id), (i) {});
 
 /// Takes a message away, whatever became of it. Whether it was here.
-Future<bool> chatDeleteRow(int id) => _turn(107, (o) => o.i64(id), (i) => i.flag());
+Future<bool> chatDeleteRow(int id) => _turn(108, (o) => o.i64(id), (i) => i.flag());
 
 /// A line about a call. One that was missed is unread.
-Future<void> chatCall({required String address, required String body, required int at, required bool out}) => _turn(108, (o) {
+Future<void> chatCall({required String address, required String body, required int at, required bool out}) => _turn(109, (o) {
       o.text(address);
       o.text(body);
       o.i64(at);
@@ -1237,56 +1240,56 @@ Future<void> chatCall({required String address, required String body, required i
     }, (i) {});
 
 /// The conversation with `address`, made where there is none.
-Future<int> chatWith(String address) => _turn(109, (o) => o.text(address), (i) => i.i64());
+Future<int> chatWith(String address) => _turn(110, (o) => o.text(address), (i) => i.i64());
 
 /// The newest `most` rows, the newest first; all of them where that is 0.
-Future<List<ChatRow>> chatRows(int thread, int most) => _turn(110, (o) {
+Future<List<ChatRow>> chatRows(int thread, int most) => _turn(111, (o) {
       o.i64(thread);
       o.u32(most);
     }, (i) => i.list(() => _readChatRow(i)));
 
 /// What the friend wrote that nobody has read yet, and the newest `most` of it.
-Future<ChatUnread> chatUnread(int thread, int most) => _turn(111, (o) {
+Future<ChatUnread> chatUnread(int thread, int most) => _turn(112, (o) {
       o.i64(thread);
       o.u32(most);
     }, (i) => _readChatUnread(i));
 
 /// The conversation in front of the person, what comes into it being read as it comes; none, or another's number.
-Future<void> chatOpen(int thread) => _turn(112, (o) => o.i64(thread), (i) {});
+Future<void> chatOpen(int thread) => _turn(113, (o) => o.i64(thread), (i) {});
 
 /// The person has read a conversation up to its newest message. The account's other devices are told.
-Future<void> chatRead(int thread) => _turn(113, (o) => o.i64(thread), (i) {});
+Future<void> chatRead(int thread) => _turn(114, (o) => o.i64(thread), (i) {});
 
 /// Another device of the account has read a conversation up to `at`. Whether that is news here.
-Future<bool> chatReadUpTo(String address, int at) => _turn(114, (o) {
+Future<bool> chatReadUpTo(String address, int at) => _turn(115, (o) {
       o.text(address);
       o.i64(at);
     }, (i) => i.flag());
 
 /// Puts a conversation in the archive, pins it or mutes it, or no longer.
-Future<void> chatMark({required int thread, required ChatMark mark, required bool on}) => _turn(115, (o) {
+Future<void> chatMark({required int thread, required ChatMark mark, required bool on}) => _turn(116, (o) {
       o.i64(thread);
       o.u8(mark.index);
       o.flag(on);
     }, (i) {});
 
 /// Notes how the conversations stood before the person's words on them were kept.
-Future<void> chatsFindMarks() => _turn(116, (o) {}, (i) {});
+Future<void> chatsFindMarks() => _turn(117, (o) {}, (i) {});
 
 /// Takes the account's words on the conversations, the newer of each and this device's being what stands.
-Future<void> chatsTakeMarks(List<ChatSaid> said) => _turn(117, (o) => o.list(said, (v) => _putChatSaid(o, v)), (i) {});
+Future<void> chatsTakeMarks(List<ChatSaid> said) => _turn(118, (o) => o.list(said, (v) => _putChatSaid(o, v)), (i) {});
 
 /// Keeps what is half written in a conversation; nothing, where it is empty.
-Future<void> chatDraft(int thread, String text) => _turn(118, (o) {
+Future<void> chatDraft(int thread, String text) => _turn(119, (o) {
       o.i64(thread);
       o.text(text);
     }, (i) {});
 
-Future<void> chatsDelete(List<int> threads) => _turn(119, (o) => o.i64s(threads), (i) {});
+Future<void> chatsDelete(List<int> threads) => _turn(120, (o) => o.i64s(threads), (i) {});
 
 /// What is held here of the conversations with friends, for another device of the account: the newest `most` of
 /// each, of those this device kept at or after `since` and before `before`. All of them where nothing is said.
-Future<List<PastChat>> chatsHistory({int? most, int? since, int? before}) => _turn(120, (o) {
+Future<List<PastChat>> chatsHistory({int? most, int? since, int? before}) => _turn(121, (o) {
       o.maybe(most, (v) => o.u32(v));
       o.maybe(since, (v) => o.i64(v));
       o.maybe(before, (v) => o.i64(v));
@@ -1294,14 +1297,14 @@ Future<List<PastChat>> chatsHistory({int? most, int? since, int? before}) => _tu
 
 /// Keeps what another device of the account holds of a conversation, [`HANDED`] rows at most, each in its place
 /// and none twice. `read_at` is how far that device has read it, where it says. How many were new.
-Future<int> chatKeepHistory({required String address, required List<PastRow> rows, int? readAt}) => _turn(121, (o) {
+Future<int> chatKeepHistory({required String address, required List<PastRow> rows, int? readAt}) => _turn(122, (o) {
       o.text(address);
       o.list(rows, (v) => _putPastRow(o, v));
       o.maybe(readAt, (v) => o.i64(v));
     }, (i) => i.u32());
 
 /// Every conversation there is.
-Stream<ChatList> chats() => _watch(122, (o) {}, (i) => _readChatList(i));
+Stream<ChatList> chats() => _watch(123, (o) {}, (i) => _readChatList(i));
 }
 
 /// What a core that is running asks of whoever runs it. What throws an [Exception] could not be done.

@@ -117,9 +117,18 @@ calls! {
                 true
             })
         }
-        /// All of them in the form they had before, for an older version to find.
+        /// All of them in the form they had before.
         pub fn chats_export(core: &mut Core) -> Vec<u8> {
             core.chats.export()
+        }
+        /// The same, to be kept for an older version to find; none where that was done less than `after` milliseconds ago.
+        pub fn chats_export_again(core: &mut Core, after: i64) -> Option<Vec<u8>> {
+            let shelf = &mut core.chats.shelf;
+            if shelf.note(EXPORTED).is_some_and(|then| (0..after).contains(&(core.now - then))) {
+                return None;
+            }
+            shelf.set_note(EXPORTED, core.now);
+            Some(core.chats.export())
         }
         /// Tells who the friends are: the usernames of those who said yes, and all that are in the list for any reason.
         /// Whether two conversations became one, where a friend was known by another name for a while.
@@ -429,6 +438,8 @@ const NOTES: &str = "@:notes";
 const MARKS: &str = "chat_marks";
 /// Noted once what was kept before the core had them is here.
 const IMPORTED: &str = "imported";
+/// Noted as they are given in the form they had before.
+const EXPORTED: &str = "exported";
 /// The most taken from one handover.
 const HANDED: usize = 300;
 /// How close two that say the same are where they are one message, in milliseconds.
