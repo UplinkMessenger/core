@@ -8,7 +8,7 @@ mod kept;
 mod kept_tests;
 mod parts;
 mod record;
-mod rows;
+pub mod rows;
 mod standings;
 #[cfg(test)]
 mod tests;

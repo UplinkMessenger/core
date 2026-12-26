@@ -7,8 +7,9 @@ use std::collections::HashMap;
 use std::fmt::Write;
 use zeroize::{Zeroize, Zeroizing};
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub enum Json {
+    #[default]
     Null,
     Bool(bool),
     Int(i64),

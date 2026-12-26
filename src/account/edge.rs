@@ -3,6 +3,7 @@
 use super::kept::{Not, Thing, opened, read_first};
 use crate::json;
 use crate::json::{Json, Map};
+use crate::packs::switched::{Line, is_told};
 
 /// What to ask the relay for the copy.
 pub fn ask(thing: Thing, rid: i64) -> Json {
@@ -71,10 +72,8 @@ fn join(home: Option<&Json>, edge: &Json) -> Result<Option<Json>, Not> {
     let mut list = section.get("list").and_then(Json::map).cloned().unwrap_or_default();
     let mut any = false;
     for (id, there) in edge.get("list").filter(|_| first(edge)).and_then(Json::map).into_iter().flat_map(|list| &list.0) {
-        // The profiler was once a plugin that was told of, and is each device's own.
-        let is_id = matches!(id.len(), 1..=40) && id.bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit()) && id != "performance";
-        let Some(line) = Line::read(there).filter(|_| is_id) else { continue };
-        if list.get(id).and_then(Line::read).is_none_or(|had| line > had) {
+        let Some(line) = Line::read(there).filter(|_| is_told(id)) else { continue };
+        if list.get(id).and_then(Line::read).is_none_or(|had| line.order(&had).is_gt()) {
             list.set(id, there.clone());
             any = true;
         }
@@ -82,20 +81,4 @@ fn join(home: Option<&Json>, edge: &Json) -> Result<Option<Json>, Not> {
     section.set("v", Json::Int(1));
     section.set("list", list);
     Ok(any.then(|| section.into()))
-}
-
-/// A plugin was switched, and at which version. Of two the later is kept, of two at once the one on, then the higher
-/// version.
-#[derive(PartialEq, PartialOrd)]
-struct Line {
-    at: i64,
-    on: bool,
-    version: Option<Vec<u32>>,
-}
-
-impl Line {
-    fn read(it: &Json) -> Option<Self> {
-        let version = it.get("ver").and_then(Json::str).and_then(|text| text.split('.').map(|part| part.parse().ok()).collect());
-        Some(Self { on: it.get("on")?.bool()?, at: it.get("at")?.real()? as i64, version })
-    }
 }

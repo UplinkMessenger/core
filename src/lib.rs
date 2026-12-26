@@ -28,6 +28,7 @@ mod locks;
 mod money;
 mod open_chat;
 mod packets;
+mod packs;
 mod people;
 mod pictures;
 mod rail;

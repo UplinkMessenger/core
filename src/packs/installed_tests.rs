@@ -1,0 +1,218 @@
+//! What installing, loading, withdrawing and removing packs came to in the app, and each rule in words.
+use super::drafts::Source;
+use super::installed::*;
+use super::review::Trusted;
+use crate::json::{Json, Map};
+use std::collections::BTreeMap;
+
+/// What the app has around the packs: its files, its choices, and what it told the person.
+#[derive(Default)]
+struct Host {
+    files: BTreeMap<String, Vec<u8>>,
+    choices: BTreeMap<String, String>,
+    told: Vec<String>,
+}
+
+impl Host {
+    fn choose(&mut self, name: String, value: &str) {
+        self.choices.insert(name, value.into());
+    }
+    fn did(&mut self, all: Vec<Do>) {
+        for one in all {
+            match one {
+                Do::Write(path, bytes) => drop(self.files.insert(path, bytes)),
+                Do::Delete(path) => self.files.retain(|name, _| !name.starts_with(&format!("{path}/"))),
+                Do::Keep(name, value) => self.choose(name, &value),
+                Do::Clear(from, only_on) => {
+                    let all = self.choices.iter_mut().filter(|(name, value)| name.starts_with(&from) && (!only_on || *value == "on"));
+                    all.for_each(|(_, value)| value.clear());
+                }
+                Do::Switch(id, on) => self.choose(format!("plugin_{id}"), if on { "on" } else { "off" }),
+                Do::Tell(what, id) => self.told.push(format!("{what} {id}")),
+                Do::Sort => {}
+            }
+        }
+    }
+    fn json(&self, path: &str) -> Option<Json> {
+        Json::read(std::str::from_utf8(self.files.get(path)?).ok()?)
+    }
+    fn choice(&self, name: &str) -> Option<Json> {
+        Json::read(self.choices.get(name)?)
+    }
+    fn kept(&self, is_developer: bool) -> Kept {
+        let folders = |of: &str| {
+            let names = self.files.keys().filter_map(|path| Some(path.strip_prefix(of)?.rsplit_once('/')?.0.to_owned()));
+            names.collect::<std::collections::BTreeSet<_>>()
+        };
+        let copies = folders("store/").into_iter().map(|path| {
+            let (id, version) = path.split_once('/').unwrap();
+            let file = |name: &str| format!("store/{path}/{name}");
+            Copy {
+                id: id.into(),
+                version: version.into(),
+                package: self.files.get(&file(PACKAGE)).cloned(),
+                approval: self.json(&file("approval.json")),
+                listing: self.json(&file("listing.json")),
+                changed: 0,
+            }
+        });
+        let drafts = folders("dev/").into_iter().map(|id| Source {
+            package: self.files[&format!("dev/{id}/{PACKAGE}")].clone(),
+            source: self.json(&format!("dev/{id}/source.json")),
+            changed: 0,
+            id,
+        });
+        Kept {
+            revoked: self.json("revoked.json"),
+            unverified: self.json("unverified.json"),
+            floor: self.choice("plugins_floor"),
+            paused: self.choice("plugins_paused"),
+            copies: copies.collect(),
+            drafts: drafts.collect(),
+            is_developer,
+        }
+    }
+}
+
+fn list(it: &Json) -> &[Json] {
+    it.list().unwrap()
+}
+fn text(it: &Json) -> &str {
+    it.str().unwrap()
+}
+fn is_so(it: &Json) -> bool {
+    *it == Json::Bool(true)
+}
+fn here(app: &str) -> Here {
+    Here { app: app.into(), on_phone: true, has_store: true, has_drafts: true, has_services: true }
+}
+
+/// The packs as the screens have them.
+fn views(all: &Installed) -> [Json; 2] {
+    let store = all.store.iter().map(|one| {
+        let paused = (one.is_running && one.is_paused).then_some("paused");
+        let problem = one.problem.or(paused).map(str::to_owned);
+        Json::List(vec![
+            one.id.clone().into(),
+            one.version.clone().into(),
+            one.is_running.into(),
+            problem.into(),
+            one.developer.clone().into(),
+            one.since.into(),
+        ])
+    });
+    let drafts = all.drafts.iter().map(|one| {
+        let problem = all.draft_problem(one).map(str::to_owned);
+        let issues = one.issues.len() as i64;
+        Json::List(vec![
+            one.id.clone().into(),
+            one.is_running.into(),
+            problem.into(),
+            all.is_unagreed(one).into(),
+            one.newest.is_some().into(),
+            issues.into(),
+        ])
+    });
+    [Json::List(store.collect()), Json::List(drafts.collect())]
+}
+
+/// What is another than after the step before; null for what is gone.
+fn since(was: &BTreeMap<String, String>, now: &BTreeMap<String, String>) -> Json {
+    let new = now.iter().filter(|(name, value)| was.get(*name) != Some(value)).map(|(name, value)| (name.clone(), value.clone().into()));
+    let gone = was.keys().filter(|name| !now.contains_key(*name)).map(|name| (name.clone(), Json::Null));
+    Json::Map(Map(new.chain(gone).collect()))
+}
+
+/// The files, each by its hash; where a draft came from as it is, but for what was agreed to, which the app had in words.
+fn files(host: &Host) -> BTreeMap<String, String> {
+    let shown = host.files.iter().map(|(path, bytes)| {
+        let whole = host.json(path).filter(|_| path.ends_with("source.json")).map(|it| {
+            let mut source = it.into_map();
+            let is_agreed = !source.get("agreed").unwrap().is_null();
+            source.set("agreed", is_agreed.then_some(true));
+            Json::Map(source).to_string()
+        });
+        (path.clone(), whole.unwrap_or_else(|| hash(bytes)[..8].into()))
+    });
+    shown.collect()
+}
+
+#[test]
+fn packs_come_and_go_as_in_the_app() {
+    let recorded = std::env::var("PACKS_INSTALLED").map(|path| std::fs::read_to_string(path).unwrap());
+    let recorded = Json::read(recorded.as_deref().unwrap_or(include_str!("../../vectors/packs_installed_v1.json")).trim()).unwrap();
+    let of = |name: &str| list(recorded.get(name).unwrap());
+    let icon = recorded.get_str("icon").unwrap();
+    let packages: Vec<Vec<u8>> = of("packages").iter().map(|one| text(one).replace("$icon", icon).into_bytes()).collect();
+    let texts = |name: &str| of(name).iter().map(|one| text(one).to_owned()).collect::<Vec<_>>();
+    let trusted = Trusted { keys: texts("keys"), team: texts("team"), ..Trusted::default() };
+    for (at, run) in of("runs").iter().enumerate() {
+        let [start, steps] = list(run) else { panic!() };
+        let mut host = Host::default();
+        let mut is_developer = text(&list(start)[1]) == "on";
+        let mut all = Installed::open(here(text(&list(start)[0])), trusted.clone(), Kept { is_developer, ..Kept::default() });
+        host.did(std::mem::take(&mut all.to_do));
+        let (mut had, mut had_files, mut had_choices) = (views(&all), BTreeMap::new(), BTreeMap::new());
+        for (step, it) in list(steps).iter().enumerate() {
+            let [now, op, said, notices, store, drafts, choices, held] = list(it) else { panic!() };
+            let (now, op) = (now.int().unwrap(), list(op));
+            let package = || packages[op[1].int().unwrap() as usize].clone();
+            let is_withdrawal = text(&op[0]) == "withdraw";
+            let answer = match text(&op[0]) {
+                "install" => {
+                    let wanted = Wanted {
+                        package: package(),
+                        approval: op[2].clone(),
+                        listed_at: Some(77),
+                        is_on: is_so(&op[3]),
+                        agreed: op[4].str().map(Into::into),
+                        replaces: op[5].str().map(Into::into),
+                    };
+                    all.check_wanted(wanted, now).and_then(|ready| {
+                        host.files.extend(ready.files.iter().cloned());
+                        all.install(ready, now)
+                    })
+                }
+                "remove" => all.remove(text(&op[1]), is_so(&op[2])).then_some(()).ok_or("not_found"),
+                "load" => all.load(package(), op[2].clone(), is_so(&op[3]), now),
+                "agree" => {
+                    let sha256 = all.draft(text(&op[1])).and_then(|draft| draft.sha256.clone()).unwrap_or_default();
+                    all.agree(text(&op[1]), &sha256)
+                }
+                "drop" => all.drop_draft(text(&op[1])).then_some(()).ok_or("not_found"),
+                name => {
+                    match name {
+                        "slowed" => all.slowed(text(&op[1])),
+                        "goon" => all.go_on(text(&op[1])),
+                        "develop" => {
+                            is_developer = is_so(&op[1]);
+                            all.develop(is_developer);
+                        }
+                        "set" => host.choose(text(&op[1]).into(), text(&op[2])),
+                        "withdraw" => all.withdraw(&op[1], now),
+                        "restart" => all = Installed::open(here(text(&op[1])), trusted.clone(), host.kept(is_developer)),
+                        other => panic!("{other}"),
+                    }
+                    Ok(())
+                }
+            };
+            host.did(std::mem::take(&mut all.to_do));
+            let told = std::mem::take(&mut host.told);
+            let place = format!("run {at}, step {step}: {}", Json::List(op.iter().filter(|it| it.map().is_none()).cloned().collect()));
+            if !is_withdrawal {
+                assert_eq!(answer.err(), said.str(), "{place}");
+            }
+            assert_eq!(Json::from(told.into_iter().map(|one| one.replace("loaded", "api_loaded")).collect::<Vec<_>>()), *notices, "{place}");
+            let shown = views(&all);
+            for (now, (had, was)) in shown.iter().zip(had.iter().zip([store, drafts])) {
+                let was = if was.is_null() { had } else { was };
+                assert_eq!(now.to_string(), was.to_string(), "{place}");
+            }
+            let own = host.choices.iter().filter(|(_, value)| !value.is_empty()).map(|(name, value)| (name.clone(), value.clone()));
+            let (own, now_files) = (own.collect(), files(&host));
+            assert_eq!(since(&had_choices, &own).sorted().to_string(), choices.sorted().to_string(), "{place}");
+            assert_eq!(since(&had_files, &now_files).sorted().to_string(), held.sorted().to_string(), "{place}");
+            (had, had_files, had_choices) = (shown, now_files, own);
+        }
+    }
+}

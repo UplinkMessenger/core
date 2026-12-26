@@ -2,6 +2,7 @@
 //! devices that took in the same rows have the same, in whatever order they came.
 use crate::json::{Json, Map};
 use crate::text::units;
+use std::borrow::Cow;
 use std::collections::HashMap;
 
 /// One row, with whatever a later version put in it: how often it was changed, by which device last, and its value, which
@@ -27,6 +28,14 @@ impl Row {
     pub fn n(&self) -> i64 {
         self.0.get("n").and_then(Json::int).unwrap_or_default()
     }
+    /// The device that changed it last.
+    pub fn device(&self) -> Cow<'_, str> {
+        self.0.get("d").and_then(Json::text).unwrap_or_default()
+    }
+    /// What a later version, or a part of its own, has beside those.
+    pub fn get(&self, name: &str) -> Option<&Json> {
+        self.0.get(name)
+    }
     /// When the person changed it, where that was written down.
     pub fn at(&self) -> Option<i64> {
         self.0.get("at")?.int()
@@ -41,9 +50,8 @@ impl Row {
     fn follows(&self, other: &Self) -> bool {
         // One with an expiry is a draft let go of, which must not undo what was written elsewhere meanwhile.
         let stays = |row: &Self| row.0.get("expires").is_none();
-        let device = |row: &Self| row.0.get("d").and_then(Json::text).unwrap_or_default().into_owned();
         let by = self.n().cmp(&other.n()).then(stays(self).cmp(&stays(other)));
-        let by = by.then_with(|| units::order(&device(self), &device(other)));
+        let by = by.then_with(|| units::order(&self.device(), &other.device()));
         by.then_with(|| units::order(&self.json().to_string(), &other.json().to_string())).is_gt()
     }
     /// Whether it takes the place of `had`. Anything takes a seed's: a seed was nobody's choice.
