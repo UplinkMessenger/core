@@ -1,2 +1,2 @@
-# Written by `make` and held to the byte by a test, on Windows too.
-dart/lib/src/core.g.dart text eol=lf
+# Lines end the same way on Windows: the core has some of these files in it as they are, and tests hold others to the byte.
+* text=auto eol=lf

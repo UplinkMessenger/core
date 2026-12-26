@@ -12,9 +12,10 @@ import 'bytes.dart';
 @JS('WebAssembly.compileStreaming')
 external JSPromise<JSObject> _compile(JSPromise<web.Response> response);
 
-@JS('WebAssembly.Instance')
+@JS('WebAssembly.instantiate')
+external JSPromise<_Instance> _instance(JSObject module, _World world);
+
 extension type _Instance._(JSObject _) implements JSObject {
-  external _Instance(JSObject module, _World world);
   external _Core get exports;
 }
 
@@ -106,19 +107,22 @@ class Door {
 
   final int _contract;
   late final JSObject _module;
-  late _Core _core;
+
+  /// The copy that answers, and the one that takes over should it fault: a page may not wait for one of this size to begin.
+  late _Core _core, _next;
   late final _aside = _Worker(_module, keeps: false), _running = _Worker(_module, keeps: true);
 
   Future<void> open() async {
     _module = await _compile(web.window.fetch('uplink_core.wasm'.toJS)).toDart;
-    _core = _start();
+    _core = await _start();
+    _next = await _start();
     if (_core.contract().toUnsigned(32) != _contract) throw CoreFault('a core of another build');
   }
 
-  _Core _start() {
+  Future<_Core> _start() async {
     late final _Core core;
     void random(int at, int length) => web.window.crypto.getRandomValues(core.memory.buffer.toDart.asUint8List(at, length).toJS);
-    return core = _Instance(_module, _World(env: _Asked(random: random.toJS))).exports;
+    return core = (await _instance(_module, _World(env: _Asked(random: random.toJS))).toDart).exports;
   }
 
   T call<T>(int number, void Function(Out) write, T Function(In) read, {void Function(In)? then}) {
@@ -130,7 +134,8 @@ class Door {
       rethrow;
     } catch (_) {
       // A fault stops a copy of the core where it stands. This one keeps nothing from call to call, so another is as good.
-      _core = _start();
+      _core = _next;
+      unawaited(_start().then((it) => _next = it));
       throw CoreFault('call $number');
     }
     if (said == 0) throw CoreFault('an answer too long');

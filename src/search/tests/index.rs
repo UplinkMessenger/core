@@ -176,6 +176,7 @@ fn messages_from_before_are_read_some_at_a_time_and_from_there_on_after_a_start(
     }
     assert_eq!(turns, ["b", "b0299", "b0599", "b0899", "b0999", "a", "a0299", "a0599", "a0899", "a0999"]);
     assert_eq!(all(&mut index, &typed("old")).len(), 2000);
+    drop(index);
     std::fs::remove_file(&path).unwrap();
 }
 
