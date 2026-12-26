@@ -196,6 +196,13 @@ impl Run {
         }
     }
 
+    /// A test may shorten the retry wait.
+    pub fn retry_after(&mut self, now: i64, delay: i64) {
+        if let State::Waiting(until, true) = &mut self.state {
+            *until = now.saturating_add(delay.max(0));
+        }
+    }
+
     /// What a tool brought: words, or blocks.
     pub fn used(&mut self, content: Json, is_error: bool) {
         let State::Using(calls) = &mut self.state else { return };
@@ -216,6 +223,15 @@ impl Run {
     /// What a command brought.
     pub fn ran(&mut self, code: i64, out: &str) {
         self.used(output(code, out).into(), false);
+    }
+
+    /// The shell may already have finished when the instruction to interrupt it arrives.
+    /// The remaining calls still give way to the person's words.
+    pub(super) fn shell_result(&mut self, code: i64, out: &str, interrupted: bool) {
+        if let State::Using(calls) = &mut self.state {
+            calls.is_interrupted &= interrupted;
+        }
+        self.ran(code, out);
     }
     pub fn restarted(&mut self) {
         self.used("The shell was restarted.".into(), false);

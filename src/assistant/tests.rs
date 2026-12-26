@@ -315,7 +315,7 @@ fn the_list_and_the_thread_say_what_they_did() {
 #[test]
 fn a_new_message_writes_one_row_and_no_more() {
     let database = Database::open(None, 0, false).unwrap();
-    let open = || Chat::new(Assistant::Codex, Box::new(Shelved(database.clone(), "codex")));
+    let open = || Chat::new(Assistant::Codex, Box::new(Shelved(database.clone(), "codex".into())));
     let mut it = open();
     let (task, state) = (message("a", 5, &[]).part("m").clone(), standing("a", "done", 6, "").part("s").clone());
     let old = json!({"m": vec![task], "s": vec![state], "a": Vec::<Json>::new()});
@@ -341,7 +341,7 @@ fn a_new_message_writes_one_row_and_no_more() {
     let again = open();
     assert_eq!((ids(again.messages().iter()), again.status("a")), (vec!["a", &id], TaskStatus::Running));
     // Another chat has rows of its own.
-    assert!(Chat::new(Assistant::Claude, Box::new(Shelved(database.clone(), "claude"))).messages().is_empty());
+    assert!(Chat::new(Assistant::Claude, Box::new(Shelved(database.clone(), "claude".into()))).messages().is_empty());
 }
 
 #[test]

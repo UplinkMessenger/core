@@ -313,7 +313,8 @@ mod tests {
     #[test]
     fn a_restored_upload_waits_for_its_space_and_can_be_cancelled() {
         let mut it = Device::new([]);
-        let text = r#"[{"c":{"s":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},"p":"a.txt","n":"a.txt","z":4,"m":"text/plain"}]"#;
+        let text =
+            r#"[{"c":{"s":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},"p":"a.txt","n":"a.txt","z":4,"m":"text/plain"}]"#;
         let record = uploads_read(text).pop().unwrap();
         let file = UploadInput { handle: 3, space: 2, record, chat: false, author: "Maya".into() };
         it.turn(|core| upload_add(core, 1, vec![file], 1));

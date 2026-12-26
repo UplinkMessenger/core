@@ -192,6 +192,16 @@ mod tests {
     use super::*;
 
     #[test]
+    fn resuming_without_words_never_sends_empty_text() {
+        let mut turns = vec![json!({"role":"user","content":vec![text("Release it")]}), json!({"role":"assistant","content":vec![text("On it.")]})];
+        add_words(&mut turns, "", vec![]);
+        assert_eq!(turns[2], json!({"role":"user","content":vec![text(CARRY_ON)]}));
+        let image = json!({"type":"image","source":crate::json::Map::default()});
+        add_words(&mut turns, " ", vec![image.clone()]);
+        assert_eq!(turns[2], json!({"role":"user","content":vec![text(CARRY_ON),image]}));
+    }
+
+    #[test]
     fn the_persons_words_go_in_as_they_did() {
         for row in recorded("words").rows() {
             let mut turns = row.nth(0).rows().to_vec();

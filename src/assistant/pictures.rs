@@ -37,7 +37,7 @@ use PictureProblem::{Access, Auth, Invalid, Limit, Missing, Network, Refused, Ti
 
 impl PictureKind {
     /// What the service is told of it, before the person's own words.
-    fn direction(self) -> &'static str {
+    pub(super) fn direction(self) -> &'static str {
         match self {
             Self::Reaction => "One expressive reaction icon, bold silhouette, readable at 48 pixels. Center on a transparent square, no lettering.",
             Self::Image => "One finished standalone image, without a mockup or frame.",
@@ -55,28 +55,31 @@ impl PictureKind {
     }
 }
 
-/// What a checked plugin says of its service.
-#[derive(Clone)]
-pub struct Service {
-    pub name: String,
-    pub developer: String,
-    pub title: String,
-    pub endpoint: String,
-    /// Where its pictures may be fetched from: this place, and those under it.
-    pub domain: String,
-    pub issuer: String,
-    pub codex_client: String,
-    pub client_id: String,
-    pub tool: String,
-    pub status_tools: Vec<String>,
+crate::wire! {
+    /// What a checked plugin says of its service.
+    pub struct PictureService {
+        pub name: String,
+        pub developer: Option<String>,
+        pub title: String,
+        pub endpoint: String,
+        /// Where its pictures may be fetched from: this place, and those under it.
+        pub domain: String,
+        pub issuer: String,
+        pub codex_client: String,
+        pub client_id: String,
+        pub tool: String,
+        pub status_tools: Vec<String>,
+    }
 }
+pub use PictureService as Service;
 
 impl Service {
     /// The name a sign-in is kept under. A plugin that comes to speak to another service has another, and gets no token
     /// that was meant for the one before.
     pub fn identity(&self) -> String {
-        let all = [&self.name, &self.developer, &self.title, &self.endpoint, &self.domain, &self.issuer, &self.codex_client, &self.client_id];
-        let mut all: Vec<Json> = all.into_iter().chain([&self.tool]).map(|it| it.as_str().into()).collect();
+        let rest = [&self.title, &self.endpoint, &self.domain, &self.issuer, &self.codex_client, &self.client_id, &self.tool];
+        let mut all = vec![Json::from(self.name.as_str()), Json::from(self.developer.as_deref())];
+        all.extend(rest.into_iter().map(|it| Json::from(it.as_str())));
         all.push(self.status_tools.clone().into());
         hex(&sha256(Json::from(all).to_string().as_bytes()))
     }
@@ -94,12 +97,16 @@ impl Service {
 
     /// What Codex is started with, so that it speaks to this one service and no other. It keeps the sign-in itself.
     pub fn codex_settings(&self, owner: &str) -> [String; 6] {
+        self.settings_at(owner, &self.endpoint)
+    }
+
+    pub(super) fn settings_at(&self, owner: &str, endpoint: &str) -> [String; 6] {
         let text = |it: &str| Json::from(it).to_string();
         let tools = Json::from([&self.tool].into_iter().chain(&self.status_tools).cloned().collect::<Vec<_>>());
         let service = format!(
             "mcp_servers.{}={{url={}, oauth={{client_id={}}}, enabled_tools={tools}}}",
             self.codex_name(owner),
-            text(&self.endpoint),
+            text(endpoint),
             text(&self.codex_client)
         );
         ["app-server", "--stdio", "-c", "mcp_oauth_credentials_store=\"keyring\"", "-c", &service].map(Into::into)
@@ -307,6 +314,9 @@ impl Drawing {
         for part in &parts {
             let data = part.get("data").filter(|_| is_type(part, "image")).and_then(Json::str).or(part.get_str("b64_json"));
             if let Some(data) = data {
+                if data.len() > MOST {
+                    return Err(Invalid);
+                }
                 return base64::decode(data).filter(|it| !it.is_empty()).map(Next::Picture).ok_or(Invalid);
             }
         }
@@ -530,7 +540,7 @@ mod tests {
         let at = |place| from.word_at(place).to_owned();
         Service {
             name: at(0),
-            developer: at(1),
+            developer: from.nth(1).str().map(Into::into),
             title: at(2),
             endpoint: at(3),
             domain: at(4),
