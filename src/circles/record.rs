@@ -592,6 +592,6 @@ pub struct Channel {
 }
 
 /// One of the things a seed comes to.
-pub(super) fn derived(seed: &str, what: &str) -> Vec<u8> {
+pub(crate) fn derived(seed: &str, what: &str) -> Vec<u8> {
     hmac(&unhex(seed).unwrap_or_default(), format!("ghost-net {what}\u{1}").as_bytes())
 }

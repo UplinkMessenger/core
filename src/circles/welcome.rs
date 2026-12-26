@@ -83,10 +83,15 @@ pub fn admins_only_room(record: &Record, space: &Space) -> Option<Guarded> {
     Some(it)
 }
 
+/// The name of a room that is bound to an owner's key.
+pub(crate) fn guarded_name(mark: &str, base: &[u8], owner: &str) -> Option<String> {
+    Some(hex(&sha256(&[mark.as_bytes(), base, &unhex(owner)?].concat())[..16]))
+}
+
 fn guarded(record: &Record, space: &Space, what: &str, mark: &str) -> Option<Guarded> {
     is_key(&record.owner).then_some(())?;
     let base = &derived(&space.seed, what)[..16];
-    let room = hex(&sha256(&[mark.as_bytes(), base, &unhex(&record.owner)?].concat())[..16]);
+    let room = guarded_name(mark, base, &record.owner)?;
     let mut join = json!({"base": hex(base), "owner": record.owner.as_str(), "gv": record.list, "g": record.admins_by_id()});
     if let (Json::Map(join), Some(signature)) = (&mut join, &record.list_signature) {
         join.set("gs", signature.as_str());

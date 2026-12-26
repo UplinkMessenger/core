@@ -7,16 +7,16 @@ mod change;
 mod inboxes;
 mod invites;
 pub mod keys;
-mod links;
+pub(crate) mod links;
 mod pay;
-mod record;
+pub(crate) mod record;
 #[cfg(test)]
 mod record_tests;
 mod relays;
 mod rights;
 #[cfg(test)]
 mod tests;
-mod welcome;
+pub(crate) mod welcome;
 
 pub use blend::Tag;
 pub use record::HUES;

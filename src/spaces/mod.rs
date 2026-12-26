@@ -27,7 +27,7 @@ fn is_word(text: &str, most: usize, letters: impl Fn(u8) -> bool) -> bool {
 }
 
 /// A name as it is shown: without the `@` some write before it.
-fn bare_name(name: &str) -> String {
+pub(crate) fn bare_name(name: &str) -> String {
     units::trim(units::trim(name).trim_start_matches('@')).into()
 }
 

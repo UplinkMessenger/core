@@ -21,7 +21,7 @@ use envelope::{ANSWER, ASK, Envelope};
 use packet::{Form, HEAD, Joiner, Packet, wrap};
 use prekeys::{Newer, Opened, Prekeys};
 pub use sealed::CALLS as SEALED;
-use sealed::Ends;
+pub(crate) use sealed::{Ends, open_one_way, seal_one_way};
 use seen::{Seen, outside};
 use std::collections::{HashMap, VecDeque};
 

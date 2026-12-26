@@ -30,6 +30,7 @@ mod shared_files;
 mod signed;
 mod spaces;
 mod strangers;
+mod talk;
 mod text;
 mod time;
 pub mod update;

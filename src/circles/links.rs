@@ -11,7 +11,7 @@ use crate::relays::address::is_relay_host;
 use crate::text::{base64, is_gap, units};
 use crate::time::DAY;
 
-const SITE: &str = "https://uplinkmessenger.com";
+pub(crate) const SITE: &str = "https://uplinkmessenger.com";
 /// The site under each name it has had, for links made then.
 const SITES: [&str; 3] = [SITE, "https://satellite.im", "https://gogho.st"];
 
@@ -176,7 +176,7 @@ pub fn split_relay(link: &str) -> (&str, Option<String>) {
     relay.map_or((link, None), |(link, host)| (link, Some(host)))
 }
 
-fn marked(link: String, relay: Option<&str>) -> String {
+pub(crate) fn marked(link: String, relay: Option<&str>) -> String {
     match relay.map(str::to_lowercase).filter(|host| is_relay_host(host)) {
         Some(host) => format!("{link}@{host}"),
         None => link,
@@ -210,11 +210,11 @@ fn first_link(text: &str, mark: &str, good: impl Fn(&str) -> bool) -> Option<(us
     })
 }
 
-fn after_hash(link: &str) -> &str {
+pub(crate) fn after_hash(link: &str) -> &str {
     let link = split_relay(link).0;
     link.split_once('#').map_or(link, |(_, rest)| rest)
 }
 
-fn is_code(c: u8) -> bool {
+pub(crate) fn is_code(c: u8) -> bool {
     c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_')
 }
