@@ -55,7 +55,7 @@ fn is_signed(key: &str, words: &str, sig: &str) -> bool {
 }
 
 /// Whether a wallet signed the words as wallets do, with what tells them from a payment before them.
-fn is_wallets(wallet: &str, words: &str, sig: &str) -> bool {
+pub(super) fn is_wallets(wallet: &str, words: &str, sig: &str) -> bool {
     let digits = |text: &str, bytes: usize| {
         let digits = text.strip_prefix("0x")?;
         let is_small = !digits.bytes().any(|c| c.is_ascii_uppercase());
@@ -119,6 +119,12 @@ impl Approval {
         let Seal { v, key, sig } = &self.seal;
         json!({ "v": *v, "plugin": self.plugin.clone(), "version": self.version.clone(), "sha256": self.sha256.clone(),
             "key": key.clone(), "sig": sig.clone(), "at": self.at })
+    }
+    /// An exact approval that was checked before.
+    pub(super) fn mark(&self) -> String {
+        let Seal { v, key, sig } = &self.seal;
+        let words = Self::words(&self.plugin, &self.version, &self.sha256);
+        super::installed::hash(format!("{v}\n{key}\n{sig}\n{words}").as_bytes())
     }
     /// The words a review key signs.
     pub fn words(plugin: &str, version: &str, sha256: &str) -> String {

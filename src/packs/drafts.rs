@@ -21,6 +21,8 @@ pub struct Draft {
     pub runs: Option<(Pack, String)>,
     /// What the person agreed to; none until they first did.
     pub agreed: Option<Vec<String>>,
+    /// For devices that keep the sentences the person saw.
+    shown: Option<Vec<String>>,
     pub is_running: bool,
     pub is_paused: bool,
     problem: Option<&'static str>,
@@ -34,6 +36,7 @@ pub struct Source {
     pub id: String,
     pub package: Vec<u8>,
     pub source: Option<Json>,
+    pub shown: Option<Vec<String>>,
     pub changed: i64,
 }
 
@@ -45,9 +48,12 @@ impl Installed {
     pub fn draft(&self, id: &str) -> Option<&Draft> {
         self.drafts.iter().find(|draft| draft.id == id)
     }
+    fn shown(&self, draft: &Draft, pack: &Pack) -> Vec<String> {
+        draft.shown.clone().unwrap_or_else(|| self.lines(pack))
+    }
     /// Whether the newest copy can do something the person hasn't agreed to.
     pub fn is_unagreed(&self, draft: &Draft) -> bool {
-        let agreed = |pack| draft.agreed.as_ref().is_some_and(|agreed| are_all_in(&self.lines(pack), agreed));
+        let agreed = |pack| draft.agreed.as_ref().is_some_and(|agreed| are_all_in(&self.shown(draft, pack), agreed));
         draft.newest.as_ref().is_some_and(|pack| !agreed(pack))
     }
     /// Why it isn't on, or may not be.
@@ -77,6 +83,7 @@ impl Installed {
                 newest,
                 sha256,
                 agreed,
+                shown: it.shown,
             });
         }
         self.drafts.sort_by_key(|draft| draft.since);
@@ -117,6 +124,10 @@ impl Installed {
 
     /// Loads a pack, or a newer copy of one. What is wrong with a copy that is no pack is in its issues.
     pub fn load(&mut self, package: Vec<u8>, source: Json, on: bool, now: i64) -> Result<(), &'static str> {
+        self.load_shown(package, source, on, now, None)
+    }
+
+    pub fn load_shown(&mut self, package: Vec<u8>, source: Json, on: bool, now: i64, shown: Option<Vec<String>>) -> Result<(), &'static str> {
         if !self.here.has_drafts {
             return Err("not_here");
         }
@@ -145,6 +156,7 @@ impl Installed {
         let mut draft = std::mem::take(&mut self.drafts[at]);
         let before = draft.runs.take();
         draft.source = source;
+        draft.shown = shown;
         draft.since = now;
         draft.issues = checked.issues;
         draft.newest = checked.pack;
@@ -197,7 +209,7 @@ impl Installed {
         if draft.sha256.as_deref() != Some(sha256) {
             return Err("changed");
         }
-        self.drafts[at].agreed = Some(self.lines(pack));
+        self.drafts[at].agreed = Some(self.shown(draft, pack));
         self.save(at);
         self.to_do.push(Do::Switch(listed(id), true));
         Ok(())

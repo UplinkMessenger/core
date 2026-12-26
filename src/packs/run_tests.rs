@@ -150,7 +150,7 @@ fn tools_answer_as_in_the_app() {
         let [json, steps] = list(case) else { panic!() };
         let pack = pack(json);
         let Does::Tool(tool) = &pack.does else { panic!() };
-        let mut open = Open::new((**tool).clone());
+        let mut open = Open::new(tool);
         for step in list(steps) {
             let [did, was] = list(step) else { panic!() };
             match did.list() {

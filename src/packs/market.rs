@@ -76,7 +76,7 @@ pub struct Market {
     /// The relay's list as it came, and its mark.
     list: Option<Map>,
     mark: Option<String>,
-    shelf: Vec<Listing>,
+    pub(super) shelf: Vec<Listing>,
     /// Why nothing is on it: `unreachable`, `off`, or `untrusted` where nothing in it was signed by whom this app believes.
     pub problem: Option<&'static str>,
     /// When it was last asked.
@@ -141,6 +141,15 @@ impl Market {
     /// Goes through the list. The hashes of the packages to fetch are given back, each to be given to [`Market::take`]:
     /// only those that hold are worth it, so a relay can't have a device read what nobody approved.
     pub fn look(&mut self, packs: &Installed) -> Vec<String> {
+        self.look_with(packs, |entry| entry.approval.is_signed(), |_, _| {})
+    }
+
+    pub(super) fn look_with(
+        &mut self,
+        packs: &Installed,
+        mut signed: impl FnMut(&Entry) -> bool,
+        mut omit: impl FnMut(&Entry, &'static str),
+    ) -> Vec<String> {
         if self.problem == Some("off") {
             return Vec::new();
         }
@@ -148,7 +157,21 @@ impl Market {
         entries.sort_by_key(|entry| std::cmp::Reverse(entry.updated_at));
         entries.truncate(LOOKED_AT);
         let is_any = entries.iter().any(|entry| !(entry.is_ours(packs) && entry.is_withdrawn(packs)));
-        entries.retain(|entry| entry.is_ours(packs) && !entry.is_withdrawn(packs) && entry.approval.is_signed());
+        entries.retain(|entry| {
+            let why = if !entry.approval.is_for(&entry.id, &entry.version, &entry.sha256) {
+                "bad_approval"
+            } else if !entry.approval.is_by(&packs.trusted) {
+                "untrusted_key"
+            } else if entry.is_withdrawn(packs) {
+                "revoked"
+            } else if !signed(entry) {
+                "bad_approval"
+            } else {
+                return true;
+            };
+            omit(entry, why);
+            false
+        });
         if is_any && entries.is_empty() && self.problem.is_none() {
             self.problem = Some("untrusted");
         }

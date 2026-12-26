@@ -150,6 +150,16 @@ pub struct Question {
 }
 
 questions! {
+    /// What a change of packs asks of the device, in order.
+    pub fn pack_write(path: &str, bytes: &[u8]);
+    pub fn pack_delete(folder: &str);
+    pub fn pack_keep(name: &str, value: &str);
+    pub fn pack_clear(prefix: &str, only_on: bool);
+    pub fn pack_switch(id: &str, on: bool);
+    pub fn pack_tell(what: &str, id: &str);
+    pub fn pack_sort();
+    pub fn market_due();
+
     /// Sends `body`, a JSON object, to the account's own devices as a `kind` of envelope: kept for those that are away,
     /// or for those that are there alone. Whether it went.
     pub fn send_mine(kind: &str, body: &str, keep: bool) -> bool;
@@ -426,6 +436,8 @@ macro_rules! engines {
 }
 
 engines! {
+    /// Reviewed plugins and those in development.
+    packs: crate::packs::turns::Packs,
     /// The order of the rail.
     rail: rail::Order,
     /// Conversations with friends.

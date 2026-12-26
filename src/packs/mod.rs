@@ -14,6 +14,7 @@ mod installed_tests;
 pub mod market;
 #[cfg(test)]
 mod market_tests;
+pub mod messages;
 mod names;
 mod parts;
 mod phrases;
@@ -28,10 +29,14 @@ mod rules;
 pub mod run;
 #[cfg(test)]
 mod run_tests;
+pub mod shop;
 pub mod switched;
 #[cfg(test)]
 mod sync_tests;
 #[cfg(test)]
 mod tests;
 pub mod tool;
+#[cfg(test)]
+mod turn_tests;
+pub mod turns;
 mod words;
