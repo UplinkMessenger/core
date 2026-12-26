@@ -2,21 +2,16 @@
 //! They are kept and sent beside the roster. Who may say either is the roster's to know, and is asked for apart from
 //! whether it is signed.
 use super::Rules;
-use crate::crypto::{name_of, sha256, verify};
-use crate::files::{hex, unhex};
+use crate::crypto::{sha256, signed_by, verify};
+use crate::files::{hex, is_hex, unhex};
 use crate::json;
 use crate::json::{Json, Map};
 
 /// The highest a version, an epoch or a time may be: what every Uplink library reads as it was written.
 const MOST: i64 = (1 << 53) - 1;
 
-/// Whether `text` is `long` hexadecimal digits, all small.
-fn is_hex(text: &str, long: usize) -> bool {
-    text.len() == long && text.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
-}
-
 fn hex_in(from: &Json, name: &str, long: usize) -> Option<String> {
-    from.get(name)?.str().filter(|text| is_hex(text, long)).map(String::from)
+    from.get_str(name).filter(|text| is_hex(text, long)).map(String::from)
 }
 
 fn number_in(from: &Json, name: &str, least: i64) -> Option<i64> {
@@ -30,7 +25,7 @@ fn is_signed(key: &str, words: &str, signature: &str) -> bool {
 
 /// The same, where whoever holds the key is `by`.
 fn is_signed_by(by: &str, key: &str, words: &str, signature: &str) -> bool {
-    unhex(key).and_then(|key| name_of(&key)).is_some_and(|name| name == by) && is_signed(key, words, signature)
+    unhex(key).zip(unhex(signature)).is_some_and(|(key, signature)| signed_by(by, &key, words.as_bytes(), &signature))
 }
 
 /// A space's rules as its owner or an admin set them. On the wire: `{r, v, by, k, s}`, and `e` and `es` once the owner has
