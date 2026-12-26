@@ -33,6 +33,7 @@ mod relays;
 mod running;
 pub mod search;
 mod shared_files;
+mod sign_ins;
 mod signed;
 mod spaces;
 mod strangers;

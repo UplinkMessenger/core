@@ -65,6 +65,7 @@ Two things live in one so far: the order of the app's rail ([src/rail.rs](src/ra
 | [src/search](src/search/) | What someone looks for: messages among all that a device holds, people, settings and emoji, what a search is narrowed to, and the searches they saved |
 | [src/list](src/list/) | The list of all of a person's chats, whatever they came by: its order, its tabs, what is counted, and which chats are one person's |
 | [src/automod](src/automod/) | What in a text or a name breaks the rules of the space it is said in, however it is hidden |
+| [src/sign_ins](src/sign_ins/) | What a person has signed in to and switched on, the same on each of their devices, and whether each network still answers |
 | [src/crypto](src/crypto/) | Keys, signatures, hashes and seals, for all of these |
 | [src/database.rs](src/database.rs) | One file on a device, in which each of these has tables of its own. What a turn changes is kept together or not at all |
 
