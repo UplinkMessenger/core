@@ -366,6 +366,7 @@ static PARTS: &[&[&[calls::Call]]] = &[
     relays::address::CALLS,
     relays::choice::CALLS,
     relays::here::CALLS,
+    relays::peek::CALLS,
     me::CALLS,
     me::rules::CALLS,
     me::outside::CALLS,

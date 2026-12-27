@@ -250,3 +250,53 @@ fn a_peer_view_does_not_need_the_phones_own_key() {
     assert_eq!(view.get("plain"), Some(&Json::Int(1)));
     assert_eq!(view.get("safety"), Some(&Json::Null));
 }
+
+#[test]
+fn drafts_and_originals_are_read_only_for_the_chosen_threads() {
+    let names = vec!["v1:7:sms:1", "pending:sms:3", "v1:17:sms:2", "v1:-5:mms:4"];
+    let selected = sms_entries(names, Some(vec![7, -5]));
+    assert_eq!(selected.iter().map(|it| it.row.as_str()).collect::<Vec<_>>(), ["sms:1", "mms:4"]);
+    assert_eq!(sms_entries(vec!["v1:-5"], None)[0].row, "-5");
+    let draft = sms_draft(-5, " \u{1c}\u{a0}");
+    assert_eq!(draft.name, "v1:-5");
+    assert!(!draft.keep);
+    assert_eq!(sms_reply_draft("earlier", "new"), "earlier\nnew");
+    assert_eq!(sms_reply_draft(" ", "new"), "new");
+}
+
+#[test]
+fn the_carrier_budget_leaves_room_for_headers() {
+    assert_eq!(mms_limits(None).maximum, 300 * 1024);
+    assert_eq!(mms_limits(Some(-1)).voice, 92 * 1024);
+    let large = mms_limits(Some(2048 * 1024));
+    assert_eq!(large.sticker, 2040 * 1024);
+    assert_eq!(large.voice, 1016 * 1024);
+    assert_eq!(mms_budget(large.maximum, 0, 0, 1, false), large.voice);
+}
+
+#[test]
+fn joined_conversations_keep_the_newest_matching_hidden_time() {
+    let kept = r#"{"-4":17,"2":22,"3":8,"7":9}"#;
+    assert!(sms_join_hidden(kept, vec![77], 7, false).is_none());
+    let fresh = sms_join_hidden(kept, vec![-4, 3], 7, true).unwrap();
+    assert_eq!(sms_thread_times(&fresh), [SmsTime { thread: 2, at: 22 }, SmsTime { thread: 7, at: 17 }]);
+    let merged = sms_join_hidden(kept, vec![-4, 3], 7, false).unwrap();
+    assert_eq!(sms_thread_times(&merged)[1].at, 9);
+    assert_eq!(sms_thread_times(&sms_thread_stamp("{}", -4, 10)), [SmsTime { thread: -4, at: 10 }]);
+    assert!(sms_thread_extra(true, true, true, false, 0));
+    assert!(!sms_thread_extra(false, true, false, true, 1));
+    assert!(!sms_thread_back(-1, true));
+}
+
+#[test]
+fn android_contacts_and_titles_match_the_provider_page() {
+    assert_eq!(sms_phone_match("1 415 555 0123", "(415) 555-0123", false), Some(true));
+    assert_eq!(sms_phone_match("me@here", "ME@HERE", true), Some(true));
+    assert_eq!(sms_phone_match("123", "0123", false), None);
+    assert_eq!(sms_phone_label("415", Some(" "), Some("Office")), "Office");
+    let direct = sms_head_hints(vec!["415"], None, None, true, false);
+    assert!(direct.hear && direct.peer.as_deref() == Some("415"));
+    let room = sms_head_hints(vec!["415"], Some("Group"), Some("Old"), true, false);
+    assert!(!room.hear && room.peer.is_none());
+    assert_eq!(room.name.as_deref(), Some("Group"));
+}

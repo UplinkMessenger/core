@@ -634,14 +634,28 @@ fn begin(
 ) -> Result<bool, Refusal> {
     let now = core.now;
     let mut chats = Chats::on(open(core, file, old_form, again)?, base, Marks::kept(core.kept(MARKS)));
+    #[cfg(test)]
+    tests::checkpoint("database-open");
     let read = record.map(|record| chats.take_in(record, record_file, now)).transpose()?;
-    if chats.catch_up(read == Some(true), now)? {
+    // A browser has blocks and its own export, but never a database to mark as imported.
+    let database = file.is_some() && !cfg!(target_family = "wasm");
+    let first = chats.shelf.note(if database { IMPORTED } else { EXPORTED }).is_none();
+    if chats.catch_up(first, read == Some(true), now)? {
         // Kept before the old form is written over, so that what an older version left is always in one of the two.
         chats.shelf.empty_log();
         keep(core);
+        #[cfg(test)]
+        tests::checkpoint("import-committed");
         chats.leave_for_older(read == Some(true), now)?;
+        // TAKEN belongs with the rows, so a retry won't duplicate them. Only mark the
+        // database complete once the older app also has a copy it can read.
+        if database && first && read != Some(false) {
+            chats.shelf.set_note(IMPORTED, now);
+        }
         keep(core);
     }
+    #[cfg(test)]
+    tests::checkpoint("export-committed");
     *core.chats = chats;
     Ok(read != Some(false))
 }
@@ -1250,8 +1264,7 @@ impl Chats {
 
     /// Takes in what a version from before the core has left in its own place, unless it left `another` that was taken in.
     /// Whether there was any, or may have been.
-    fn catch_up(&mut self, another: bool, now: i64) -> Result<bool, Refusal> {
-        let new = self.shelf.note(IMPORTED).is_none();
+    fn catch_up(&mut self, new: bool, another: bool, now: i64) -> Result<bool, Refusal> {
         let took = another || new || self.shelf.old_form(false)?.is_some_and(|text| !carry::is_ours(&text));
         if took
             && !another
@@ -1259,9 +1272,6 @@ impl Chats {
             && !self.take_in(&text, None, now)?
         {
             self.shelf.put_old_form_aside(now)?;
-        }
-        if new {
-            self.shelf.set_note(IMPORTED, now);
         }
         Ok(took)
     }

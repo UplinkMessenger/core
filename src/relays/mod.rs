@@ -4,6 +4,7 @@ pub mod address;
 pub mod choice;
 pub mod here;
 pub mod link;
+pub mod peek;
 #[allow(dead_code)] // until the app asks it
 pub mod request;
 pub mod visit;

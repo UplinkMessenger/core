@@ -10,12 +10,62 @@ use std::collections::HashSet;
 pub(super) const OFFER_LIFE: i64 = 10 * MINUTE;
 pub(super) const HEARTBEAT: i64 = 20 * SECOND;
 pub(super) const HELLO: i64 = 8 * SECOND;
+const PHONE_RETRY: i64 = 2 * SECOND;
+
+names! {
+    pub enum PairPhoneLane { Inline, Pictures, Lists, Send, Translate, Storage }
+}
 
 names! {
     pub enum PairFallback { Skip, Open, Recheck }
 }
 
 wire! {
+    /// A saved computer, or a temporary offer with its own reachability until pairing completes.
+    pub struct PairPhoneRoute {
+        pub id: String,
+        pub name: String,
+        pub how: String,
+        pub relay: String,
+        pub phase: Option<String>,
+        pub started: i64,
+    }
+    pub struct PairPhoneChannel {
+        pub key: String,
+        pub position: u32,
+    }
+    pub struct PairPhoneService {
+        pub wanted: bool,
+        pub text: String,
+        pub local: bool,
+        pub channels: Vec<PairPhoneChannel>,
+    }
+    pub struct PairPhoneOffer {
+        pub active: bool,
+        pub expire: bool,
+        pub confirm: bool,
+        pub finish: bool,
+        pub ended: bool,
+        pub show: bool,
+    }
+    pub struct PairPhoneSockets {
+        pub port: i32,
+        pub maximum: i32,
+        pub hello: i32,
+        pub live: i32,
+        pub forget: i64,
+        pub delete: String,
+        pub initial: i64,
+    }
+    pub struct PairPhoneSignal {
+        pub accepted: bool,
+        pub gone: bool,
+        pub forget: bool,
+    }
+    pub struct PairPhoneWork {
+        pub lane: PairPhoneLane,
+        pub seconds: i64,
+    }
     /// Milliseconds for the host's socket and cache timers. The normal
     /// heartbeat belongs to pair_due, including its response deadline.
     pub struct PairTimers {
@@ -121,6 +171,90 @@ impl PairRoute<'_> {
 
 calls! {
     now {
+        /// Keep the notification while the pairing screen is open, but never listen for an expired offer.
+        pub fn pair_phone_service(routes: Vec<PairPhoneRoute>, now: i64) -> PairPhoneService {
+            let mut channels = vec![];
+            let mut local = false;
+            let mut offer = None;
+            let mut computers = vec![];
+            for (position, route) in routes.iter().enumerate() {
+                let prefix = if let Some(phase) = route.phase.as_deref() {
+                    if !matches!(phase, "waiting" | "code") { continue; }
+                    offer = Some(&route.name);
+                    if !pair_phone_offer(phase, route.started, now, false, false).active { continue; }
+                    "pairing"
+                } else {
+                    computers.push(&route.name);
+                    "p"
+                };
+                local |= route.how != "relay";
+                if route.how != "local" && !route.relay.trim().is_empty() {
+                    channels.push(PairPhoneChannel {key: format!("{prefix}:{}", route.id), position: position as u32});
+                }
+            }
+            let text = match (offer, computers.as_slice()) {
+                (Some(name), _) => format!("Pairing with {name}"),
+                (_, [name]) => format!("Paired with {name}"),
+                _ => format!("Paired with {} computers", computers.len()),
+            };
+            PairPhoneService { wanted: offer.is_some() || !computers.is_empty(), text, local, channels }
+        }
+        pub fn pair_phone_offer(phase: &str, started: i64, now: i64, mine: bool, theirs: bool) -> PairPhoneOffer {
+            let ended = matches!(phase, "done" | "failed");
+            let expire = !ended && pair_expired(now.saturating_sub(started), OFFER_LIFE);
+            let confirm = phase == "code" && !expire;
+            PairPhoneOffer {
+                active: !expire && matches!(phase, "waiting" | "code"), expire, confirm,
+                finish: confirm && mine && theirs, ended, show: confirm || phase == "done",
+            }
+        }
+        /// Unknown modes are ignored. False distinguishes an offered mode that requires an absent relay.
+        pub fn pair_phone_mode(how: &str, relay: Option<&str>) -> Option<bool> {
+            mode(how).then(|| pair_mode(how, relay.map(str::trim), None).accepted)
+        }
+        pub fn pair_phone_via(routes: Vec<&str>) -> Option<String> {
+            if routes.contains(&"local") { Some("local".into()) } else { routes.first().map(|s| (*s).into()) }
+        }
+        pub fn pair_phone_work(method: &str) -> PairPhoneWork {
+            use PairPhoneLane::*;
+            let lane = match method {
+                "ping" => Inline,
+                "photo" | "part" => Pictures,
+                "conversations" | "conversationsPage" | "archivedCount" => Lists,
+                "send" => Send,
+                "translate" => Translate,
+                _ => Storage,
+            };
+            let seconds = match method {
+                "buddies" | "handover" | "telegram" => 30,
+                "voice" | "rcs" => 10,
+                "signins" => 15,
+                _ => 40,
+            };
+            PairPhoneWork { lane, seconds }
+        }
+        pub fn pair_phone_save_seen(last: i64, now: i64) -> bool { now.saturating_sub(last) > MINUTE }
+        pub fn pair_phone_clear_upload(modified: i64, now: i64) -> bool { now.saturating_sub(modified) > 60 * MINUTE }
+        pub fn pair_phone_sockets(port: i32) -> PairPhoneSockets {
+            PairPhoneSockets {
+                port: if (1024..=65535).contains(&port) { port } else { 0 },
+                maximum: 8, hello: 10_000, live: 90_000, forget: 30 * SECOND,
+                delete: json!({"delete":true}).to_string(), initial: PHONE_RETRY,
+            }
+        }
+        /// A best effort removal makes at most three attempts. A successful join resets the delay.
+        pub fn pair_phone_again(previous: i64, joined: bool, forget_only: bool, attempt: i32) -> Option<i64> {
+            if forget_only && attempt >= 3 { return None; }
+            Some(if joined { PHONE_RETRY } else { previous.saturating_mul(2).min(MINUTE) })
+        }
+        pub fn pair_phone_signal(message: &str, forget: bool) -> Option<PairPhoneSignal> {
+            let value = Json::read(message)?;
+            let row = value.map()?;
+            let yes = |v: &Json| v.bool() == Some(true) || v.str().is_some_and(|s| s.eq_ignore_ascii_case("true"));
+            let accepted = row.get("ok").is_some_and(yes);
+            let gone = row.get("peer").is_some_and(|it| !yes(it));
+            Some(PairPhoneSignal { accepted, gone, forget: accepted && forget })
+        }
         pub fn pair_timers() -> PairTimers {
             PairTimers {
                 offer:OFFER_LIFE,look:3*SECOND,upgrade:15*SECOND,ping:HEARTBEAT,
@@ -229,6 +363,33 @@ calls! {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn phone_availability_and_relay_timing() {
+        let route = |phase: Option<&str>, how: &str| PairPhoneRoute {
+            id: "a".into(), name: "Maya".into(), how: how.into(), relay: "wss://example.org".into(),
+            phase: phase.map(str::to_owned), started: 0,
+        };
+        let plan = pair_phone_service(vec![route(None, "local"), route(Some("code"), "relay")], OFFER_LIFE);
+        assert!(plan.wanted && plan.local);
+        assert_eq!(plan.text, "Pairing with Maya");
+        assert_eq!(plan.channels, [PairPhoneChannel { key: "pairing:a".into(), position: 1 }]);
+        assert!(pair_phone_service(vec![route(Some("code"), "both")], OFFER_LIFE + 1).channels.is_empty());
+        assert!(pair_phone_offer("code", 0, OFFER_LIFE, true, true).finish);
+        assert!(!pair_phone_offer("code", 0, OFFER_LIFE + 1, true, true).finish);
+        assert_eq!(pair_phone_mode("relay", Some(" ")), Some(false));
+        assert_eq!(pair_phone_mode("unknown", None), None);
+        assert_eq!(pair_phone_via(vec!["relay", "local"]).as_deref(), Some("local"));
+        assert_eq!(pair_phone_sockets(80).port, 0);
+        assert_eq!(pair_phone_again(40_000, false, false, 3), Some(60_000));
+        assert_eq!(pair_phone_again(40_000, true, false, 3), Some(2000));
+        assert_eq!(pair_phone_again(2000, true, true, 3), None);
+        let step = pair_phone_signal(r#"{"ok":true,"peer":false}"#, true).unwrap();
+        assert!(step.accepted && step.forget && step.gone);
+        assert!(!pair_phone_save_seen(10, 60_010));
+        assert_eq!(pair_phone_work("voice").seconds, 10);
+        assert_eq!(pair_phone_work("send").lane, PairPhoneLane::Send);
+    }
 
     #[test]
     fn paired_host_timeouts() {

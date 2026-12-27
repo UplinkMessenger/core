@@ -372,3 +372,51 @@ fn routes_and_actions_on_a_waking_phone() {
     assert_eq!(notice_button("read", "").action, ButtonAction::MarkRead);
     assert_eq!(notice_button("mute", "").action, ButtonAction::Mute);
 }
+
+#[test]
+fn android_changes_and_buttons_keep_their_context() {
+    assert_eq!(phone_lock_change("app_lock_hide", Some("open")), PhoneLockChange::Open);
+    assert_eq!(phone_lock_change("notif_preview", Some("on")), PhoneLockChange::Refresh);
+    assert!(!phone_previews(None, "open", false, false, 0));
+    assert!(phone_previews(None, "open", true, false, 0));
+    assert!(!phone_previews(Some("off"), "", false, false, 0));
+    assert!(phone_button("ghost.REPLY", -1, Some("hello"), None, false).is_none());
+    assert!(phone_button("ghost.CHAT_READ", -3, None, None, false).is_none());
+    assert!(phone_button("ghost.CHAT_REPLY", 1, Some(" "), None, false).is_none());
+    let tap = phone_button("ghost.CHAT_REPLY", 1, Some(" yes "), None, false).unwrap();
+    assert!(tap.wake);
+    assert_eq!(tap.words.as_deref(), Some("yes"));
+    assert_eq!(phone_body("**hi**", None, false, false, false, false), "New message");
+    assert_eq!(phone_body("", None, false, true, true, false), "📷 Picture");
+}
+
+#[test]
+fn android_buttons_wait_in_order_with_the_oldest_fifty_kept() {
+    let mut queue = r#"[{"type":"chatAction","do":"read","thread":8}]"#.to_string();
+    for n in 0..51 {
+        queue = phone_queue(&queue, "reply", n, Some("yes"));
+    }
+    let items = phone_queued(&queue);
+    assert_eq!(items.len(), 50);
+    assert_eq!(items[0].words, None);
+    assert_eq!(items[49].thread, 48);
+    assert_eq!(items[49].words.as_deref(), Some("yes"));
+}
+
+#[test]
+fn phone_conversations_keep_bridge_groups_out_of_the_carrier_reply_path() {
+    let person = PhoneRecipient { address: "415".into(), name: Some("Maya".into()), business: None, group: None, stand_in: false, known: true };
+    let one = phone_conversation(3, vec![person.clone()], None, false, None);
+    assert!(one.reply && !one.strangers);
+    assert_eq!(one.title, "Maya");
+    let bridge = phone_conversation(-3, vec![person], None, true, Some("Study"));
+    assert!(bridge.group && bridge.google_group && !bridge.reply);
+    assert_eq!(bridge.title, "Study");
+    assert_eq!(phone_notice_route(1 << 40, true).tag.as_deref(), Some("chat"));
+    assert!(!phone_notice_route(1 << 40, true).bubble);
+    assert!(phone_notice_route(3, true).redraw);
+    assert!(!phone_chime(true, true, true, false).sound);
+    assert!(phone_chime(true, false, true, false).sound);
+    let line = |outgoing, read| PhoneLineState { outgoing, read };
+    assert_eq!(phone_unread(vec![line(false, false), line(true, false), line(false, true), line(false, false)]), [3, 0]);
+}

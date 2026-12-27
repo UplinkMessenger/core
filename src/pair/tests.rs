@@ -520,3 +520,19 @@ fn typed_desktop_steps_apply_phone_and_local_contributions_in_order() {
     let next = pair_desk_call(d, "conversationsPage", r#"{"offset":2}"#).unwrap();
     assert_eq!(next.steps, [Phone, CopyPage]);
 }
+
+#[test]
+fn phone_reads_the_greeting_before_consulting_either_store() {
+    assert!(pair_phone_lookup(b"{}").is_none());
+    let old = pair_phone_lookup(b"\x01{\"v\":2,\"id\":\"a\"}").unwrap();
+    assert!(!old.saved && !old.pending);
+    let offer = pair_phone_lookup(b"\x01{\"v\":1,\"id\":\"b\",\"pair\":true}").unwrap();
+    assert!(offer.pairing && offer.pending && !offer.saved);
+    let known = pair_phone_lookup(b"\x01{\"v\":1,\"id\":\"c\",\"g\":\"label\"}").unwrap();
+    assert!(known.saved && !known.pending && !known.pairing);
+    assert_eq!(known.label.as_deref(), Some("label"));
+    let (key, current, next) = ([1; 32], [2; 32], [3; 32]);
+    assert_eq!(pair_phone_key(&key, None, None, None), Some(false));
+    assert_eq!(pair_phone_key(&key, Some(&current), None, None), None);
+    assert_eq!(pair_phone_key(&key, Some(&current), Some(&next), Some(&generation(&next))), Some(true));
+}

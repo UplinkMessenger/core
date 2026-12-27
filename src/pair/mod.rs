@@ -54,6 +54,14 @@ names! {
 }
 
 wire! {
+    /// Which key store, if any, a phone should consult for this first frame.
+    pub struct PairPhoneLookup {
+        pub id: String,
+        pub pairing: bool,
+        pub pending: bool,
+        pub saved: bool,
+        pub label: Option<String>,
+    }
     /// What one end says about itself when opening a line. Keep this order:
     /// Android's DeskSession writes these four fields after the line number.
     pub struct PairEndpoint<'a> {
@@ -441,6 +449,21 @@ fn choose<'a>(key: &'a [u8], link: Option<&'a [u8]>, next: Option<&'a [u8]>, lab
 }
 
 calls! {
+    now {
+        /// Read the same greeting as pair_admit. A different version gets a refusal without a lookup.
+        pub fn pair_phone_lookup(frame: &[u8]) -> Option<PairPhoneLookup> {
+            let hello = greeting(frame)?;
+            let id = hello.get_text("id").unwrap_or_default();
+            let pairing = hello.get("pair").and_then(Json::bool) == Some(true);
+            let valid = !id.is_empty() && hello.get("v").is_some_and(Json::is_one);
+            let saved = valid && !pairing && hello.get("g").is_none_or(|it| it.str().is_some());
+            Some(PairPhoneLookup { id, pairing, pending: valid && pairing, saved, label: hello.get_text("g") })
+        }
+        /// None declines the lookup. True asks the holder to promote the next key before returning it.
+        pub fn pair_phone_key(key: &[u8], link: Option<&[u8]>, next: Option<&[u8]>, label: Option<&str>) -> Option<bool> {
+            choose(key, link, next, label).map(|(_, promote)| promote)
+        }
+    }
     turn {
         /// Starts over. End the sockets belonging to the previous device before starting this one.
         pub fn pair_begin(core: &mut Core) {

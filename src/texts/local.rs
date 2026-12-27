@@ -3,6 +3,15 @@ use crate::{calls, wire};
 use std::collections::{HashMap, HashSet};
 
 wire! {
+    pub struct SmsEntry {
+        pub name: String,
+        pub row: String,
+    }
+    pub struct SmsDraft {
+        pub legacy: String,
+        pub name: String,
+        pub keep: bool,
+    }
     /// A provider lookup for an original that belongs to a text or picture message.
     pub struct SmsLookup {
         pub name: String,
@@ -26,6 +35,11 @@ wire! {
         pub name: String,
         pub keep_first: bool,
     }
+}
+
+// Android Char.isWhitespace includes the C0 separators and excludes NEXT LINE.
+pub(crate) fn android_space(c: char) -> bool {
+    matches!(c, '\u{1c}'..='\u{1f}') || c.is_whitespace() && c != '\u{85}'
 }
 
 calls! {
@@ -89,6 +103,31 @@ calls! {
                     SmsMove { name: id.into(), destination, sealed: false }
                 })
                 .collect()
+        }
+        /// Which entries the phone should open. A pending edit has no confirmed thread.
+        pub fn sms_entries(names: Vec<&str>, threads: Option<Vec<i64>>) -> Vec<SmsEntry> {
+            let threads = threads.map(|all| all.into_iter().collect::<HashSet<_>>());
+            names.into_iter().filter_map(|name| {
+                let rest = name.strip_prefix("v1:")?;
+                let row = if let Some(threads) = &threads {
+                    let (thread, row) = rest.split_once(':')?;
+                    if !threads.contains(&thread.parse::<i64>().ok()?) { return None; }
+                    row
+                } else {
+                    rest
+                };
+                Some(SmsEntry { name: name.into(), row: row.into() })
+            }).collect()
+        }
+        /// A write always retires the old name, even when clearing an empty draft.
+        pub fn sms_draft(thread: i64, words: &str) -> SmsDraft {
+            SmsDraft { legacy: thread.to_string(), name: format!("v1:{thread}"), keep: sms_keep_draft(words) }
+        }
+        pub fn sms_keep_draft(words: &str) -> bool {
+            !words.chars().all(android_space)
+        }
+        pub fn sms_reply_draft(previous: &str, words: &str) -> String {
+            if sms_keep_draft(previous) { format!("{previous}\n{words}") } else { words.into() }
         }
         /// What has to be durable before the phone changes the provider row.
         pub fn sms_edit(thread: i64, row: &str, held: Vec<&str>) -> SmsEdit {

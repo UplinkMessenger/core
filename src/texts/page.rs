@@ -1,12 +1,19 @@
 //! Joining the phone's rows with its local marks and the rows of the Google bridge.
 //! Pages give positions back. Contact photos, the message bodies and attachments stay on the phone.
+use crate::helpers::google::{business::gm_group_name, threads::gm_placeholder};
 use crate::json::Json;
+use crate::time::MINUTE;
 use crate::text::units;
 use crate::{calls, wire};
 use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
 
 wire! {
+    pub struct SmsHeadHints {
+        pub peer: Option<String>,
+        pub hear: bool,
+        pub name: Option<String>,
+    }
     /// One row from the provider or the Google bridge, newest first.
     pub struct SmsHead {
         pub thread: i64,
@@ -48,6 +55,69 @@ wire! {
 
 calls! {
     now {
+        /// Phone preferences use string forms of signed thread ids, including bridge-only rows.
+        pub fn sms_thread_times(kept: &str) -> Vec<SmsTime> {
+            let Some(Json::Map(map)) = Json::read(kept) else { return vec![] };
+            let mut times = vec![];
+            for (key, value) in map.0 {
+                let Ok(thread) = key.parse() else { continue };
+                let Some(at) = value.whole().or_else(|| value.str()?.parse().ok()) else { return vec![] };
+                times.push(SmsTime { thread, at });
+            }
+            times
+        }
+        pub fn sms_thread_stamp(kept: &str, thread: i64, now: i64) -> String {
+            let mut map = Json::read(kept).unwrap_or_default().into_map();
+            map.set(&thread.to_string(), now);
+            Json::Map(map).to_string()
+        }
+        /// Discard marks of threads that were joined. Only a newly created thread inherits a deletion time.
+        pub fn sms_join_hidden(kept: &str, from: Vec<i64>, to: i64, fresh: bool) -> Option<String> {
+            let from: HashSet<_> = from.into_iter().collect();
+            let times = sms_thread_times(kept);
+            let newest = times.iter().filter(|t| from.contains(&t.thread)).map(|t| t.at).max()?;
+            let mut map = crate::json::Map::default();
+            for it in &times {
+                if !from.contains(&it.thread) { map.set(&it.thread.to_string(), it.at); }
+            }
+            if fresh {
+                let previous = times.iter().find(|t| t.thread == to).map_or(0, |t| t.at);
+                map.set(&to.to_string(), newest.max(previous));
+            }
+            Some(Json::Map(map).to_string())
+        }
+        pub fn sms_thread_extra(pinned: bool, muted: bool, archived: bool, unread: bool, remaining: i32) -> bool {
+            pinned || remaining > 0 && unread && !muted && !archived
+        }
+        pub fn sms_thread_unread_limit() -> i32 { 20 }
+        pub fn sms_thread_back(thread: i64, archived: bool) -> bool { thread != -1 && archived }
+        pub fn sms_stale_age() -> i64 { 15 * MINUTE }
+        /// The phone reads an encryption/contact record only for a single non-group recipient.
+        pub fn sms_head_hints(
+            addresses: Vec<&str>, group: Option<&str>, title: Option<&str>, heard: bool, named: bool,
+        ) -> SmsHeadHints {
+            let peer = match addresses.as_slice() {
+                [one] if group.is_none() => Some((*one).into()),
+                _ => None,
+            };
+            let name = group.filter(|s| !s.chars().all(super::local::android_space)).or(title).map(String::from).or_else(|| {
+                (group.is_none() && addresses.iter().any(|s| gm_placeholder(s))).then(|| gm_group_name(addresses[0]))
+            });
+            SmsHeadHints { hear: heard && peer.is_some() && !named, peer, name }
+        }
+        /// Prefer the phone's contacts over a business name. Keep visible spacing on either.
+        pub fn sms_phone_label(address: &str, name: Option<&str>, business: Option<&str>) -> String {
+            let visible = |s: &&str| !s.chars().all(super::local::android_space);
+            super::channel::sms_label(address, name.filter(visible), business.filter(visible))
+        }
+        /// Only ask the OS to compare phone numbers if the ten-digit suffix didn't settle the match.
+        pub fn sms_phone_match(first: &str, second: &str, ignoring_case: bool) -> Option<bool> {
+            if first.contains('@') || second.contains('@') { return Some(ignoring_case); }
+            let digits = |s: &str| s.chars().rev().filter(|c| super::phone::digit(*c).is_some()).take(10).collect::<String>();
+            let (a, b) = (digits(first), digits(second));
+            if a.is_empty() || b.is_empty() { return Some(first == second); }
+            (a == b).then_some(true)
+        }
         /// The provider rows to fetch in addition to this page for conversations that have moved up.
         pub fn sms_missing(bridged: Vec<SmsTime>, have: Vec<String>, lower: Option<i64>, upper: Option<i64>) -> Vec<String> {
             let have: HashSet<_> = have.iter().filter_map(|it| it.parse::<i64>().ok()).collect();

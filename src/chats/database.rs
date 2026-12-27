@@ -190,10 +190,24 @@ impl Shelf for Database {
         let _ = fs::remove_file(&new);
         let write = || {
             let mut file = File::create_new(&new)?;
+            #[cfg(test)]
+            {
+                super::tests::checkpoint("history-created");
+                super::tests::checkpoint("full-history");
+                let (first, rest) = text.split_at(text.len() / 2);
+                file.write_all(first)?;
+                super::tests::checkpoint("history-half");
+                file.write_all(rest)?;
+            }
+            #[cfg(not(test))]
             file.write_all(&text)?;
+            #[cfg(test)]
+            super::tests::checkpoint("history-written");
             #[cfg(test)]
             super::tests::old_form_fits()?;
             file.sync_all()?;
+            #[cfg(test)]
+            super::tests::checkpoint("history-flushed");
             drop(file);
             fs::rename(&new, path)
         };
@@ -209,7 +223,11 @@ impl Shelf for Database {
         let Some(path) = &self.old_form else { return Ok(()) };
         let new = beside(path, ".new");
         fs::hard_link(record, &new)?;
+        #[cfg(test)]
+        super::tests::checkpoint("linked");
         fs::rename(&new, path)?;
+        #[cfg(test)]
+        super::tests::checkpoint("published-link");
         // It stays where the two were the same file already.
         let _ = fs::remove_file(&new);
         Ok(())

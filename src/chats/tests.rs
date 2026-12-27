@@ -22,7 +22,55 @@ pub fn old_form_fits() -> std::io::Result<()> {
     if OLD_FORM.get() == OldForm::Not { Err(std::io::ErrorKind::StorageFull.into()) } else { Ok(()) }
 }
 pub fn old_form_is_there() {
+    checkpoint("history-published");
     assert!(OLD_FORM.get() != OldForm::EndsAll, "the app ends");
+}
+
+// The opt-in macOS upgrade drill stops a single test worker here. With
+// no worker armed these checkpoints do nothing, even in other tests.
+thread_local! {
+    static UPGRADE_CUT: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
+
+pub fn checkpoint(name: &str) {
+    if UPGRADE_CUT.with_borrow(|point| point.as_deref() == Some(name)) {
+        std::fs::write("../reached", name).unwrap();
+        if name == "full-history" {
+            let start = std::time::Instant::now();
+            while std::path::Path::new("../reached").exists() {
+                assert!(start.elapsed().as_secs() < 45);
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            assert_eq!(std::fs::read_to_string("../full").unwrap(), name);
+            return;
+        }
+        loop {
+            std::thread::park();
+        }
+    }
+}
+
+/// The driver creates one fresh profile per boundary and kills only this
+/// child. A second process opens the files through the normal Flutter app.
+#[test]
+#[ignore = "run with the app's tool/upgrade_v0166/full_disk.py on a temporary image"]
+fn recorded_upgrade() {
+    let point = std::env::var("UPLINK_UPGRADE_POINT").unwrap();
+    assert_eq!(std::fs::read_to_string("../requested").unwrap(), point);
+    let record = "standalone.json";
+    let bytes = std::fs::read(record).unwrap();
+    let mut device = Device::new([]);
+    UPGRADE_CUT.set(Some(point.clone()));
+    let directory = std::env::current_dir().unwrap();
+    let db = directory.join("secret-chats.key");
+    let history = directory.join("standalone.json.history");
+    // Also try a failed backup without a hard link, as on volumes that don't allow them.
+    let link = (point != "full-history").then_some(record);
+    let result = device.turn(|core| chats_begin(core, db.to_str(), history.to_str(), 0, Some(&bytes), link, false));
+    assert!(matches!(point.as_str(), "full" | "full-history"), "did not reach {point}: {result:?}");
+    assert!(result.unwrap().needs.is_some());
+    assert!(!device.core.chats.are_open());
+    assert_eq!(std::fs::read(record).unwrap(), bytes);
 }
 
 /// What the Dart answered that kept these before (`vectors/chats_v1.json`).
@@ -942,6 +990,40 @@ fn a_turn_that_finds_the_disk_full_fails_and_nothing_of_it_is_kept() {
     seat.device = Device::new([]);
     seat.open();
     assert_eq!(seat.words()[0].1.len(), turns * 5);
+}
+
+#[test]
+fn a_start_without_a_database_or_one_that_fails_cannot_mark_an_import() {
+    let folder = Folder::new("import stamp");
+    let (file, old) = (folder.file("chats"), folder.file("old"));
+    let mut device = Device::new([]);
+    device.turn(|core| {
+        assert!(chats_begin(core, None, None, 0, None, None, false).unwrap().needs.is_none());
+        assert_eq!(core.chats.shelf.note(IMPORTED), None);
+        let directory = folder.0.to_str().unwrap();
+        assert!(chats_begin(core, Some(directory), Some(&old), 0, None, None, false).is_err());
+        assert!(!core.chats.are_open() && core.database.is_none());
+    });
+
+    let text = left(9);
+    let start = |device: &mut Device| {
+        device.turn(|core| chats_begin(core, Some(&file), Some(&old), 0, Some(&text), None, false)).unwrap()
+    };
+    OLD_FORM.set(OldForm::Not);
+    let failed = start(&mut device);
+    OLD_FORM.set(OldForm::Fits);
+    assert!(failed.needs.is_some());
+    let db = Database::open(Some(file.as_ref()), 0, false).unwrap();
+    let note = |name: &str| db.one("SELECT value FROM notes WHERE name = ?1", [name], |row| row.get::<_, i64>(0));
+    assert!(note(TAKEN).is_some());
+    assert_eq!(note(IMPORTED), None);
+    drop(db);
+
+    assert_eq!(start(&mut device), ChatsBegun { read: true, needs: None });
+    device.turn(|core| {
+        assert!(core.chats.shelf.note(IMPORTED).is_some());
+        assert_eq!(chat_rows(core, 3, 0).len(), 9);
+    });
 }
 
 #[test]

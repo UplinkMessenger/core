@@ -25,6 +25,15 @@ wire! {
         /// Private to Uplink. Never pass to the launcher, an intent or the widget cache.
         pub destinations: String,
     }
+    pub struct HomeChoice {
+        pub show: bool,
+        pub multiple: bool,
+        pub checked: Vec<String>,
+    }
+    pub struct HomePick {
+        pub save: bool,
+        pub selection: Option<String>,
+    }
     pub struct HomeLocal {
         pub thread: i64,
         pub unread: bool,
@@ -205,6 +214,35 @@ calls! {
         /// Reject an old, future, unreadable or oversized cached snapshot before it is handed to the OS.
         pub fn home_valid(payload: &str, now: i64, permitted: bool, installed: bool) -> bool {
             permitted && installed && current(payload, now).is_some()
+        }
+        /// A provider lookup can only affect one of these widgets, and only a fresh, admitted row.
+        pub fn home_local_limit(payload: &str, installed: Vec<&str>, permitted: bool, now: i64) -> Option<i32> {
+            if !permitted || !installed.iter().any(|kind| matches!(*kind, "unread" | "chats" | "people")) { return None; }
+            let snapshot = current(payload, now)?;
+            let tracked = rows(&snapshot, "localUnread").iter().any(|it| it.map().is_some());
+            let threads = ["chats", "people"].iter().any(|kind| rows(&snapshot, kind).iter().any(|it| it.get("thread").is_some()));
+            (tracked || threads).then_some(80)
+        }
+        /// The launcher cannot prompt for unlock. Even during the grace period, finish without showing choices.
+        pub fn home_choice(kind: &str, pin: bool, previews: bool, selection: &str) -> Option<HomeChoice> {
+            if !matches!(kind, "space" | "map" | "networks" | "lounge") { return None; }
+            let show = !pin && previews;
+            let checked = selection.split(',').filter(|s| show && !s.is_empty()).map(String::from).collect();
+            Some(HomeChoice { show, multiple: kind == "networks", checked })
+        }
+        /// A network tap toggles a token. The first row confirms that order or restores automatic selection.
+        pub fn home_pick(kind: &str, selection: &str, token: Option<&str>) -> Option<HomePick> {
+            let menu = home_choice(kind, false, true, selection)?;
+            if !menu.multiple { return Some(HomePick { save: true, selection: token.map(String::from) }); }
+            let mut checked = menu.checked;
+            if let Some(token) = token {
+                if let Some(i) = checked.iter().position(|it| it == token) {
+                    checked.remove(i);
+                } else {
+                    checked.push(token.into());
+                }
+            }
+            Some(HomePick { save: token.is_none(), selection: Some(checked.join(",")) })
         }
         /// An OS refresh while the app is stopped. Only the phone's local unread counts may be updated.
         pub fn home_refresh(payload: &str, now: i64, permitted: bool, live: Vec<HomeLocal>) -> Option<String> {

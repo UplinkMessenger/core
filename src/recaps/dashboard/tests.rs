@@ -121,3 +121,21 @@ fn launcher_expiry_and_network_choices() {
     assert_eq!(home_rows(payload, "lounge", None, 30 * MINUTE, true), "[]");
     assert_eq!(home_rows(payload, "networks", Some("c,a"), 1, true), r#"[{"tap":"c"},{"tap":"a"},{"tap":"b"}]"#);
 }
+
+#[test]
+fn android_widgets_only_query_admitted_threads_and_pick_by_token() {
+    let data = r#"{"generatedAt":10,"people":[{"thread":3}]}"#;
+    assert_eq!(home_local_limit(data, vec!["map"], true, 10), None);
+    assert_eq!(home_local_limit(data, vec!["people"], false, 10), None);
+    assert_eq!(home_local_limit(data, vec!["people"], true, 10 + DAY), None);
+    assert_eq!(home_local_limit(data, vec!["people"], true, 10), Some(80));
+    assert!(!home_choice("space", true, true, "A").unwrap().show);
+    assert!(home_choice("people", false, true, "").is_none());
+    let picked = home_pick("networks", "A,B", Some("A")).unwrap();
+    assert!(!picked.save);
+    assert_eq!(picked.selection.as_deref(), Some("B"));
+    let saved = home_pick("networks", "B,C", None).unwrap();
+    assert!(saved.save);
+    assert_eq!(saved.selection.as_deref(), Some("B,C"));
+    assert_eq!(home_pick("space", "A", None).unwrap().selection, None);
+}

@@ -4,6 +4,11 @@ use crate::{calls, wire};
 use std::collections::HashSet;
 
 wire! {
+    pub struct MmsLimits {
+        pub maximum: i32,
+        pub voice: i32,
+        pub sticker: i32,
+    }
     pub struct MmsOutcome {
         pub sent: bool,
         pub reason: String,
@@ -129,13 +134,19 @@ calls! {
         pub fn mms_kept(modified: i64, now: i64) -> bool {
             now.saturating_sub(modified) <= 14 * DAY
         }
+        /// Keep space for the envelope. A ready-made sticker has the carrier's full allowance.
+        pub fn mms_limits(carrier: Option<i32>) -> MmsLimits {
+            let carrier = carrier.unwrap_or(300 * 1024).max(100 * 1024);
+            let maximum = carrier.min(1024 * 1024);
+            MmsLimits { maximum, voice: maximum - 8 * 1024, sticker: carrier - 8 * 1024 }
+        }
         /// What each photo can take, after the words, ready parts and wrapping.
         pub fn mms_budget(maximum: i32, words: i32, ready: i32, photos: i32, smaller: bool) -> i32 {
             let count = photos.max(1);
             if smaller {
                 return 280 * 1024 / count;
             }
-            let room = (maximum.clamp(100 * 1024, 1024 * 1024) - 8 * 1024).saturating_sub(words.max(0)).saturating_sub(ready.max(0));
+            let room = mms_limits(Some(maximum)).voice.saturating_sub(words.max(0)).saturating_sub(ready.max(0));
             (room / count).max(40 * 1024)
         }
         /// The sender and the other recipients, once each. Android has already compared each number with the SIMs.
