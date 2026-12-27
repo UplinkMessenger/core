@@ -71,6 +71,10 @@ impl Place {
 }
 
 impl Held {
+    pub(super) fn changed_for_disk(&self) -> bool {
+        self.news.line || self.news.picture || self.news.banner
+    }
+
     /// Whether what is sent to them goes by another relay, or did not get to it.
     pub fn crosses(&self) -> bool {
         self.place != Place::Here || self.unreached
@@ -186,7 +190,7 @@ impl People {
     }
 
     /// Whether the account `id` started over with new keys, or is one that a friend was before.
-    fn is_past(&self, id: &str) -> bool {
+    pub(super) fn is_past(&self, id: &str) -> bool {
         self.moved.iter().any(|it| it.old == id) || self.all.iter().any(|it| it.friend.was.iter().any(|was| was == id))
     }
 

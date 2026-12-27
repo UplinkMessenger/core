@@ -20,16 +20,16 @@ use crate::{names, wire};
 
 pub const KIND: &str = "intro-v1";
 /// How long one lasts, and how far ahead of this clock one may be made.
-const LASTS: i64 = 7 * DAY;
+pub(super) const LASTS: i64 = 7 * DAY;
 const AHEAD: i64 = 5 * MINUTE;
 /// How long it counts that the directory gave a name to a key.
 const FRESH: i64 = 3 * MINUTE;
 const RETRY: i64 = 5 * MINUTE;
-const QUESTION: usize = 200;
-const NOTE: usize = 120;
+pub(super) const QUESTION: usize = 200;
+pub(super) const NOTE: usize = 120;
 /// The most friends one question goes to, that are held at once, that one friend has open, and that are over but still
 /// remembered.
-const FRIENDS: usize = 8;
+pub(super) const FRIENDS: usize = 8;
 const ITEMS: usize = 64;
 const OF_ONE: usize = 8;
 const CLOSED: usize = 512;

@@ -2,6 +2,7 @@
 //! this is the copy that waits on the relay for whoever proves that number. It is kept by a hash of the number and sealed under
 //! a slow key made of it, so reading what waits takes one slow guess for each number and copy. Anybody can leave one: it is a
 //! friend's only where a friend's key signed it, whatever name it gives, and nobody is in anything before they press Join.
+pub mod turns;
 use super::profile::accounts::{handle_key, number};
 use crate::circles::links::is_join_link;
 use crate::crypto::{BOUND, derive, name_of, random, scrypt, seal, sha256, unseal, verify};

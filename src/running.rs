@@ -730,6 +730,8 @@ engines! {
     people: People,
     /// Friends, and their messages on their way.
     friends: Friends,
+    /// Invites left for this phone number.
+    invites: crate::account::invites::turns::Pending,
     /// Groups of friends.
     groups: Groups,
     /// What the account's devices keep the same.

@@ -9,7 +9,7 @@ mod database;
 mod emoji;
 mod index;
 pub mod linked;
-mod people;
+pub(crate) mod people;
 mod query;
 mod rows;
 mod rules;

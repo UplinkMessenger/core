@@ -3,6 +3,7 @@
 //!
 //! The list is kept by whoever runs the core, because a phone reads it while the app is closed: [`friend_list`] gives it
 //! line by line, only who changed. What is heard of someone counts only as far as a seal or a signature goes.
+pub mod choices;
 mod devices;
 pub mod friend;
 pub mod homes;
