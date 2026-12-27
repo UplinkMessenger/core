@@ -18,6 +18,7 @@ const TABLES: &[&str] = &[
     crate::recaps::TABLES,
     crate::assistant::TABLES,
     crate::chats::ON_THE_WAY,
+    crate::settings::TABLES,
 ];
 
 /// What each engine reads as the app starts: a database with damage there is none to go on with.

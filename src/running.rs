@@ -700,6 +700,8 @@ engines! {
     /// The connected work accounts and card refreshes on this device.
     work: crate::work::accounts::WorkSeats,
     start: crate::start::Start,
+    /// Choices on this device.
+    settings: crate::settings::Settings,
     /// The order of the rail.
     rail: rail::Order,
     /// A linked account’s saved references and single-use plugin grants.
@@ -1002,6 +1004,7 @@ pub mod tests {
             self.turn(crate::rail::rail_begin);
             let file = self.file.clone();
             self.turn(|core| crate::chats::chats_begin(core, file.as_deref(), None, 0, None, None, false)).unwrap();
+            self.turn(|core| crate::settings::settings_begin(core, None));
             self.turn(|core| crate::spaces::room::rooms_begin(core, None)).unwrap();
             self.turn(|core| crate::spaces::room::rooms_names(core, vec![], vec![], "Member {id}"));
         }

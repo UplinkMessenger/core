@@ -39,6 +39,11 @@ calls! {
         pub fn relay_official(address: &str) -> Option<String> {
             official(address).map(|it| it.code.into())
         }
+        /// Whether a host name by itself is one of the site's names, now or before.
+        pub fn is_site_host(host: &str) -> bool {
+            let host = crate::text::units::trim(host).to_lowercase();
+            HOME_HOSTS.contains(&host.strip_prefix("www.").unwrap_or(&host))
+        }
         /// Whether it is the first of them.
         pub fn relay_is_home(address: &str) -> bool {
             is_home(address)
@@ -125,8 +130,7 @@ impl Official {
 
 /// Whether an address is the first of Uplink's relays, under any of its names.
 pub fn is_home(address: &str) -> bool {
-    let host = bare_host(address);
-    HOME_HOSTS.contains(&host.strip_prefix("www.").unwrap_or(&host))
+    is_site_host(&bare_host(address))
 }
 
 pub fn official(address: &str) -> Option<&'static Official> {

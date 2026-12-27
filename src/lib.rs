@@ -53,6 +53,7 @@ mod recording;
 mod relays;
 mod running;
 pub mod search;
+mod settings;
 mod shared_files;
 mod sign_ins;
 mod signed;
@@ -160,6 +161,9 @@ static PARTS: &[&[&[calls::Call]]] = &[
     api::export::CALLS,
     api::settings::CALLS,
     agents::reports::CALLS,
+    settings::CALLS,
+    settings::pages::CALLS,
+    settings::record::CALLS,
     chats::CALLS,
     list::CALLS,
     open_chat::CALLS,
