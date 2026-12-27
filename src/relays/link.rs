@@ -331,7 +331,6 @@ impl Link {
     }
 
     /// Whether it is told when this one comes and goes.
-    #[cfg(test)]
     pub fn watches(&self, id: &str) -> bool {
         self.people.get(id).is_some_and(|it| it.watched)
     }

@@ -28,7 +28,9 @@ use crate::money::holders::{NameHolder, NameStands};
 use crate::money::outside::{MoneyRelay, WebHeader, WebSaid};
 use crate::money::wallet::{MoneyNo, PaymentAsked};
 use crate::net::board::{Logged, NetCame, NetWent, RouteBy, RouteTo, RouteTook};
+use crate::money::vpn::{Vpn, VpnResponse, VpnSigned};
 use crate::net::fallback::CircleHop;
+use crate::net::lan::LanBeacon;
 use crate::net::links::{LinkSent, RoomNews};
 use crate::net::outside::{CirclesReach, MayMove};
 #[cfg(test)]
@@ -265,6 +267,22 @@ questions! {
     pub fn pack_sort();
     pub fn market_due();
 
+    /// The local VPN service and the vault of this device.
+    pub fn vpn_prepare() -> String;
+    pub fn vpn_up(config: &str) -> bool;
+    pub fn vpn_down() -> bool;
+    pub fn vpn_save(value: &str) -> bool;
+    pub fn vpn_sign(words: &[u8]) -> Vec<u8>;
+    pub fn vpn_http(url: &str, body: Option<&str>, time: i64, signature: &[u8]) -> VpnResponse;
+    pub fn vpn_wallet() -> VpnSigned;
+    /// A wallet can wait for the person. The reply comes through vpn_signed.
+    pub fn vpn_wallet_sign(ticket: u32, words: &str);
+    pub fn vpn_stop_waiting();
+    /// vpn_spent says how it ended, under the same id.
+    pub fn vpn_spend(gb: i64, price: i64, id: &str);
+    pub fn vpn_balance(left: Option<i64>);
+    pub fn vpn_done(number: u32, ok: bool);
+
     /// Has `words` signed in a space's room by whoever goes by the id `by`: the room's own person, or by a key they had
     /// before. None where they can't, or the person let ten seconds go by.
     pub fn room_sign(room: u32, by: &str, words: &[u8]) -> Vec<u8>;
@@ -354,10 +372,41 @@ questions! {
     /// What was asked for under this number is seen to (`homes_ensure`, `homes_move`).
     pub fn homes_done(number: u32);
 
+    pub fn network_apply();
+    pub fn pair_result(number: u32,link: Option<&str>);
+    pub fn pair_came(number: u32);
+    /// Writes these network files outside backups, in order with other writes on this device.
+    pub fn net_write(files: Vec<Kept>);
+    /// Starts the node, or stops it without freeing it. Stream numbers are unique within the running core.
+    pub fn direct_start(generation: u32,secret: &[u8],helpers: Vec<String>,helpers_only: bool) -> bool;
+    pub fn direct_stop();
+    pub fn direct_sent(number: u32,passed: bool);
+    pub fn direct_network();
+    pub fn direct_allow(node: &str,allow: bool);
+    /// Opens a packet stream. Answers with the stream number, or zero if it failed.
+    pub fn direct_dial(generation: u32,node: &str,hint: Option<&str>,within: i64) -> u32;
+    pub fn direct_listen(line: u32);
+    pub fn direct_put(line: u32,frame: &[u8]) -> bool;
+    pub fn direct_close(line: u32);
+
     /// Which of the routes that are not a link's reach someone.
     pub fn route_reaches(who: &str) -> Vec<RouteTo>;
     /// Has such a route carry a packet to someone; `line` is the connection to answer by.
     pub fn route_send(route: &str, to: &str, packet: &[u8], by: RouteBy, line: u32) -> RouteTook;
+
+    /// Opens the local network listener. Its TCP port, or zero on failure.
+    pub fn lan_listen(session: u32, port: u32) -> u32;
+    pub fn lan_interfaces(session: u32) -> Vec<String>;
+    pub fn lan_announce(session: u32, beacons: Vec<LanBeacon>) -> bool;
+    pub fn lan_connect(session: u32, line: u32, address: &str, port: u32, within: i64) -> bool;
+    pub fn lan_write(session: u32, line: u32, bytes: &[u8]);
+    /// Closes one connection, or the listener and all connections for line zero.
+    pub fn lan_close(session: u32, line: u32);
+
+    /// The Meshtastic board's byte stream.
+    pub fn radio_open(session: u32) -> bool;
+    pub fn radio_write(session: u32, bytes: &[u8]) -> bool;
+    pub fn radio_close(session: u32);
 
     /// Keeps something in the system's store for secrets. Whether it is there.
     pub fn keep_secret(name: &str, value: &str) -> bool;
@@ -660,6 +709,8 @@ engines! {
     circle_pages: crate::circles::pages::Pages,
     /// The links to relays, and the switchboard.
     net: Net,
+    /// The VPN lease on this device.
+    vpn: Vpn,
     /// Friends by username.
     people: People,
     /// Friends, and their messages on their way.

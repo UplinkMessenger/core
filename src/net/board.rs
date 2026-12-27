@@ -1,8 +1,8 @@
 //! The switchboard: which way an envelope goes to someone, and what is done with one that came.
 //!
 //! The ways to the account's and its friends' devices are its [`Route`]s, in the order the person has them. A relay's is
-//! one of the [`links`]. Any other (the local network, a direct connection, a text, a radio) is run by whoever runs the
-//! core: it is told what each can carry, asks one to carry something, and is handed what came by it.
+//! one of the [`links`]. Local links and radios are carried here too. A route the device runs itself is asked whether it
+//! reaches someone and to carry the bytes.
 //!
 //! An envelope is sealed once and tried by one route after another, until the one it is for has answered. What nobody
 //! answered is held for some minutes: a device of theirs that couldn't open it asks for it again.
@@ -127,6 +127,12 @@ names! {
     /// Why something did not go.
     pub enum NotSent {
         NoRoute,
+        DirectOff,
+        DirectLong,
+        DirectDenied,
+        DirectUnknown,
+        DirectUnreached,
+        DirectClosed,
         /// They started over with new keys.
         StartedOver,
         /// This account did, on another device.
@@ -172,6 +178,12 @@ calls! {
 impl NotSent {
     pub fn words(self) -> &'static str {
         match self {
+            Self::DirectOff => "Direct is switched off",
+            Self::DirectLong => "too long for a direct link",
+            Self::DirectDenied => "this device does not link with them now",
+            Self::DirectUnknown => "no device of theirs is known",
+            Self::DirectUnreached => "none of their devices could be reached directly",
+            Self::DirectClosed => "no link to them is open now",
             Self::NoRoute => "no route reaches them now",
             Self::StartedOver => "they started over with new keys",
             Self::OwnStartedOver => "this account started over with new keys on another device",
@@ -225,8 +237,17 @@ const USED_MOST: usize = 200;
 /// How many answers may be on their way by routes that are not a link's.
 const ANSWERS_MOST: usize = 128;
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum RouteKind {
+    Host,
+    Direct,
+    Lan,
+    Lora,
+}
+
 #[derive(Clone, Debug)]
 pub struct Route {
+    pub kind: RouteKind,
     pub id: String,
     pub link: Option<u32>,
     pub up: bool,
@@ -247,6 +268,7 @@ impl Route {
     pub fn own(id: &str, link: u32, keeps: bool, max_packet: usize) -> Self {
         let (live, up, metered, links, wakes) = (false, true, false, false, false);
         Self {
+            kind: RouteKind::Host,
             id: id.into(),
             link: Some(link),
             up,
@@ -264,6 +286,7 @@ impl Route {
 
     pub fn of(it: &RouteIs) -> Self {
         Self {
+            kind: RouteKind::Host,
             id: it.id.into(),
             link: it.link,
             up: it.up,
@@ -460,6 +483,30 @@ impl Board {
         self.me != Name::default()
     }
 
+    pub(super) fn nearby(&mut self, id: &str, kind: RouteKind, up: bool) {
+        let lan = kind == RouteKind::Lan;
+        self.route_is(Route {
+            kind,
+            id: id.into(),
+            link: None,
+            up,
+            max_packet: if lan { crate::packets::packet::MOST } else { 200 },
+            max_parts: if lan { 1 } else { 6 },
+            metered: false,
+            live: lan,
+            answer_within: 4_000,
+            links: lan,
+            wakes: false,
+            named: false,
+            own: None,
+        });
+    }
+
+    pub(super) fn recent(&self, who: &Name) -> i64 {
+        let Some((_, it)) = self.used.iter().find(|(id, _)| id == who) else { return 0 };
+        it.sent.iter().chain(&it.came).map(|(_, at)| *at).max().unwrap_or_default()
+    }
+
     /// Adds a route, or puts it as it is now.
     pub fn route_is(&mut self, route: Route) {
         match self.routes.iter_mut().find(|it| it.id == route.id) {
@@ -624,6 +671,7 @@ pub fn free(core: &Core) -> Vec<String> {
 
 /// Tells whoever keeps a ledger.
 pub fn log(core: &mut Core, what: Logged, who: &Name, id: &str, route: &str) {
+    super::ledger::log(core, what, who, id, route);
     if core.net.board.logs {
         net_logged(core, what, &hex(who), id, route);
     }
@@ -660,8 +708,13 @@ pub fn save(core: &mut Core) {
 
 /// Begins with an account. What was on its way for the one before goes no further.
 pub fn begin(core: &mut Core, board: Board) {
+    super::start::reset(core);
+    super::ledger::reset(core);
+    super::direct::reset(core);
     let Board { jobs: before, logs, .. } = core.net.board;
     let old = std::mem::replace(&mut core.net.board, Board { jobs: before, before, logs, ..board });
+    super::lan::end(core);
+    super::lora::end(core);
     let stood = old.awaited.into_iter().filter_map(|it| it.stands).map(|(.., job)| job);
     old.renewing.into_iter().flatten().chain(stood).collect::<Vec<_>>().into_iter().for_each(|job| end(core, job));
 }
@@ -729,7 +782,7 @@ pub fn renew(core: &mut Core) {
 
 /// Which routes reach them is for whoever runs those to say. The one that brought what is answered does.
 fn ask_routes(core: &mut Core, job: Job) {
-    if job.letter.answers.is_some() || core.net.open_to(&job.letter).all(|it| it.link.is_some()) {
+    if job.letter.answers.is_some() || core.net.open_to(&job.letter).all(|it| it.link.is_some() || it.kind != RouteKind::Host) {
         return set_out(core, job, Vec::new());
     }
     route_reaches(core, &hex(&job.letter.to), |core, said| {
@@ -737,10 +790,23 @@ fn ask_routes(core: &mut Core, job: Job) {
     });
 }
 
-fn set_out(core: &mut Core, mut job: Job, reached: Vec<RouteTo>) {
+fn set_out(core: &mut Core, mut job: Job, mut reached: Vec<RouteTo>) {
     let now = core.now;
     if job.number <= core.net.board.before {
         return end(core, job);
+    }
+    let to = &job.letter.to;
+    for route in core.net.open_to(&job.letter) {
+        let linked = match route.kind {
+            RouteKind::Host => continue,
+            RouteKind::Direct => super::direct::to(core, &hex(to)).map(|r| r.linked),
+            RouteKind::Lan => core.net.lan.reaches(to, now),
+            RouteKind::Lora => job.letter.key.is_some().then_some(false),
+        };
+        reached.retain(|it| it.id != route.id);
+        if let Some(linked) = linked {
+            reached.push(RouteTo { id: route.id.clone(), linked });
+        }
     }
     let reaches = |it: &&Route| it.link.is_some() || job.letter.answers.is_some() || reached.iter().any(|to| to.id == it.id);
     let mut routes: Vec<_> = core.net.open_to(&job.letter).filter(reaches).cloned().collect();
@@ -886,7 +952,7 @@ impl Hand {
     }
 }
 
-enum Took {
+pub(super) enum Took {
     Passed,
     Held,
     NotLinked,
@@ -894,13 +960,14 @@ enum Took {
 }
 
 /// What is done once a route has taken a packet, or has not.
-type Next = Box<dyn FnOnce(&mut Core, Took) + Send>;
+pub(super) type Next = Box<dyn FnOnce(&mut Core, Took) + Send>;
 
 /// Has a route carry a packet, one piece after another.
 fn carry(core: &mut Core, mut hand: Hand, then: Next) {
     let Some(piece) = hand.pieces.next() else { return then(core, if hand.held { Took::Held } else { Took::Passed }) };
     let (route, link, to, by, line) = (hand.route.id.clone(), hand.route.link, hex(&hand.to), hand.by, hand.line);
     let hand_own = hand.route.own;
+    let (kind, peer) = (hand.route.kind, hand.to);
     let next = |core: &mut Core, took: Took| match took {
         Took::Passed | Took::Held => {
             hand.held |= matches!(took, Took::Held);
@@ -908,6 +975,12 @@ fn carry(core: &mut Core, mut hand: Hand, then: Next) {
         }
         not => then(core, not),
     };
+    match kind {
+        RouteKind::Direct => return super::direct::send(core, &to, piece, by, line, Box::new(next)),
+        RouteKind::Lan => return super::lan::send(core, peer, by, line, piece, Box::new(next)),
+        RouteKind::Lora => return super::lora::send(core, peer, piece, Box::new(next)),
+        RouteKind::Host => {}
+    }
     if let Some(keeps) = hand_own {
         // What nobody wrote is worth no month in the room.
         return own::put(core, keeps && by != RouteBy::Quiet, &piece, |core, went| {

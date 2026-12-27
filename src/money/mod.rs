@@ -18,6 +18,7 @@ pub mod spending;
 pub mod stardust;
 pub mod told;
 pub mod tx;
+pub mod vpn;
 pub mod wallet;
 
 #[cfg(test)]

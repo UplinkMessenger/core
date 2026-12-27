@@ -226,6 +226,13 @@ impl Engine for Friends {
 }
 
 impl Friends {
+    pub(crate) fn knows_friend(&self, id: &str) -> bool {
+        self.people.is_friend(id)
+    }
+    pub(crate) fn knows_people(&self) -> bool {
+        self.people.known
+    }
+
     fn offered(&self) -> bool {
         self.routes.up || self.people.answered
     }

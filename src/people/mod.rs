@@ -13,6 +13,7 @@ pub mod new_devices;
 pub mod outside;
 pub mod profile;
 mod requests;
+pub(crate) use requests::is_key_of;
 #[cfg(test)]
 mod tests;
 

@@ -17,6 +17,8 @@ use crate::{circles, rail};
 /// Who takes an envelope.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Part {
+    Direct,
+    Ledger,
     Friends,
     People,
     Rail,
@@ -59,8 +61,10 @@ impl Line {
 }
 
 /// Who takes one of this kind.
-fn takers(envelope: &Envelope) -> &'static [Part] {
+fn takers(core: &Core, envelope: &Envelope) -> &'static [Part] {
     match &*envelope.kind {
+        "p2p" if super::direct::begun(core) => &[Part::Direct],
+        "ldg" if core.net.ledger.active() => &[Part::Ledger],
         OWN_HELLO => &[Part::Friends, Part::People, Part::Rail, Part::Host],
         "voice" if envelope.says("t") == Some("circle") => &[Part::Circles],
         rail::KIND => &[Part::Rail],
@@ -72,6 +76,8 @@ fn takers(envelope: &Envelope) -> &'static [Part] {
 
 fn can_take(core: &Core, part: Part, it: &Came) -> bool {
     match part {
+        Part::Direct => super::direct::ready(core, &it.from),
+        Part::Ledger => true,
         Part::Friends => friends::can_hear(core, &hex(&it.from), &it.envelope.kind),
         Part::People => core.people.ready,
         Part::Circles => core.people.ready && core.circles.is_somebodys(),
@@ -82,7 +88,7 @@ fn can_take(core: &Core, part: Part, it: &Came) -> bool {
 /// Something new came, sealed.
 pub fn came(core: &mut Core, from: Name, way: Way, envelope: Envelope, once: bool) {
     let it = Came { from, way, envelope, sealed: true };
-    let (now, late): (Vec<_>, Vec<_>) = takers(&it.envelope).iter().partition(|part| can_take(core, **part, &it));
+    let (now, late): (Vec<_>, Vec<_>) = takers(core, &it.envelope).iter().partition(|part| can_take(core, **part, &it));
     let owed = now.is_empty();
     if owed {
         core.net.board.packets.untake(&from, &it.envelope, once);
@@ -111,6 +117,9 @@ fn wait(core: &mut Core, part: Part, came: &Came, owed: bool) {
     let line = &mut core.net.board.waits;
     let has = |it: &Late| it.part == part && it.came.from == came.from && it.came.envelope.id == came.envelope.id;
     if line.all.iter().any(has) {
+        return;
+    }
+    if part == Part::Direct && line.all.iter().filter(|it| it.part == Part::Direct).count() >= 64 {
         return;
     }
     let most = if came.sealed { LATE_MOST } else { STRANGERS_MOST };
@@ -142,6 +151,8 @@ pub fn go_on(core: &mut Core) {
 fn give(core: &mut Core, part: Part, it: &Came) {
     let (from, mine, envelope) = (hex(&it.from), it.from == core.net.board.me(), &it.envelope);
     match part {
+        Part::Direct => super::direct::hear(core, &from, &it.way, envelope),
+        Part::Ledger => super::ledger::hear(core, &from, &it.way, envelope),
         Part::Friends => friends::hear(core, &from, mine, it.way.device.as_deref(), &it.way.route, envelope.clone()),
         Part::People => people::hear(core, &from, &envelope.kind, &Json::Map(envelope.body.clone()), it.sealed),
         Part::Rail if mine => rail::hear(core, &envelope.kind, &envelope.body),

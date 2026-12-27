@@ -4,17 +4,23 @@
 //! Whoever runs the core has the sockets, the account's key, and the routes that are no relay's. It tells what happened
 //! there, and is asked to say, to sign or to carry something.
 pub mod board;
+pub mod direct;
 pub mod fallback;
 pub mod homes;
 pub(crate) mod kinds;
+pub mod lan;
+pub mod ledger;
 pub mod links;
+pub mod lora;
 pub mod moves;
 pub mod outside;
 pub mod own;
+pub mod start;
 #[cfg(test)]
 pub mod tests;
 pub mod using;
 pub mod visits;
+pub mod ways;
 
 use crate::blocks::Block;
 use crate::files::hex;
@@ -113,9 +119,12 @@ calls! {
         /// Keeps now what would be kept in a while: the app is put away.
         pub fn net_save(core: &mut Core) {
             board::save(core);
+            ledger::save(core);
+            start::save(core);
         }
         /// Forgets all that is kept, for signing out.
         pub fn net_forget(core: &mut Core) {
+            direct::forget(core);
             for (name, value) in core.net.board.packets.forget() {
                 core.keep(&name, value);
             }
@@ -139,6 +148,8 @@ calls! {
                     None => held.remove(&who),
                 };
             }
+            direct::keys(core);
+            lan::lan_refresh(core);
         }
 
         /// Adds a route, or tells what it is now.
@@ -225,12 +236,18 @@ const KEPT: [&str; 5] = ["seen_env", "fs_peers", "fs_seen", "fs_old", "fs_passed
 
 #[derive(Default)]
 pub struct Net {
+    pub lan: lan::Lan,
+    pub lora: lora::Lora,
     pub links: Links,
     pub board: Board,
+    pub start: start::Start,
+    pub direct: direct::Direct,
+    pub ledger: ledger::Ledger,
     pub moves: Moves,
     pub homes: Homes,
     pub own: Own,
     pub visits: Visits,
+    pub ways: ways::Ways,
     pub using: Using,
     pub fallback: Fallback,
     /// The account's other devices, and whether that changed.
@@ -285,6 +302,8 @@ fn own_number(core: &mut Core) -> u32 {
 /// Has done what a turn led to, and notes when it wants to be woken next.
 pub fn run(core: &mut Core) {
     links::work(core);
+    ledger::note(core);
+    start::changed(core);
     let devices = core.net.board.devices(core.now);
     if core.net.devices.0 != devices {
         core.net.devices = (devices, true);

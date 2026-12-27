@@ -55,3 +55,40 @@ pub fn circles(core: &mut Core, then: impl FnOnce(&mut Core, Option<CirclesReach
         then(core, said);
     });
 }
+
+use super::{
+    board::{self, Letter, Way},
+    direct,
+};
+use crate::json::Map;
+use crate::packets::{digits, envelope::Envelope};
+
+/// Cards go by a free route other than Direct. They never wake another app.
+pub fn say_direct(core: &mut Core, who: &str, body: Map, routes: Vec<String>, then: impl FnOnce(&mut Core, bool) + Send + 'static) {
+    let Some(to) = digits(who) else { return then(core, false) };
+    let key = core.net.board.keys.get(&to).copied();
+    let mut letter = Letter::new(to, key, Envelope::new("p2p", body, core.now));
+    letter.only = Some(routes);
+    board::send(core, letter, Box::new(move |core, how| then(core, how.via.is_some())));
+}
+
+/// A ledger comparison and everything asked for in it stay on the proved line.
+pub fn on_line(core: &mut Core, who: &str, line: u32, e: Envelope, then: impl FnOnce(&mut Core) + Send + 'static) {
+    let Some(to) = digits(who) else { return };
+    if direct::proved_node(core, who, line).is_none() || !direct::may_link(core, who) {
+        return;
+    }
+    let key = core.net.board.keys.get(&to).copied();
+    let mut letter = Letter::new(to, key, e);
+    letter.answers = Some(Way { route: direct::ID.into(), line, ..Way::default() });
+    board::send(core, letter, Box::new(move |core, _| then(core)));
+}
+
+/// Locates a friend's board by asking for the reply on the radio alone.
+pub(super) fn radio_hello(core: &mut Core, to: crate::packets::Name, key: [u8; 32], then: super::board::Then) {
+    let mut hello = crate::packets::envelope::Envelope::new("loraHi", Default::default(), core.now);
+    hello.ack = true;
+    let mut letter = super::board::Letter::new(to, Some(key), hello);
+    letter.only = Some(vec!["lora".into()]);
+    super::board::send(core, letter, then);
+}

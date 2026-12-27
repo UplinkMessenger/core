@@ -507,9 +507,10 @@ fn act(core: &mut Core, link: u32, what: Do) {
         Do::State(now) => {
             own::state(core, link, now);
             homes::state(core, link, now);
+            super::direct::presence(core, link, false);
         }
-        // The feeds say these.
-        Do::Greeted | Do::Presence => {}
+        Do::Greeted => super::direct::presence(core, link, true),
+        Do::Presence => super::direct::presence(core, link, false),
         Do::Packet { from, device, bytes } => {
             let home = core.net.homes.stands_for(link);
             match board::route_of(core, home.unwrap_or(link)) {
@@ -537,6 +538,7 @@ fn act(core: &mut Core, link: u32, what: Do) {
         Do::Room(room, News::Packet { from, bytes }) => link_room_packet(core, link, &room, &from, false, &bytes),
         Do::Room(room, News::Reaction { from, bytes }) => link_room_packet(core, link, &room, &from, true, &bytes),
         Do::Room(room, news) => {
+            super::start::pair_news(core, link, &room, &news);
             let (answers, stays) = core.net.links.all.get(&link).map_or((false, false), |one| (one.link.answers(&room), one.link.joins(&room)));
             link_room_news(core, link, &room, RoomNews { stays, ..news_of(news, answers) });
         }
