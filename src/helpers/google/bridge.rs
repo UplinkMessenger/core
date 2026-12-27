@@ -20,6 +20,17 @@ wire! {
         pub mime: Option<String>,
         pub uri: Option<String>,
     }
+    /// The fields Android writes immediately after the list of notification lines.
+    pub struct GmNoticeHeader<'a> {
+        pub shortcut: Option<&'a str>,
+        pub fallback: &'a str,
+        pub key: &'a str,
+        pub title: Option<&'a str>,
+        pub flagged: bool,
+        pub known_group: bool,
+        pub redacted: bool,
+        pub posted: i64,
+    }
     pub struct GmNotice {
         pub conversation: String,
         pub group: bool,
@@ -53,17 +64,8 @@ wire! {
 calls! {
     now {
         /// A conversation notification with redacted messages left out. A known group cannot be downgraded when only a single writer is visible.
-        pub fn gm_notification(
-            lines: Vec<GmNoticeLine>,
-            shortcut: Option<&str>,
-            fallback: &str,
-            key: &str,
-            title: Option<&str>,
-            flagged: bool,
-            known_group: bool,
-            redacted: bool,
-            posted: i64,
-        ) -> Option<GmNotice> {
+        pub fn gm_notification(lines: Vec<GmNoticeLine>, header: GmNoticeHeader) -> Option<GmNotice> {
+            let GmNoticeHeader { shortcut, fallback, key, title, flagged, known_group, redacted, posted } = header;
             if lines.is_empty() {
                 return None;
             }
@@ -78,10 +80,8 @@ calls! {
                     m.address = None;
                     m.sender = None;
                 }
-                if let Some(address) = &m.address {
-                    if seen.insert(address.clone()) {
-                        addresses.push(address.clone());
-                    }
+                if let Some(address) = &m.address && seen.insert(address.clone()) {
+                    addresses.push(address.clone());
                 }
                 m.mime = m.mime.take().map(|s| s.trim().to_ascii_lowercase()).filter(|s| !s.is_empty() && !s.starts_with("text/"));
                 if m.mime.is_none() {
@@ -92,10 +92,8 @@ calls! {
             }
             let senders = lines.iter().filter_map(|m| m.sender.as_deref()).collect();
             let group = gm_group_notice(flagged, senders, addresses.len() as i32, known_group);
-            if !group && addresses.is_empty() {
-                if let Some(contact) = title.map(sms_contact).filter(|c| c.lookup.is_some()) {
-                    addresses.push(contact.main)
-                }
+            if !group && addresses.is_empty() && let Some(contact) = title.map(sms_contact).filter(|c| c.lookup.is_some()) {
+                addresses.push(contact.main);
             }
             if !group && addresses.len() == 1 {
                 for m in &mut lines {

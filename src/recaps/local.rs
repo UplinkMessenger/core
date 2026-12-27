@@ -1,5 +1,6 @@
 //! The exact questions asked of a local model and how its answers are read.
 use super::asked::{self, Kind};
+use super::{day, kept};
 use crate::text::{is_gap, units};
 use crate::{calls, wire};
 
@@ -12,6 +13,19 @@ wire! {
     }
     pub struct LocalSettings {
         pub timeout:u32,pub poll:u32,pub show:u32,pub cache:u32,pub schema:String,
+        pub most:u32,pub fewest:u32,pub long:u32,pub replies:u32,pub background_rest:i64,
+    }
+    pub struct RecapMailbox {
+        pub sending: bool,
+        pub receiving: bool,
+        pub inbox: Option<String>,
+    }
+    pub struct RecapUnreadState {
+        pub unread:bool,pub ignored:bool,pub enabled:bool,pub front:bool,
+        pub newest:i64,pub held:Option<i64>,pub reading:bool,pub digest:bool,pub saved:bool,pub available:bool,
+    }
+    pub struct RecapUnreadPlan {
+        pub display:bool,pub read:bool,pub generate:bool,
     }
 }
 const MESSAGE: &str = "Summarize the message below for me in one sentence of at most 25 words. Only use facts from the message. No preamble.";
@@ -46,7 +60,8 @@ calls! {
             (!result.is_empty()).then(||result.to_owned())
         }
         pub fn recap_local_settings()->LocalSettings {
-            LocalSettings{timeout:20_000,poll:250,show:200_000,cache:200,schema:SCHEMA.into()}
+            LocalSettings{timeout:20_000,poll:250,show:200_000,cache:200,schema:SCHEMA.into(),
+                most:asked::MOST as u32,fewest:day::FEWEST as u32,long:day::LONG as u32,replies:12,background_rest:kept::BACKGROUND_REST}
         }
         pub fn recap_body(line:&str)->String{asked::body(line).to_owned()}
         pub fn recap_language(selected:&str,app:&str,available:Vec<&str>)->String{
@@ -59,10 +74,28 @@ calls! {
             if individual && !supported {"unsupported"}else if installed{"ready"}else if downloading{"downloading"}
             else if failed{"failed"}else if supported{"absent"}else{"unsupported"}.to_owned()
         }
-        pub fn recap_read_unread(reading:bool,saved:bool,seen:bool,digest:bool,available:bool)->bool{
-            !reading && !saved && (!seen || (digest && available))
+        /// The date identifies the last phone read. A read with no usable
+        /// transcript stays empty until another message comes in. The same
+        /// digest can be tried again when a model becomes available.
+        pub fn recap_unread_plan(row:RecapUnreadState)->RecapUnreadPlan{
+            let eligible = row.enabled && row.unread && !row.ignored;
+            let current = row.held == Some(row.newest);
+            let display = eligible && current && row.digest && row.saved;
+            let generate = eligible && current && row.digest && !row.saved && row.available;
+            let read = eligible && row.front && !row.reading && (!current || generate);
+            RecapUnreadPlan { display, read, generate }
         }
         pub fn recap_ignore(muted:bool,blocked:bool,people:Vec<bool>)->bool{ muted || blocked || people.as_slice()==[true] }
+        /// A phone reads the old inbox once, including when sharing has
+        /// just been disabled. The queue checks each answer before use.
+        pub fn recap_mailbox(owner: &str, desktop: bool, summaries: bool, shared: bool) -> RecapMailbox {
+            let enabled = kept::sharing(owner, summaries, shared);
+            RecapMailbox {
+                sending: enabled && desktop,
+                receiving: enabled && !desktop,
+                inbox: (!owner.is_empty() && !desktop).then(|| format!("summary_inbox_{owner}")),
+            }
+        }
         pub fn recap_old_keys(names:Vec<&str>)->Vec<String>{
             names.into_iter().filter(|k|{
                 if let Some(number)=k.strip_prefix("summary_"){
@@ -79,6 +112,64 @@ calls! {
 mod tests {
     use super::*;
     use crate::json::Json;
+    #[test]
+    fn sharing_and_upgrade_match_the_device() {
+        let cases = Json::read(include_str!("../../vectors/recap_sharing_v1.json")).unwrap();
+        for row in cases.list().unwrap() {
+            let [mask, sending, receiving, old] = row.list().unwrap() else { panic!() };
+            let bit = |i: u32| mask.int().unwrap() & (1_i64 << i) != 0;
+            let route = recap_mailbox(if bit(1) { "me" } else { "" }, bit(0), bit(3), bit(4));
+            // A stale callback loses its handle on the device.
+            assert_eq!(Some(bit(2) && route.sending), sending.bool());
+            assert_eq!(Some(bit(2) && route.receiving), receiving.bool());
+            assert_eq!(Some(route.inbox.as_deref().unwrap_or_default()), old.str());
+        }
+    }
+
+    #[test]
+    fn unread_rows_match_the_phone_and_keep_their_version() {
+        let cases = Json::read(include_str!("../../vectors/recap_unread_admission_v1.json")).unwrap();
+        for row in cases.list().unwrap() {
+            let [mask, display, offered] = row.list().unwrap() else { panic!() };
+            let bit = |i: u32| mask.int().unwrap() & (1_i64 << i) != 0;
+            let state = RecapUnreadState {
+                unread: bit(2),
+                ignored: bit(1),
+                enabled: bit(0),
+                front: bit(3),
+                newest: 100,
+                held: bit(4).then_some(if bit(5) { 100 } else { 101 }),
+                reading: false,
+                digest: bit(4),
+                saved: true,
+                available: true,
+            };
+            let plan = recap_unread_plan(state);
+            assert_eq!(Json::from(plan.display), *display);
+            assert_eq!(plan.read, *offered == Json::from(true) && !plan.display);
+            assert!(!plan.generate);
+        }
+        let check = |reading, digest, available| {
+            recap_unread_plan(RecapUnreadState {
+                unread: true,
+                ignored: false,
+                enabled: true,
+                front: true,
+                newest: 12,
+                held: Some(12),
+                reading,
+                digest,
+                saved: false,
+                available,
+            })
+        };
+        assert!(!check(false, false, true).read);
+        assert!(!check(false, true, false).read);
+        assert!(!check(true, true, true).read);
+        assert!(check(true, true, true).generate);
+        assert!(check(false, true, true).read);
+    }
+
     #[test]
     fn original_questions_and_answers() {
         let data = Json::read(include_str!("../../vectors/recap_prompts_v1.json")).unwrap();

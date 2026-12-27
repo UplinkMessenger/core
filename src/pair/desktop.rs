@@ -2,6 +2,7 @@
 //! Time comes from the socket host in microseconds, including test clocks.
 use super::outside::{mode, pair_label};
 use crate::json::Json;
+use crate::text::units;
 use crate::{calls, json, wire};
 use std::collections::HashSet;
 
@@ -15,6 +16,21 @@ wire! {
         pub upgraded: i64,
         pub retry_at: i64,
         pub failures: u32,
+    }
+    /// The active session and the relay socket held for fallback.
+    pub struct PairRoute<'a> {
+        pub how: &'a str,
+        pub relay: &'a str,
+        pub refused: bool,
+        pub live: &'a str,
+        pub held: Option<&'a str>,
+        pub closed: bool,
+    }
+    /// Try supplied addresses first, the last known host next, then discovered peers.
+    pub struct PairHosts<'a> {
+        pub given: Vec<String>,
+        pub remembered: Option<&'a str>,
+        pub found: Vec<String>,
     }
     pub struct PairLook {
         pub next: PairBackoff,
@@ -39,7 +55,8 @@ wire! {
     }
 }
 
-pub(super) fn peers(given: Vec<String>, remembered: Option<&str>, found: Vec<String>) -> Vec<PairPeer> {
+pub(super) fn peers(hosts: PairHosts<'_>) -> Vec<PairPeer> {
+    let PairHosts { given, remembered, found } = hosts;
     let mut seen = HashSet::new();
     given
         .iter()
@@ -56,7 +73,7 @@ pub(super) fn retry_millis(failures: u32) -> i64 {
 }
 
 fn relay_url(key: &[u8], how: &str, relay: &str) -> Option<String> {
-    let relay = relay.trim();
+    let relay = units::trim(relay);
     if how == "local" || relay.is_empty() {
         return None;
     }
@@ -67,9 +84,9 @@ calls! {
     now {
         /// The last colon separates the port even for unbracketed IPv6.
         pub fn pair_peer(text: &str) -> Option<PairPeer> {
-            let (host, port) = text.trim().rsplit_once(':')?;
+            let (host, port) = units::trim(text).rsplit_once(':')?;
             let host = host.strip_prefix('[').and_then(|v| v.strip_suffix(']')).unwrap_or(host);
-            let port = port.trim();
+            let port = units::trim(port);
             let port = port.strip_prefix('+').unwrap_or(port);
             let port = match port.strip_prefix("0x").or_else(|| port.strip_prefix("0X")) {
                 Some(hex) if hex.bytes().all(|b| b.is_ascii_hexdigit()) => u16::from_str_radix(hex,16).ok()?,
@@ -99,7 +116,7 @@ calls! {
             age > lifetime
         }
         pub fn pair_offer_mode(how: &str, relay: &str) -> String {
-            if relay.trim().is_empty() { "local".into() } else { how.to_owned() }
+            if units::trim(relay).is_empty() { "local".into() } else { how.to_owned() }
         }
         pub fn pair_mode(how: &str, relay: Option<&str>, via: Option<&str>) -> PairMode {
             PairMode {
@@ -118,9 +135,9 @@ calls! {
         /// Hold the relay ready while trying the LAN. Once live, only a periodic upgrade is needed.
         pub fn pair_look(
             previous: Option<PairBackoff>, now: i64, interval: i64, upgrade: i64,
-            key: Option<&[u8]>, how: &str, relay: &str, refused: bool, live: &str, held: Option<&str>, closed: bool,
-            given: Vec<String>, remembered: Option<&str>, found: Vec<String>,
+            key: Option<&[u8]>, route: PairRoute<'_>, hosts: PairHosts<'_>,
         ) -> PairLook {
+            let PairRoute { how, relay, refused, live, held, closed } = route;
             let mut next = previous.unwrap_or_else(||pair_backoff(None, false));
             let key = key.filter(|_| !refused);
             let url = key.and_then(|k|relay_url(k,how,relay));
@@ -136,7 +153,7 @@ calls! {
             let upgrading = live == "relay" && now.saturating_sub(next.upgraded) >= upgrade;
             let local = if key.is_some() && how != "relay" && (live.is_empty() || upgrading) {
                 if upgrading { next.upgraded = now }
-                peers(given, remembered, found)
+                peers(hosts)
             } else { vec![] };
             PairLook { next, local, close, token, try_relay: url.is_some() && live.is_empty(), url }
         }
@@ -156,14 +173,32 @@ mod tests {
 
     #[test]
     fn remembered_peers() {
-        let rows = peers(
-            vec![" [fe80::1%en0]:47811 ".into(), "home:0001".into()],
-            Some("[home]:1"),
-            vec!["name:0x50".into(), "::1: 443".into(), "[host]:+65535".into(), "[]:9".into(), "home:65536".into()],
-        );
+        assert_eq!(pair_peer("\u{feff}[::1]:80\u{feff}"), pair_peer("[::1]:80"));
+        assert_eq!(pair_offer_mode("both", "\u{feff} "), "local");
+        let rows = peers(PairHosts {
+            given: vec![" [fe80::1%en0]:47811 ".into(), "home:0001".into()],
+            remembered: Some("[home]:1"),
+            found: vec!["name:0x50".into(), "::1: 443".into(), "[host]:+65535".into(), "[]:9".into(), "home:65536".into()],
+        });
         assert_eq!(
             rows.iter().map(|p| pair_peer_text(&p.host, p.port.into())).collect::<Vec<_>>(),
             ["[fe80::1%en0]:47811", "home:1", "name:80", "[::1]:443", "host:65535"]
+        );
+    }
+
+    #[test]
+    fn single_lookup_preserves_host_order_and_shared_connect_budget() {
+        use crate::pair::texts::{PairSearch, pair_find};
+
+        let hosts = PairHosts { given: vec!["a:1".into()], remembered: Some("b:2"), found: vec!["a:1".into(), "c:3".into()] };
+        let search = PairSearch { ready: true, live: "", elapsed: 200, since_upgrade: 0, failures: 2 };
+        let answer = pair_find("both", "wss://relay", hosts, search);
+        assert_eq!(
+            answer,
+            concat!(
+                r#"{"local":[{"host":"a","port":1},{"host":"b","port":2},{"host":"c","port":3}],"#,
+                r#""connect":1300,"hello":1500,"relay":true,"retry":4000}"#
+            )
         );
     }
 
@@ -181,20 +216,23 @@ mod tests {
                 3_000_000,
                 15_000_000,
                 Some(&key),
-                "both",
-                " wss://r/// ",
-                false,
-                live,
-                held,
-                closed,
-                vec!["a:1".into()],
-                None,
-                vec![],
+                PairRoute { how: "both", relay: " wss://r/// ", refused: false, live, held, closed },
+                PairHosts { given: vec!["a:1".into()], remembered: None, found: vec![] },
             )
         };
         let first = look(None, 1, "", None, false);
         assert!(first.try_relay && first.token.is_some() && !first.local.is_empty());
         let held = first.url.as_deref();
+        let local = pair_look(
+            Some(first.next.clone()),
+            2,
+            3_000_000,
+            15_000_000,
+            Some(&key),
+            PairRoute { how: "local", relay: "wss://r", refused: false, live: "", held, closed: false },
+            PairHosts { given: vec![], remembered: None, found: vec![] },
+        );
+        assert!(local.close && !local.try_relay && local.url.is_none());
         let lost = look(Some(first.next), 2, "", held, true);
         assert!(lost.close && lost.token.is_none());
         let later = look(Some(lost.next), 2_000_002, "", None, false);

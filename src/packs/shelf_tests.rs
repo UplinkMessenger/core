@@ -211,19 +211,43 @@ fn shelf_details_replay() {
         let source = [Listing, Store, Stuck, Dev][i / 128];
         let got = plugin_detail(
             item(source, bit(0), bit(1)),
-            bit(2),
-            bit(3).then_some(bit(4)),
-            bit(5),
-            Some("m"),
-            Some("n"),
-            (bit(5) && bit(6)).then_some("paused"),
-            bit(5).then_some("paused"),
+            ShelfStatus {
+                no_texts: bit(2),
+                sorts: bit(3).then_some(bit(4)),
+                installed: bit(5),
+                developer: Some("m"),
+                listed_by: Some("n"),
+                problem: (bit(5) && bit(6)).then_some("paused"),
+                dev_problem: bit(5).then_some("paused"),
+            },
         );
         assert_eq!(Json::from(vec![got.added, got.paused, got.no_texts, got.updates, got.reviewed]), *row, "{i}");
     }
     for (i, row) in data.get("owners").unwrap().list().unwrap().iter().enumerate() {
         let developer = [None, Some("m"), Some("n")][i / 2];
-        let got = plugin_detail(item(Listing, false, false), false, None, i % 2 != 0, developer, Some("n"), None, None);
+        let got = plugin_detail(
+            item(Listing, false, false),
+            ShelfStatus { no_texts: false, sorts: None, installed: i % 2 != 0, developer, listed_by: Some("n"), problem: None, dev_problem: None },
+        );
         assert_eq!(got.taken_from.as_deref(), row.str());
     }
+}
+
+#[test]
+fn plugin_settings_visibility_follows_the_device_and_the_page() {
+    let page = PluginPage {
+        id: "performance",
+        area: PluginArea::Developer,
+        circle_only: false,
+        network_soon: None,
+        settings: true,
+        on: true,
+        dev_mode: false,
+        calls_here: true,
+    };
+    assert_eq!(plugin_page_rule(page.clone()), PluginPageRule { listed: true, shown: false });
+    assert!(plugin_page_rule(PluginPage { dev_mode: true, ..page }).shown);
+    assert!(!plugin_page_rule(PluginPage { id: "calls", area: PluginArea::Calls, calls_here: false, ..page }).shown);
+    assert!(!plugin_page_rule(PluginPage { area: PluginArea::Connections, network_soon: Some(true), ..page }).listed);
+    assert!(!plugin_page_rule(PluginPage { circle_only: true, ..page }).listed);
 }

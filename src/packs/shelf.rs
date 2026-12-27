@@ -70,6 +70,16 @@ wire! {
         pub on: bool,
         pub own: Vec<Kept>,
     }
+    pub struct PluginPage<'a> {
+        pub id: &'a str,
+        pub area: PluginArea,
+        pub circle_only: bool,
+        pub network_soon: Option<bool>,
+        pub settings: bool,
+        pub on: bool,
+        pub dev_mode: bool,
+        pub calls_here: bool,
+    }
     pub struct PluginPageRule {
         pub listed: bool,
         pub shown: bool,
@@ -295,9 +305,8 @@ calls! {
             on && digest == Some(installed)
         }
         /// Which settings pages exist and when to show each.
-        pub fn plugin_page_rule(
-            id: &str, area: PluginArea, circle_only: bool, network_soon: Option<bool>, settings: bool, on: bool, dev_mode: bool, calls_here: bool,
-        ) -> PluginPageRule {
+        pub fn plugin_page_rule(page: PluginPage) -> PluginPageRule {
+            let PluginPage { id, area, circle_only, network_soon, settings, on, dev_mode, calls_here } = page;
             let listed = id != "wallet" && !circle_only && network_soon.map_or(area.in_settings() || settings, |soon| !soon);
             let shown = listed && match area {
                 Area::Developer => dev_mode,

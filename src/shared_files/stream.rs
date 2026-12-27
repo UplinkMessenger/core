@@ -260,6 +260,13 @@ names! {
 }
 
 wire! {
+    /// File dimensions and read-ahead settings, unchanged when the player resumes.
+    pub struct StreamConfig {
+        pub size: i64,
+        pub chunk: i64,
+        pub lot: i64,
+        pub ahead: i64,
+    }
     pub struct StreamShape {
         pub chunks: i64,
         pub index_size: i64,
@@ -488,7 +495,8 @@ calls! {
         }
 
         /// The host reads the index and the length of its data file under the same file lock.
-        pub fn stream_begin(core: &mut Core, handle: u32, size: i64, chunk: i64, lot: i64, ahead: i64, index: &[u8], data: i64) -> Option<StreamOpened> {
+        pub fn stream_begin(core: &mut Core, handle: u32, config: StreamConfig, index: &[u8], data: i64) -> Option<StreamOpened> {
+            let StreamConfig { size, chunk, lot, ahead } = config;
             let mut part = Partial::new(size, chunk)?;
             let valid = part.resume(index, data);
             let reads = Reads::new(lot, ahead, &part);

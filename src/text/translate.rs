@@ -150,6 +150,17 @@ wire! {
         pub english: String,
         pub native_name: String,
     }
+    pub struct TranslationInput<'a> {
+        pub text: &'a str,
+        pub outgoing: Option<bool>,
+        pub has_id: bool,
+        pub can_translate: bool,
+        pub auto: bool,
+        pub asked: bool,
+        pub held: bool,
+        pub translated: bool,
+        pub flipped: bool,
+    }
     pub struct TranslationDecision {
         pub request: bool,
         pub menu: TranslationMenu,
@@ -211,10 +222,9 @@ calls! {
             worth(text)
         }
         /// Whether to translate automatically and which action to put in the message menu.
-        pub fn translation_decision(
-            text: &str, outgoing: Option<bool>, has_id: bool, can_translate: bool, auto: bool, asked: bool, held: bool, translated: bool, flipped: bool,
-        ) -> TranslationDecision {
+        pub fn translation_decision(input: TranslationInput) -> TranslationDecision {
             use TranslationMenu as Menu;
+            let TranslationInput { text, outgoing, has_id, can_translate, auto, asked, held, translated, flipped } = input;
             let words = units::trim(text);
             let incoming = outgoing == Some(false);
             let automatic = incoming && auto && worth(words) && sign_in_code(words).is_none();

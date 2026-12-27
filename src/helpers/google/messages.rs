@@ -21,6 +21,18 @@ wire! {
         pub read: bool,
         pub text: Option<String>,
     }
+    /// Message and sync facts in the order GoogleCore.news supplies them.
+    pub struct GmNewsInput {
+        pub fresh: bool,
+        pub outgoing: bool,
+        pub read: bool,
+        pub live: bool,
+        pub time: i64,
+        pub before: i64,
+        pub read_here: i64,
+        pub now: i64,
+        pub changed: bool,
+    }
     pub struct GmNews {
         pub alert: bool,
         pub unarchive: bool,
@@ -193,7 +205,8 @@ calls! {
                 .collect()
         }
         /// A first sync is history. Subsequent readings allow five minutes of clock skew.
-        pub fn gm_news(fresh: bool, outgoing: bool, read: bool, live: bool, time: i64, before: i64, read_here: i64, now: i64, changed: bool) -> GmNews {
+        pub fn gm_news(input: GmNewsInput) -> GmNews {
+            let GmNewsInput { fresh, outgoing, read, live, time, before, read_here, now, changed } = input;
             let alert = live && fresh && !outgoing && now.saturating_sub(time) < 5 * MINUTE;
             let since = before > 0 && time > before.saturating_sub(5 * MINUTE) && time > read_here;
             GmNews { alert, unarchive: fresh && !outgoing && (alert || !read) && (live || since), changed: changed || fresh }

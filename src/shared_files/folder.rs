@@ -10,6 +10,9 @@ use crate::text::units;
 use crate::{calls, names, wire};
 
 names! {
+    pub enum FolderWatch { Idle, Opening, Retiring, Active }
+    pub enum FolderWatchEvent { Need, Attached, Failed, Stop, Gone }
+    pub enum FolderCopy { Check, Partial, Whole }
     pub enum FolderWake { Ready, Busy, Again }
     pub enum FolderEvent { Begin, Changed, Over, Stop }
     pub enum FolderStep { Hash, Send, Bring, Remove, Aside, Over }
@@ -18,6 +21,10 @@ names! {
 }
 
 wire! {
+    pub struct FolderSkipCount {
+        pub why: String,
+        pub count: u32,
+    }
     pub struct FolderDefaults {
         pub most: u32,
         pub walk_most: u32,
@@ -166,6 +173,57 @@ calls! {
                 most: sync::MOVES_MOST as u32, walk_most: sync::LOOKS_MOST as u32, hold_over: sync::GONE_MOST as u32,
                 quiet: sync::QUIET, every: sync::EVERY, settle: sync::SETTLE,
             }
+        }
+
+        /// A drive can disappear during async watcher installation. Retire
+        /// the late handle before the next pass can attach a replacement.
+        pub fn folder_watch(state: FolderWatch, event: FolderWatchEvent, chosen: bool) -> FolderWatch {
+            use FolderWatch::*;
+            use FolderWatchEvent::*;
+            match (state, event) {
+                (Idle, Need) if chosen => Opening,
+                (Opening, Attached) if chosen => Active,
+                (Opening | Retiring, Attached | Failed) => Idle,
+                (Opening | Retiring, Gone) => Retiring,
+                (Active, Stop | Gone) => Idle,
+                _ => state,
+            }
+        }
+
+        /// A copy is first checked by length. Only a file that carried a
+        /// digest needs its local contents read a second time.
+        pub fn folder_copy(size: i64, written: i64, sha: &str, digest: Option<&str>) -> FolderCopy {
+            use FolderCopy::*;
+            match digest {
+                _ if size != written => Partial,
+                _ if sha.is_empty() => Whole,
+                None => Check,
+                Some(found) if found == sha.to_lowercase() => Whole,
+                Some(_) => Partial,
+            }
+        }
+
+        /// Recheck both the size and modification time immediately before a
+        /// rename. A new file may never displace an existing directory or link.
+        pub fn folder_unchanged(was: Option<LocalStamp>, current: Option<LocalStamp>, absent: bool) -> bool {
+            match was {
+                None => absent,
+                Some(was) => current.is_some_and(|it| it.size == was.size && it.modified == was.modified),
+            }
+        }
+
+        pub fn folder_status(stopped: Option<&str>, here: u32, there: u32, capped: bool, skipped: Vec<FolderSkipCount>) -> String {
+            if let Some(why) = stopped { return format!("Stopped: {why}") }
+            let held = u64::from(here) + u64::from(there);
+            if held > 0 {
+                let words = if held == 1 { "file is" } else { "files are" };
+                return format!("Waiting for you: {held} {words} gone.")
+            }
+            let more = if capped { " More next time." } else { "" };
+            if skipped.is_empty() { return format!("In step.{more}") }
+            let n = skipped.iter().map(|s| u64::from(s.count)).sum::<u64>();
+            let left = skipped.iter().map(|s| format!("{} {}", s.count, s.why)).collect::<Vec<_>>().join(", ");
+            format!("In step, but for {n} left out ({left}).{more}")
         }
 
         /// A burst restarts the timer. During a pass all changes coalesce until its end.

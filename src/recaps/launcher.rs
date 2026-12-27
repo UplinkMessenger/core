@@ -6,6 +6,25 @@ use crate::json::{Json, Map};
 use crate::{calls, wire};
 
 wire! {
+    pub struct RecapSheetInput<'a> {
+        pub owner: Option<&'a str>,
+        pub now: i64,
+        pub offset: i64,
+        pub layout: &'a str,
+        pub kinds: Vec<String>,
+        pub cards: Vec<RecapCard>,
+        pub quiet: Vec<RecapCard>,
+        pub drafts: Vec<RecapDraft>,
+        pub rooms: Vec<RecapRoom>,
+        pub spaces: Vec<RecapSpace>,
+        pub later: Vec<RecapLater>,
+        pub reminders: Vec<RecapReminder>,
+        pub changes: Vec<RecapChanged>,
+        pub calls: Vec<RecapCall>,
+        pub networks: Vec<RecapNetwork>,
+        pub scheduled: &'a str,
+        pub thread: &'a str,
+    }
     pub struct RecapFile {
         pub kind: String,
         pub name: String,
@@ -135,7 +154,10 @@ impl From<RecapCard> for Card {
 calls! {
     now {
         /// Addresses of rows stay with the app, separate from the sheet of public display data.
-        pub fn recap_sheet(owner: Option<&str>, now: i64, offset: i64, layout: &str, kinds: Vec<String>, cards: Vec<RecapCard>, quiet: Vec<RecapCard>, drafts: Vec<RecapDraft>, rooms: Vec<RecapRoom>, spaces: Vec<RecapSpace>, later: Vec<RecapLater>, reminders: Vec<RecapReminder>, changes: Vec<RecapChanged>, calls: Vec<RecapCall>, networks: Vec<RecapNetwork>, scheduled: &str, thread: &str) -> RecapSheet {
+        pub fn recap_sheet(input: RecapSheetInput) -> RecapSheet {
+            let RecapSheetInput {
+                owner, now, offset, layout, kinds, cards, quiet, drafts, rooms, spaces, later, reminders, changes, calls, networks, scheduled, thread
+            } = input;
             let layout=Layout::read(layout);
             let said=cards.iter().filter_map(|it| Some((it.source.clone(),it.summary.clone()?))).collect();
             let day:Vec<Card>=cards.into_iter().map(Card::from).collect();

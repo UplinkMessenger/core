@@ -54,13 +54,35 @@ fn stamps_match_the_device() {
     }
 }
 
+#[test]
+fn android_pair_admit_keeps_the_endpoint_between_the_line_and_frame() {
+    use crate::wire::{In, Out, Put, Take};
+
+    let endpoint = PairEndpoint { local: true, name: "desk", app: "A", how: "both" };
+    let mut out = Out::default();
+    7u32.put(&mut out);
+    endpoint.put(&mut out);
+    b"hi".as_slice().put(&mut out);
+
+    // DeskSession.step and receive write a little-endian line, a flag, three texts, then the frame.
+    let bytes = b"\x07\0\0\0\x01\x04\0\0\0desk\x01\0\0\0A\x04\0\0\0both\x02\0\0\0hi";
+    assert_eq!(out.0.as_slice(), bytes);
+    let mut input = In::new(bytes);
+    assert_eq!(u32::take(&mut input), Some(7));
+    assert_eq!(PairEndpoint::take(&mut input), Some(endpoint));
+    assert_eq!(<&[u8]>::take(&mut input), Some(b"hi".as_slice()));
+    assert!(input.finished());
+}
+
 fn frame(core: &mut Core, step: &PairStep) -> PairStep {
     pair_frame(core, 1, &step.frames[0])
 }
 
 fn connect(desk: &mut Core, phone: &mut Core, key: Option<&[u8]>, link: Option<&[u8]>, next: Option<&[u8]>) -> PairStep {
-    let init = pair_dial(desk, 1, true, "desk", "1", "both", key, link);
-    let response = pair_accept(phone, 1, true, "phone", "1", "local", &init.frames[0], key, None, next);
+    let computer = PairEndpoint { local: true, name: "desk", app: "1", how: "both" };
+    let device = PairEndpoint { local: true, name: "phone", app: "1", how: "local" };
+    let init = pair_dial(desk, 1, computer, key, link);
+    let response = pair_accept(phone, 1, device, &init.frames[0], key, None, next);
     let ready = frame(desk, &response);
     frame(phone, &ready)
 }
@@ -126,10 +148,11 @@ fn interrupted_rotation_does_not_acknowledge_an_unsaved_key() {
 fn old_hello_and_refusal_on_different_routes() {
     let (desk, phone) = (&mut Core::default(), &mut Core::default());
     let key = [2; 32];
-    let mut ask = pair_dial(desk, 1, true, "desk", "", "both", Some(&key), None);
+    let endpoint = |local, name| PairEndpoint { local, name, app: "", how: "both" };
+    let mut ask = pair_dial(desk, 1, endpoint(true, "desk"), Some(&key), None);
     let mut old = greeting(&ask.frames[0]).unwrap().into_map();
     old.remove("r");
-    let reply = pair_accept(phone, 1, true, "phone", "", "both", &hello(old.into()), Some(&key), None, None);
+    let reply = pair_accept(phone, 1, endpoint(true, "phone"), &hello(old.into()), Some(&key), None, None);
     let back = frame(phone, &frame(desk, &reply));
     assert!(frame(desk, &back).state.unwrap().live);
     desk.now = 20_000;
@@ -138,8 +161,8 @@ fn old_hello_and_refusal_on_different_routes() {
     assert!(pair_state(desk, 1).unwrap().live);
     pair_close(desk, 1);
     for local in [true, false] {
-        ask = pair_dial(desk, 1, local, "desk", "", "both", Some(&key), None);
-        let reply = pair_accept(phone, 2, local, "phone", "", "both", &ask.frames[0], None, None, None);
+        ask = pair_dial(desk, 1, endpoint(local, "desk"), Some(&key), None);
+        let reply = pair_accept(phone, 2, endpoint(local, "phone"), &ask.frames[0], None, None, None);
         assert_eq!(frame(desk, &reply).refused, !local);
     }
 }
@@ -204,6 +227,21 @@ fn windows_only_join_at_an_overlap() {
     let sealed = outside::pair_cache(&[1; 32], b"[]").unwrap();
     assert_eq!(outside::pair_recall(&[1; 32], &sealed).unwrap(), b"[]");
     assert!(outside::pair_recall(&[2; 32], &sealed).is_none());
+}
+
+#[test]
+fn a_malformed_phone_cursor_does_not_truncate_the_mirror() {
+    let mut device = Device::new([]);
+    let d = &mut device.core;
+    pair_texts(d, "{}");
+    pair_list(d, r#"[{"id":9}]"#, true);
+    pair_page(d, None).unwrap();
+    assert!(pair_page(d, Some(r#"{"items":[{"id":1}],"next":"1"}"#)).is_none());
+    assert_eq!(pair_order(d), [9]);
+    pair_page(d, None).unwrap();
+    let done = pair_page(d, Some(r#"{"items":[{"id":2}],"next":null}"#)).unwrap();
+    assert!(done.ask.is_none());
+    assert_eq!(pair_order(d), [2]);
 }
 
 #[test]

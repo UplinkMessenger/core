@@ -8,7 +8,13 @@ use crate::json;
 use crate::json::Json;
 
 pub(super) fn developer_problem(allowed: bool, enabled: bool) -> Option<&'static str> {
-    if !allowed { Some("not_here") } else if !enabled { Some("dev_mode_off") } else { None }
+    if !allowed {
+        Some("not_here")
+    } else if !enabled {
+        Some("dev_mode_off")
+    } else {
+        None
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -48,7 +54,15 @@ fn folder(id: &str) -> String {
     format!("dev/{id}")
 }
 
+pub(super) fn has_effects(pack: &Pack) -> bool {
+    matches!(pack.does, Does::Effects(_))
+}
+
 impl Installed {
+    pub(super) fn draft_effects(&self, draft: &Draft) -> bool {
+        draft.newest.as_ref().is_some_and(has_effects) && !self.is_unagreed(draft)
+    }
+
     pub fn draft(&self, id: &str) -> Option<&Draft> {
         self.drafts.iter().find(|draft| draft.id == id)
     }
@@ -219,10 +233,8 @@ impl Installed {
     /// Whether what a pack draws as one types may be drawn: its lines were agreed to.
     pub fn may_draw(&self, id: &str) -> bool {
         match (self.stored(id), self.draft(id)) {
-            (Some(one), _) => one.is_running && one.pack.as_ref().is_some_and(|pack| matches!(pack.does, Does::Effects(_))),
-            (None, Some(draft)) => {
-                draft.is_running && !self.is_unagreed(draft) && draft.newest.as_ref().is_some_and(|pack| matches!(pack.does, Does::Effects(_)))
-            }
+            (Some(one), _) => one.is_running && one.pack.as_ref().is_some_and(has_effects),
+            (None, Some(draft)) => draft.is_running && self.draft_effects(draft),
             _ => false,
         }
     }

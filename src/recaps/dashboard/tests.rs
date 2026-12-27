@@ -6,7 +6,7 @@ fn scope() -> DashboardScope {
 }
 
 fn edit(previous: Option<DashboardEditor>, action: DashboardAction, key: &str) -> DashboardEditor {
-    dashboard_edit(scope(), "", previous, action, key, 0, 0, 3, "{}")
+    dashboard_edit(scope(), "", previous, DashboardChange { action, key, x: 0, y: 0, narrowest: 3, options: "{}" })
 }
 
 #[test]
@@ -33,7 +33,12 @@ fn scope_and_undo_history_do_not_cross_workspaces() {
         editor = edit(Some(editor), if i % 2 == 0 { Add } else { Remove }, "feed");
     }
     assert_eq!(editor.undo.len(), 50);
-    let next = dashboard_edit(DashboardScope { key: Some("space".into()), network: true, dms: false }, "", Some(editor), Undo, "", 0, 0, 0, "");
+    let next = dashboard_edit(
+        DashboardScope { key: Some("space".into()), network: true, dms: false },
+        "",
+        Some(editor),
+        DashboardChange { action: Undo, key: "", x: 0, y: 0, narrowest: 0, options: "" },
+    );
     assert_eq!(next.preference, "tldr_layout_v1:space");
     assert!(next.undo.is_empty() && next.editing.is_none());
     assert!(!next.available.iter().any(|k| matches!(k.as_str(), "dms" | "chats" | "callRewind" | "planChanges")));

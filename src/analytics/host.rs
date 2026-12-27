@@ -6,6 +6,17 @@ use crate::json::Json;
 use crate::{calls, json, patterns, wire};
 
 wire! {
+    pub struct UsageStart<'a> {
+        pub ran: &'a str,
+        pub version: &'a str,
+        pub named: bool,
+        pub install: &'a str,
+        pub legacy: &'a str,
+        pub identified: bool,
+        pub acknowledged: &'a str,
+        pub sharing: bool,
+        pub startup: Option<i64>,
+    }
     pub struct UsageLaunch {
         pub clear:Vec<String>,pub version:bool,pub installed:bool,pub updated:bool,pub elapsed:Option<i64>,
     }
@@ -146,7 +157,8 @@ calls! {
                 keep:12_000,soon:SOON,heartbeat:240_000,timeout:30_000,connect:15_000,response:64*1024,
                 controls:PLUMBING.iter().map(|s|s.to_string()).collect()}
         }
-        pub fn usage_launch(ran:&str,version:&str,named:bool,install:&str,legacy:&str,identified:bool,acknowledged:&str,sharing:bool,startup:Option<i64>)->UsageLaunch{
+        pub fn usage_launch(input: UsageStart) -> UsageLaunch {
+            let UsageStart { ran, version, named, install, legacy, identified, acknowledged, sharing, startup } = input;
             let installed=ran.is_empty() && install.is_empty() && legacy.is_empty() && !named;
             let mut clear=Vec::new();
             if !legacy.is_empty(){clear.push("analytics_install_id".to_owned());}
@@ -216,7 +228,17 @@ mod tests {
     #[test]
     fn a_relaunch_keeps_only_current_acknowledgements() {
         let ids = r#"{"analytics_ack_first_message_at":"earlier","analytics_ack_first_friend_at":"1234567890abcdef1234567890abcdef"}"#;
-        let launch = usage_launch("0.16.6", "next", false, "", "old", false, ids, true, Some(600_000));
+        let launch = usage_launch(UsageStart {
+            ran: "0.16.6",
+            version: "next",
+            named: false,
+            install: "",
+            legacy: "old",
+            identified: false,
+            acknowledged: ids,
+            sharing: true,
+            startup: Some(600_000),
+        });
         assert_eq!(launch.clear, ["analytics_install_id", "analytics_ack_first_message_at"]);
         assert!(launch.updated && !launch.installed && launch.elapsed.is_none());
         assert!(!usage_due(1, Some(200), 100));

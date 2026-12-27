@@ -2,7 +2,14 @@
 use super::{drafts::developer_problem, format::MOST};
 use crate::json::{Json, Map};
 use crate::text::units;
-use crate::{calls, json, wire};
+use crate::{calls, json, names, wire};
+
+names! {
+    /// The host keeps the SDK object itself. It must not reinstall an unchanged copy,
+    /// since that would invalidate grants for an unrelated change on the shelf.
+    pub enum PluginCopyStep { Absent, Keep, Redraw, Open }
+    pub enum PluginBinding { Expired, Device, Circle }
+}
 
 wire! {
     pub struct DevelopmentSource {
@@ -91,6 +98,39 @@ fn inspect(saved: &str, shipped: &str, approvals: &[String]) -> PluginFolder {
 
 calls! {
     now {
+        /// `held` is the pause flag of the current object, absent if none.
+        pub fn plugin_store_copy(hash: &str, previous: Option<&str>, held: Option<bool>, paused: bool, readable: bool) -> PluginCopyStep {
+            match held.filter(|_| previous == Some(hash)) {
+                Some(was) if was == paused => PluginCopyStep::Keep,
+                Some(_) => PluginCopyStep::Redraw,
+                None if readable => PluginCopyStep::Open,
+                None => PluginCopyStep::Absent,
+            }
+        }
+        /// Development can keep running an older copy after the newest failed.
+        /// Even a byte-identical reload supplies a fresh SDK object.
+        pub fn plugin_draft_copy(runs: bool, valid: bool, same: bool, held: Option<bool>, paused: bool) -> PluginCopyStep {
+            match () {
+                _ if !runs => PluginCopyStep::Absent,
+                _ if valid && (!same || held != Some(paused)) => PluginCopyStep::Open,
+                _ if held.is_some() => PluginCopyStep::Keep,
+                _ => PluginCopyStep::Absent,
+            }
+        }
+        /// A pending action observes registry replacements too. Preference handles
+        /// observe only removal or revocation of their own plugin.
+        pub fn plugin_binding(
+            installed: Option<i64>, version: i64, generation: Option<i64>, current: Option<i64>, present: bool, circle: bool,
+        ) -> PluginBinding {
+            if !present || generation != current || installed.is_some_and(|v| v != version) {
+                PluginBinding::Expired
+            } else if circle {
+                PluginBinding::Circle
+            } else {
+                PluginBinding::Device
+            }
+        }
+
         pub fn plugin_folder(saved: &str, shipped: &str, approvals: Vec<String>) -> PluginFolder {
             inspect(saved, shipped, &approvals)
         }
@@ -145,6 +185,32 @@ calls! {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn shelf_changes_keep_live_objects_and_expire_stale_actions() {
+        let data = Json::read(include_str!("../../vectors/plugin_mount_v1.json")).unwrap();
+        let stored = records(&data, "stored");
+        let drafts = records(&data, "drafts");
+        let guards = records(&data, "guards");
+        assert_eq!((stored.len(), drafts.len(), guards.len()), (128, 128, 128));
+        for i in 0usize..128 {
+            let bit = |n: usize| i & (1usize << n) != 0;
+            let held = bit(0).then_some(bit(3));
+            let store = plugin_store_copy("a", Some(if bit(2) { "a" } else { "b" }), held, bit(5), bit(1));
+            let draft = plugin_draft_copy(bit(4), bit(1), bit(0) && bit(2), held, bit(5));
+            assert_eq!(Some(store), PluginCopyStep::named(stored[i].str().unwrap()));
+            assert_eq!(Some(draft), PluginCopyStep::named(drafts[i].str().unwrap()));
+            let access = plugin_binding(Some(1), if bit(0) { 1 } else { 2 }, Some(if bit(1) { 0 } else { 1 }), Some(1), bit(2), bit(5));
+            let allowed = match access {
+                PluginBinding::Expired => false,
+                PluginBinding::Device => bit(3),
+                PluginBinding::Circle => bit(4) && bit(6),
+            };
+            assert_eq!(Some(allowed), guards[i].bool());
+        }
+        assert_eq!(plugin_binding(None, 8, None, None, true, false), PluginBinding::Device);
+        assert_eq!(plugin_binding(None, 8, None, Some(1), true, false), PluginBinding::Expired);
+    }
+
     #[test]
     fn the_same_sources_and_links_as_the_device() {
         let data = Json::read(include_str!("../../vectors/plugin_device_v1.json")).unwrap();

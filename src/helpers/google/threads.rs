@@ -76,7 +76,7 @@ calls! {
         }
         /// A group placeholder is never a direct recipient.
         pub fn gm_placeholder(address: &str) -> bool {
-            address.trim().to_ascii_lowercase().ends_with("@rcs.google.com")
+            units::trim(address).to_ascii_lowercase().ends_with("@rcs.google.com")
         }
         /// The common lookup key of two direct chats with the same people.
         pub fn gm_people_key(addresses: Vec<&str>) -> String {

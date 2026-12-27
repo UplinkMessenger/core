@@ -11,6 +11,11 @@ use crate::text::units;
 use crate::time::{DAY, MINUTE};
 use std::collections::{HashMap, HashSet};
 
+/// Both the synchronous account adapter and the work queue use this gate.
+pub(super) fn sharing(account: &str, summaries: bool, shared: bool) -> bool {
+    !account.is_empty() && summaries && shared
+}
+
 /// The models that are told apart, the lesser first. Any other is the system's.
 const MODELS: [&str; 5] = ["qwen25", "qwen35Two", "qwen35Four", "qwen35Nine", "qwen35TwentySeven"];
 const SYSTEM: &str = "system";
@@ -31,6 +36,8 @@ const GOOD: i64 = 7 * DAY;
 const AHEAD: i64 = 5 * MINUTE;
 /// How long after an answer it is shared, with those that come meanwhile.
 const GATHER: i64 = 3_000;
+/// Maximum pause between two background requests, in milliseconds.
+pub(super) const BACKGROUND_REST: i64 = 20_000;
 /// How long a phone waits for the computer. Requests that come closer together than a pause share one wait.
 pub(super) const HEAD_START: i64 = 10_000;
 const PAUSE: i64 = 30_000;
@@ -337,11 +344,11 @@ impl Kept {
     }
 
     fn receives(&self) -> bool {
-        !self.desktop && !self.account.is_empty() && self.choices.summaries && self.choices.shared
+        !self.desktop && sharing(&self.account, self.choices.summaries, self.choices.shared)
     }
 
     fn shares(&self) -> bool {
-        self.desktop && !self.account.is_empty() && self.choices.summaries && self.choices.shared
+        self.desktop && sharing(&self.account, self.choices.summaries, self.choices.shared)
     }
 
     /// When the next one may be asked that nobody pressed for.
@@ -552,7 +559,7 @@ fn fresh(at: i64, now: i64) -> bool {
 pub(super) fn rest(work: i64, unseen: bool) -> i64 {
     match work {
         ..32 => 0,
-        _ if unseen => (work * 2).clamp(1_000, 20_000),
+        _ if unseen => (work * 2).clamp(1_000, BACKGROUND_REST),
         _ => (work / 2).clamp(50, 2_000),
     }
 }

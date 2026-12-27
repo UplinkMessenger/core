@@ -17,6 +17,12 @@ wire! {
         pub changed:bool,
     }
     pub struct DeskPatch { pub file:String, pub text:String }
+    /// Default roots supplied by the operating system.
+    pub struct DeskRoots<'a> {
+        pub app_data: Option<&'a str>,
+        pub home: Option<&'a str>,
+        pub fallback: &'a str,
+    }
     pub struct DeskPaths { pub data:String, pub cache:String, pub isolated:bool }
     pub struct PairSlots { pub replacing:bool, pub alternate:bool, pub account:String, pub link:String, pub old_account:String, pub old_link:String }
 }
@@ -121,7 +127,8 @@ calls! {
             if mac && key.is_some_and(|k|matches!(k,"relay_host_activity"|"analytics_queue")||k.starts_with("hub_room_at|")) {1500} else {200}
         }
         /// The profile and cache roots. An explicit profile never shares the default cache.
-        pub fn desk_paths(folder:Option<&str>,mac:bool,windows:bool,review:bool,local:bool,app_data:Option<&str>,home:Option<&str>,fallback:&str)->DeskPaths {
+        pub fn desk_paths(folder:Option<&str>,mac:bool,windows:bool,review:bool,local:bool,roots:DeskRoots<'_>)->DeskPaths {
+            let DeskRoots { app_data, home, fallback } = roots;
             if let Some(path)=folder.filter(|s|!s.is_empty()) {
                 return DeskPaths{data:path.into(),cache:format!("{path}/cache"),isolated:true};
             }
@@ -147,6 +154,15 @@ calls! {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn explicit_profiles_never_share_the_default_cache() {
+        let roots = DeskRoots { app_data: Some("C:\\Data"), home: None, fallback: "tmp" };
+        let default = desk_paths(None, false, true, false, false, roots.clone());
+        assert_eq!(default.data, "C:\\Data\\Ghost Messaging");
+        assert!(!default.isolated);
+        let custom = desk_paths(Some("profile"), false, true, false, false, roots);
+        assert_eq!(custom, DeskPaths { data: "profile".into(), cache: "profile/cache".into(), isolated: true });
+    }
     #[test]
     fn snapshots_and_overlays() {
         let cases = Json::read(include_str!("../../vectors/desktop_marks_v1.json")).unwrap();

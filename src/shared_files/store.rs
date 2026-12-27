@@ -2,6 +2,7 @@
 //! relay calls. The device holds the signer, sockets and file handles.
 use super::book::FileAnswer;
 use super::client::{Body, Info, Part, Request};
+use super::send::UploadState;
 use super::list;
 use crate::json::Json;
 use crate::running::Core;
@@ -19,11 +20,18 @@ pub(super) struct Relay {
 }
 
 names! {
+    pub enum FilesFetchPath { Local, Join, Player, Download }
     pub enum FileReplyKind { Info, Log, Other }
     pub enum FileRetention { Move, Copy, Skip }
 }
 
 wire! {
+    pub struct FilesBusyTransfer {
+        pub up: bool,
+        pub state: UploadState,
+        pub blob: Option<String>,
+        pub path: Option<String>,
+    }
     pub struct FileDescriptor {
         pub id: String,
         pub name: String,
@@ -274,6 +282,21 @@ calls! {
         }
         pub fn files_refresh(waiting: bool, offline: bool, elapsed: i64) -> bool {
             waiting || offline && elapsed > 10_000_000
+        }
+        /// A cached file can also be the source of an upload waiting for
+        /// the relay or a retry. An id must occupy a whole path component.
+        pub fn files_cache_busy(id: &str, downloading: bool, streaming: bool, transfers: Vec<FilesBusyTransfer>) -> bool {
+            if downloading || streaming { return true }
+            let part = format!("/{id}/");
+            transfers.iter().any(|t| t.up && t.state != UploadState::Done &&
+                (t.blob.as_deref() == Some(id) || t.path.as_ref().is_some_and(|s| s.replace('\\', "/").contains(&part))))
+        }
+
+        /// One transfer per file. If the player already holds chunks, finish
+        /// its stream instead of starting another download beside it.
+        pub fn files_fetch_path(cached: bool, pending: bool, playing: bool, closed: bool) -> FilesFetchPath {
+            use FilesFetchPath::*;
+            if cached { Local } else if pending { Join } else if playing && !closed { Player } else { Download }
         }
         pub fn files_cached_name(name: &str) -> String {
             name.replace(['/', '\\', ':'], "_")

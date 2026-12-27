@@ -69,7 +69,20 @@ fn translation_uses_the_available_models_and_distinguishes_a_retry() {
     assert_eq!(translation_view("hola", "offline", None, false).unwrap().again, Some(20_000));
     assert_eq!(translation_view("hola", "waiting-wifi", None, true).unwrap().again, Some(30_000));
     assert_eq!(translation_view("hola", "fetching", None, true).unwrap().again, Some(4_000));
-    let request = |asked| translation_decision("Your verification code is 482913", Some(false), true, true, true, asked, false, false, false).request;
+    let request = |asked| {
+        translation_decision(TranslationInput {
+            text: "Your verification code is 482913",
+            outgoing: Some(false),
+            has_id: true,
+            can_translate: true,
+            auto: true,
+            asked,
+            held: false,
+            translated: false,
+            flipped: false,
+        })
+        .request
+    };
     assert!(!request(false));
     assert!(request(true));
 }

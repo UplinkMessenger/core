@@ -65,6 +65,16 @@ wire! {
         pub report: bool,
         pub added: bool,
     }
+    /// What this device has of a listing, including the previous developer for the replacement warning.
+    pub struct ShelfStatus<'a> {
+        pub no_texts: bool,
+        pub sorts: Option<bool>,
+        pub installed: bool,
+        pub developer: Option<&'a str>,
+        pub listed_by: Option<&'a str>,
+        pub problem: Option<&'a str>,
+        pub dev_problem: Option<&'a str>,
+    }
     pub struct ShelfDetail {
         pub added: bool,
         pub paused: bool,
@@ -310,10 +320,8 @@ calls! {
             ShelfActions { add, remove, report: item.store(), added: item.added() }
         }
         /// The same membership and replacement rules as the shelves and store offers.
-        pub fn plugin_detail(
-            item: ShelfItem, no_texts: bool, sorts: Option<bool>, installed: bool,
-            developer: Option<&str>, listed_by: Option<&str>, problem: Option<&str>, dev_problem: Option<&str>,
-        ) -> ShelfDetail {
+        pub fn plugin_detail(item: ShelfItem, status: ShelfStatus) -> ShelfDetail {
+            let ShelfStatus { no_texts, sorts, installed, developer, listed_by, problem, dev_problem } = status;
             let replacing = item.source == Listing && installed && changed_developer(developer, listed_by);
             ShelfDetail {
                 added: item.added(),

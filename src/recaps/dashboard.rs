@@ -30,6 +30,14 @@ wire! {
         pub unread_only: bool,
         pub write: Option<String>,
     }
+    pub struct DashboardChange<'a> {
+        pub action: DashboardAction,
+        pub key: &'a str,
+        pub x: i32,
+        pub y: i32,
+        pub narrowest: i32,
+        pub options: &'a str,
+    }
     pub struct DashboardWeekRow {
         pub source: String,
         pub direct: bool,
@@ -92,13 +100,9 @@ calls! {
             scope: DashboardScope,
             kept: &str,
             previous: Option<DashboardEditor>,
-            action: DashboardAction,
-            key: &str,
-            x: i32,
-            y: i32,
-            narrowest: i32,
-            options: &str,
+            change: DashboardChange,
         ) -> DashboardEditor {
+            let DashboardChange { action, key, x, y, narrowest, options } = change;
             use DashboardAction::*;
             let mut state = previous.filter(|it| it.preference == scope.preference() && action != Load).unwrap_or_else(|| editor(&scope, kept));
             state.write = None;

@@ -1,5 +1,5 @@
 //! Chat maps and dashboard requests. Indices point into the original rows held by the screen.
-#![expect(clippy::too_many_arguments, reason = "recap_open_chat and recap_edit_topics preserve the named inputs used by the recap and topic screens")]
+#![expect(clippy::too_many_arguments, reason = "recap_edit_topics retains the flat interface of the separate followed-topics adapter")]
 use super::layout::{Layout, Options};
 use super::sections::{self, Mark, Section};
 use super::topics::{Ref, Topics};
@@ -8,6 +8,18 @@ use crate::json::Json;
 use crate::{calls, wire};
 
 wire! {
+    pub struct RecapChatState {
+        pub muted: bool,
+        pub blocked: bool,
+        pub archived: bool,
+        pub snoozed: bool,
+        pub deleted: bool,
+        pub hidden: bool,
+        pub held: bool,
+        pub scam: bool,
+        pub service: bool,
+        pub away: bool,
+    }
     pub struct RecapTileSize {
         pub name:String,pub width:i64,pub height:i64,pub minimum:i64,
     }
@@ -115,7 +127,8 @@ calls! {
         pub fn recap_plan(text: &str, sent: i64, offset: i64, change: Option<i64>, next: i64) -> Option<i64> {
             super::front::plan(text,sent,&|at|if change.is_some_and(|time|at>=time){next}else{offset})
         }
-        pub fn recap_open_chat(muted: bool, blocked: bool, archived: bool, snoozed: bool, deleted: bool, hidden: bool, held: bool, scam: bool, service: bool, away: bool) -> bool {
+        pub fn recap_open_chat(input: RecapChatState) -> bool {
+            let RecapChatState { muted, blocked, archived, snoozed, deleted, hidden, held, scam, service, away } = input;
             ahead::Closed{muted,blocked,archived,snoozed,deleted,hidden,held,scam,service,away}.may_read()
         }
         pub fn recap_hide(raw: &str, chat: &str, hide: bool) -> String {

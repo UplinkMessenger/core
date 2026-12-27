@@ -4,11 +4,35 @@
 use super::{asked, day, kept, week};
 use crate::text::units;
 use crate::time::MINUTE;
-use crate::{calls, wire};
+use crate::{calls, names, wire};
 use std::collections::{HashMap, HashSet};
 
 const DAILY_CHATS: usize = 40;
+names! {
+    pub enum WeekAnswer { Prior, Desktop, Cached, Generate, Empty }
+}
+
 wire! {
+    pub struct RecapPhoneInput {
+        pub weekly: bool,
+        pub from: i64,
+        pub lot: u32,
+        pub offset: i64,
+        pub next: Option<i64>,
+        pub floor: Option<i64>,
+        pub seen: Vec<i64>,
+        pub wanted: u32,
+        pub rows: Vec<RecapPhoneChat>,
+    }
+    pub struct WeekChange {
+        pub desktop: bool,
+        pub received: bool,
+        pub different: bool,
+    }
+    pub struct WeekChanges {
+        pub positions: Vec<u32>,
+        pub redraw: bool,
+    }
     pub struct RecapLimits {
         pub day:i64,pub chats:u32,pub messages:u32,pub missed:u32,pub cards:u32,pub settle:i64,pub tick:i64,
         pub grace:i64,pub keys:u32,pub bytes:u32,pub week:i64,pub page:u32,pub initial:u32,
@@ -139,6 +163,31 @@ calls! {
         pub fn recap_wanted(visible:bool,unread:bool,at:i64,from:i64)->bool {
             visible && (unread || at>=from)
         }
+        /// Refresh may bypass a saved answer. It cannot displace one received
+        /// while the history was being read, or require a model absent on this phone.
+        pub fn recap_week_answer(refresh:bool,available:bool,failed:bool,remote:bool,saved:bool,answered:bool)->WeekAnswer {
+            if refresh && available {
+                if answered {return WeekAnswer::Prior;}
+            } else if remote {
+                return WeekAnswer::Desktop;
+            }
+            if !refresh && saved {WeekAnswer::Cached}
+            else if available && !failed {WeekAnswer::Generate}
+            else {WeekAnswer::Empty}
+        }
+        /// Removing a desktop result removes its copy in the inspector too, but
+        /// leaves unrelated local answers alone. Notify only for visible changes.
+        pub fn recap_week_changes(rows:Vec<WeekChange>)->WeekChanges {
+            let mut redraw=false;
+            let mut positions=Vec::new();
+            for (i,row) in rows.iter().enumerate(){
+                if row.received || row.desktop {
+                    positions.push(i as u32);
+                    redraw |= row.different;
+                }
+            }
+            WeekChanges{positions,redraw}
+        }
         pub fn recap_week_order(times:Vec<i64>)->Vec<u32>{
             let mut order:Vec<_>=(0..times.len() as u32).collect();
             order.sort_by_key(|&i|std::cmp::Reverse(times[i as usize]));
@@ -172,7 +221,8 @@ calls! {
             RecapFetch{ask,parents}
         }
         /// A single-day read includes old unread chats. The weekly scan has no page cap.
-        pub fn recap_phone_page(weekly:bool,from:i64,lot:u32,offset:i64,next:Option<i64>,floor:Option<i64>,seen:Vec<i64>,wanted:u32,rows:Vec<RecapPhoneChat>)->RecapPhonePage{
+        pub fn recap_phone_page(input: RecapPhoneInput) -> RecapPhonePage {
+            let RecapPhoneInput { weekly, from, lot, offset, next, floor, seen, wanted, rows } = input;
             let mut known:HashSet<_>=seen.iter().copied().collect();
             let mut page=RecapPhonePage{seen,saved:Vec::new(),read:Vec::new(),next:None,gap:false};
             let earliest=floor.or_else(||if weekly {None}else{rows.iter().filter(|c|!c.pinned).map(|c|c.at).min()});
@@ -183,7 +233,7 @@ calls! {
                 page.saved.push(i as u32);
                 if weekly && c.at>=from || !weekly && recap_wanted(c.visible,c.unread,c.at,from) && page.read.len()+ (wanted as usize)<DAILY_CHATS {page.read.push(i as u32);}
             }
-            if !earliest.is_some_and(|t|t<from) && (weekly || earliest.is_some() && lot<7 && page.read.len()+(wanted as usize)<DAILY_CHATS) {
+            if earliest.is_none_or(|t|t>=from) && (weekly || earliest.is_some() && lot<7 && page.read.len()+(wanted as usize)<DAILY_CHATS) {
                 page.gap=weekly && next.is_some_and(|n|n<=offset);
                 if !page.gap {page.next=next;}
             }
@@ -311,13 +361,62 @@ mod tests {
         }
     }
     #[test]
+    fn weekly_answer_sources_match_the_dashboard() {
+        let examples = Json::read(include_str!("../../vectors/recaps_week_answers_v1.json")).unwrap();
+        for example in examples.get("choose").unwrap().list().unwrap() {
+            let [bits, answer, desktop, hit, ask] = example.list().unwrap() else { panic!() };
+            let flag = |i: usize| n(bits) & (1 << i) != 0;
+            let source = recap_week_answer(flag(0), flag(1), flag(2), flag(3), flag(4), flag(5));
+            let shown = match source {
+                WeekAnswer::Prior => Some("arrived"),
+                WeekAnswer::Desktop => Some("remote"),
+                WeekAnswer::Cached => Some("cached"),
+                _ => None,
+            };
+            assert_eq!(shown, answer.str());
+            assert_eq!(matches!(source, WeekAnswer::Prior | WeekAnswer::Desktop), yes(desktop));
+            assert_eq!(source == WeekAnswer::Cached, yes(hit));
+            assert_eq!(source == WeekAnswer::Generate, yes(ask));
+        }
+        for example in examples.get("events").unwrap().list().unwrap() {
+            let [old, desktop, new, answer, from_desktop, invalidate, update] = example.list().unwrap() else { panic!() };
+            let plan = recap_week_changes(vec![WeekChange { desktop: yes(desktop), received: new.str().is_some(), different: old != new }]);
+            let changed = plan.positions == [0];
+            assert_eq!(changed, yes(invalidate));
+            assert_eq!(plan.redraw, yes(update));
+            assert_eq!(if changed { new } else { old }, answer);
+            assert_eq!(if changed { new.str().is_some() } else { yes(desktop) }, yes(from_desktop));
+        }
+    }
+
+    #[test]
     fn page_boundaries() {
         let row = |id, at, unread| RecapPhoneChat { id, at, pinned: false, visible: true, unread };
-        let page = recap_phone_page(false, 3, 0, 0, Some(40), None, vec![7], 39, vec![row(7, 5, false), row(8, 2, true), row(9, 6, false)]);
+        let page = recap_phone_page(RecapPhoneInput {
+            weekly: false,
+            from: 3,
+            lot: 0,
+            offset: 0,
+            next: Some(40),
+            floor: None,
+            seen: vec![7],
+            wanted: 39,
+            rows: vec![row(7, 5, false), row(8, 2, true), row(9, 6, false)],
+        });
         assert_eq!(page.read, [1]);
         assert_eq!(page.saved, [1, 2]);
         assert_eq!(page.next, None);
-        let page = recap_phone_page(true, 3, 7, 12, Some(12), None, Vec::new(), 0, vec![row(8, 2, true), row(4, 3, false)]);
+        let page = recap_phone_page(RecapPhoneInput {
+            weekly: true,
+            from: 3,
+            lot: 7,
+            offset: 12,
+            next: Some(12),
+            floor: None,
+            seen: Vec::new(),
+            wanted: 0,
+            rows: vec![row(8, 2, true), row(4, 3, false)],
+        });
         assert_eq!(page.read, [1]);
         assert!(page.gap);
         assert_eq!(recap_more(160, 0, 160, Some(3), 3).next, Some(320));

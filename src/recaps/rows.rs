@@ -8,6 +8,17 @@ use crate::{calls, wire};
 use std::collections::HashSet;
 
 wire! {
+    pub struct RecapChatRows<'a> {
+        pub network: &'a str,
+        pub source: &'a str,
+        pub title: &'a str,
+        pub at: i64,
+        pub unread: u32,
+        pub mentions: u32,
+        pub snippet: bool,
+        pub since: i64,
+        pub rows: Vec<RecapStamp>,
+    }
     pub struct RecapStamp {
         pub at: i64,
         pub mine: bool,
@@ -114,7 +125,8 @@ impl From<Card> for RecapSelection {
 calls! {
     now {
         /// Rows are oldest first for every source, including texts. Only metadata crosses here.
-        pub fn recap_select(network:&str, source:&str, title:&str, at:i64, unread:u32, mentions:u32, snippet:bool, since:i64, rows:Vec<RecapStamp>)->Vec<RecapSelection>{
+        pub fn recap_select(input: RecapChatRows) -> Vec<RecapSelection> {
+            let RecapChatRows { network, source, title, at, unread, mentions, snippet, since, rows } = input;
             let mut chat=chat(source.into(),title.into());
             chat.network=network.into();
             chat.at=at;
@@ -232,7 +244,17 @@ mod tests {
                 })
                 .collect();
             let source = if net == "text" { "text:1".into() } else { format!("net:{net}:c") };
-            let cards = recap_select(net, &source, "chat", 111, n(unread) as u32, n(mentions) as u32, true, 90, rows);
+            let cards = recap_select(RecapChatRows {
+            network: net,
+            source: &source,
+            title: "chat",
+            at: 111,
+            unread: n(unread) as u32,
+            mentions: n(mentions) as u32,
+            snippet: true,
+            since: 90,
+            rows,
+        });
             let got = Json::List(
                 cards
                     .into_iter()

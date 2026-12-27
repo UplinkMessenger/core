@@ -31,7 +31,21 @@ struct Review {
     running: Option<Said>,
 }
 
+crate::names! {
+    pub enum FilesOpenRoute { Page, Play, Inspect, Mixer }
+    pub enum FilesViewSource { Device, Blocked, Audio, Fetch, Words, Picture }
+}
+
 wire! {
+    pub struct FilesViewText {
+        pub text: String,
+        pub more: bool,
+    }
+    pub struct FilesChatItem {
+        pub name: String,
+        pub mime: String,
+        pub thumb: bool,
+    }
     /// Paths, counts and the folder actions the person may take.
     pub struct FilesFolder {
         pub path:String,
@@ -386,6 +400,50 @@ calls! {
         pub fn files_sticker(name: &str) -> Option<String> {
             let (kind, id) = name.strip_prefix("ghost-sticker-mcp-")?.strip_suffix(".png")?.split_once('-')?;
             (matches!(kind, "reaction" | "sticker") && crate::files::is_hex(id,24)).then(|| kind.to_owned())
+        }
+        /// A recording name is only a hint when there is no local file to inspect.
+        pub fn files_open_route(name: &str, mime: &str, browser: bool, player: bool, mixer: bool, named: bool, cached: bool) -> FilesOpenRoute {
+            use FilesOpenRoute::*;
+            if browser || !player || Kind::of(name, mime) != Kind::Video { return Page }
+            if mixer && super::lower(name).ends_with(".mp4") {
+                if cached { return Inspect }
+                if named { return Mixer }
+            }
+            Play
+        }
+
+        /// A cached tab URL can still be read even if this file is now over
+        /// the automatic preview limit. The stream player requires a device.
+        pub fn files_view_source(name: &str, mime: &str, size: i64, browser: bool, cached: bool, player: bool) -> FilesViewSource {
+            use FilesViewSource::*;
+            if !browser && cached { return Device }
+            if browser && !cached && !files_preview(name, mime, size) { return Blocked }
+            match Kind::of(name, mime) {
+                Kind::Audio if player && !browser => Audio,
+                Kind::Image if browser => Picture,
+                Kind::Text | Kind::Code if browser => Words,
+                _ => Fetch,
+            }
+        }
+
+        pub fn files_view_limit() -> u32 { 256 << 10 }
+
+        /// The standalone viewer accepts malformed text and shows replacement
+        /// characters, including when its byte limit splits a character.
+        pub fn files_view_text(bytes: &[u8], length: i64) -> FilesViewText {
+            let limit = files_view_limit() as usize;
+            let bytes = &bytes[..bytes.len().min(limit)];
+            let bytes = bytes.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(bytes);
+            FilesViewText { text: String::from_utf8_lossy(bytes).into_owned(), more: length > limit as i64 }
+        }
+
+        /// The browser shows the embedded thumbnails above the complete
+        /// attachment list. It never fetches the originals for this stack.
+        pub fn files_browser_pictures(items: Vec<FilesChatItem>, heic: bool) -> Vec<u32> {
+            items.iter().enumerate()
+                .filter(|(_, item)| item.thumb && kinds::is_drawn(&item.name, &item.mime, heic))
+                .map(|(i, _)| i as u32)
+                .collect()
         }
         /// What the browser can read whole into the tab for a preview.
         pub fn files_preview(name: &str, mime: &str, size: i64) -> bool {

@@ -18,8 +18,8 @@ pub(super) const MISSED: usize = 20;
 pub(super) const SETTLE: i64 = 600;
 const BURST: i64 = 2_000;
 /// What is worth a sentence: so many messages, or one of so many letters. Less is shown whole.
-const FEWEST: usize = 2;
-const LONG: usize = 180;
+pub(super) const FEWEST: usize = 2;
+pub(super) const LONG: usize = 180;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Of {

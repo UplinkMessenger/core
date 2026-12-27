@@ -1,4 +1,5 @@
 //! The computer's copy of the phone's texts. Only a complete list replaces an older complete list.
+use super::desktop::PairHosts;
 use crate::json::{Json, Map};
 use crate::running::Core;
 use crate::{calls, json, wire};
@@ -63,6 +64,14 @@ impl Waiting {
 }
 
 wire! {
+    /// Connection progress in milliseconds for the single-step route lookup.
+    pub struct PairSearch<'a> {
+        pub ready: bool,
+        pub live: &'a str,
+        pub elapsed: i64,
+        pub since_upgrade: i64,
+        pub failures: u32,
+    }
     /// Conversations by id. Use the dates for ordering, and drop rows in gone.
     pub struct PairList {
         pub rows: Vec<String>,
@@ -414,24 +423,13 @@ calls! {
             Some(if has == Some(&s) { json!({"same":1,"stamp":s}) } else { m.and("stamp", Some(s)) }.to_string())
         }
         /// The next connection to try. Local candidates are in the order given, remembered, discovered.
-        pub fn pair_find(
-            how: &str,
-            relay: &str,
-            given: Vec<String>,
-            remembered: Option<&str>,
-            found: Vec<String>,
-            ready: bool,
-            live: &str,
-            elapsed: i64,
-            since_upgrade: i64,
-            failures: u32,
-        ) -> String {
-
+        pub fn pair_find(how: &str, relay: &str, hosts: PairHosts<'_>, search: PairSearch<'_>) -> String {
+            let PairSearch { ready, live, elapsed, since_upgrade, failures } = search;
             let local = how != "relay" && (live.is_empty() || (live == "relay" && since_upgrade >= 15_000));
             let fallback = ready && live.is_empty();
             let budget = if fallback { 1500 - elapsed.clamp(0, 1500) } else { 1500 };
             let peers = if local && budget > 0 {
-                super::desktop::peers(given, remembered, found).into_iter().map(|p|json!({"host":p.host,"port":p.port as i64})).collect::<Vec<_>>()
+                super::desktop::peers(hosts).into_iter().map(|p|json!({"host":p.host,"port":p.port as i64})).collect::<Vec<_>>()
             } else { vec![] };
             let retry = super::desktop::retry_millis(failures);
             json!({"local":peers,"connect":budget,"hello":if fallback{1500}else{8000},"relay":how!="local" && !relay.trim().is_empty(),"retry":retry})
@@ -480,7 +478,12 @@ calls! {
             let it = &mut core.pair.texts;
             let next = if let Some(response) = response {
                 let page = Json::read(response)?;
-                let next = number(&page,"next");
+                // Only a missing or null cursor means the phone sent its last page.
+                // A malformed cursor must never replace the mirror with a partial list.
+                let next = match page.get("next") {
+                    None | Some(Json::Null) => None,
+                    Some(cursor) => Some(cursor.whole()?),
+                };
                 let Json::List(mut rows) = page.into_map().remove("items")? else { return None };
                 it.pages.append(&mut rows);
                 next
@@ -638,7 +641,7 @@ calls! {
         /// Ignore a stale disk acknowledgement when a later response replaced those rows.
         pub fn pair_saved(core: &mut Core, thread: i64, revision: u32) -> bool {
             let it = &mut core.pair.texts;
-            if !it.messages.get(&thread).is_some_and(|m|m.revision == revision) { return false }
+            if it.messages.get(&thread).is_none_or(|m| m.revision != revision) { return false }
             it.saved.retain(|id|*id != thread);
             it.saved.push_back(thread);
             true

@@ -10,6 +10,7 @@ mod downloads;
 mod drop;
 pub(crate) mod engine;
 pub(crate) mod folder;
+pub(crate) mod incoming;
 mod inside;
 mod kept;
 mod kinds;

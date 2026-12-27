@@ -37,10 +37,25 @@ pub struct Story<'a> {
 /// The day's stories, the first of them the lead. `sentence` is what a model made of a card, and `led` the key of the card
 /// that led before.
 pub fn page<'a>(cards: &'a [Card], sentence: impl Fn(&Card) -> Option<String>, now: i64, led: &str) -> Vec<Story<'a>> {
-    let mut told: Vec<(f64, Story)> = cards.iter().filter_map(|card| story(card, sentence(card)).map(|it| (weight(&it, now), it))).collect();
-    told.sort_by(|(a, one), (b, two)| b.total_cmp(a).then(two.card.last.cmp(&one.card.last)));
-    let mut page: Vec<Story> = told.into_iter().take(MOST).map(|(_, it)| it).collect();
-    if let Some(at) = page.iter().position(|it| it.card.key() == led).filter(|at| *at < KEPT) {
+    page_with_limit(cards, |_, card| sentence(card), now, Some(led), None).into_iter().map(|(_, story)| story).collect()
+}
+
+/// Retain the input positions even when two cards share a key. A previous lead must fit on this page to stay.
+pub(super) fn page_with_limit<'a>(
+    cards: &'a [Card],
+    sentence: impl Fn(usize, &Card) -> Option<String>,
+    now: i64,
+    led: Option<&str>,
+    most: Option<usize>,
+) -> Vec<(usize, Story<'a>)> {
+    let mut told: Vec<_> = cards
+        .iter()
+        .enumerate()
+        .filter_map(|(i, card)| story(card, sentence(i, card)).map(|it| (weight(&it, now), i, it)))
+        .collect();
+    told.sort_by(|(a, _, one), (b, _, two)| b.total_cmp(a).then(two.card.last.cmp(&one.card.last)));
+    let mut page: Vec<_> = told.into_iter().take(most.unwrap_or(MOST)).map(|(_, i, it)| (i, it)).collect();
+    if let Some(at) = led.and_then(|key| page.iter().take(KEPT).position(|(_, it)| it.card.key() == key)) {
         page[..=at].rotate_right(1);
     }
     page

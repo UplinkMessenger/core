@@ -58,10 +58,10 @@ calls! {
         pub fn sms_group_known(buddies: &str, phones: Vec<SmsAddress>) -> Vec<SmsAddress> {
             let mut known = std::collections::BTreeMap::new();
             for b in Json::read(buddies).unwrap_or_default().list().unwrap_or_default() {
-                if let (Some(id), Some(name), Some("yes")) = (b.get_str("i"), b.get_str("u"), b.get_str("s")) {
-                    if !id.is_empty() && !name.is_empty() {
-                        known.insert(id.to_string(), format!("@{name}"));
-                    }
+                if let (Some(id), Some(name), Some("yes")) = (b.get_str("i"), b.get_str("u"), b.get_str("s"))
+                    && !id.is_empty() && !name.is_empty()
+                {
+                    known.insert(id.to_string(), format!("@{name}"));
                 }
             }
             known.extend(phones.into_iter().map(|it| (it.id, it.address)));

@@ -1,0 +1,207 @@
+//! Android SMS channel choices. The caller owns method invocations, futures
+//! and weak references. Missing results here are ordinary for older phones.
+use super::adapter::{SmsHost, SmsMember, sms_google_group};
+use crate::text::units;
+use crate::{calls, names, wire};
+
+names! {
+    pub enum SmsFallback { Nothing, Yes, No, NoModel, NoLanguage, TranslationFailed, NoRows, NoFlags }
+    pub enum SmsPartSource { Held, Visible, Draft, Phone }
+    pub enum SmsPartResult { Leave, Retry, Weigh }
+}
+wire! {
+    pub struct SmsMethod {
+        pub allowed: bool,
+        pub missing: SmsFallback,
+    }
+    pub struct SmsDisplay {
+        pub address: String,
+        pub name: Option<String>,
+        pub business: Option<String>,
+        pub group: Option<String>,
+    }
+    pub struct SmsCaption {
+        pub title: String,
+        pub people: String,
+        pub group: bool,
+    }
+}
+
+fn label<'a>(address: &'a str, name: Option<&'a str>, business: Option<&'a str>) -> &'a str {
+    name.filter(|s| !s.is_empty()).or_else(|| business.filter(|s| !s.is_empty())).unwrap_or(address)
+}
+
+calls! {
+    now {
+        /// Optional methods alone may swallow a refusal, exception or missing plugin.
+        /// A linked phone can translate even when this device has no model of its own.
+        pub fn sms_optional(method: &str, host: SmsHost) -> SmsMethod {
+            use SmsFallback::*;
+            let (allowed, missing) = match method {
+                "callStarted" | "callEnded" | "dial" => (host.local, Nothing),
+                "ringIncoming" | "ringEnded" | "notifyInbox" | "cancelInbox" | "keepNetworks" | "askBattery" => (host.android, Nothing),
+                "screen" => (host.screen, Yes),
+                "identityForget" => (host.network, No),
+                "rcsGroup" => (true, No),
+                "addEvent" | "remind" | "addContact" | "openMap" | "addHiddenLists" => (host.local, No),
+                "hiddenLists" => (host.local, NoFlags),
+                "summaryStatus" | "summaryPrepare" => (host.local, NoModel),
+                "summarize" => (host.local, Nothing),
+                "smartReplies" => (host.local, NoRows),
+                "translate" => (host.texts, if host.texts { TranslationFailed } else { NoLanguage }),
+                "translateLanguages" => (host.texts, NoRows),
+                "translateModel" => (host.texts, No),
+                _ => (false, Nothing),
+            };
+            SmsMethod { allowed, missing }
+        }
+        pub fn sms_capability(host: SmsHost, listed: bool) -> bool {
+            host.local || listed
+        }
+        pub fn sms_label(address: &str, name: Option<&str>, business: Option<&str>) -> String {
+            label(address, name, business).into()
+        }
+        /// A single visible writer on a group notification is not the name of the group.
+        /// An explicit title, even an empty one, always wins.
+        pub fn sms_caption(people: Vec<SmsDisplay>, title: Option<String>, grouped: bool) -> SmsCaption {
+            let many = people.len() > 1;
+            let names = if people.is_empty() {
+                "Unknown".into()
+            } else {
+                people.iter().map(|p| {
+                    let name = label(&p.address, p.name.as_deref(), p.business.as_deref());
+                    if many { name.split_once(' ').map_or(name, |(first,_)|first) } else { name }
+                }).collect::<Vec<_>>().join(", ")
+            };
+            let one_writer = people.len() == 1 && sms_google_group(
+                people.into_iter().map(|p| SmsMember { address: p.address, group: p.group }).collect()
+            ).is_some();
+            let title = title.unwrap_or_else(|| if one_writer { "Group chat".into() } else { names.clone() });
+            SmsCaption { title, people: names, group: grouped || many || one_writer }
+        }
+        /// Keep the actual words including spaces. Empty and whitespace-only hints are absent.
+        pub fn sms_heard(value: Option<String>) -> Option<String> {
+            value.filter(|v| !units::trim(v).is_empty())
+        }
+        pub fn sms_channel_label(name: &str, conversation: bool, title: Option<&str>) -> String {
+            if conversation { title.unwrap_or(name) } else { name }.into()
+        }
+        pub fn sms_may_have_rcs(installed: bool, supported: bool) -> bool {
+            installed && supported
+        }
+        /// A pending read takes priority over a weakly held image. A draft never asks the provider.
+        pub fn sms_part_source(held: bool, visible: bool, draft: bool) -> SmsPartSource {
+            use SmsPartSource::*;
+            if held { Held } else if visible { Visible } else if draft { Draft } else { Phone }
+        }
+        /// Android can publish a provider row before its file is filled in.
+        pub fn sms_part_present(length: Option<i64>) -> bool {
+            length.is_some_and(|n| n > 0)
+        }
+        pub fn sms_part_result(id: i64, current: bool, present: bool) -> SmsPartResult {
+            use SmsPartResult::*;
+            if !current { Leave } else if !present { Retry } else if id > 0 { Weigh } else { Leave }
+        }
+        pub fn sms_preview_head(document: bool) -> Option<u32> {
+            document.then_some(64)
+        }
+        pub fn sms_video_missing(picture: bool, duration: i64) -> bool {
+            !picture && duration == 0
+        }
+        pub fn sms_record_seconds(accepted: bool, seconds: Option<i64>) -> Option<i64> {
+            accepted.then_some(seconds.unwrap_or(60))
+        }
+        pub fn sms_copy_needed(path: &str) -> bool {
+            path.starts_with("content:")
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::adapter::{SmsSource, sms_host};
+    use super::*;
+
+    fn host(remote: bool, texts: bool) -> SmsHost {
+        sms_host(SmsSource {
+            remote,
+            standalone: !texts,
+            phone_texts: false,
+            own: false,
+            browser: false,
+            calls: false,
+            files: false,
+            wide: false,
+            system: "android".into(),
+            native_android: true,
+        })
+    }
+
+    #[test]
+    fn recorded_optional_calls_and_answers() {
+        use SmsFallback::*;
+        for remote in [false, true] {
+            for texts in [false, true] {
+                let invoke = |op| sms_optional(op, host(remote, texts));
+                for (op, fallback) in [
+                    ("callStarted", Nothing),
+                    ("ringIncoming", Nothing),
+                    ("screen", Yes),
+                    ("openMap", No),
+                    ("summaryPrepare", NoModel),
+                    ("summarize", Nothing),
+                    ("smartReplies", NoRows),
+                    ("hiddenLists", NoFlags),
+                    ("addHiddenLists", No),
+                ] {
+                    assert_eq!(invoke(op), SmsMethod { allowed: !remote, missing: fallback });
+                }
+                for (op, fallback) in
+                    [("translate", if texts { TranslationFailed } else { NoLanguage }), ("translateLanguages", NoRows), ("translateModel", No)]
+                {
+                    assert_eq!(invoke(op), SmsMethod { allowed: texts, missing: fallback });
+                }
+                assert!(invoke("rcsGroup").allowed);
+                assert_eq!(invoke("identityForget").allowed, !remote || !texts);
+            }
+        }
+    }
+
+    #[test]
+    fn contacts_come_first_and_groups_keep_their_own_titles() {
+        let p = SmsDisplay { address: "B".into(), name: Some("".into()), business: Some("AC ME".into()), group: None };
+        let q = SmsDisplay { address: "A".into(), name: Some(" Lee".into()), business: Some("X".into()), group: None };
+        assert_eq!(sms_caption(vec![], None, false).title, "Unknown");
+        assert_eq!(sms_caption(vec![p.clone()], None, false).title, "AC ME");
+        assert_eq!(sms_caption(vec![p.clone(), q], None, false).title, "AC, ");
+        let group = SmsDisplay { group: Some("notice".into()), business: None, ..p };
+        assert_eq!(sms_caption(vec![group.clone()], None, false), SmsCaption { title: "Group chat".into(), people: "B".into(), group: true });
+        assert_eq!(sms_caption(vec![group], Some("".into()), false).title, "");
+        assert_eq!(sms_heard(Some("  word  ".into())).as_deref(), Some("  word  "));
+        assert_eq!(sms_heard(Some("\u{feff} ".into())), None);
+        assert_eq!(sms_channel_label("channel", false, Some("title")), "channel");
+        assert_eq!(sms_channel_label("channel", true, Some("")), "");
+    }
+
+    #[test]
+    fn media_handles_never_replace_a_newer_request() {
+        use SmsPartResult::*;
+        use SmsPartSource::*;
+        assert_eq!(sms_part_source(true, true, true), Held);
+        assert_eq!(sms_part_source(false, true, true), Visible);
+        assert_eq!(sms_part_source(false, false, true), Draft);
+        assert_eq!(sms_part_source(false, false, false), Phone);
+        assert!(!sms_part_present(None) && !sms_part_present(Some(0)) && sms_part_present(Some(1)));
+        assert_eq!(sms_part_result(3, true, false), Retry);
+        assert_eq!(sms_part_result(3, false, false), Leave);
+        assert_eq!(sms_part_result(3, true, true), Weigh);
+        assert_eq!(sms_part_result(-3, true, true), Leave);
+        assert_eq!(sms_preview_head(true), Some(64));
+        assert_eq!(sms_preview_head(false), None);
+        assert!(!sms_video_missing(true, 0) && !sms_video_missing(false, 1) && sms_video_missing(false, 0));
+        assert_eq!(sms_record_seconds(false, Some(10)), None);
+        assert_eq!(sms_record_seconds(true, None), Some(60));
+        assert_eq!(sms_record_seconds(true, Some(-1)), Some(-1));
+        assert!(sms_copy_needed("content://some/file") && !sms_copy_needed("/file"));
+    }
+}

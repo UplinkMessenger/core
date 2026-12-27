@@ -124,7 +124,7 @@ fn player_types_and_ram_placement_match_the_device() {
 fn retries_belong_to_the_fetch_and_a_seek_drops_them() {
     let mut device = crate::running::tests::Device::new([]);
     device.turn(|core| {
-        stream_begin(core, 1, 1003, 10, 8, 160, &[], 0).unwrap();
+        stream_begin(core, 1, StreamConfig { size: 1003, chunk: 10, lot: 8, ahead: 160 }, &[], 0).unwrap();
         let f = stream_need(core, 1, 0, 0).unwrap().fetch.unwrap();
         assert_eq!(f.length, 26);
         assert_eq!(stream_retry(core, 1, f.number, 0), Some(400));
@@ -172,7 +172,7 @@ fn assembly_uses_the_same_slots_and_lengths_as_playback() {
 fn the_first_missing_chunk_follows_the_contiguous_prefix() {
     let mut core = Core::default();
     let index = [0i32, 3, -1, 1, -1].into_iter().flat_map(i32::to_le_bytes).collect::<Vec<_>>();
-    let opened = stream_begin(&mut core, 1, 41, 10, 16, 10, &index, 40).unwrap();
+    let opened = stream_begin(&mut core, 1, StreamConfig { size: 41, chunk: 10, lot: 16, ahead: 10 }, &index, 40).unwrap();
     assert_eq!(opened.view.missing, Some(2));
     for (first, missing) in [(2, Some(4)), (4, None)] {
         let fetch = stream_need(&mut core, 1, first, 4).unwrap().fetch.unwrap();

@@ -69,12 +69,12 @@ pub struct Filter<'a> {
     not: Vec<String>,
 }
 
+pub(super) fn terms(all: &str) -> Vec<String> {
+    lower(all).split([',', '،', '、', '，']).map(units::trim).filter(|it| !it.is_empty()).map(str::to_owned).collect()
+}
+
 impl<'a> Filter<'a> {
     pub fn new(options: &'a Options, now: i64) -> Self {
-        let terms = |all: &str| {
-            let all = lower(all);
-            all.split([',', '،', '、', '，']).map(units::trim).filter(|it| !it.is_empty()).map(str::to_owned).collect()
-        };
         Self {
             options,
             since: (options.hours > 0).then(|| now - options.hours * HOUR),
@@ -91,7 +91,7 @@ impl<'a> Filter<'a> {
             && self.since.is_none_or(|at| card.last >= at)
     }
 
-    fn matches(&self, it: Item) -> bool {
+    pub(super) fn matches(&self, it: Item) -> bool {
         if self.since.is_some_and(|at| it.line.at < at) {
             return false;
         }
@@ -291,8 +291,43 @@ fn link_in(text: &str) -> Option<&str> {
     if url.ends_with(')') && url.matches(')').count() > url.matches('(').count() {
         url = &url[..url.len() - 1];
     }
-    let host = url.split_once("://")?.1.split(['/', '?', '#', '\\']).next()?;
-    (!host.is_empty() && !host.starts_with(':') && !host.contains('@')).then_some(url)
+    let authority = url.split_once("://")?.1.split(['/', '?', '#', '\\']).next()?;
+    // As with Uri.tryParse, an empty user name is fine. A non-empty one
+    // isn't. Keep the exact original spelling as the grouping key.
+    let host = authority.strip_prefix('@').unwrap_or(authority);
+    if host.is_empty() || host.contains('@') {
+        return None;
+    }
+    let port = if let Some(ip) = host.strip_prefix('[') {
+        let (ip, tail) = ip.split_once(']')?;
+        // A link-local address can carry its interface after a percent sign.
+        ip.split('%').next()?.parse::<std::net::Ipv6Addr>().ok()?;
+        if tail.is_empty() { "" } else { tail.strip_prefix(':')? }
+    } else {
+        if host.starts_with(':') || host.contains(['[', ']']) {
+            return None;
+        }
+        host.split_once(':').map_or("", |(_, port)| port)
+    };
+    // This classifies text, without dialing the address. The URI parser
+    // accepts an omitted port or an integer, even outside the TCP range.
+    let number = port.strip_prefix(['+', '-']).unwrap_or(port);
+    let valid = match number.strip_prefix("0x").or_else(|| number.strip_prefix("0X")) {
+        Some(hex) => !hex.is_empty() && hex.bytes().all(|c| c.is_ascii_hexdigit()),
+        None => !number.is_empty() && number.bytes().all(|c| c.is_ascii_digit()),
+    };
+    (port.is_empty() || valid).then_some(url)
+}
+
+#[test]
+fn echo_links_preserve_the_typed_url_and_reject_malformed_authorities() {
+    for host in ["host:abc", "user@host", "user:pass@host", "[invalid]", "host:1:2", ":80", "[::1]bad", "host:-"] {
+        assert_eq!(link_in(&format!("https://{host}/path")), None, "{host}");
+    }
+    for host in ["EXAMPLE.net", "host:", "host:80000", "host:-1", "host:0xB", "[::1]:443", "[fe80::1%25eth0]", "@host"] {
+        let url = format!("https://{host}/wiki(A)?t=A#X");
+        assert_eq!(link_in(&format!("{url}).")), Some(url.as_str()), "{host}");
+    }
 }
 
 /// A message that was answered, and the answers to it, each with all that came of it.

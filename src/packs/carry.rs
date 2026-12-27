@@ -69,7 +69,7 @@ fn rows(connections: &[CarriedConnection], services: &[PortableService], matches
         .enumerate()
         .map(|(index, it)| {
             let network = services.iter().enumerate().find(|(_, n)| n.id == it.network);
-            let available = network.filter(|(_, n)| !(n.soon || n.state == "unavailable" && !n.wanting && !n.fetching));
+            let available = network.filter(|(_, n)| !n.soon && (n.state != "unavailable" || n.wanting || n.fetching));
             let status = match available {
                 None => "absent",
                 Some((_, n)) => match matches.iter().find(|m| m.id == it.name).map(|m| m.connected) {

@@ -11,6 +11,31 @@ names! {
 }
 
 wire! {
+    /// Services and presentation settings at startup.
+    pub struct DeskLaunch<'a> {
+        pub alone: bool,
+        pub own: bool,
+        pub phone: bool,
+        pub initial: &'a str,
+        pub mac: bool,
+        pub ios: bool,
+        pub splash: bool,
+        pub motion: &'a str,
+        pub username: &'a str,
+    }
+    /// Current pairing and account status when choosing the home screen.
+    pub struct DeskHomeState<'a> {
+        pub phase: Option<&'a str>,
+        pub phone: bool,
+        pub standalone: bool,
+        pub paired: bool,
+        pub own: bool,
+        pub signed_in: bool,
+        pub offered: Option<bool>,
+        pub ended: bool,
+        pub texts: bool,
+        pub named: bool,
+    }
     pub struct DeskSchedule {
         pub services:Vec<DeskLocalService>,
         pub first:bool,
@@ -58,8 +83,9 @@ calls! {
         pub fn desk_review_allowed(review:bool, mac:bool, adopted:bool, vault:bool, default_dir:bool) -> bool {
             review && mac && !adopted && !vault && default_dir
         }
-        pub fn desk_schedule(alone:bool, own:bool, phone:bool, initial:&str, mac:bool, ios:bool, splash:bool, motion:&str, username:&str) -> DeskSchedule {
+        pub fn desk_schedule(launch: DeskLaunch<'_>) -> DeskSchedule {
             use DeskLocalService::*;
+            let DeskLaunch { alone, own, phone, initial, mac, ios, splash, motion, username } = launch;
             let mut services=vec![];
             if alone {
                 services.push(People);
@@ -72,8 +98,9 @@ calls! {
             let pace=mac && !first && splash && motion!="off" && !(alone && username.is_empty());
             DeskSchedule {services,first,pace,spacing:if ios {0} else if pace {500} else {300},games:if pace {6} else {1},folders:3,packs:5}
         }
-        pub fn desk_destination(phase:Option<&str>, phone:bool, standalone:bool, paired:bool, own:bool, signed_in:bool, offered:Option<bool>, ended:bool, texts:bool, named:bool) -> DeskHomeChoice {
+        pub fn desk_destination(state: DeskHomeState<'_>) -> DeskHomeChoice {
             use DeskDestination::*;
+            let DeskHomeState { phase, phone, standalone, paired, own, signed_in, offered, ended, texts, named } = state;
             let dismiss=phase==Some("done");
             let linked=phone && (phase.is_none() || dismiss);
             let destination=if !standalone {
@@ -137,13 +164,25 @@ mod tests {
     #[test]
     fn people_and_optional_services_keep_the_recorded_launch_order() {
         use DeskLocalService::*;
-        let cold = desk_schedule(true, false, true, "account", true, false, true, "on", "reader");
+        let mac = DeskLaunch {
+            alone: true,
+            own: false,
+            phone: true,
+            initial: "account",
+            mac: true,
+            ios: false,
+            splash: true,
+            motion: "on",
+            username: "reader",
+        };
+        let cold = desk_schedule(mac.clone());
         assert_eq!(cold.services, [People, PhoneAccount, Wake]);
         assert_eq!((cold.first, cold.spacing, cold.games, cold.folders, cold.packs), (true, 300, 1, 3, 5));
-        let warm = desk_schedule(false, true, true, "", true, false, true, "on", "");
+        let warm = desk_schedule(DeskLaunch { alone: false, own: true, initial: "", username: "", ..mac });
         assert_eq!(warm.services, [PairedSpaces, OwnFriends, Handover, Wake]);
         assert_eq!((warm.pace, warm.spacing, warm.games), (true, 500, 6));
-        let paired = desk_schedule(false, false, true, "", false, true, false, "off", "");
+        let paired =
+            desk_schedule(DeskLaunch { alone: false, initial: "", mac: false, ios: true, splash: false, motion: "off", username: "", ..mac });
         assert_eq!(paired.services, [PairedSpaces, PhoneFriends, Handover]);
         assert_eq!(paired.spacing, 0);
     }
@@ -151,13 +190,26 @@ mod tests {
     #[test]
     fn destinations_track_adoption_and_account_prompts() {
         use DeskDestination::*;
-        assert_eq!(desk_destination(None, true, false, true, true, false, None, false, false, false).destination, Wait);
-        let ready = desk_destination(Some("done"), true, false, true, true, false, Some(false), false, false, false);
+        let paired = DeskHomeState {
+            phase: None,
+            phone: true,
+            standalone: false,
+            paired: true,
+            own: true,
+            signed_in: false,
+            offered: None,
+            ended: false,
+            texts: false,
+            named: false,
+        };
+        assert_eq!(desk_destination(paired.clone()).destination, Wait);
+        let ready = desk_destination(DeskHomeState { phase: Some("done"), offered: Some(false), ..paired });
         assert_eq!((ready.dismiss, ready.destination), (true, Offer));
-        assert_eq!(desk_destination(None, true, true, false, true, true, None, true, false, true).destination, Restart);
-        assert_eq!(desk_destination(None, false, true, false, true, true, None, false, true, true).destination, Removed);
-        assert_eq!(desk_destination(None, true, true, false, true, true, None, false, false, true).destination, Added);
-        assert_eq!(desk_destination(None, false, true, false, true, true, None, false, false, false).destination, Welcome);
+        let alone = DeskHomeState { standalone: true, paired: false, signed_in: true, named: true, ..paired };
+        assert_eq!(desk_destination(DeskHomeState { ended: true, ..alone }).destination, Restart);
+        assert_eq!(desk_destination(DeskHomeState { phone: false, texts: true, ..alone }).destination, Removed);
+        assert_eq!(desk_destination(alone.clone()).destination, Added);
+        assert_eq!(desk_destination(DeskHomeState { phone: false, named: false, ..alone }).destination, Welcome);
     }
     #[test]
     fn a_failed_start_does_not_swallow_the_next_connection() {

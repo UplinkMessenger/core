@@ -1,5 +1,6 @@
 //! What the app's Dart did before the core had its files (vectors/shared_files_v1.json), done again, and each rule that a
 //! recording does not show, in its own words.
+mod choices;
 mod odd;
 mod relay;
 mod replayed;

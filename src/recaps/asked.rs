@@ -172,7 +172,7 @@ pub struct Text<'a> {
 /// address and name. None where there is too little to sum up: a short one is shown itself.
 pub fn unread(texts: &[Text], people: &[(&str, &str)]) -> Option<String> {
     let run: Vec<_> = texts.iter().take(MOST).take_while(|text| !text.mine).filter(|text| !units::trim(text.body).is_empty()).collect();
-    if run.is_empty() || run.len() == 1 && units::length(units::trim(run[0].body)) < 180 {
+    if !super::day::worth(run.len(), run.iter().map(|text| units::length(units::trim(text.body)))) {
         return None;
     }
     let known = |name: &str| Some(units::trim(name).to_owned()).filter(|name| !name.is_empty());

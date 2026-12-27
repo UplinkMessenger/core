@@ -75,7 +75,7 @@ fn judge(status: i64, passed: Option<&str>) -> Verdict {
 }
 
 fn retry(failures: u32) -> i64 {
-    (15 * SECOND << failures.saturating_sub(1).min(6)).min(600 * SECOND)
+    ((15 * SECOND) << failures.saturating_sub(1).min(6)).min(600 * SECOND)
 }
 
 struct Queue {
@@ -295,6 +295,20 @@ wire! {
         pub body: String,
         pub urgent: bool,
     }
+    pub struct UsageEvent<'a> {
+        pub clock: UsageClock,
+        pub name: &'a str,
+        pub props: &'a str,
+        pub device: &'a str,
+        pub now: i64,
+        pub timestamp: &'a str,
+        pub owner: &'a str,
+        pub id: &'a str,
+        pub session: &'a str,
+        pub acknowledged: &'a str,
+        pub pending: Vec<&'a str>,
+        pub priorities: Vec<bool>,
+    }
     pub struct UsageAdded {
         pub clock: UsageClock,
         pub row: UsageRow,
@@ -366,10 +380,8 @@ calls! {
             queue.events.extend(pending.and_then(Json::read));
             queue.permission_changed(granted, contacts)
         }
-        pub fn usage_add(
-            clock: UsageClock, name: &str, props: &str, device: &str, now: i64, timestamp: &str, owner: &str, id: &str,
-            session: &str, acknowledged: &str, pending: Vec<&str>, priorities: Vec<bool>,
-        ) -> Option<UsageAdded> {
+        pub fn usage_add(event: UsageEvent) -> Option<UsageAdded> {
+            let UsageEvent { clock, name, props, device, now, timestamp, owner, id, session, acknowledged, pending, priorities } = event;
             let mut queue = Queue::resume(clock, pending);
             queue.acknowledged = Json::read(acknowledged)?.into_map();
             let device = Json::read(device)?.into_map();

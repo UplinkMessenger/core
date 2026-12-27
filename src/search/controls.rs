@@ -4,7 +4,32 @@ use super::{SavedSearch, SearchTrigger};
 use crate::{calls, text::units, wire};
 use std::collections::HashSet;
 
+const CONTACTS: usize = 8;
+
 wire! {
+    pub struct PaletteLimits {
+        pub recent: u32,
+        pub people: u32,
+        pub messages: u32,
+        pub letters: u32,
+        pub contacts: u32,
+        pub wait: u32,
+    }
+    pub struct PalettePeople {
+        pub friends: Vec<u32>,
+        pub contacts: Vec<u32>,
+    }
+
+    pub struct PalettePanel<'a> {
+        pub panel: &'a str,
+        pub scoped: bool,
+        pub local: bool,
+        pub filters: bool,
+        pub collection: bool,
+        pub advanced: bool,
+        pub all: bool,
+        pub typed: bool,
+    }
     pub struct PaletteQuestion {
         pub ask: bool,
         pub rows: bool,
@@ -45,14 +70,6 @@ pub(super) fn manual_only(scoped: bool, deep: bool) -> bool {
     scoped || deep
 }
 
-fn question(panel: &str, scoped: bool, local: bool, filters: bool, collection: bool, advanced: bool, all: bool, typed: bool) -> PaletteQuestion {
-    let trying = matches!(panel, "preview" | "enable");
-    let picking = panel == "picker";
-    let narrowed = !panel.is_empty() || scoped || filters || collection;
-    let ask = if panel.is_empty() { advanced && (narrowed || !all || typed) } else { !local && (trying || picking) };
-    PaletteQuestion { ask, rows: ask && !narrowed && all, trying, picking }
-}
-
 fn tags(labels: Vec<String>, selected: Vec<String>, typed: &str) -> Vec<PaletteTag> {
     let name = units::trim(typed);
     let mut seen = HashSet::new();
@@ -78,6 +95,23 @@ fn needle<'a>(original: Option<&'a str>, typed: &'a str) -> &'a str {
 
 calls! {
     now {
+        pub fn palette_limits() -> PaletteLimits {
+            PaletteLimits { recent: 7, people: 60, messages: 5, letters: 2, contacts: CONTACTS as u32, wait: 150 }
+        }
+        /// Classic matches a contact by username or phone number and takes eight
+        /// new people. The preview examines the first eight exact addresses.
+        pub fn palette_people(written: Vec<String>, friends: Vec<String>, contacts: Vec<String>, preview: bool) -> PalettePeople {
+            let key = |s: &str| {
+                if preview { s.to_owned() } else if s.starts_with('@') { s.to_lowercase() } else { super::people::last_ten(s) }
+            };
+            let mut taken: HashSet<_> = written.iter().map(|s| key(s)).collect();
+            let mut add = |(i, s): (usize, &String)| (!s.is_empty() && taken.insert(key(s))).then_some(i as u32);
+            let friends = friends.iter().enumerate().filter_map(&mut add).collect();
+            let count = if preview { CONTACTS } else { contacts.len() };
+            let contacts = contacts.iter().enumerate().take(count).filter_map(add).take(CONTACTS).collect();
+            PalettePeople { friends, contacts }
+        }
+
         pub fn palette_prefixes() -> Vec<String> {
             Field::TYPED.iter().map(|(_, name)| (*name).into()).collect()
         }
@@ -89,17 +123,13 @@ calls! {
             }
             .into()
         }
-        pub fn palette_question(
-            panel: &str,
-            scoped: bool,
-            local: bool,
-            filters: bool,
-            collection: bool,
-            advanced: bool,
-            all: bool,
-            typed: bool,
-        ) -> PaletteQuestion {
-            question(panel, scoped, local, filters, collection, advanced, all, typed)
+        pub fn palette_question(state: PalettePanel) -> PaletteQuestion {
+            let PalettePanel { panel, scoped, local, filters, collection, advanced, all, typed } = state;
+            let trying = matches!(panel, "preview" | "enable");
+            let picking = panel == "picker";
+            let narrowed = !panel.is_empty() || scoped || filters || collection;
+            let ask = if panel.is_empty() { advanced && (narrowed || !all || typed) } else { !local && (trying || picking) };
+            PaletteQuestion { ask, rows: ask && !narrowed && all, trying, picking }
         }
         pub fn palette_controls(
             kind: SearchKind,
@@ -111,7 +141,7 @@ calls! {
             saved: u32,
         ) -> PaletteControls {
             use SearchField::*;
-            let fields = [From, Place, Tag, Has, When].into_iter().filter(|&field| !(scoped && field == Place) && !filters.contains(&field)).collect();
+            let fields = [From, Place, Tag, Has, When].into_iter().filter(|&field| !(filters.contains(&field) || scoped && field == Place)).collect();
             let counts = !home && !collection;
             let show = matches!(kind, SearchKind::All | SearchKind::Actions) && !scoped && filters.is_empty() && !collection;
             PaletteControls {
@@ -182,6 +212,24 @@ mod tests {
     use super::*;
     use crate::json::Json;
     #[test]
+    fn phone_contacts_and_friends_match_each_palette() {
+        let data = Json::read(include_str!("../../vectors/plugin_mount_v1.json")).unwrap();
+        for row in data.get("addresses").unwrap().list().unwrap() {
+            let [written, friends, contacts, offered, shown, preview] = row.list().unwrap() else { panic!() };
+            let texts = |it: &Json| it.list().unwrap().iter().map(|v| v.str().unwrap().to_owned()).collect::<Vec<_>>();
+            let select = |it: &Json, indices: Vec<u32>| {
+                let words = texts(it);
+                indices.into_iter().map(|i| words[i as usize].clone()).collect::<Vec<_>>()
+            };
+            let classic = palette_people(texts(written), texts(friends), texts(contacts), false);
+            assert_eq!(select(friends, classic.friends), texts(offered));
+            assert_eq!(select(contacts, classic.contacts), texts(shown));
+            let panel = palette_people(texts(written), vec![], texts(contacts), true);
+            assert_eq!(select(contacts, panel.contacts), texts(preview));
+        }
+    }
+
+    #[test]
     fn saved_scopes_and_picker_text_replay() {
         let data = Json::read(include_str!("../../vectors/plugin_ui_v1.json")).unwrap();
         let cases = ["", "tag:", "tag: ", "tag:review", "from:m tag:", "tag:🪴:"];
@@ -204,7 +252,16 @@ mod tests {
             let [name, recorded] = row.list().unwrap() else { panic!() };
             for (i, expected) in recorded.str().unwrap().chars().enumerate() {
                 let panel = name.str().unwrap();
-                let plan = question(panel, i & 1 != 0, i & 3 == 3, i & 4 != 0, i & 8 != 0, i & 16 != 0, i & 32 == 0, i & 64 != 0);
+                let plan = palette_question(PalettePanel {
+                    panel,
+                    scoped: i & 1 != 0,
+                    local: i & 3 == 3,
+                    filters: i & 4 != 0,
+                    collection: i & 8 != 0,
+                    advanced: i & 16 != 0,
+                    all: i & 32 == 0,
+                    typed: i & 64 != 0,
+                });
                 let actual = if !plan.ask {
                     '-'
                 } else if plan.rows {

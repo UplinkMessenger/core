@@ -80,12 +80,45 @@ fn pictures_and_stand_ins() {
 }
 
 #[test]
+fn androids_flat_google_fields_still_decode_in_order() {
+    use super::bridge::GmNoticeHeader;
+    use crate::wire::{In, Out, Put, Take};
+
+    let mut out = Out::default();
+    Some("shortcut").put(&mut out);
+    "tag".put(&mut out);
+    "id".put(&mut out);
+    Some("Kim").put(&mut out);
+    out.0.extend([1, 0, 1]);
+    7_i64.put(&mut out);
+    let mut input = In::new(&out.0);
+    let header = GmNoticeHeader::take(&mut input).unwrap();
+    assert!(input.finished());
+    assert_eq!((header.shortcut, header.fallback, header.key, header.title), (Some("shortcut"), "tag", "id", Some("Kim")));
+    assert_eq!((header.flagged, header.known_group, header.redacted, header.posted), (true, false, true, 7));
+
+    let mut out = Out(vec![1, 0, 0, 1]);
+    for time in [3_i64, 4, 5, 6] {
+        time.put(&mut out);
+    }
+    out.0.push(1);
+    let mut input = In::new(&out.0);
+    let news = GmNewsInput::take(&mut input).unwrap();
+    assert!(input.finished());
+    assert_eq!((news.fresh, news.outgoing, news.read, news.live), (true, false, false, true));
+    assert_eq!((news.time, news.before, news.read_here, news.now, news.changed), (3, 4, 5, 6, true));
+}
+
+#[test]
 fn old_history_does_not_unarchive() {
-    let sync = |before, read_here| gm_news(true, false, false, false, 1, before, read_here, 2, false);
+    let history = GmNewsInput {
+        fresh: true, outgoing: false, read: false, live: false, time: 1, before: 0, read_here: 0, now: 2, changed: false,
+    };
+    let sync = |before, read_here| gm_news(GmNewsInput { before, read_here, ..history });
     assert!(!sync(0, 0).unarchive);
     assert!(!sync(1, 1).unarchive);
     assert!(sync(1, 0).unarchive);
-    assert!(gm_news(true, false, true, true, 1, 0, 0, 5 * MINUTE, true).alert);
+    assert!(gm_news(GmNewsInput { read: true, live: true, now: 5 * MINUTE, changed: true, ..history }).alert);
 }
 
 #[test]
@@ -153,10 +186,14 @@ fn a_single_visible_member_does_not_make_a_known_group_direct() {
         mime: Some("IMAGE/PNG".into()),
         uri: None,
     };
-    let note = gm_notification(vec![m.clone()], Some("shortcut"), "tag", "id", None, false, true, false, 7).unwrap();
+    let header = GmNoticeHeader {
+        shortcut: Some("shortcut"), fallback: "tag", key: "id", title: None,
+        flagged: false, known_group: true, redacted: false, posted: 7,
+    };
+    let note = gm_notification(vec![m.clone()], header.clone()).unwrap();
     assert!(note.group && note.lines[0].text.is_empty());
     assert_eq!(note.conversation, "gm:unverified:id");
-    let redacted = gm_notification(vec![m], None, "tag", "id", None, false, false, true, 7).unwrap();
+    let redacted = gm_notification(vec![m], GmNoticeHeader { shortcut: None, known_group: false, redacted: true, ..header }).unwrap();
     assert!(redacted.lines.is_empty() && redacted.addresses.is_empty());
     assert_eq!(gm_beside(vec!["5555555"], false, false, false, false, true), GmDelivery::Unavailable);
 }

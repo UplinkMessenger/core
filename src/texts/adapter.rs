@@ -3,6 +3,7 @@
 use crate::files::is_hex;
 use crate::helpers::google::threads::gm_placeholder;
 use crate::shared_files::engine::file_type;
+use crate::text::units;
 use crate::{calls, names, wire};
 
 names! {
@@ -53,6 +54,7 @@ wire! {
         pub files:bool,
         pub wide:bool,
         pub system:String,
+        pub native_android:bool,
     }
     pub struct SmsHost {
         pub texts:bool,
@@ -63,6 +65,8 @@ wire! {
         pub files:bool,
         pub computer:bool,
         pub android:bool,
+        pub local:bool,
+        pub screen:bool,
     }
 }
 
@@ -78,7 +82,7 @@ calls! {
             !addresses.into_iter().any(gm_placeholder)
         }
         pub fn sms_group_selected(id:&str) -> bool {
-            !id.trim().is_empty()
+            !units::trim(id).is_empty()
         }
         pub fn sms_media(mime:&str, name:Option<&str>, heic:bool) -> SmsMedia {
             let name=name.unwrap_or_default();
@@ -129,6 +133,7 @@ calls! {
                 calls:!source.browser || source.calls,files:!source.browser || source.files,
                 computer:source.remote && (source.wide || matches!(source.system.as_str(),"macos"|"windows"|"linux")),
                 android:!source.remote && source.system=="android",
+                local:!source.remote,screen:!source.remote && source.native_android,
             }
         }
         pub fn sms_record_voice(remote:bool,system:&str,linux:bool) -> bool {
@@ -174,6 +179,8 @@ mod tests {
         assert_eq!(sms_google_group(vec![p(Some("id")), p(Some("id"))]), Some("id".into()));
         assert!(!sms_direct(vec!["A", " user@RCS.GOOGLE.COM "]));
         assert!(!sms_group_selected("  "));
+        assert!(!sms_group_selected("\u{feff} "));
+        assert!(!sms_direct(vec!["group@rcs.google.com\u{feff}"]));
     }
     #[test]
     fn recorded_media_and_access() {

@@ -47,6 +47,14 @@ names! {
 }
 
 wire! {
+    /// What one end says about itself when opening a line. Keep this order:
+    /// Android's DeskSession writes these four fields after the line number.
+    pub struct PairEndpoint<'a> {
+        pub local: bool,
+        pub name: &'a str,
+        pub app: &'a str,
+        pub how: &'a str,
+    }
     /// The state of a single connection. The code is shown only while both sides are comparing it.
     pub struct PairState {
         pub id:String,
@@ -101,7 +109,8 @@ struct Line {
 }
 
 impl Line {
-    fn new(phone: bool, local: bool, name: &str, app: &str, how: &str, now: i64) -> Self {
+    fn new(phone: bool, endpoint: PairEndpoint<'_>, now: i64) -> Self {
+        let PairEndpoint { local, name, app, how } = endpoint;
         Self {
             phone,
             local,
@@ -140,9 +149,7 @@ impl Line {
     }
 
     fn until(&self) -> Option<i64> {
-        let next = if !self.state.live {
-            Some(self.hello_until)
-        } else if self.phone && self.local {
+        let next = if !self.state.live || self.phone && self.local {
             Some(self.hello_until)
         } else if !self.phone && !self.state.pairing {
             Some(self.ping)
@@ -441,8 +448,8 @@ calls! {
             Some(json!({"text":o.as_text(false),"link":o.as_text(true),"name":o.name.as_str(),"mode":o.mode.as_str(),"relay":o.relay.as_str(),"channel":Json::read(&relay)?,"until":p.until}).to_string())
         }
         /// Opens the computer's end. No saved key means this is the offer on screen.
-        pub fn pair_dial(core: &mut Core, line: u32, local: bool, name: &str, app: &str, how: &str, key: Option<&[u8]>, link: Option<&[u8]>) -> PairStep {
-            let mut it = Line::new(false, local, name, app, how, core.now);
+        pub fn pair_dial(core: &mut Core, line: u32, endpoint: PairEndpoint<'_>, key: Option<&[u8]>, link: Option<&[u8]>) -> PairStep {
+            let mut it = Line::new(false, endpoint, core.now);
             let mut m = json!({"v":1});
             if let Some(key) = key {
                 let under = link.unwrap_or(key);
@@ -469,10 +476,7 @@ calls! {
         pub fn pair_admit(
             core: &mut Core,
             line: u32,
-            local: bool,
-            name: &str,
-            app: &str,
-            how: &str,
+            endpoint: PairEndpoint<'_>,
             frame: &[u8],
             key: Option<&[u8]>,
             under: Option<&[u8]>,
@@ -488,12 +492,12 @@ calls! {
                 if link.is_none() && key != Some(under) {
                     return PairStep::refuse("unknown");
                 }
-                return pair_accept(core, line, local, name, app, how, frame, key, link, None);
+                return pair_accept(core, line, endpoint, frame, key, link, None);
             }
             let Some((key, public)) = key.zip(public).filter(|(k, p)| k.len() == 32 && crate::crypto::p256::public_point(p).is_some()) else {
                 return PairStep::refuse("unknown");
             };
-            let mut it = Line::new(true, local, name, app, how, core.now);
+            let mut it = Line::new(true, endpoint, core.now);
             it.state.id = m.get_str("id").unwrap_or_default().into();
             it.state.pairing = true;
             it.expires = Some(core.now.saturating_add(10 * MINUTE));
@@ -521,10 +525,7 @@ calls! {
         pub fn pair_accept(
             core: &mut Core,
             line: u32,
-            local: bool,
-            name: &str,
-            app: &str,
-            how: &str,
+            endpoint: PairEndpoint<'_>,
             frame: &[u8],
             key: Option<&[u8]>,
             link: Option<&[u8]>,
@@ -535,7 +536,7 @@ calls! {
                 return PairStep::refuse("version");
             }
             let who = m.get_str("id").unwrap_or_default();
-            let mut it = Line::new(true, local, name, app, how, core.now);
+            let mut it = Line::new(true, endpoint, core.now);
             let mut back = outside::keys(&it.nonce, &it.own).expect("new key");
             it.state.id = who.into();
             if m.get("pair").and_then(Json::bool) == Some(true) {
