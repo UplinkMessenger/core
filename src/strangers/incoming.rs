@@ -1,0 +1,206 @@
+//! The rules applied to a batch of messages and exported to the phone for use while the app is closed.
+use super::codes::code;
+use super::kinds::{self, KindChoice, KindChoices, TextKind};
+use super::spam::{self, SpamChoices, SpamSign, SpamVerdict};
+use crate::json::{Json, Map};
+use crate::running::Kept;
+use crate::text::units;
+use crate::{calls, json, wire};
+use std::collections::{HashMap, HashSet};
+
+wire! {
+    pub struct ClassificationRules {
+        pub codes: bool,
+        pub kinds: bool,
+        pub spam: bool,
+        pub choices: Vec<Kept>,
+    }
+    pub struct ClassifyText<'a> {
+        pub thread: i64,
+        pub senders: Vec<&'a str>,
+        pub text: &'a str,
+        pub contact: bool,
+        pub group: bool,
+        pub outgoing: Option<bool>,
+    }
+    pub struct ClassifiedText {
+        pub code: Option<String>,
+        pub kind: Option<TextKind>,
+        pub spam: Option<SpamVerdict>,
+    }
+    pub struct TextSection {
+        pub id: String,
+        pub filter: bool,
+        pub hidden: bool,
+    }
+    pub struct TextFiling {
+        pub thread: i64,
+        pub section: String,
+    }
+    pub struct IncomingEffects {
+        pub mute: bool,
+        pub read: bool,
+    }
+    pub struct SpamSenders {
+        pub keep: String,
+        pub drop_from: String,
+    }
+}
+
+struct Choices<'a>(HashMap<&'a str, &'a str>);
+
+impl<'a> Choices<'a> {
+    fn new(all: &'a [Kept]) -> Self {
+        Self(all.iter().filter(|it| !it.value.is_empty()).map(|it| (it.name.as_str(), it.value.as_str())).collect())
+    }
+
+    fn flag(&self, key: &str) -> bool {
+        self.0.get(key).is_none_or(|v| *v == "on")
+    }
+
+    fn words(&self, key: &str) -> Vec<&'a str> {
+        self.0.get(key).into_iter().flat_map(|s| s.split([',', '\n'])).map(units::trim).filter(|s| !s.is_empty()).collect()
+    }
+
+    fn kinds(&self) -> KindChoices<'a> {
+        let on = TextKind::ALL
+            .iter()
+            .filter_map(|&kind| {
+                let id = format!("{kind:?}").to_ascii_lowercase();
+                self.flag(&format!("plugin_kinds_kind_{id}")).then(|| KindChoice { kind, words: self.words(&format!("plugin_kinds_words_{id}")) })
+            })
+            .collect();
+        let lesser = match self.0.get("plugin_kinds_level").copied() {
+            Some("relaxed") => 0,
+            Some("strict") => 1,
+            _ => 2,
+        };
+        KindChoices { on, lesser, spam_first: self.flag("plugin_kinds_spam_first") }
+    }
+
+    fn spam(&self) -> SpamChoices<'a> {
+        let level = self.0.get("plugin_spam_level").copied();
+        let allows = !matches!(level, Some("strict" | "strictest"));
+        SpamChoices {
+            off: SpamSign::ALL.iter().copied().filter(|s| !self.flag(&format!("plugin_spam_rule_{s:?}").to_ascii_lowercase())).collect(),
+            signs: match level {
+                Some("relaxed") => 3,
+                Some("strictest") => 1,
+                _ => 2,
+            },
+            spare_codes: allows && self.flag("plugin_spam_codes_lenient"),
+            spare_short_codes: allows && self.flag("plugin_spam_short_lenient"),
+            strong_double: self.flag("plugin_spam_strong_double"),
+            always_words: self.words("plugin_spam_always_words"),
+            never_words: self.words("plugin_spam_never_words"),
+            always_senders: self.words("plugin_spam_always_senders"),
+            never_senders: self.words("plugin_spam_never_senders"),
+        }
+    }
+
+    fn hidden(&self, section: &TextSection) -> bool {
+        section.filter && self.0.get(format!("filter_{}", section.id).as_str()).map_or(section.hidden, |v| *v != "on")
+    }
+}
+
+fn classify(rules: &ClassificationRules, texts: Vec<ClassifyText>) -> Vec<ClassifiedText> {
+    let prefs = Choices::new(&rules.choices);
+    let kinds = rules.kinds.then(|| prefs.kinds());
+    let spam = rules.spam.then(|| prefs.spam());
+    let groups = [prefs.flag("plugin_kinds_groups"), prefs.flag("plugin_spam_groups")];
+    let networks = [prefs.flag("plugin_kinds_networks"), prefs.flag("plugin_spam_networks")];
+    texts
+        .into_iter()
+        .map(|it| {
+            let check = |i: usize| !it.contact && it.outgoing != Some(true) && (!it.group || groups[i]) && (it.thread > -(1 << 40) || networks[i]);
+            let code = rules.codes.then(|| code(it.text)).flatten();
+            let kind = kinds.as_ref().filter(|_| check(0)).and_then(|choices| kinds::kind(it.text, &it.senders, choices));
+            let spam = spam.as_ref().filter(|_| check(1)).map(|choices| spam::judge(it.text, &it.senders, choices)).filter(|verdict| verdict.spam);
+            ClassifiedText { code, kind, spam }
+        })
+        .collect()
+}
+
+fn notification(rules: &ClassificationRules, sections: &[TextSection], filed: &[TextFiling]) -> String {
+    let prefs = Choices::new(&rules.choices);
+    let ids = sections.iter().map(|s| s.id.as_str()).collect::<HashSet<_>>();
+    let hidden = sections.iter().filter(|s| prefs.hidden(s)).map(|s| s.id.as_str()).collect::<HashSet<_>>();
+    let kinds = rules.kinds.then(|| {
+        let all = prefs.kinds();
+        let list = all
+            .on
+            .into_iter()
+            .map(|it| {
+                let id = format!("{:?}", it.kind).to_ascii_lowercase();
+                json!({"id": id.as_str(), "hide": hidden.contains(id.as_str()), "words": it.words})
+            })
+            .collect::<Vec<_>>();
+        json!({"groups": prefs.flag("plugin_kinds_groups"),"networks": prefs.flag("plugin_kinds_networks"),
+            "spamFirst": all.spam_first, "weakNeeded": i64::from(all.lesser), "list": list})
+    });
+    let spam = rules.spam.then(|| {
+        let all = prefs.spam();
+        let off: Vec<_> = all.off.iter().map(|s| format!("{s:?}").to_ascii_lowercase()).collect();
+        json!({"hide": hidden.contains("spam"), "groups": prefs.flag("plugin_spam_groups"),"networks": prefs.flag("plugin_spam_networks"),
+            "off": off, "base": i64::from(all.signs), "codesLenient": all.spare_codes, "shortLenient": all.spare_short_codes,
+            "strongDouble": all.strong_double, "alwaysWords": all.always_words, "neverWords": all.never_words,
+            "alwaysSenders": all.always_senders, "neverSenders": all.never_senders})
+    });
+    let known = filed.iter().filter(|it| it.section.is_empty() || ids.contains(it.section.as_str()));
+    let by = Map(known.map(|it| (it.thread.to_string(), Json::Bool(hidden.contains(it.section.as_str())))).collect());
+    json!({"v": 1,"kinds": kinds,"spam": spam,"filed": by}).to_string()
+}
+
+calls! {
+    now {
+        /// Tags in input order. The first batch can be shown before the list is drawn.
+        pub fn classify_texts(rules: ClassificationRules, texts: Vec<ClassifyText>) -> Vec<ClassifiedText> {
+            classify(&rules, texts)
+        }
+        /// Android's notify_hush preference, including the chats moved by hand.
+        pub fn notification_choices(rules: ClassificationRules, sections: Vec<TextSection>, filed: Vec<TextFiling>) -> String {
+            notification(&rules, &sections, &filed)
+        }
+        /// What the Spam and Quiet hours plugins do on arrival, after filing.
+        pub fn incoming_effects(section: Option<&str>, mute_spam: bool, read_spam: bool, quiet: bool) -> IncomingEffects {
+            let spam = section == Some("spam");
+            let hush = matches!(section, Some("spam" | "political" | "debt" | "sales"));
+            IncomingEffects { mute: (mute_spam && spam) || (quiet && hush), read: read_spam && spam }
+        }
+        /// The two lists after teaching the filter about a sender.
+        pub fn spam_senders(keep: Vec<String>, drop_from: Vec<String>, senders: Vec<String>) -> SpamSenders {
+            let (mut keep, mut drop_from) = (keep, drop_from);
+            for sender in senders {
+                if let Some(at) = drop_from.iter().position(|s| *s == sender) { drop_from.remove(at); }
+                if !keep.contains(&sender) { keep.push(sender); }
+            }
+            SpamSenders { keep: keep.join("\n"), drop_from: drop_from.join("\n") }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::strangers::hushes_text;
+
+    #[test]
+    fn the_first_batch_and_phone_read_the_same_choices() {
+        let rules = ClassificationRules {
+            codes: true,
+            kinds: true,
+            spam: true,
+            choices: vec![Kept { name: "plugin_kinds_words_political".into(), value: "first, voteforme\nthird".into() }],
+        };
+        let message = ClassifyText { thread: 11, senders: vec![], text: "voteforme", contact: false, group: false, outgoing: None };
+        let tags = classify_texts(rules.clone(), vec![message.clone(), ClassifyText { contact: true, ..message.clone() }]);
+        assert_eq!(tags[0].kind, Some(TextKind::Political));
+        assert_eq!(tags[1].kind, None);
+        let hidden = TextSection { id: "political".into(), filter: true, hidden: true };
+        let own = TextFiling { thread: 10, section: String::new() };
+        let pref = notification_choices(rules, vec![hidden], vec![own]);
+        assert!(hushes_text(&pref, 11, vec![], false, true, message.text));
+        assert!(!hushes_text(&pref, 10, vec![], false, true, message.text));
+        assert!(!hushes_text(&pref, 11, vec![], false, true, "voteforme verification code: 482913"));
+    }
+}

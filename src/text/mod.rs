@@ -1,9 +1,13 @@
 //! What people wrote: how it is compared, the pieces a week's summary is asked for in, and the sections of a chat's map.
 pub(crate) mod base64;
+pub(crate) mod companies;
 pub(crate) mod letters;
+pub(crate) mod offers;
 pub(crate) mod patterns;
 pub(crate) mod recap;
+pub(crate) mod shown;
 pub(crate) mod topics;
+pub(crate) mod translate;
 pub(crate) mod units;
 
 pub use recap::CALLS as RECAP;
@@ -27,3 +31,6 @@ pub(crate) fn small(c: char) -> char {
 pub(crate) fn is_gap(c: char) -> bool {
     (c.is_whitespace() && c != '\u{85}') || c == '\u{feff}'
 }
+
+#[cfg(test)]
+mod offer_tests;

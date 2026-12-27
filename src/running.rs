@@ -702,6 +702,8 @@ engines! {
     rail: rail::Order,
     /// A linked account’s saved references and single-use plugin grants.
     workspace: crate::linked::workspace::Workspaces,
+    cleaner: crate::strangers::cleaner::Cleaner,
+    shown: crate::text::shown::Shown,
     /// Conversations with friends.
     chats: Chats,
     /// The rooms of spaces.
