@@ -1,0 +1,619 @@
+//! The Stardust balance the relay last gave, and the pieces that may be bought or worn with it.
+use super::gifts::Gifts;
+use super::outside;
+use super::spending;
+use super::stardust::relay::OnChain;
+use super::stardust::{Request, What};
+use super::told::Ask;
+use super::wallet::{MoneyNo, to_app};
+use crate::account::profile::{
+    Profile,
+    worn::{self, Kind, Piece, Worn},
+};
+use crate::json::Json;
+use crate::relays::choice::official;
+use crate::running::Core;
+use crate::time::MINUTE;
+use crate::{calls, names, wire};
+use std::collections::HashSet;
+
+names! {
+    pub enum ShopButton { Buy, PutOn, LevelUp, Worn, None }
+}
+wire! {
+    pub struct ShopGift {
+        pub id: Option<String>,
+        pub count: i64,
+        pub why: String,
+        pub badge: Option<String>,
+        pub away: bool,
+    }
+    pub struct ShopBalance {
+        pub count: i64,
+        pub special: Vec<String>,
+        pub showcase: String,
+        pub packs: Vec<String>,
+        pub owned: Vec<String>,
+        pub held: Vec<String>,
+        pub locked: String,
+        pub chain: Option<OnChain>,
+        pub gifts: Vec<ShopGift>,
+    }
+    pub struct ShopLevel {
+        pub level: i64,
+        pub top: i64,
+        pub next_price: Option<i64>,
+        pub purchase: Option<String>,
+        pub picked: Vec<String>,
+        pub options: Vec<bool>,
+        pub worn: bool,
+        pub wear_as: String,
+    }
+    pub struct ShopItem {
+        pub id: String,
+        pub price: i64,
+        pub level: i64,
+        pub next: Option<i64>,
+        pub next_price: Option<i64>,
+        pub worn: bool,
+        pub button: ShopButton,
+    }
+    pub struct ShopSet {
+        pub name: String,
+        pub scene: String,
+        pub items: Vec<String>,
+    }
+    pub struct ShopPage {
+        pub sets: Vec<ShopSet>,
+        pub sold: Vec<ShopItem>,
+        pub shown: Vec<String>,
+        pub selection: Vec<String>,
+        pub owed: Vec<String>,
+        pub total: i64,
+        pub remove: bool,
+        pub can_buy: bool,
+    }
+    pub struct ShopView {
+        pub held: Vec<String>,
+        pub worn: String,
+        pub store: bool,
+        pub spends: bool,
+        pub filter: String,
+        pub scene: String,
+        pub sorted: bool,
+        pub saved: Vec<String>,
+        pub selection: Vec<String>,
+    }
+}
+
+const SETS: [(&str, &str, &[&str]); 4] = [
+    ("Orbit", "orbit", &["d:orbit", "np:orbit"]),
+    ("Sakura", "sakura", &["d:lotus", "ne:sakura"]),
+    ("Aurora", "aurora", &["d:aurora-ring", "pe:aurora"]),
+    ("Crystal Valley", "crystal-valley", &["d:crystal-valley", "np:crystal-valley", "fr:crystal-valley"]),
+];
+const LEAD: [&str; 6] = ["d:orbit", "d:lotus", "ne:prism", "d:saturn", "d:aurora-ring", "np:galaxy"];
+
+calls! {
+    now {
+        /// What is for sale, in the order shown, and what the selection would cost. Each piece is agreed to separately.
+        pub fn shop_page(view: ShopView) -> ShopPage {
+            page(view)
+        }
+        /// The same balance before a device opens its core, for the first frame.
+        pub fn shop_saved(kept: &str) -> ShopBalance {
+            let kept=Json::read(kept).unwrap_or_default();
+            ShopBalance::from_kept(|key|kept.get_str(key).unwrap_or_default())
+        }
+        pub fn shop_updated(balance: ShopBalance, frame: &str) -> ShopBalance {
+            let mut balance=balance;
+            if let Some(said)=Json::read(frame) { balance.hear(&said) }
+            balance
+        }
+        /// What is unlocked at this level, and the result of making one of those choices.
+        pub fn shop_level(item: &str, held: Vec<String>, worn: &str, choices: &str, store: bool, spends: bool, key: Option<&str>, value: Option<&str>) -> Option<ShopLevel> {
+            let (kind,id) = item.split_once(':')?;
+            let piece = worn::find(Kind::ALL.into_iter().find(|it|it.key()==kind)?,id)?;
+            let profile = profile(worn,choices);
+            let level = piece.level_for(&held);
+            let mut picked = profile.picked(piece);
+            let options = piece.choices.iter().map(|choice|level >= choice.from).collect();
+            if let Some(key) = key {
+                let value = value?;
+                let index = piece.choices.iter().position(|ch|ch.key == key && ch.from <= level && ch.options.contains(&value))?;
+                picked[index] = value.into();
+            }
+            let next_price = (level > 0).then(||piece.price_after(level)).flatten();
+            let purchase = (!store && spends && !piece.is_retired && next_price.is_some()).then(||piece.item_of_level(level+1));
+            let worn = worn::find(piece.kind,profile.worn().of(piece.kind)) == Some(piece);
+            let wear_as = piece.worn_as(level.max(1),&picked);
+            Some(ShopLevel {level,top:piece.top_level(),next_price,purchase,picked,options,worn,wear_as})
+        }
+        /// The pieces of this kind in the picker, owned first.
+        pub fn shop_picker(kind: &str, held: Vec<String>, store: bool) -> Vec<String> {
+            let Some(kind) = Kind::ALL.into_iter().find(|it| it.key() == kind) else { return vec![] };
+            worn::listed(kind, &held).into_iter().filter(|it| !store || it.is_open_to(&held) || it.price.is_none()).map(Piece::item).collect()
+        }
+        /// Puts on these pieces at their owned levels. A preview shows the first level of an unowned piece.
+        pub fn shop_look(worn: &str, choices: &str, held: Vec<String>, items: Vec<String>, preview: bool, remove: bool) -> Option<String> {
+            let profile = profile(worn, choices);
+            let mut look = profile.worn();
+            for item in items {
+                let it = worn::sold().find(|p| p.item() == item)?;
+                let id = if it.is_open_to(&held) {
+                    if remove { String::new() } else { profile.worn_as(it, &held) }
+                } else if preview {
+                    it.worn_as(1, &it.choices.iter().map(|ch| ch.options[0].into()).collect::<Vec<_>>())
+                } else { return None };
+                look = look.with(it.kind, &id);
+            }
+            Some(look.to_json().to_string())
+        }
+        /// The level of a piece being worn rises only when the account actually owns it.
+        pub fn shop_new_levels(worn: &str, choices: &str, before: Vec<String>, held: Vec<String>) -> Option<String> {
+            let profile = profile(worn, choices);
+            let mut look = profile.worn();
+            for kind in Kind::ALL {
+                if let Some(it) = worn::find(kind, look.of(kind))
+                    && !it.levels.is_empty() && it.level_for(&held) > it.level_for(&before) {
+                    look = look.with(kind, &profile.worn_as(it, &held));
+                }
+            }
+            (look != profile.worn()).then(|| look.to_json().to_string())
+        }
+    }
+    turn {
+        /// Begins with the balance, receipts and gifts in doubt kept for this account.
+        pub fn shop_begin(core: &mut Core, store: bool, spends: bool, hub: &str) {
+            let balance = ShopBalance::load(core);
+            core.money.gifts = Gifts::load(core);
+            core.money.shop = Shop { started: true, balance, me: core.me.clone(), store, spends, elsewhere: elsewhere(hub), ..Shop::default() };
+        }
+        /// What was said on the hub. On another official relay, the first relay alone counts the account's Stardust.
+        pub fn shop_heard(core: &mut Core, hub: &str, frame: &str) {
+            let Some(said) = Json::read(frame) else { return };
+            if core.me != core.money.shop.me { return }
+            core.money.shop.elsewhere = elsewhere(hub);
+            match said.get_str("dir") {
+                Some("hello" | "souls") if core.money.shop.elsewhere => refresh(core),
+                Some("souls-gifts") if core.money.shop.elsewhere => {},
+                Some("souls" | "hello" | "souls-gifts" | "shop-buy") => take(core, &said),
+                _ => {}
+            }
+        }
+        pub fn shop_account(core: &mut Core, owner: &str) {
+            if core.me == owner && core.money.shop.me != owner {
+                if !core.money.shop.me.is_empty() {
+                    core.money.shop.balance = ShopBalance::empty();
+                }
+                core.money.shop.me = owner.into();
+                core.money.shop.asked = None;
+                core.money.shop.asking = false;
+                core.money.shop.busy = false;
+                core.money.gifts = Gifts::load(core);
+            }
+        }
+        pub fn shop_refresh(core: &mut Core, hub: &str) {
+            core.money.shop.elsewhere = elsewhere(hub);
+            refresh(core);
+        }
+        pub fn shop_take_gifts(core: &mut Core) -> Vec<ShopGift> {
+            let all = std::mem::take(&mut core.money.shop.balance.gifts);
+            let ids: Vec<_> = all.iter().filter_map(|it| it.id.as_deref()).collect();
+            if !ids.is_empty() && core.me == core.money.shop.me { outside::seen(core, ids); }
+            all
+        }
+        pub fn shop_showcase(core: &mut Core, number: u32, badge: &str) {
+            let me = core.me.clone();
+            if me != core.money.shop.me || (!badge.is_empty() && !core.money.shop.balance.special.iter().any(|b| b == badge)) {
+                return to_app(number)(core, Err((MoneyNo::Changed, String::new())));
+            }
+            core.money.shop.balance.showcase = badge.into();
+            core.keep("me_showcase", badge.into());
+            crate::me::holdings_changed(core);
+            outside::showcase(core, badge, move |core, answer| directory_answer(core, number, &me, answer));
+        }
+        /// Buys just the item and level the person agreed to, at the price they saw.
+        pub fn shop_buy(core: &mut Core, number: u32, item: &str, price: i64, owner: &str, own: Option<&str>, chain: bool) {
+            let it = &core.money.shop;
+            let no = |core: &mut Core, why| to_app(number)(core, Err((why, String::new())));
+            if owner.is_empty() || owner != core.me || it.me != owner || own != core.money.wallet.own.as_deref() ||
+                chain != it.balance.chain.is_some() || !it.agreed(item, price) {
+                return no(core, MoneyNo::Changed);
+            }
+            if it.busy { return no(core, MoneyNo::Busy) }
+            core.money.shop.busy = true;
+            let me = core.me.clone();
+            if chain {
+                spending::spend(core, number, What::Piece(item.into()), price, Box::new(move |core, did| {
+                    if core.me != me || core.money.shop.me != me { return to_app(number)(core, Err((MoneyNo::Changed, String::new()))) }
+                    core.money.shop.busy = false;
+                    to_app(number)(core, did);
+                }));
+            } else {
+                outside::buy(core, item, move |core, answer| {
+                    if core.money.shop.me == me { core.money.shop.busy = false }
+                    directory_answer(core, number, &me, answer);
+                });
+            }
+        }
+    }
+    watch {
+        pub fn shop_balance(core: &Core) -> ShopBalance {
+            if core.me == core.money.shop.me { core.money.shop.balance.clone() } else { ShopBalance::empty() }
+        }
+    }
+}
+
+fn elsewhere(hub: &str) -> bool {
+    official(hub).is_some_and(|it| !it.is_home())
+}
+
+fn profile(worn: &str, choices: &str) -> Profile {
+    let choices = Json::read(choices).unwrap_or(Json::Null);
+    Profile::new("", "", |name| {
+        if name == "me_cosmetics" {
+            worn.into()
+        } else {
+            name.strip_prefix("me_choice_").and_then(|id| choices.get_str(id)).unwrap_or_default().into()
+        }
+    })
+}
+
+fn label(id: &str) -> String {
+    let id = id.split_once(':').map_or(id, |(_, id)| id);
+    if id == "one-bit" {
+        return "1-Bit".into();
+    }
+    id.split('-')
+        .map(|word| {
+            let mut name = word.to_owned();
+            if let Some(first) = name.get_mut(..1) {
+                first.make_ascii_uppercase()
+            }
+            name
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn sold(held: &[String]) -> impl Iterator<Item = &'static Piece> {
+    worn::sold().filter(|it| it.pack.is_none_or(|pack| held.iter().any(|p| p == pack)))
+}
+
+fn page(view: ShopView) -> ShopPage {
+    let look = Json::read(&view.worn).and_then(|it| Worn::read(&it)).unwrap_or_default();
+    let buys = !view.store && view.spends;
+    let sold: Vec<_> = sold(&view.held)
+        .filter(|_| !view.store)
+        .map(|it| {
+            let level = it.level_for(&view.held);
+            let next = (buys && level > 0 && level < it.top_level()).then_some(level + 1);
+            let worn = worn::find(it.kind, look.of(it.kind)) == Some(it);
+            let button = match () {
+                _ if worn && next.is_some() => ShopButton::LevelUp,
+                _ if worn => ShopButton::Worn,
+                _ if level > 0 => ShopButton::PutOn,
+                _ if buys => ShopButton::Buy,
+                _ => ShopButton::None,
+            };
+            ShopItem {
+                id: it.item(),
+                price: it.price.unwrap_or_default(),
+                level,
+                next,
+                next_price: next.and_then(|_| it.price_after(level)),
+                worn,
+                button,
+            }
+        })
+        .collect();
+    let get = |id: &str| sold.iter().find(|it| it.id == id);
+    let sets: Vec<_> = SETS
+        .iter()
+        .filter(|(_, _, ids)| ids.iter().all(|id| get(id).is_some()))
+        .map(|(name, scene, ids)| ShopSet { name: (*name).into(), scene: (*scene).into(), items: ids.iter().map(|id| (*id).into()).collect() })
+        .collect();
+    let set = sets.iter().find(|it| it.scene == view.scene);
+    let include = |it: &&ShopItem| match (set, view.filter.as_str()) {
+        (Some(set), _) => set.items.contains(&it.id),
+        (_, "yours") => it.level > 0,
+        (_, "saved") => view.saved.contains(&it.id),
+        (_, "all") => true,
+        (_, kind) => it.id.split_once(':').is_some_and(|(key, _)| key == kind),
+    };
+    let mut shown: Vec<_> = sold.iter().filter(include).collect();
+    if view.sorted {
+        shown.sort_by_cached_key(|it| (it.price, label(&it.id)));
+    } else if set.is_none() && matches!(view.filter.as_str(), "all" | "d") {
+        shown.sort_by_key(|it| LEAD.iter().position(|id| *id == it.id).unwrap_or(LEAD.len()));
+    }
+    let shown = shown.into_iter().map(|it| it.id.clone()).collect();
+    let mut seen = HashSet::new();
+    let items: Vec<_> = view.selection.iter().filter_map(|id| get(id)).filter(|it| seen.insert(it.id.split_once(':').map(|(k, _)| k))).collect();
+    let selection = items.iter().map(|it| it.id.clone()).collect();
+    let owed = items.iter().filter(|it| it.level == 0).map(|it| it.id.clone()).collect();
+    let total = items.iter().filter(|it| it.level == 0).map(|it| it.price).sum();
+    let remove = !items.is_empty() && items.iter().all(|it| it.worn);
+    ShopPage { sets, sold, shown, selection, owed, total, remove, can_buy: buys && total > 0 }
+}
+
+pub struct Shop {
+    pub(crate) started: bool,
+    pub balance: ShopBalance,
+    pub me: String,
+    pub spends: bool,
+    store: bool,
+    busy: bool,
+    elsewhere: bool,
+    asking: bool,
+    asked: Option<i64>,
+}
+
+impl Default for Shop {
+    fn default() -> Self {
+        Self {
+            started: false,
+            balance: ShopBalance::empty(),
+            me: String::new(),
+            spends: false,
+            store: false,
+            busy: false,
+            elsewhere: false,
+            asking: false,
+            asked: None,
+        }
+    }
+}
+
+impl Shop {
+    fn agreed(&self, item: &str, price: i64) -> bool {
+        let held = &self.balance.held;
+        !self.store
+            && self.spends
+            && price > 0
+            && self.balance.count >= price
+            && sold(held).any(|it| {
+                let level = it.level_for(held);
+                let cost = if level == 0 { it.price } else { it.price_after(level) };
+                cost == Some(price) && it.item_of_level(level + 1) == item
+            })
+    }
+}
+
+pub(super) fn count(core: &mut Core, n: i64) {
+    core.money.shop.balance.count = n;
+    core.keep("me_souls", n.to_string());
+}
+
+pub(super) fn refresh(core: &mut Core) {
+    let me = core.me.clone();
+    let now = core.now;
+    let it = &mut core.money.shop;
+    if it.me != me || me.is_empty() {
+        return;
+    }
+    if !it.elsewhere {
+        return outside::ask_balance(core);
+    }
+    if it.asking || it.asked.is_some_and(|at| now.saturating_sub(at) < MINUTE) {
+        return;
+    }
+    it.asked = Some(now);
+    it.asking = true;
+    let mut ask = Request::account();
+    ask.time = now;
+    outside::ask(
+        core,
+        Ask::Relay(ask),
+        None,
+        Box::new(move |core, answer| {
+            if me != core.me || me != core.money.shop.me {
+                return;
+            }
+            core.money.shop.asking = false;
+            if let Ok(said) = answer
+                && core.money.shop.elsewhere
+            {
+                take(core, &said)
+            }
+        }),
+    );
+}
+
+fn directory_answer(core: &mut Core, number: u32, me: &str, answer: Option<String>) {
+    if core.me != me || core.money.shop.me != me {
+        return to_app(number)(core, Err((MoneyNo::Changed, String::new())));
+    }
+    let Some(said) = answer.as_deref().and_then(Json::read) else { return to_app(number)(core, Err((MoneyNo::Silent, String::new()))) };
+    // The directory also sends the souls frame along its regular path. A different
+    // official hub cannot replace the account balance read from the box.
+    if said.get_str("dir") != Some("souls") || !core.money.shop.elsewhere {
+        take(core, &said);
+    }
+    let did = if said.get("ok").and_then(Json::bool) == Some(false)
+        || (said.get_str("dir") == Some("shop-buy") && said.get("ok").and_then(Json::bool) != Some(true))
+    {
+        let code = said.get_str("err").unwrap_or("refused");
+        if code == "chain" {
+            refresh(core);
+        }
+        Err((MoneyNo::Stardust, code.into()))
+    } else {
+        Ok(String::new())
+    };
+    to_app(number)(core, did);
+}
+
+fn take(core: &mut Core, said: &Json) {
+    let balance = &mut core.money.shop.balance;
+    balance.hear(said);
+    let changes = balance.kept();
+    for (name, value) in changes {
+        if matches!(name, "me_owned" | "me_special" | "me_packs" | "me_showcase") && core.kept(name) != value {
+            crate::me::holdings_changed(core);
+        }
+        core.keep(name, value);
+    }
+}
+
+impl ShopBalance {
+    fn empty() -> Self {
+        Self {
+            count: 0,
+            special: vec![],
+            showcase: String::new(),
+            packs: vec![],
+            owned: vec![],
+            held: vec![],
+            locked: String::new(),
+            chain: None,
+            gifts: vec![],
+        }
+    }
+    fn load(core: &Core) -> Self {
+        Self::from_kept(|key| core.kept(key))
+    }
+    fn from_kept<'a>(kept: impl Fn(&str) -> &'a str) -> Self {
+        let list = |key| kept(key).split(',').filter(|it| !it.is_empty()).map(str::to_owned).collect();
+        let mut it = Self {
+            count: kept("me_souls").parse().unwrap_or_default(),
+            special: list("me_special"),
+            showcase: kept("me_showcase").into(),
+            packs: list("me_packs"),
+            owned: list("me_owned"),
+            locked: kept("me_locked").into(),
+            chain: Json::read(kept("me_chain")).and_then(|it| OnChain::read(&it)),
+            ..Self::empty()
+        };
+        it.held();
+        it
+    }
+    fn kept(&self) -> [(&'static str, String); 7] {
+        [
+            ("me_souls", self.count.to_string()),
+            ("me_special", self.special.join(",")),
+            ("me_showcase", self.showcase.clone()),
+            ("me_packs", self.packs.join(",")),
+            ("me_owned", self.owned.join(",")),
+            ("me_locked", self.locked.clone()),
+            ("me_chain", self.chain.as_ref().map(|it| it.write().to_string()).unwrap_or_default()),
+        ]
+    }
+    fn held(&mut self) {
+        let mut seen = HashSet::new();
+        self.held = self.special.iter().chain(&self.packs).chain(&self.owned).filter(|id| seen.insert(*id)).cloned().collect();
+    }
+    fn hear(&mut self, said: &Json) {
+        let list = |key| said.get(key).and_then(Json::list);
+        let ids = |all: &[Json]| {
+            all.iter().filter_map(Json::str).filter(|id| id.len() <= 128 && !id.contains(',')).take(4096).map(str::to_owned).collect::<Vec<_>>()
+        };
+        if let Some(n) = said.get("n").or_else(|| said.get("souls")).and_then(Json::int) {
+            self.count = n
+        }
+        let dir = said.get_str("dir");
+        if dir == Some("shop-buy") && said.get("ok").and_then(Json::bool) != Some(true) {
+            return;
+        }
+        if let Some(all) = list("owned") {
+            self.owned = ids(all)
+        }
+        if dir == Some("shop-buy") {
+            self.held();
+            return;
+        }
+        if let Some(all) = list("special") {
+            self.special = ids(all);
+            self.showcase = said.get_str("show").unwrap_or_default().into();
+        }
+        if let Some(all) = list("packs") {
+            let mut had: HashSet<_> = self.packs.iter().cloned().collect();
+            for name in ids(all) {
+                if self.packs.len() >= 4096 {
+                    break;
+                }
+                if (1..=32).contains(&name.len())
+                    && name.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+                    && had.insert(name.clone())
+                {
+                    self.packs.push(name);
+                }
+            }
+        }
+        self.held();
+        if !matches!(dir, Some("souls-gifts" | "hello")) {
+            self.locked =
+                said.get("locked").filter(|it| it.get("n").and_then(Json::int).is_some_and(|n| n > 0)).map(ToString::to_string).unwrap_or_default();
+            self.chain = said.get("chain").and_then(OnChain::read);
+        }
+        let mut have: HashSet<_> = self.gifts.iter().filter_map(|it| it.id.clone()).collect();
+        let mut add = |one: &Json, away: bool| {
+            let id = one.get_str(if away { "g" } else { "gift" });
+            let count = one.get(if away { "souls" } else { "got" }).and_then(Json::int).unwrap_or_default();
+            let badge = one.get_str("badge").filter(|s| !s.is_empty());
+            if (count == 0 && badge.is_none()) || (away && id.is_none()) || self.gifts.len() >= 4000 || id.is_some_and(|s| !have.insert(s.into())) {
+                return;
+            }
+            self.gifts.push(ShopGift {
+                id: id.map(Into::into),
+                count,
+                why: one.get_str("why").unwrap_or_default().trim().into(),
+                badge: badge.map(Into::into),
+                away,
+            });
+        };
+        if dir == Some("souls-gifts") {
+            for one in list("list").unwrap_or_default() {
+                add(one, true)
+            }
+        } else if dir == Some("souls") {
+            add(said, false)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::running::tests::Device;
+
+    #[test]
+    fn only_the_next_level_at_its_price_can_be_bought() {
+        let mut it = Shop { spends: true, ..Shop::default() };
+        it.balance.held = vec!["d:orbit".into(), "d:orbit-3".into()];
+        it.balance.count = 5000;
+        assert!(it.agreed("d:orbit-2", 500));
+        assert!(!it.agreed("d:orbit-2", 499));
+        assert!(!it.agreed("d:orbit-3", 1000));
+        it.store = true;
+        assert!(!it.agreed("d:orbit-2", 500));
+        it.store = false;
+        it.spends = false;
+        assert!(!it.agreed("d:orbit-2", 500));
+        it.spends = true;
+        it.balance.count = 499;
+        assert!(!it.agreed("d:orbit-2", 500));
+        assert_eq!(
+            shop_new_levels(r#"{"d":"orbit-1-prismatic"}"#, "{}", vec!["d:orbit".into()], vec!["d:orbit".into(), "d:orbit-2".into()]).as_deref(),
+            Some(r#"{"d":"orbit-2-prismatic"}"#)
+        );
+    }
+
+    #[test]
+    fn packs_accumulate_but_owned_is_whole_and_one_gift_is_shown_once() {
+        let mut it = Device::new([("me_souls", "40"), ("me_owned", "d:orbit"), ("me_packs", "old"), ("me_special", "alpha")]);
+        it.turn(|core| shop_begin(core, false, true, ""));
+        assert_eq!(shop_balance(&it.core).count, 40);
+        let more = r#"{"dir":"souls","n":50,"packs":["new","bad!","new"],"owned":["d:lotus"],"got":10,"gift":"b"}"#;
+        for _ in 0..2 {
+            it.turn(|core| shop_heard(core, "", more));
+        }
+        let balance = shop_balance(&it.core);
+        assert_eq!(balance.held, ["alpha", "old", "new", "d:lotus"]);
+        assert_eq!(balance.gifts.len(), 1);
+        assert_eq!(it.kept("me_packs"), "old,new");
+        assert_eq!(it.kept("me_owned"), "d:lotus");
+        assert_eq!(it.kept("me_souls"), "50");
+    }
+}

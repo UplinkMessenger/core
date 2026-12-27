@@ -205,6 +205,7 @@ calls! {
 enum Wants {
     /// For whoever asked to know what came of it.
     Done,
+    Spent(super::wallet::Then),
     /// Everything that it says.
     All,
     Hold,
@@ -302,10 +303,21 @@ fn begin(core: &mut Core, number: u32, wants: Wants, act: impl FnOnce(&mut Stard
     let now = core.now;
     match act(&mut core.money.spending.stardust, now) {
         Ok(step) => drop(core.money.spending.wants.insert(step, (number, wants))),
-        Err(why) => to_app(number)(core, Err(no(why))),
+        Err(why) => completed(core, number, wants, Err(no(why))),
     }
     run(core);
 }
+pub(super) fn spend(core: &mut Core, number: u32, what: What, count: i64, then: super::wallet::Then) {
+    begin(core, number, Wants::Spent(then), |it, now| it.spend(what, count, now));
+}
+
+fn completed(core: &mut Core, number: u32, wants: Wants, did: super::wallet::Did) {
+    match wants {
+        Wants::Spent(then) => then(core, did),
+        _ => to_app(number)(core, did),
+    }
+}
+
 fn read(core: &mut Core, number: u32, wants: Wants, request: Request) {
     begin(core, number, wants, |it, now| Ok(it.read(request, now)));
 }
@@ -332,7 +344,8 @@ pub fn work(core: &mut Core) {
                     Ok(Spent::Owned) => Err((MoneyNo::Owned, String::new())),
                     Err(why) => Err(no(why)),
                 };
-                to_app(asked(core, step).0)(core, did);
+                let (number, wants) = asked(core, step);
+                completed(core, number, wants, did);
             }
             Do::Pay(step, order) => {
                 let number = asked(core, step).0;
@@ -362,7 +375,7 @@ impl Spending {
     /// Takes in what the relay said. What there is to say of it.
     fn heard(&mut self, wants: Wants, said: &Json) -> Result<String, Why> {
         match wants {
-            Wants::Done => {}
+            Wants::Done | Wants::Spent(_) => {}
             Wants::All => return Ok(said.to_string()),
             Wants::Hold => self.hold = Info::read(said).and_then(|it| it.chain?.hold),
             Wants::Standing => self.standing = Standing::read(said),

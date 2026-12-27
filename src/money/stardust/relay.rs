@@ -75,10 +75,14 @@ impl Request {
 
     /// What its answer says, or the relay's word for why not.
     pub fn read_answer(&self, status: u16, body: &[u8]) -> Result<Json, Fault> {
-        let most = if self.path.is_empty() { 16 } else { 64 } * 1024;
+        let gift = matches!(self.path.as_str(), "/send" | "/receipt");
+        let most = if self.path.is_empty() || gift { 16 } else { 64 } * 1024;
+        if gift && body.len() > most {
+            return Err(Fault::Silent);
+        }
         let said = std::str::from_utf8(body).ok().filter(|_| body.len() <= most).and_then(Json::read).filter(|it| it.map().is_some());
         // A relay that keeps no Stardust, or something before it that passes nothing on.
-        let off = Err(if status >= 500 { Fault::Silent } else { Fault::Refused("off".into()) });
+        let off = Err(if status >= 500 { Fault::Silent } else { Fault::Refused(if gift { "not_here" } else { "off" }.into()) });
         let Some(said) = said else { return off };
         if self.path.is_empty() {
             return Ok(said);

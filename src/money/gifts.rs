@@ -1,0 +1,467 @@
+//! A gift of Stardust. A message says what was given. Only a receipt for that very gift confirms it.
+use super::cards::tidy_note;
+use super::chain::{Fault, OWN};
+use super::stardust::What;
+use super::wallet::{Did, MoneyNo, to_app};
+use super::{outside, shop, spending};
+use crate::crypto::random;
+use crate::files::{hex, is_hex};
+use crate::json::{Json, Map};
+use crate::running::Core;
+use crate::text::{is_gap, units};
+use crate::time::MINUTE;
+use crate::{calls, json, names, wire};
+use std::collections::HashMap;
+
+const RECEIPTS: &str = "souls_receipts";
+const PENDING: &str = "souls_pending";
+const MOST: usize = 400;
+const LIMIT: i64 = 100;
+
+names! {
+    pub enum GiftState { Unknown, Refused, Confirmed }
+    pub enum GiftProblem { NoneHeld, NoAmount, TooMany, TooMuch }
+}
+
+wire! {
+    pub struct GiftStatus {
+        pub state: GiftState,
+        pub asking: bool,
+    }
+    pub struct GiftCard {
+        pub id: String,
+        pub count: i64,
+        pub note: String,
+    }
+    /// Everything a person agreed to, including the wallet their friend's app said was theirs.
+    pub struct GiftReview {
+        pub from: String,
+        pub to: String,
+        pub count: i64,
+        pub wallet: Option<String>,
+        pub chain: bool,
+        pub own: Option<String>,
+    }
+}
+
+calls! {
+    now {
+        pub fn gift_note(raw: &str) -> String { tidy_note(raw) }
+        pub fn gift_saved(kept: &str, id: &str, count: i64, from: &str, to: &str) -> GiftState {
+            let claim=Claim::new(id,count,from,to);
+            if !claim.is_valid() { return GiftState::Refused }
+            match Json::read(kept).as_ref().and_then(|it| it.get_str(id)) {
+                Some(line) if line == claim.line() => GiftState::Confirmed,
+                Some(_) => GiftState::Refused,
+                None => GiftState::Unknown,
+            }
+        }
+        pub fn gift_read(words: &str) -> Option<GiftCard> {
+            let mut lines = units::trim(words).split('\n');
+            let (digits, unit) = lines.next()?.strip_prefix("I sent you ")?.split_once(' ')?;
+            if !matches!(unit, "soul." | "souls." | "stardust.") || digits.len() > 3 || !digits.bytes().all(|b| b.is_ascii_digit()) {
+                return None;
+            }
+            let count = digits.parse().ok()?;
+            let next = lines.next()?;
+            let (note, receipt) = match lines.next() {
+                None => ("", next),
+                Some(line) if (1..=80).contains(&units::length(next)) && lines.next().is_none() => (next, line),
+                _ => return None,
+            };
+            let id = receipt.strip_prefix("Souls receipt: ").or_else(|| receipt.strip_prefix("Stardust receipt: "))?;
+            valid(id, count).then(|| GiftCard { id: id.into(), count, note: note.into() })
+        }
+        pub fn gift_words(card: GiftCard) -> Option<String> {
+            valid(&card.id, card.count).then(|| words(&card))
+        }
+        pub fn gift_preview(text: &str) -> String {
+            if text.starts_with("I sent you ") {
+                let end = text.trim_end_matches(is_gap);
+                for mark in ["Souls receipt: ", "Stardust receipt: "] {
+                    if let Some((before, id)) = end.rsplit_once(mark)
+                        && id.len() <= 32 && is_hex(id, id.len()) {
+                        return before.trim_end_matches(is_gap).into();
+                    }
+                }
+            }
+            text.into()
+        }
+        pub fn gift_problem(have: i64, count: i64) -> Option<GiftProblem> {
+            match () {
+                _ if have < 1 => Some(GiftProblem::NoneHeld),
+                _ if count < 1 => Some(GiftProblem::NoAmount),
+                _ if count > LIMIT => Some(GiftProblem::TooMany),
+                _ if count > have => Some(GiftProblem::TooMuch),
+                _ => None,
+            }
+        }
+    }
+    turn {
+        /// Compares the account, recipient and wallet again after confirmation. On success money_did carries
+        /// the card to put in this chat, also when signed and still on its way.
+        pub fn gift_send(core: &mut Core, number: u32, shown: GiftReview, current: GiftReview, note: &str) {
+            let no = |core: &mut Core, no| to_app(number)(core, Err((no, String::new())));
+            if shown != current || !current.matches(core) {
+                return no(core, MoneyNo::Changed);
+            }
+            if gift_problem(core.money.shop.balance.count, shown.count).is_some() {
+                return no(core, MoneyNo::NoAmount);
+            }
+            let Some(id) = core.money.gifts.start(&shown) else { return no(core, MoneyNo::Busy) };
+            keep_pending(core);
+            let gift = Sending { number, shown, id, note: tidy_note(note) };
+            if gift.shown.chain { gift.on_chain(core) } else { gift.ask(core, true) }
+        }
+        /// Asks about a card once. A silent relay can be asked again after a minute.
+        pub fn gift_check(core: &mut Core, id: &str, count: i64, from: &str, to: &str) {
+            let claim = Claim::new(id, count, from, to);
+            if !claim.is_valid() || (from != core.me && to != core.me) || !core.money.gifts.ask(&claim, core.now) {
+                return;
+            }
+            let me = core.me.clone();
+            let time = core.money.gifts.time(core.now);
+            outside::gift(core, None, id, time, Box::new(move |core, answer| {
+                if core.me != me { return }
+                if answer.as_ref().is_ok_and(|said| claim.agrees(said)) {
+                    confirm(core, &claim);
+                    if claim.to == me { shop::refresh(core); }
+                } else {
+                    let result = if answer.is_ok() { Check::No } else { Check::Again(core.now.saturating_add(MINUTE)) };
+                    core.money.gifts.checks.insert(claim, result);
+                }
+            }));
+        }
+    }
+    watch {
+        pub fn gift_status(core: &Core, id: &str, count: i64, from: &str, to: &str) -> GiftStatus {
+            let claim=Claim::new(id,count,from,to);
+            GiftStatus { state: core.money.gifts.state(&claim), asking:matches!(core.money.gifts.checks.get(&claim),Some(Check::Asking)) }
+        }
+        pub fn gift_state(core: &Core, id: &str, count: i64, from: &str, to: &str) -> GiftState {
+            core.money.gifts.state(&Claim::new(id, count, from, to))
+        }
+    }
+}
+
+fn valid(id: &str, count: i64) -> bool {
+    is_hex(id, 32) && (1..=LIMIT).contains(&count)
+}
+
+fn words(card: &GiftCard) -> String {
+    let note = tidy_note(&card.note);
+    let line = if note.is_empty() { String::new() } else { format!("{note}\n") };
+    format!("I sent you {} stardust.\n{line}Stardust receipt: {}", card.count, card.id)
+}
+
+impl GiftReview {
+    fn matches(&self, core: &Core) -> bool {
+        let shop = &core.money.shop;
+        if self.from.is_empty()
+            || self.from != core.me
+            || self.to.is_empty()
+            || self.to == self.from
+            || self.own != core.money.wallet.own
+            || self.chain != shop.balance.chain.is_some()
+            || !shop.spends
+            || shop.me != self.from
+        {
+            return false;
+        }
+        self.recipient(core)
+    }
+
+    fn recipient(&self, core: &Core) -> bool {
+        if !core.people.is_of(&core.me) {
+            return true;
+        }
+        let Some(friend) = core.people.friend(&self.to) else { return false };
+        let wallet = friend.wallet.as_ref().filter(|it| it.chain == OWN.id);
+        wallet.map(|it| &it.address) == self.wallet.as_ref()
+    }
+}
+
+#[derive(Clone, Hash, PartialEq, Eq)]
+struct Claim {
+    id: String,
+    count: i64,
+    from: String,
+    to: String,
+}
+
+impl Claim {
+    fn new(id: &str, count: i64, from: &str, to: &str) -> Self {
+        Self { id: id.into(), count, from: from.into(), to: to.into() }
+    }
+    fn is_valid(&self) -> bool {
+        valid(&self.id, self.count) && [&self.from, &self.to].into_iter().all(|it| !it.is_empty() && !it.contains(',') && it.len() <= 256)
+    }
+    fn line(&self) -> String {
+        format!("{},{},{}", self.from, self.to, self.count)
+    }
+    fn agrees(&self, answer: &Json) -> bool {
+        answer.get("receipt").is_some_and(|r| {
+            r.get_str("id") == Some(&self.id)
+                && r.get("at").and_then(Json::int).is_some()
+                && r.get_str("from") == Some(&self.from)
+                && r.get_str("to") == Some(&self.to)
+                && r.get("souls").and_then(Json::int) == Some(self.count)
+        })
+    }
+}
+
+enum Check {
+    Asking,
+    No,
+    Again(i64),
+}
+
+#[derive(Default)]
+pub struct Gifts {
+    receipts: Vec<(String, String)>,
+    checks: HashMap<Claim, Check>,
+    pending: Vec<Claim>,
+    busy: Option<String>,
+    last: i64,
+}
+
+impl Gifts {
+    pub(super) fn load(core: &Core) -> Self {
+        let read = |key| Json::read(core.kept(key)).unwrap_or(Json::Null);
+        let mut receipts: Vec<_> = read(RECEIPTS).members().iter().filter_map(|(id, line)| Some((id.clone(), line.str()?.to_owned()))).collect();
+        receipts.drain(..receipts.len().saturating_sub(MOST));
+        let pending = read(PENDING)
+            .list()
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|v| {
+                let it = Claim::new(v.get_str("id")?, v.get("n")?.int()?, v.get_str("from")?, v.get_str("to")?);
+                it.is_valid().then_some(it)
+            })
+            .take(MOST)
+            .collect();
+        Self { receipts, pending, ..Self::default() }
+    }
+    fn time(&mut self, now: i64) -> i64 {
+        self.last = now.max(self.last.saturating_add(1));
+        self.last
+    }
+    fn state(&self, claim: &Claim) -> GiftState {
+        if !claim.is_valid() {
+            return GiftState::Refused;
+        }
+        if let Some((_, line)) = self.receipts.iter().find(|(id, _)| *id == claim.id) {
+            return if line == &claim.line() { GiftState::Confirmed } else { GiftState::Refused };
+        }
+        if matches!(self.checks.get(claim), Some(Check::No)) { GiftState::Refused } else { GiftState::Unknown }
+    }
+    fn ask(&mut self, claim: &Claim, now: i64) -> bool {
+        if self.state(claim) != GiftState::Unknown {
+            return false;
+        }
+        if self.checks.len() >= 4000 {
+            self.checks.retain(|_, it| matches!(it, Check::Asking));
+            if self.checks.len() >= 4000 {
+                return false;
+            }
+        }
+        if self.checks.get(claim).is_some_and(|it| !matches!(it, Check::Again(at) if *at <= now)) {
+            return false;
+        }
+        self.checks.insert(claim.clone(), Check::Asking);
+        true
+    }
+    fn start(&mut self, shown: &GiftReview) -> Option<String> {
+        if self.busy.is_some() {
+            return None;
+        }
+        let same = |it: &&Claim| it.from == shown.from && it.to == shown.to && it.count == shown.count;
+        let id = if let Some(it) = self.pending.iter().find(same) {
+            it.id.clone()
+        } else {
+            if self.pending.len() >= MOST {
+                return None;
+            }
+            let id = hex(&random::<16>());
+            let claim = Claim::new(&id, shown.count, &shown.from, &shown.to);
+            if !claim.is_valid() {
+                return None;
+            }
+            self.pending.push(claim);
+            id
+        };
+        self.busy = Some(id.clone());
+        Some(id)
+    }
+}
+
+fn keep_pending(core: &mut Core) {
+    let all = &core.money.gifts.pending;
+    let kept =
+        Json::List(all.iter().map(|it| json!({"id": it.id.as_str(), "from": it.from.as_str(), "to": it.to.as_str(), "n": it.count})).collect());
+    core.keep(PENDING, kept.to_string());
+}
+
+fn confirm(core: &mut Core, claim: &Claim) {
+    let it = &mut core.money.gifts;
+    it.checks.remove(claim);
+    it.receipts.retain(|(id, _)| id != &claim.id);
+    it.receipts.push((claim.id.clone(), claim.line()));
+    it.receipts.drain(..it.receipts.len().saturating_sub(MOST));
+    let kept = Json::Map(Map(it.receipts.iter().map(|(k, v)| (k.clone(), v.as_str().into())).collect()));
+    core.keep(RECEIPTS, kept.to_string());
+    if core.money.gifts.pending.contains(claim) {
+        core.money.gifts.pending.retain(|it| it != claim);
+        keep_pending(core);
+    }
+}
+
+struct Sending {
+    number: u32,
+    shown: GiftReview,
+    id: String,
+    note: String,
+}
+
+impl Sending {
+    fn current(&self, core: &Core) -> bool {
+        self.shown.from == core.me && core.money.gifts.busy.as_ref() == Some(&self.id)
+    }
+    fn ask(self, core: &mut Core, retry: bool) {
+        let time = core.money.gifts.time(core.now);
+        let (id, to, count) = (self.id.clone(), self.shown.to.clone(), self.shown.count);
+        outside::gift(core, Some((&to, count)), &id, time, Box::new(move |core, answer| self.heard(core, answer, retry)));
+    }
+    fn heard(self, core: &mut Core, answer: Result<Json, Fault>, retry: bool) {
+        if !self.current(core) {
+            return to_app(self.number)(core, Err((MoneyNo::Changed, String::new())));
+        }
+        let claim = Claim::new(&self.id, self.shown.count, &self.shown.from, &self.shown.to);
+        let answer = answer.and_then(|said| said.get("n").and_then(Json::int).filter(|_| claim.agrees(&said)).ok_or(Fault::Silent));
+        match answer {
+            Ok(balance) => {
+                confirm(core, &claim);
+                shop::count(core, balance);
+                self.end(core, Ok(String::new()));
+            }
+            Err(Fault::Refused(code)) if code == "chain" => self.on_chain(core),
+            Err(Fault::Refused(code)) if code != "unreachable" => self.end(core, Err((MoneyNo::Stardust, code))),
+            Err(_) if retry => self.ask(core, false),
+            Err(_) => self.end(core, Err((MoneyNo::Silent, String::new()))),
+        }
+    }
+    fn on_chain(self, core: &mut Core) {
+        if !self.shown.recipient(core) || self.shown.own != core.money.wallet.own {
+            return self.end(core, Err((MoneyNo::Changed, String::new())));
+        }
+        let what = What::Gift { to: self.shown.to.clone(), wallet: self.shown.wallet.clone(), id: self.id.clone() };
+        spending::spend(core, self.number, what, self.shown.count, Box::new(move |core, did| self.end(core, did)));
+    }
+    fn end(self, core: &mut Core, did: Did) {
+        let tell = to_app(self.number);
+        if !self.current(core) {
+            return tell(core, Err((MoneyNo::Changed, String::new())));
+        }
+        core.money.gifts.busy = None;
+        let unknown = matches!(&did, Err((MoneyNo::Silent | MoneyNo::Unsure | MoneyNo::Underway, _)))
+            || matches!(&did, Err((MoneyNo::Stardust, code)) if code == "unreachable");
+        if !unknown {
+            core.money.gifts.pending.retain(|it| it.id != self.id);
+            keep_pending(core);
+        }
+        let card = GiftCard { count: self.shown.count, id: self.id, note: self.note };
+        tell(
+            core,
+            match did {
+                Ok(_) => Ok(words(&card)),
+                Err((MoneyNo::Underway, _)) => Err((MoneyNo::Underway, words(&card))),
+                err => err,
+            },
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::running::signed_in;
+    use crate::running::tests::Device;
+
+    #[test]
+    fn recorded_cards_and_their_previews() {
+        let rows = Json::read(include_str!("../../vectors/gift_cards_v1.json")).unwrap();
+        for row in rows.list().unwrap() {
+            let [body, preview, expected] = row.list().unwrap() else { panic!() };
+            let text = body.str().unwrap();
+            assert_eq!(gift_preview(text), preview.str().unwrap());
+            assert_eq!(gift_read(text).and_then(gift_words).as_deref(), expected.str());
+        }
+    }
+
+    fn start(it: &mut Device) {
+        it.turn(|core| {
+            signed_in(core, "me");
+            shop::shop_begin(core, false, true, "");
+        });
+    }
+
+    fn offer() -> GiftReview {
+        GiftReview { from: "me".into(), to: "friend".into(), wallet: None, own: None, chain: false, count: 7 }
+    }
+
+    #[test]
+    fn a_lost_answer_keeps_the_id_over_a_restart_but_a_refusal_ends_the_try() {
+        let mut it = Device::new([("me_souls", "9")]);
+        start(&mut it);
+        it.turn(|core| gift_send(core, 1, offer(), offer(), "hello"));
+        let id = it.core.money.gifts.busy.clone().unwrap();
+        assert!(!it.kept(PENDING).contains("hello"));
+        let first = it.asked.last().unwrap().ticket;
+        it.answer(first, None);
+        assert_eq!(it.core.money.gifts.busy.as_ref(), Some(&id));
+        let second = it.asked.last().unwrap().ticket;
+        assert_ne!(first, second);
+        it.answer(second, None);
+        assert!(it.core.money.gifts.busy.is_none());
+        it.open_again();
+        start(&mut it);
+        it.turn(|core| gift_send(core, 2, offer(), offer(), "again"));
+        assert_eq!(it.core.money.gifts.busy.as_ref(), Some(&id));
+        it.turn(|core| {
+            Sending { number: 2, shown: offer(), id: id.clone(), note: String::new() }.heard(core, Err(Fault::Refused("not_enough".into())), true)
+        });
+        assert_eq!(it.kept(PENDING), "[]");
+        it.turn(|core| gift_send(core, 3, offer(), offer(), ""));
+        assert_ne!(it.core.money.gifts.busy.as_ref(), Some(&id));
+    }
+
+    #[test]
+    fn the_friend_and_the_wallet_still_match() {
+        let mut it = Device::new([("me_souls", "9")]);
+        start(&mut it);
+        for current in [GiftReview { to: "other".into(), ..offer() }, GiftReview { wallet: Some("new".into()), ..offer() }] {
+            it.turn(|core| gift_send(core, 1, offer(), current, ""));
+            assert!(it.core.money.gifts.busy.is_none());
+        }
+    }
+
+    #[test]
+    fn all_four_fields_of_a_receipt_must_agree() {
+        let id = "a".repeat(32);
+        let claim = Claim::new(&id, 7, "me", "friend");
+        let receipt = json!({"id": id.as_str(), "at": 1i64, "from": "me", "to": "friend", "souls": 7i64});
+        let answer = json!({"receipt": receipt});
+        assert!(claim.agrees(&answer));
+        for other in [Claim::new(&id, 8, "me", "friend"), Claim::new(&id, 7, "friend", "me"), Claim::new(&"b".repeat(32), 7, "me", "friend")] {
+            assert!(!other.agrees(&answer));
+        }
+        let mut it = Device::new([]);
+        start(&mut it);
+        it.turn(|core| confirm(core, &claim));
+        assert_eq!(it.kept(RECEIPTS), format!(r#"{{"{id}":"me,friend,7"}}"#));
+        it.open_again();
+        start(&mut it);
+        assert_eq!(it.core.money.gifts.state(&claim), GiftState::Confirmed);
+        assert_eq!(gift_state(&it.core, &id, 9, "me", "friend"), GiftState::Refused);
+    }
+}

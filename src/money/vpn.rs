@@ -803,15 +803,23 @@ struct Order {
 
 impl Order {
     fn buy(self, core: &mut Core, retry: bool) {
+        let account = core.me.clone();
         let body = json!({"gb":self.gb,"id":self.id.as_str()});
         signed(
             core,
             "buy",
             body,
             Box::new(move |core, result| match result {
+                _ if account != core.me => bought(core, self.number, Err(no("no_identity"))),
                 Ok(body) => {
                     core.vpn.usage(&body);
-                    running::vpn_balance(core, body.get("stardust").and_then(Json::int));
+                    let left = body.get("stardust").and_then(Json::int);
+                    if let Some(count) = left
+                        && core.money.shop.started && core.money.shop.me == account
+                    {
+                        super::shop::count(core, count);
+                    }
+                    running::vpn_balance(core, left);
                     bought(core, self.number, Ok(()));
                 }
                 Err(e) if e.code == "chain" && retry => self.spend(core),

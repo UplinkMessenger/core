@@ -400,7 +400,9 @@ pub fn heard(core: &mut Core, link: u32, words: &str) -> bool {
     match dir {
         "hello" => {
             handles::hello(core, &said);
-            badges::holdings(core, &said);
+            if !core.money.shop.started {
+                badges::holdings(core, &said);
+            }
             let url = core.net.links.link(link).map(|it| it.url.clone()).unwrap_or_default();
             if !url.is_empty()
                 && let Some(names) = core.own_profile.directory.names.as_mut()
@@ -410,7 +412,9 @@ pub fn heard(core: &mut Core, link: u32, words: &str) -> bool {
             pass = true;
         }
         "souls" | "souls-gifts" => {
-            badges::holdings(core, &said);
+            if !core.money.shop.started {
+                badges::holdings(core, &said);
+            }
             pass = true
         }
         "linked" => {

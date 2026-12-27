@@ -8,11 +8,14 @@ pub mod book;
 pub mod cards;
 pub mod chain;
 pub mod connect;
+pub mod gifts;
 pub mod holders;
 pub mod names;
 pub mod outside;
+pub mod pages;
 pub mod passes;
 pub mod payments;
+pub mod shop;
 pub mod shown;
 pub mod spending;
 pub mod stardust;
@@ -34,6 +37,8 @@ use wallet::{MoneyNo, Wallet};
 #[derive(Default)]
 pub struct Money {
     pub wallet: Wallet,
+    pub gifts: gifts::Gifts,
+    pub shop: shop::Shop,
     pub spending: Spending,
     pub passes: Passes,
     pub holders: Holders,

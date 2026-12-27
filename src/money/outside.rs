@@ -44,7 +44,7 @@ type Then = Box<dyn FnOnce(&mut Core, Result<Json, Fault>) + Send>;
 pub fn ask(core: &mut Core, what: Ask, by: Option<&str>, then: Then) {
     match what {
         Ask::Chain(question, server) => ask_chain(core, &question, server, then),
-        Ask::Relay(request) => ask_relay(core, request, then),
+        Ask::Relay(request) => ask_relay(core, "stardust", request, then),
         Ask::Sign(hash) => {
             let said = |it: Vec<u8>| Json::from(hexed(&it));
             wallet_sign(core, by.unwrap_or_default(), &hash, move |core, it| then(core, it.map(said).ok_or(Fault::Silent)));
@@ -61,11 +61,23 @@ fn ask_chain(core: &mut Core, question: &Question, server: &str, then: Then) {
     });
 }
 
-fn ask_relay(core: &mut Core, request: Request, then: Then) {
+pub(super) fn gift(core: &mut Core, to: Option<(&str, i64)>, id: &str, time: i64, then: Then) {
+    let (path, body) = match to {
+        Some((to, count)) => ("/send", crate::json!({"to": to, "souls": count, "id": id})),
+        None => ("/receipt", crate::json!({"id": id})),
+    };
+    ask_relay(core, "souls", Request { path: path.into(), body: Some(body.to_string()), time }, then);
+}
+
+fn ask_relay(core: &mut Core, service: &'static str, request: Request, then: Then) {
+    let me = core.me.clone();
     money_relay(core, move |core, relay| {
-        let Some((relay, base)) = relay.and_then(|it| Some((Base::service(&it.hub, "stardust")?, it)).map(|(base, it)| (it, base))) else {
+        let Some((relay, base)) = relay.and_then(|it| Some((Base::service(&it.hub, service)?, it)).map(|(base, it)| (it, base))) else {
             return then(core, Err(Fault::Silent));
         };
+        if service == "souls" && (me.is_empty() || relay.id != me || core.me != me) {
+            return then(core, Err(Fault::Refused("no_identity".into())));
+        }
         let path = format!("{}{}", base.path, request.path);
         let url = format!("{}{path}", base.origin);
         let Some(body) = request.body.clone() else { return post(core, &url, vec![], request, then) };
@@ -73,8 +85,11 @@ fn ask_relay(core: &mut Core, request: Request, then: Then) {
             return then(core, Err(Fault::Refused("no_identity".into())));
         }
         let time = request.time;
-        let words = words_to_sign("stardust", "POST", &path, time, &hex(&sha256(body.as_bytes())));
+        let words = words_to_sign(service, "POST", &path, time, &hex(&sha256(body.as_bytes())));
         sign(core, &relay.id, &words, move |core, signature| {
+            if core.me != me {
+                return then(core, Err(Fault::Silent));
+            }
             let Some(signature) = signature.filter(|it| it.len() == 64) else { return then(core, Err(Fault::Silent)) };
             let mut all = vec![WebHeader { name: "content-type".into(), value: "application/json; charset=utf-8".into() }];
             all.extend(headers(&relay.key, time, &signature).map(|(name, value)| WebHeader { name: name.into(), value }));
@@ -88,4 +103,20 @@ fn post(core: &mut Core, url: &str, headers: Vec<WebHeader>, request: Request, t
     web_ask(core, url, headers, body.as_deref(), move |core, said| {
         then(core, said.map_or(Err(Fault::Silent), |it| request.read_answer(it.status(), &it.body)));
     });
+}
+
+pub(super) fn seen(core: &mut Core, ids: Vec<&str>) {
+    crate::running::money_say(core, &crate::json!({"dir": "souls-seen", "ids": ids}).to_string());
+}
+
+pub(super) fn ask_balance(core: &mut Core) {
+    crate::running::money_say(core, r#"{"dir":"souls?"}"#);
+}
+
+pub(super) fn showcase(core: &mut Core, badge: &str, then: impl FnOnce(&mut Core, Option<String>) + Send + 'static) {
+    crate::running::money_directory(core, &crate::json!({"dir": "showcase", "badge": badge}).to_string(), "souls", then);
+}
+
+pub(super) fn buy(core: &mut Core, item: &str, then: impl FnOnce(&mut Core, Option<String>) + Send + 'static) {
+    crate::running::money_directory(core, &crate::json!({"dir": "shop-buy", "item": item}).to_string(), "shop-buy", then);
 }

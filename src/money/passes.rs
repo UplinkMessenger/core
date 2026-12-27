@@ -171,24 +171,34 @@ calls! {
         }
         /// Buys so many times the time that a circle sells. The person agrees twice: that the circle's contract may take the
         /// price, and to the payment. `money_did` says when that went, and `pass_confirmed` whether the chain has it.
-        pub fn pass_buy(core: &mut Core, number: u32, seed: &str, times: u32) {
+        pub fn pass_buy(core: &mut Core, number: u32, seed: &str, times: u32, shown: Option<&str>, wallet: Option<&str>) {
             if let Some(it) = Paying::begin(core, number, seed) {
+                if times == 0 || !it.reviewed(shown, wallet) {
+                    return to_app(number)(core, Err((MoneyNo::Changed, String::new())));
+                }
                 let had = match core.money.passes.found(&it.terms, &Look::Until(it.me.clone())) {
                     Some(Found::Until(until)) => until.unwrap_or(i64::MAX),
                     _ => 0,
                 };
-                let cost = it.terms.price.saturating_mul(times.into());
+                let Some(cost) = it.terms.price.checked_mul(times.into()).filter(|cost| *cost > 0) else {
+                    return to_app(number)(core, Err((MoneyNo::Changed, String::new())));
+                };
                 let call = it.terms.buy_call(&it.me, times, cost);
                 pay_twice(core, Paying { until: Until::Paid(had), ..it }, cost, call);
             }
             run(core);
         }
         /// Puts in for so many posts, in the same way.
-        pub fn pass_deposit(core: &mut Core, number: u32, seed: &str, posts: u32) {
+        pub fn pass_deposit(core: &mut Core, number: u32, seed: &str, posts: u32, shown: Option<&str>, wallet: Option<&str>) {
             if let Some(it) = Paying::begin(core, number, seed) {
+                if posts == 0 || !it.reviewed(shown, wallet) {
+                    return to_app(number)(core, Err((MoneyNo::Changed, String::new())));
+                }
                 match it.account(core) {
                     Some(had) => {
-                        let cost = it.terms.post_price.saturating_mul(posts.into());
+                        let Some(cost) = it.terms.post_price.checked_mul(posts.into()).filter(|cost| *cost > 0) else {
+                            return to_app(number)(core, Err((MoneyNo::Changed, String::new())));
+                        };
                         let call = it.terms.deposit_call(&it.me, cost);
                         pay_twice(core, Paying { until: Until::PutIn(had.deposited.saturating_add(cost)), ..it }, cost, call);
                     }
@@ -463,6 +473,10 @@ impl Paying {
         };
         let me = my_id(core);
         Some(Self { number, seed: seed.into(), terms, me, wallet, until: Until::Paid(0), looks: 0 })
+    }
+    fn reviewed(&self, shown: Option<&str>, wallet: Option<&str>) -> bool {
+        wallet.is_some_and(|it| it.eq_ignore_ascii_case(&self.wallet))
+            && shown.and_then(Json::read).and_then(|it| Terms::read(&it)).as_ref() == Some(&self.terms)
     }
     /// The circle asks what it asked when this began, of the same person with the same wallet.
     fn is_so(&self, core: &Core) -> bool {

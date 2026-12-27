@@ -555,6 +555,10 @@ questions! {
     pub fn chain_ask(server: &str, straight: bool, body: &str) -> WebSaid;
     /// The relay that keeps the account's Stardust.
     pub fn money_relay() -> MoneyRelay;
+    /// A directory request and its answer, as JSON, through the current hub.
+    pub fn money_directory(frame: &str, reply: &str) -> String;
+    /// A directory frame with no reply.
+    pub fn money_say(frame: &str);
     /// Asks a relay over https: posts `body` where there is one, and else only reads.
     pub fn web_ask(url: &str, headers: Vec<WebHeader>, body: Option<&str>) -> WebSaid;
     /// Signs a hash with the key of the account's own wallet, which has this address.

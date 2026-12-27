@@ -367,6 +367,11 @@ pub fn pieces(core: &Core, part: &str) -> Option<Vec<String>> {
     Some(core.own_profile.profile.as_ref()?.pieces(Part::named(part)?).into_iter().map(|it| it.to_string()).collect())
 }
 
+/// A balance or purchase changed the packs, pieces or badge the profile shows.
+pub(crate) fn holdings_changed(core: &mut Core) {
+    core.own_profile.holdings_changed = true;
+}
+
 pub fn active(core: &Core) -> bool {
     core.own_profile.profile.is_some()
 }

@@ -171,7 +171,7 @@ fn a_pass_is_bought_with_two_yeses_and_looked_for_until_the_chain_has_it() {
     let mut it = Member::new();
     it.look();
     let seed = it.seed.clone();
-    it.host.turn(|core| pass_buy(core, 1, &seed, 3));
+    it.host.turn(|core| pass_buy(core, 1, &seed, 3, Some(&it.terms.write().to_string()), Some(OWN)));
     let shown: Vec<_> = it.host.shown.iter().map(|it| (it.what.as_str(), it.to.clone(), it.amount.clone())).collect();
     let cost = (15 * ONE).to_string();
     assert_eq!(shown, [("allow", it.terms.contract.clone(), cost.clone()), ("pay", it.terms.contract.clone(), cost)]);
@@ -183,7 +183,7 @@ fn a_pass_is_bought_with_two_yeses_and_looked_for_until_the_chain_has_it() {
     assert_eq!(it.host.told("pass_confirmed"), [[1, 0, 0, 0, 1]]);
     // Told that it isn't there, once it was looked for ten times.
     it.host.told.clear();
-    it.host.turn(|core| pass_deposit(core, 2, &seed, 10));
+    it.host.turn(|core| pass_deposit(core, 2, &seed, 10, Some(&it.terms.write().to_string()), Some(OWN)));
     assert_eq!(it.host.did(2).unwrap().0, None);
     it.host.wait(MINUTE);
     assert_eq!(it.host.told("pass_confirmed"), [[2, 0, 0, 0, 0]]);
@@ -193,7 +193,7 @@ fn a_pass_is_bought_with_two_yeses_and_looked_for_until_the_chain_has_it() {
     it.look();
     let seed = it.seed.clone();
     it.host.slow = vec!["wallet_agree"];
-    it.host.turn(|core| pass_buy(core, 1, &seed, 1));
+    it.host.turn(|core| pass_buy(core, 1, &seed, 1, Some(&it.terms.write().to_string()), Some(OWN)));
     it.host.turn(|core| wallet_own(core, Some(MAYA)));
     it.host.slow.clear();
     it.host.turn(|_| ());
@@ -201,7 +201,7 @@ fn a_pass_is_bought_with_two_yeses_and_looked_for_until_the_chain_has_it() {
     // Nor is anything put in where it isn't known what lies there.
     let mut it = Member::new();
     let seed = it.seed.clone();
-    it.host.turn(|core| pass_deposit(core, 1, &seed, 10));
+    it.host.turn(|core| pass_deposit(core, 1, &seed, 10, Some(&it.terms.write().to_string()), Some(OWN)));
     assert_eq!((it.host.did(1).unwrap().0, it.host.shown.len()), (Some(MoneyNo::Silent), 0));
 }
 
