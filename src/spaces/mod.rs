@@ -3,14 +3,18 @@
 mod cards;
 pub(crate) mod file;
 mod kept;
+pub mod list;
+pub mod live;
 pub(crate) mod message;
 mod packets;
+pub mod pages;
 mod polls;
 pub mod room;
 pub(crate) mod roster;
 mod seals;
 #[cfg(test)]
 mod tests;
+pub mod texts;
 mod web_roster;
 
 use crate::crypto::signed_by;

@@ -649,6 +649,8 @@ engines! {
     /// Conversations with friends.
     chats: Chats,
     /// The rooms of spaces.
+    space_list: crate::spaces::list::List,
+    text_spaces: crate::spaces::texts::Texts,
     rooms: Rooms,
     /// Calls on this device.
     talk: Talk,

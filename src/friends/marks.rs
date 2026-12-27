@@ -195,6 +195,12 @@ pub fn take(core: &mut Core, envelope: &Envelope) {
     }
     for (key, at) in said {
         if let Some(seed) = key.strip_prefix("s:") {
+            if core.space_list.ready {
+                if crate::spaces::list::read_up_to(core, seed, at) && core.friends.open {
+                    note(core, key, at, true);
+                }
+                continue;
+            }
             let key = key.clone();
             space_read(core, seed, at, move |core, moved| {
                 if moved == Some(true) && core.friends.open {
@@ -212,7 +218,7 @@ pub fn take(core: &mut Core, envelope: &Envelope) {
 
 /// Gives a device that is catching up every mark there is here, the newest first, however long ago it was read.
 pub fn send_all(core: &mut Core, way: Way) {
-    spaces_read_marks(core, move |core, spaces| {
+    let send = move |core: &mut Core, spaces: Option<Vec<super::outside::SpaceRead>>| {
         if !core.friends.open {
             return;
         }
@@ -224,5 +230,11 @@ pub fn send_all(core: &mut Core, way: Way) {
             let said = envelope(core, MARKS, json!({"r": written(&all.into_iter().collect())}));
             to_own(core, said, false, way, |_, _| {});
         }
-    });
+    };
+    if core.space_list.ready {
+        let rows = core.space_list.marks().iter().map(|m| super::outside::SpaceRead { seed: m.seed.clone(), at: m.at }).collect();
+        send(core, Some(rows));
+    } else {
+        spaces_read_marks(core, send);
+    }
 }

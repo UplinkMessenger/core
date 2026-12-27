@@ -1,0 +1,413 @@
+//! Live chats. Compare people, not device ids, both to count writers and to exclude people already invited.
+use super::message::Mention;
+use super::room::{RoomMention, RoomPoll, RoomTally, RoomVote, poll_tally};
+use crate::json::{Json, Map};
+use crate::text::units;
+use crate::{calls, wire};
+use std::collections::{HashMap, HashSet};
+
+const RECENT: i64 = 300_000;
+const GUESTS: usize = 5;
+
+wire! {
+    pub struct LiveSpace<'a> {
+        pub joined: bool,
+        pub blend: bool,
+        pub kind_matches: bool,
+        pub odd: bool,
+        pub files: bool,
+        pub web: bool,
+        pub texted: bool,
+        pub paid: bool,
+        pub read_only: bool,
+        pub put_out: bool,
+        pub waiting_key: bool,
+        pub archived: bool,
+        pub opened: bool,
+        pub reached: bool,
+        pub history: bool,
+        pub voice: bool,
+        pub may_write: bool,
+        pub slow_seconds: i64,
+        pub me: &'a str,
+        pub person: &'a str,
+    }
+    /// One row for each id seen here, including older ids and the people who voted.
+    pub struct LivePerson<'a> {
+        pub id: &'a str,
+        pub moved_to: &'a str,
+        pub username: &'a str,
+        pub out: bool,
+        pub blocked: bool,
+        pub banned: bool,
+        pub write: bool,
+        pub chat: bool,
+        pub voice: bool,
+        pub audible: bool,
+        pub invite: bool,
+        pub may_invite: bool,
+        pub silenced: bool,
+        pub guest: bool,
+        pub friend: bool,
+        pub unavailable: bool,
+        pub present_name: &'a str,
+        pub seen_name: &'a str,
+        pub friend_name: &'a str,
+    }
+    pub struct LiveLine<'a> {
+        pub id: &'a str,
+        pub author: &'a str,
+        pub name: &'a str,
+        pub at: i64,
+        pub thread: bool,
+        pub poll: bool,
+        pub note: bool,
+        pub held: bool,
+        pub mentions_me: bool,
+        pub mentions: Vec<&'a str>,
+    }
+    pub struct LivePoll<'a> {
+        pub id: &'a str,
+        pub author: &'a str,
+        pub at: i64,
+        pub held: bool,
+        pub thread: bool,
+        pub poll: RoomPoll,
+        pub votes: Vec<RoomVote>,
+    }
+    pub struct LiveGathering {
+        pub id: String,
+        pub tally: RoomTally,
+        pub ready: bool,
+        pub ended: bool,
+        pub mine: bool,
+        pub until: i64,
+    }
+    pub struct LiveGuest {
+        pub id: String,
+        pub name: String,
+        pub reason: String,
+    }
+    pub struct LivePreview {
+        pub text: String,
+        pub mentions: Vec<RoomMention>,
+    }
+    pub struct LiveChatView {
+        pub connected: bool,
+        pub may_invite: bool,
+        pub waiting: bool,
+        pub eligible: Vec<String>,
+        pub voice: Vec<String>,
+        pub writers: Vec<String>,
+        pub excerpts: Vec<String>,
+        pub mentioned: bool,
+        pub active: bool,
+        pub latest: i64,
+        pub suggestions: Vec<LiveGuest>,
+        pub gatherings: Vec<LiveGathering>,
+        pub featured: Option<String>,
+    }
+    pub struct SpaceAlert {
+        pub key: String,
+        pub place: String,
+        pub title: String,
+        pub body: String,
+    }
+    pub struct SpaceAlerts {
+        pub seen: Option<String>,
+        pub alerts: Vec<SpaceAlert>,
+    }
+    pub struct MentionLine<'a> {
+        pub author: &'a str,
+        pub name: &'a str,
+        pub at: i64,
+        pub text: &'a str,
+        pub summary: &'a str,
+        pub mentions_me: bool,
+    }
+}
+
+impl LiveSpace<'_> {
+    fn allows(&self) -> bool {
+        self.joined
+            && self.kind_matches
+            && !(self.blend
+                || self.odd
+                || self.files
+                || self.web
+                || self.texted
+                || self.paid
+                || self.read_only
+                || self.put_out
+                || self.waiting_key
+                || self.archived)
+    }
+}
+impl LivePerson<'_> {
+    fn allowed(&self, voice: bool) -> bool {
+        !(self.id.is_empty() || self.out || self.blocked || self.banned) && self.write && self.chat && (!voice || (self.voice && self.audible))
+    }
+    fn invites(&self) -> bool {
+        self.invite && self.may_invite
+    }
+}
+fn view(
+    space: LiveSpace,
+    now: i64,
+    people: Vec<LivePerson>,
+    present: Vec<&str>,
+    friends: Vec<&str>,
+    speaking: Vec<&str>,
+    lines: Vec<LiveLine>,
+    polls: Vec<LivePoll>,
+) -> Option<LiveChatView> {
+    if !space.allows() {
+        return None;
+    }
+    let connected = space.opened && space.reached && !space.history;
+    let by_id: HashMap<_, _> = people.iter().map(|p| (p.id, p)).collect();
+    let identities: HashMap<_, _> = people
+        .iter()
+        .map(|p| (p.id, if p.username.is_empty() { p.moved_to.to_owned() } else { format!("u:{}", p.username.to_lowercase()) }))
+        .collect();
+    let person = |id: &str| identities.get(id).cloned().unwrap_or_else(|| id.to_owned());
+    let allowed = |id: &str| by_id.get(id).is_some_and(|p| p.allowed(space.voice));
+    let invites = |id: &str| by_id.get(id).is_some_and(|p| p.invites());
+    if !allowed(space.me) {
+        return None;
+    }
+    let mine = person(space.me);
+    let may_invite = connected && space.may_write && invites(space.me);
+    let eligible = people.iter().filter(|p| allowed(p.id)).map(|p| p.id.to_owned()).collect();
+    let waiting = space.slow_seconds > 0
+        && lines.iter().rev().take_while(|m| m.at > now.saturating_sub(space.slow_seconds.saturating_mul(1000))).any(|m| person(m.author) == mine);
+    let mut exclude = HashSet::new();
+    let voice: Vec<_> =
+        speaking.into_iter().filter(|id| connected && space.voice && allowed(id) && exclude.insert(person(id))).map(str::to_owned).collect();
+    let recent: Vec<_> = lines
+        .iter()
+        .rev()
+        .take_while(|m| connected && m.at > now.saturating_sub(RECENT))
+        .filter(|m| m.at <= now && !m.thread && !m.poll && !m.note && !m.held && allowed(m.author))
+        .collect();
+    let mut seen = HashSet::new();
+    let writers: Vec<_> = recent.iter().filter(|m| seen.insert(person(m.author))).map(|m| m.author.to_owned()).collect();
+    let excerpts = recent.iter().take(3).rev().map(|m| m.id.to_owned()).collect();
+    let mentioned = recent.iter().any(|m| m.mentions_me && person(m.author) != mine);
+    let active = !voice.is_empty() || writers.len() >= 2 || mentioned;
+    let latest = recent.first().map_or(0, |m| m.at);
+    let mut suggestions = vec![];
+    if may_invite {
+        exclude.extend(seen);
+        exclude.insert(mine.clone());
+        for m in recent.iter().filter(|m| person(m.author) == mine) {
+            exclude.extend(m.mentions.iter().map(|id| person(id)));
+        }
+        let here: HashSet<_> = present.iter().copied().collect();
+        let mut earlier = HashMap::new();
+        let mut previous = vec![];
+        for m in lines.iter().rev().take(250).filter(|m| m.at <= now && !m.note && here.contains(m.author)) {
+            if !earlier.contains_key(m.author) {
+                earlier.insert(m.author, m.name);
+                previous.push(m.author);
+            }
+        }
+        for id in friends.into_iter().chain(previous).chain(present) {
+            let Some(p) = by_id.get(id) else { continue };
+            if !here.contains(id) || exclude.contains(&person(id)) || !allowed(id) || p.silenced || p.guest || p.unavailable {
+                continue;
+            }
+            let was = earlier.get(id);
+            let Some(name) =
+                [p.present_name, was.copied().unwrap_or_default(), p.seen_name, p.friend_name].into_iter().map(units::trim).find(|n| !n.is_empty())
+            else {
+                continue;
+            };
+            if name.contains(['\n', '\r']) || units::length(name) >= 81 {
+                continue;
+            }
+            let reason = match (p.friend, was.is_some()) {
+                (true, true) => "Friend who chats here",
+                (true, false) => "Friend in this Circle",
+                (false, true) => "Chatted here before",
+                (false, false) => "Online in this Circle",
+            };
+            suggestions.push(LiveGuest { id: id.to_owned(), name: name.to_owned(), reason: reason.into() });
+            exclude.insert(person(id));
+            if suggestions.len() == GUESTS {
+                break;
+            }
+        }
+    }
+    let mut gatherings = vec![];
+    let mut featured = None;
+    let mut best = 0;
+    for p in polls {
+        let (Some(needed), Some(until)) = (p.poll.needed, p.poll.until) else { continue };
+        if p.held || p.at > now || !allowed(p.author) || !invites(p.author) {
+            continue;
+        }
+        let votes = p.votes.into_iter().filter(|v| v.at >= p.at && v.at <= now && v.at < until && allowed(&v.voter)).collect();
+        let tally = poll_tally(p.poll, votes, space.me, space.person);
+        let mine = tally.mine.contains(&0);
+        let ended = until <= now;
+        let ready = !ended && tally.answers.first().is_some_and(|a| a.people.len() as i64 >= needed);
+        let priority = if mine && ready {
+            3
+        } else if mine {
+            2
+        } else {
+            1
+        };
+        if connected && !ended && !p.thread && p.at > now.saturating_sub(14_400_000) && priority > best {
+            featured = Some(p.id.to_owned());
+            best = priority;
+        }
+        gatherings.push(LiveGathering { id: p.id.to_owned(), tally, mine, ended, ready, until });
+    }
+    Some(LiveChatView {
+        connected,
+        may_invite,
+        waiting,
+        eligible,
+        voice,
+        writers,
+        excerpts,
+        mentioned,
+        active,
+        latest,
+        suggestions,
+        gatherings,
+        featured,
+    })
+}
+
+calls! {
+    now {
+        /// Lines are in message order, gatherings in newest first order.
+        pub fn live_chat(
+            space: LiveSpace,
+            now: i64,
+            people: Vec<LivePerson>,
+            present: Vec<&str>,
+            friends: Vec<&str>,
+            speaking: Vec<&str>,
+            lines: Vec<LiveLine>,
+            polls: Vec<LivePoll>,
+        ) -> Option<LiveChatView> {
+            view(space, now, people, present, friends, speaking, lines, polls)
+        }
+        /// Rebuild on the latest view before sending; nobody may be added, removed or renamed after review.
+        pub fn live_preview(
+            may_invite: bool,
+            waiting: bool,
+            voice: bool,
+            suggestions: Vec<LiveGuest>,
+            selected: Vec<&str>,
+            reviewed: Option<&str>,
+        ) -> Option<LivePreview> {
+            if !may_invite || selected.is_empty() || selected.len() > GUESTS || waiting && reviewed.is_some() {
+                return None;
+            }
+            let mut text = String::new();
+            let mut mentions = vec![];
+            for g in suggestions.into_iter().filter(|g| selected.contains(&g.id.as_str())) {
+                if !text.is_empty() {
+                    text.push(' ');
+                }
+                mentions.push(Mention { start: units::length(&text) as i64, length: units::length(&g.name) as i64 + 1, id: g.id });
+                text.push('@');
+                text.push_str(&g.name);
+            }
+            text.push_str(if voice { " Want to join voice here?" } else { " Want to chat here?" });
+            let mentions = Mention::checked(mentions, &text);
+            if mentions.len() != selected.len() || reviewed.is_some_and(|old| old != text) {
+                return None;
+            }
+            Some(LivePreview { text, mentions: mentions.into_iter().map(|m| RoomMention { id: m.id, start: m.start, length: m.length }).collect() })
+        }
+        pub fn space_mention_alert(
+            on: bool,
+            showing: bool,
+            room: &str,
+            space: &str,
+            circle: Option<&str>,
+            me: &str,
+            read_at: i64,
+            fresh: Vec<MentionLine>,
+        ) -> Option<SpaceAlert> {
+            if !on || showing {
+                return None;
+            }
+            let m =
+                fresh.into_iter().filter(|m| m.author != me && m.at > read_at && m.mentions_me).reduce(|a, b| if a.at >= b.at { a } else { b })?;
+            let who = if m.name.is_empty() { "Someone" } else { m.name };
+            let body = if !m.text.is_empty() {
+                m.text
+            } else if !m.summary.is_empty() {
+                m.summary
+            } else {
+                "Mentioned you"
+            };
+            Some(SpaceAlert {
+                key: format!("space:{room}"),
+                place: circle.unwrap_or("Spaces").into(),
+                title: format!("{who} in #{space}"),
+                body: body.into(),
+            })
+        }
+        /// Mark a gathering seen even when its notification is suppressed.
+        pub fn space_gathering_alerts(
+            now: i64,
+            kept: &str,
+            room: &str,
+            space: &str,
+            circle: &str,
+            voice: bool,
+            on: bool,
+            showing: bool,
+            snoozed: bool,
+            in_call: bool,
+            goals: Vec<LiveGathering>,
+        ) -> SpaceAlerts {
+            let mut seen = Json::read(kept).map(Json::into_map).filter(|m| m.0.iter().all(|(_, v)| v.int().is_some())).unwrap_or_else(Map::default);
+            let mut alerts = vec![];
+            let mut changed = false;
+            for g in goals {
+                if !g.mine || !g.ready || g.until <= now || seen.get(&g.id).is_some() {
+                    continue;
+                }
+                seen.0.retain(|(_, v)| v.int().is_some_and(|n| n > now));
+                seen.set(&g.id, g.until);
+                changed = true;
+                if !on || snoozed || in_call || showing {
+                    continue;
+                }
+                let count = g.tally.answers.first().map_or(0, |a| a.people.len());
+                let body = if voice { "Your group is ready. Open the chat to join voice." } else { "Your group is ready. Come chat." };
+                alerts.push(SpaceAlert {
+                    key: format!("space:{room}"),
+                    place: circle.to_owned(),
+                    title: format!("{count} are in · #{space}"),
+                    body: body.into(),
+                });
+            }
+            SpaceAlerts { seen: changed.then(|| Json::Map(seen).to_string()), alerts }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn invite_as_reviewed() {
+        let guests = vec![
+            LiveGuest { id: "one".into(), name: "A😀".into(), reason: String::new() },
+            LiveGuest { id: "two".into(), name: "B".into(), reason: String::new() },
+        ];
+        let got = live_preview(true, false, true, guests.clone(), vec!["one", "two"], None).unwrap();
+        assert_eq!(got.mentions[1].start, 5);
+        assert!(live_preview(true, false, true, guests, vec!["one"], Some(&got.text)).is_none());
+    }
+}
