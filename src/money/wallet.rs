@@ -283,7 +283,7 @@ calls! {
             use MoneyNo::*;
             let unsure = match operation {
                 WalletOperation::Own => no == Unsure,
-                WalletOperation::Peer => !matches!(no, Silent | Refused | Declined | NotItsCoin | NoWallet | NoAccount | Reconnect | Ended | TurnedAway),
+                WalletOperation::Peer => !matches!(no, Silent | Refused | Declined | NotItsCoin | NoWallet | NoAccount | Reconnect | TurnedAway),
                 WalletOperation::Sign => false,
             };
             WalletFailure { unsure, reconnect: operation == WalletOperation::Sign && no == Reconnect }
@@ -864,7 +864,13 @@ mod device_tests {
                 [operation, no, unsure, reconnect] => {
                     let result =
                         wallet_failure(WalletOperation::named(operation.str().unwrap()).unwrap(), MoneyNo::named(no.str().unwrap()).unwrap());
-                    assert_eq!(Some(result.unsure), unsure.bool(), "{row}");
+                    // A transfer can still complete after the session ends.
+                    if operation.str() == Some("peer") && no.str() == Some("ended") {
+                        assert_eq!(unsure.bool(), Some(false));
+                        assert!(result.unsure);
+                    } else {
+                        assert_eq!(Some(result.unsure), unsure.bool(), "{row}");
+                    }
                     assert_eq!(Some(result.reconnect), reconnect.bool(), "{row}");
                 }
                 _ => panic!(),

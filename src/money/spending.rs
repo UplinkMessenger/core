@@ -8,11 +8,12 @@ use super::stardust::tips::{self, Paid};
 use super::stardust::{Do, Linked, Request, Spent, Stardust, What};
 use super::told::{Ask, Why};
 use super::wallet::{MoneyNo, pay, to_app};
-use crate::files::hex;
-use crate::json::Json;
+use crate::crypto::{random, sha256};
+use crate::files::{hex, is_hex};
+use crate::json::{Json, Map};
 use crate::people::profile::say_wallet;
 use crate::running::{Core, stardust_due, stardust_linked};
-use crate::{calls, names, wire};
+use crate::{calls, json, names, wire};
 use std::collections::HashMap;
 
 names! {
@@ -29,6 +30,10 @@ names! {
     }
 }
 wire! {
+    pub struct SpendReference {
+        pub scope: String,
+        pub id: String,
+    }
     /// Something that Stardust is to be spent on. Each kind has what it needs of this, and the rest empty.
     pub struct StardustFor<'a> {
         pub on: StardustOn,
@@ -88,6 +93,40 @@ wire! {
         /// What this account asks for a first message; none until that is known.
         pub price: Option<i64>,
         pub paid: Vec<AskerPaid>,
+    }
+}
+
+const ORDERS: &str = "stardust_orders";
+
+fn orders(core: &Core) -> Map {
+    Json::read(core.kept(ORDERS)).map(Json::into_map).unwrap_or_default()
+}
+
+/// Keep only an opaque description of the terms and the order's reference.
+/// The same choice on another account or for another recipient is separate.
+pub(super) fn reserve(core: &mut Core, kind: &str, destination: &str, units: i64, price: i64, proposed: &str) -> SpendReference {
+    let terms = json!([core.me.as_str(), kind, destination, units, price]);
+    let scope = hex(&sha256(terms.to_string().as_bytes()));
+    let mut pending = orders(core);
+    if let Some(id) = pending.get(&scope).and_then(Json::str).filter(|id| is_hex(id, 32)) {
+        return SpendReference { scope, id: id.into() };
+    }
+    let id = if is_hex(proposed, 32) { proposed.into() } else { hex(&random::<16>()) };
+    pending.set(&scope, id.as_str());
+    core.keep(ORDERS, Json::Map(pending).to_string());
+    SpendReference { scope, id }
+}
+
+/// Only finish the particular order that got an answer. Local interruptions
+/// and an unavailable service leave its reference in place for the next try.
+pub(super) fn finish_order(core: &mut Core, scope: &str, id: &str, problem: Option<&str>) {
+    if matches!(problem, Some("unreachable" | "stardust" | "no_identity")) {
+        return;
+    }
+    let mut pending = orders(core);
+    if pending.get(scope).and_then(Json::str) == Some(id) {
+        pending.remove(scope);
+        core.keep(ORDERS, Json::Map(pending).to_string());
     }
 }
 
@@ -151,6 +190,13 @@ calls! {
         }
     }
     turn {
+        /// The friend request and its payment must use the same reference.
+        pub fn first_message_order(core: &mut Core, to: &str, price: i64, proposed: &str) -> SpendReference {
+            reserve(core, "dm", to, 1, price, proposed)
+        }
+        pub fn first_message_result(core: &mut Core, order: SpendReference, problem: Option<&str>) {
+            finish_order(core, &order.scope, &order.id, problem);
+        }
         /// What the relay says of the account's Stardust, as JSON; empty where it counts that itself.
         pub fn stardust_said(core: &mut Core, said: &str) {
             let said = Json::read(said).and_then(|it| OnChain::read(&it));
@@ -453,6 +499,32 @@ impl Spending {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_first_message_reference_is_local_to_its_order_and_survives_a_restart() {
+        use crate::running::{signed_in, tests::Device};
+        let mut host = Device::new([]);
+        let start = |host: &mut Device, to, amount, next: &str| host.turn(|core| first_message_order(core, to, amount, &next.repeat(32)));
+        host.turn(|core| signed_in(core, "one"));
+        let first = start(&mut host, "maya", 25, "a");
+        assert_eq!(first.id, "a".repeat(32));
+        host.turn(|core| first_message_result(core, first.clone(), Some("unreachable")));
+        assert!(!host.kept(ORDERS).contains("maya"));
+        host.open_again();
+        host.turn(|core| signed_in(core, "two"));
+        assert_eq!(start(&mut host, "maya", 25, "b").id, "b".repeat(32));
+        host.turn(|core| signed_in(core, "one"));
+        assert_eq!(start(&mut host, "sam", 25, "c").id, "c".repeat(32));
+        assert_eq!(start(&mut host, "maya", 26, "d").id, "d".repeat(32));
+        assert_eq!(start(&mut host, "maya", 25, "e"), first);
+        host.turn(|core| first_message_result(core, first.clone(), None));
+        let next = start(&mut host, "maya", 25, "f");
+        assert_eq!(next.id, "f".repeat(32));
+        host.turn(|core| first_message_result(core, first, None));
+        assert_eq!(start(&mut host, "maya", 25, "e"), next);
+        host.turn(|core| first_message_result(core, next, Some("not_enough")));
+        assert_eq!(start(&mut host, "maya", 25, "e").id, "e".repeat(32));
+    }
+
     #[test]
     fn spend_and_shop_faults_replay_the_host_receipts() {
         let trace = Json::read(include_str!("../../vectors/host_gates_v1.json")).unwrap();

@@ -217,3 +217,79 @@ fn packs_come_and_go_as_in_the_app() {
         }
     }
 }
+
+#[test]
+fn withdrawals_are_kept_across_restarts() {
+    let recorded = Json::read(include_str!("../../vectors/packs_run_v1.json").trim()).unwrap();
+    let review = recorded.get("review").unwrap();
+    let team = list(review.get("team").unwrap()).iter().map(|one| text(one).to_owned()).collect();
+    let signed =
+        list(review.get("revocations").unwrap()).iter().map(list).find(|row| super::review::is_teams(&row[0]) && is_so(&row[1])).unwrap()[0].clone();
+    let sha = text(signed.get("sha256").unwrap());
+    let id = text(signed.get("plugin").unwrap());
+    let list = crate::json!({"revoked": vec![signed.clone()]});
+    let mut host = Host::default();
+    let mut all = Installed::open(here("0.16.6"), Trusted { team, ..Trusted::default() }, Kept::default());
+    all.withdraw(&list, 1);
+    assert!(all.is_revoked(id, sha));
+    for now in 2..=3 {
+        host.did(std::mem::take(&mut all.to_do));
+        let saved = host.json("revoked.json").unwrap();
+        assert_eq!(saved.get("revoked"), list.get("revoked"));
+        let plan = super::device::plugin_folder(&saved.to_string(), "{}", true, false, Some(true));
+        let kept = Kept { revoked: Json::read(&plan.withdrawn), ..host.kept(false) };
+        all = Installed::open(here("0.16.6"), Trusted::default(), kept);
+        assert!(all.is_revoked(id, sha));
+        assert!(!all.is_revoked(id, &"cd".repeat(32)));
+        all.withdraw(&Json::Null, now);
+    }
+}
+
+#[test]
+fn a_reviewed_copy_stays_off_after_its_withdrawal() {
+    use super::review::Revocation;
+    use crate::crypto::{chain_public, chain_sign, keccak256};
+    use crate::files::hex;
+    use crate::json;
+
+    let recorded = Json::read(include_str!("../../vectors/packs_installed_v1.json").trim()).unwrap();
+    let packages = list(recorded.get("packages").unwrap());
+    let steps = list(&list(&list(recorded.get("runs").unwrap())[0])[1]);
+    let install = steps.iter().map(|step| list(&list(step)[1])).find(|op| text(&op[0]) == "install" && op[1].int() == Some(1)).unwrap();
+    let package = text(&packages[1]).replace("$icon", text(recorded.get("icon").unwrap())).into_bytes();
+    let sha = hash(&package);
+    let approval = install[2].clone();
+    let trusted = Trusted { keys: vec![text(approval.get("key").unwrap()).into()], ..Trusted::default() };
+    let mut all = Installed::open(here("0.16.6"), trusted.clone(), Kept::default());
+    let wanted = Wanted { package, approval, agreed: Some(sha.clone()), is_on: true, ..Wanted::default() };
+    let ready = all.check_wanted(wanted, 1).unwrap();
+    let mut host = Host::default();
+    host.files.extend(ready.files.iter().cloned());
+    all.install(ready).unwrap();
+    assert!(all.store[0].is_running);
+
+    let own = [3; 32];
+    let address = format!("0x{}", hex(&keccak256(&chain_public(&own).unwrap()[1..])[12..]));
+    let words = Revocation::team_words("bills", &sha, 2, "Updated");
+    let digest = keccak256(format!("\x19Ethereum Signed Message:\n{}{words}", words.len()).as_bytes());
+    let signed = format!("0x{}", hex(&chain_sign(&own, &digest).unwrap()));
+    let record = json!({"v": 2, "plugin": "bills", "sha256": sha.clone(), "at": 2, "why": "Updated", "key": address.clone(), "sig": signed});
+    let received = json!({"revoked": vec![record.clone()]});
+    all.withdraw(&received, 3);
+    assert!(all.store[0].is_running);
+    all.trusted.team.push(address);
+    all.withdraw(&received, 4);
+    assert!(!all.store[0].is_running);
+    host.did(all.to_do);
+
+    let again = Installed::open(here("0.16.6"), trusted.clone(), host.kept(false));
+    assert!(!again.store[0].is_running);
+    assert_eq!(again.store[0].problem, Some("revoked"));
+    assert!(again.trusted.team.is_empty());
+    let mut other = record.into_map();
+    other.set("why", "Replaced");
+    let kept = Kept { revoked: Some(json!({"revoked": vec![Json::Map(other)]})), ..host.kept(false) };
+    let again = Installed::open(here("0.16.6"), trusted, kept);
+    assert!(again.store[0].is_running);
+    assert!(!again.is_revoked("bills", &sha));
+}

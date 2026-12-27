@@ -440,6 +440,7 @@ calls! {
         /// Begin with the public book. These agents want tokens from the device store.
         pub fn agents_begin(core: &mut Core) -> Vec<String> {
             *core.agents = Agents::read(core.kept(RECORDS), core.kept(REVOKED));
+            circles_ready(core);
             core.agents.without_token().map(str::to_owned).collect()
         }
         pub fn agent_token(core: &mut Core, agent: &str, token: &str) {
@@ -472,12 +473,13 @@ calls! {
         }
         pub fn agent_hear(core: &mut Core, text: &str, mine: bool) -> bool {
             let Some(it) = Json::read(text).and_then(|j| Revocation::check(&j)) else { return false };
-            let news = if mine { core.agents.notice(it) } else { core.agents.hear(it, |_| true) };
+            let known = |id: &str| id == core.me || core.circles.knows_person(id);
+            let news = if mine { core.agents.notice(it, known) } else { core.agents.hear(it, known) };
             run(core);
             news
         }
         pub fn agent_told(core: &mut Core) -> Vec<String> {
-            core.agents.told(|_| true).iter().map(Json::to_string).collect()
+            core.agents.told(|id| id == core.me || core.circles.knows_person(id)).iter().map(Json::to_string).collect()
         }
         pub fn agent_may_send(core: &mut Core, agent: &str) -> bool {
             core.agents.get(agent).is_some_and(|it| it.is_active(core.now) && !core.agents.is_revoked(agent, &it.paper.person, None))
@@ -499,6 +501,13 @@ calls! {
                 revoked: core.agents.revoked().map(|it| it.to_json().to_string()).collect(),
             }
         }
+    }
+}
+
+/// Agents and circles may start in either order.
+pub(crate) fn circles_ready(core: &mut Core) {
+    if core.agents.needs_room() && core.circles.people_loaded() {
+        core.agents.make_room(|id| id == core.me || core.circles.knows_person(id));
     }
 }
 

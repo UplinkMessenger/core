@@ -556,3 +556,55 @@ fn whatever_another_device_says_breaks_nothing() {
     assert!(again.read_old(&it.old_form()));
     assert_eq!(again.messages(), it.messages());
 }
+
+#[test]
+fn a_new_device_sees_each_task_with_its_current_status() {
+    let mut source = chat();
+    for (id, at) in [("a", 1), ("b", 2), ("c", 3)] {
+        source.heard(&message(id, at, &[]), at);
+    }
+    source.heard(&standing("a", "done", 4, ""), 4);
+    source.heard(&standing("c", "stopped", 5, ""), 5);
+    source.heard(&json!({"ask": 1}), 6);
+
+    let mut receiver = chat();
+    let mut delivered = Vec::new();
+    for packet in &source.sends {
+        assert_eq!(packet.way, TaskWay::Now);
+        receiver.heard(&packet.body, 7);
+        if let Some(id) = packet.body.part("m").get_str("i") {
+            delivered.push(id);
+            assert_eq!(receiver.status(id), source.status(id), "{id}");
+        }
+    }
+    assert_eq!(delivered, ["a", "b", "c"]);
+    assert_eq!(receiver.status("a"), TaskStatus::Done);
+    assert_eq!(receiver.status("b"), TaskStatus::Waiting);
+    assert_eq!(receiver.status("c"), TaskStatus::Stopped);
+    assert_eq!(source.sends.len(), 5);
+}
+
+#[test]
+fn a_new_device_sees_each_task_after_the_status_send_finishes() {
+    use super::engine::{assistant_begin, assistant_heard};
+    use crate::running::tests::Device;
+
+    for (sent, reopen, count) in [(true, false, 1), (false, false, 0), (true, true, 0)] {
+        let mut device = Device::new([]);
+        let who = Assistant::Claude;
+        device.turn(|core| assistant_begin(core, who, "owner"));
+        for row in [message("a", 1, &[]), standing("a", "done", 2, "")] {
+            device.turn(|core| assistant_heard(core, who, &row.to_string()));
+        }
+        device.asked.clear();
+        device.turn(|core| assistant_heard(core, who, r#"{"ask":1}"#));
+        assert_eq!(device.asked.len(), 1);
+        let status = device.asked.pop().unwrap();
+        if reopen {
+            device.turn(|core| assistant_begin(core, who, "other"));
+            device.asked.clear();
+        }
+        device.answer(status.ticket, Some(&[u8::from(sent)]));
+        assert_eq!(device.asked.len(), count);
+    }
+}

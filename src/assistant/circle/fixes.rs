@@ -22,6 +22,7 @@ wire! {
     pub struct FixSettings {
         pub on:bool, pub repo:String, pub space:String, pub budget:f64, pub allowed:Vec<String>, pub asked:Vec<FixWaiting>,
     }
+    pub struct CircleFixRead {pub available:bool, pub settings:FixSettings}
     pub struct FixEnvironment {
         pub home:String, pub shell:String, pub wait:i64, pub program:String,
     }
@@ -545,6 +546,14 @@ calls! {
                 asked:value.get("asked").map(Json::members).unwrap_or_default().iter().filter_map(|(id,v)|Some(FixWaiting{id:id.clone(),name:v.str()?.into()})).collect(),
             }
         }
+        /// An empty entry uses the initial choices. No read result leaves
+        /// fixes off and the settings read-only until the next successful read.
+        pub fn circle_fix_read(who:Assistant, raw:Option<&str>)->CircleFixRead {
+            let mut settings = circle_fix_settings(who, raw.unwrap_or_default());
+            let available = raw.is_some();
+            settings.on &= available;
+            CircleFixRead { available, settings }
+        }
         /// Storage name shared with older installations.
         pub fn circle_fix_name(who:Assistant,seed:&str)->String{format!("{}_fix_{seed}",who.name())}
         /// Choices, in the same order and format on disk.
@@ -626,6 +635,21 @@ mod second_pass_blends {
     use super::*;
     fn old() -> Json {
         Json::read(include_str!("../../../vectors/blends_old_dart.json")).unwrap()
+    }
+
+    #[test]
+    fn chat_settings_follow_the_latest_read() {
+        for who in [Assistant::Claude, Assistant::Codex] {
+            let new = circle_fix_read(who, Some(""));
+            assert!(new.available);
+            assert_eq!(new.settings.on, who == Assistant::Claude);
+            let waiting = circle_fix_read(who, None);
+            assert!(!waiting.available && !waiting.settings.on);
+            let saved = r#"{"space":"one","on":true,"budget":25,"allowed":["other"]}"#;
+            let loaded = circle_fix_read(who, Some(saved));
+            assert!(loaded.available && loaded.settings.on);
+            assert_eq!(loaded.settings, circle_fix_settings(who, saved));
+        }
     }
 
     #[test]

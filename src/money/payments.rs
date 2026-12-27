@@ -823,12 +823,18 @@ fn sign(told: &mut Told, id: i64, from: &str, order: &Order) -> Result<(String, 
     Ok((raw, Sent { hash, nonce: Some(tx.nonce), taken: false }))
 }
 
+// A node may have seen this transfer before its lookup catches up.
+fn may_be_pending(reason: &str) -> bool {
+    let reason = reason.to_ascii_lowercase();
+    reason.contains("already known") || reason.contains("nonce too low")
+}
+
 /// Hands what was signed to the chain. Where that isn't heard to have worked, the chain is asked whether it has it.
 fn give(told: &mut Told, chain: &'static Chain, raw: &str, hash: &str) -> Result<(), Halt> {
     let Err(fault) = told.chain(question(chain, "eth_sendRawTransaction", json!([raw])), |said| read_hash(said.str()?))? else { return Ok(()) };
     match (told.chain(question(chain, "eth_getTransactionByHash", json!([hash])), |said| Some(Transaction::read(said).is_some()))?, fault) {
         (Ok(true), _) => Ok(()),
-        (Ok(false), Fault::Refused(words)) => Err(Why::Refused(words).into()),
+        (Ok(false), Fault::Refused(words)) if !may_be_pending(&words) => Err(Why::Refused(words).into()),
         _ => Err(Why::Unsure.into()),
     }
 }

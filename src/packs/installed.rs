@@ -154,6 +154,8 @@ pub struct Installed {
     failed: HashSet<String>,
     /// The same, oldest first.
     failed_since: VecDeque<String>,
+    /// Exact wallet withdrawals the team confirmed on this device. The signature is checked again on opening.
+    wallet_withdrawals: Vec<String>,
     /// The highest version of each pack that was ever here, and the hash of that copy.
     pub(super) floor: Map,
     /// The hash of the copy of each pack that was paused, so that another version starts afresh.
@@ -243,7 +245,9 @@ impl Installed {
         let failed = failed_since.iter().cloned().collect();
         let (floor, paused, is_developer) = (object(kept.floor), object(kept.paused), kept.is_developer);
         let mut all = Self { here, trusted, failed, failed_since, floor, paused, is_developer, ..Self::default() };
-        all.check(kept.revoked.as_ref().unwrap_or(&Json::Null));
+        let saved = kept.unverified.as_ref().and_then(|it| it.get("withdrawals")?.list()).unwrap_or_default();
+        let withdrawals = saved.iter().take(REVOCATIONS).filter_map(Json::str).filter(|mark| is_hex(mark, 64)).collect();
+        all.check(kept.revoked.as_ref().unwrap_or(&Json::Null), &withdrawals);
         if all.here.has_store {
             all.open_store(kept.copies);
         }
@@ -594,7 +598,7 @@ impl Installed {
     /// Takes the marketplace's list of what was withdrawn. The packs that go are told, and their files stay, so that their
     /// page can say what happened.
     pub fn withdraw(&mut self, list: &Json, now: i64) {
-        self.check(list);
+        self.check(list, &HashSet::new());
         let revocations = self.revocations.iter().map(Revocation::json).collect::<Vec<_>>();
         let retirements = self.retirements.iter().map(Retirement::json).collect::<Vec<_>>();
         let kept = json!({ "v": 1, "at": now, "revoked": revocations, "retired": retirements });
@@ -616,19 +620,26 @@ impl Installed {
     }
 
     /// Takes in what of a list holds. Each is checked once, however often it is sent.
-    fn check(&mut self, list: &Json) {
+    fn check(&mut self, list: &Json, saved: &HashSet<&str>) {
         let part = |name| list.get(name).and_then(Json::list).unwrap_or_default();
         let had = self.failed.len();
+        let mut changed = false;
         for one in part("revoked").iter().take(REVOCATIONS).filter_map(Revocation::read) {
-            if !one.is_by(&self.trusted) || self.is_revoked(&one.plugin, &one.sha256) {
+            let reviewer = one.is_by(&self.trusted);
+            if (!reviewer && (saved.is_empty() || !one.by_wallet())) || self.is_revoked(&one.plugin, &one.sha256) {
                 continue;
             }
             let mark = hash(format!("revoke\n{}", one.json().sorted()).as_bytes());
-            if self.failed.contains(&mark) {
+            let known = one.by_wallet() && saved.contains(mark.as_str());
+            if (!reviewer && !known) || self.failed.contains(&mark) {
                 continue;
             }
             self.signatures += 1;
-            if one.holds(&self.trusted) {
+            if one.is_signed() {
+                if one.by_wallet() {
+                    changed |= !known;
+                    self.wallet_withdrawals.push(mark);
+                }
                 self.revoked.insert((one.plugin.clone(), one.sha256.clone()));
                 self.revocations.push(one);
             } else {
@@ -649,12 +660,16 @@ impl Installed {
                 self.fail(mark);
             }
         }
-        if self.failed.len() > had {
+        if changed || self.failed.len() > had {
             while let Some(oldest) = self.failed_since.pop_front_if(|_| self.failed.len() > FAILED) {
                 self.failed.remove(&oldest);
             }
             let marks: Vec<_> = self.failed_since.iter().cloned().collect();
-            self.to_do.push(Do::Write(UNVERIFIED.into(), json!({ "v": 1, "marks": marks }).to_string().into_bytes()));
+            let mut cache = json!({ "v": 1, "marks": marks }).into_map();
+            if !self.wallet_withdrawals.is_empty() {
+                cache.set("withdrawals", self.wallet_withdrawals.clone());
+            }
+            self.to_do.push(Do::Write(UNVERIFIED.into(), Json::Map(cache).to_string().into_bytes()));
         }
     }
     fn fail(&mut self, mark: String) {

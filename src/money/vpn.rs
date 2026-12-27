@@ -1,5 +1,6 @@
 //! A device's VPN lease. The authority grants a lease, a node takes it and the device starts
 //! WireGuard. A reconnect uses the existing lease without asking the wallet again.
+use super::spending::{SpendReference, finish_order, reserve};
 use crate::crypto::{self, curve25519::shared_public, random};
 use crate::files::hex;
 use crate::json::{Json, Map};
@@ -470,6 +471,7 @@ calls! {
         }
         pub fn vpn_spent(core: &mut Core, id: &str, problem: Option<VpnProblem>) {
             let Some(order) = core.vpn.spend.take_if(|order| order.id == id) else { return };
+            finish_order(core, &order.scope, &order.id, problem.as_ref().map(|e| e.code.as_str()));
             if let Some(mut e) = problem {
                 if !matches!(e.code.as_str(), "pack" | "buy_cap" | "not_enough") {
                     e.code = "stardust".into();
@@ -526,7 +528,9 @@ calls! {
                 return bought(core, number, Err(no("pack")));
             }
             core.vpn.buying = true;
-            let order = Order { number, gb, price, id: hex(&random::<16>()) };
+            let authority = core.vpn.authority.clone();
+            let SpendReference { scope, id } = reserve(core, "vpn", &authority, gb, price, "");
+            let order = Order { number, gb, price, scope, id };
             if chain {
                 order.spend(core);
             } else {
@@ -935,6 +939,7 @@ struct Order {
     number: u32,
     gb: i64,
     price: i64,
+    scope: String,
     id: String,
 }
 
@@ -949,6 +954,7 @@ impl Order {
             Box::new(move |core, result| match result {
                 _ if account != core.me => bought(core, self.number, Err(no("no_identity"))),
                 Ok(body) => {
+                    finish_order(core, &self.scope, &self.id, None);
                     core.vpn.usage(&body);
                     let left = body.get("stardust").and_then(Json::int);
                     if let Some(count) = left
@@ -962,7 +968,10 @@ impl Order {
                 }
                 Err(e) if e.code == "chain" && retry => self.spend(core),
                 Err(e) if e.code == "unreachable" && retry => self.buy(core, false),
-                Err(e) => bought(core, self.number, Err(e)),
+                Err(e) => {
+                    finish_order(core, &self.scope, &self.id, Some(&e.code));
+                    bought(core, self.number, Err(e));
+                }
             }),
         );
     }
@@ -1089,6 +1098,60 @@ mod tests {
             vpn_buy(c, 2, 2, 8, false);
         });
         assert!(d.asked.iter().all(|q| QUESTIONS[q.question as usize].name == "vpn_done"));
+    }
+
+    #[test]
+    fn resuming_a_data_order_uses_its_original_reference() {
+        use crate::net::tests::bytes;
+        use crate::running::{QUESTIONS, tests::Device};
+        use crate::wire::{In, Take};
+        let mut d = Device::new([]);
+        d.turn(|c| {
+            vpn_begin(c, "https://unit.test/vpn", true, "", MINUTE);
+            c.vpn.packs = vec![VpnPack { gb: 2, price: 8 }];
+        });
+        let mut orders = vec![];
+        for number in [1, 2] {
+            d.turn(|c| vpn_buy(c, number, 2, 8, false));
+            for _ in 0..2 {
+                let q = d.asked.pop().unwrap();
+                assert_eq!(QUESTIONS[q.question as usize].name, "vpn_sign");
+                d.answer(q.ticket, Some(&bytes(vec![0u8; 64])));
+                let q = d.asked.pop().unwrap();
+                assert_eq!(QUESTIONS[q.question as usize].name, "vpn_http");
+                let input = &mut In::new(&q.given);
+                assert_eq!(String::take(input).as_deref(), Some("https://unit.test/vpn/buy"));
+                let body = <Option<String> as Take>::take(input).flatten().unwrap();
+                let purchase = Json::read(&body).unwrap();
+                assert_eq!(purchase.get("gb").and_then(Json::int), Some(2));
+                orders.push(purchase.get_text("id").unwrap());
+                d.answer(q.ticket, None);
+            }
+            assert_eq!(vpn_now(&d.core).buy_problem.unwrap().code, "unreachable");
+            assert_eq!(QUESTIONS[d.asked.pop().unwrap().question as usize].name, "vpn_done");
+        }
+        assert_eq!(orders.len(), 4);
+        assert!(orders.iter().all(|id| id.len() == 32 && id == &orders[0]));
+    }
+
+    #[test]
+    fn a_wallet_data_order_follows_the_selected_pack_and_price() {
+        use crate::running::tests::Device;
+        let mut d = Device::new([]);
+        let mut order = |number, gb, price, problem| {
+            d.turn(|c| {
+                c.vpn.packs = vec![VpnPack { gb, price }];
+                vpn_buy(c, number, gb, price, true);
+                let id = c.vpn.spend.as_ref().unwrap().id.clone();
+                vpn_spent(c, &id, Some(no(problem)));
+                id
+            })
+        };
+        let original = order(1, 2, 8, "unreachable");
+        assert_ne!(order(2, 3, 8, "not_enough"), original);
+        assert_ne!(order(3, 2, 9, "not_enough"), original);
+        assert_eq!(order(4, 2, 8, "not_enough"), original);
+        assert_ne!(order(5, 2, 8, "not_enough"), original);
     }
 
     #[test]

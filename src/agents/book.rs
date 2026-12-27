@@ -136,12 +136,43 @@ impl Agents {
     /// What is kept of both. The token of each that [wants one](Self::without_token) is to be read next.
     pub fn read(agents: &str, revoked: &str) -> Self {
         let read = |text| Json::read(text).map(|it| it.list().unwrap_or_default().to_vec()).unwrap_or_default();
-        let mut it = Self { agents: read(agents).iter().filter_map(Agent::read).collect(), ..Self::default() };
-        for one in read(revoked).iter().filter_map(Revocation::check) {
-            it.put(one, |_| true);
+        let agents = read(agents).iter().filter_map(Agent::read).collect();
+        Self::from_records(agents, read(revoked).iter().filter_map(Revocation::check))
+    }
+
+    pub(super) fn from_records(agents: Vec<Agent>, notices: impl Iterator<Item = Revocation>) -> Self {
+        let mut it = Self { agents, ..Self::default() };
+        // Earlier versions kept every record. Wait for the circle list before choosing which to keep.
+        let mut positions = HashMap::new();
+        for one in notices {
+            let at = *positions.entry((one.agent.clone(), one.person.clone())).or_insert(it.revoked.len());
+            if let Some(had) = it.revoked.get_mut(at) {
+                if one.at > had.at {
+                    *had = one;
+                }
+            } else {
+                it.revoked.push(one);
+            }
         }
         it
     }
+
+    pub(super) fn needs_room(&self) -> bool {
+        self.revoked.len() > MOST_REVOKED
+    }
+
+    pub(super) fn make_room(&mut self, knows: impl Fn(&str) -> bool) {
+        let mut extra = self.revoked.len().saturating_sub(MOST_REVOKED);
+        self.revoked.retain(|one| {
+            if extra == 0 || knows(&one.person) {
+                return true;
+            }
+            extra -= 1;
+            false
+        });
+        self.revoked.drain(..extra);
+    }
+
     pub fn without_token(&self) -> impl Iterator<Item = &str> {
         self.agents.iter().filter(|it| !it.revoked && it.token.is_empty()).map(|it| &*it.paper.agent)
     }
@@ -215,11 +246,11 @@ impl Agents {
         self.out.push(Do::Forget(agent.into()));
         Revocation::unsigned(agent, &key, now)
     }
-    pub fn notice(&mut self, notice: Revocation) -> bool {
+    pub fn notice(&mut self, notice: Revocation, knows: impl Fn(&str) -> bool) -> bool {
         let holds = notice.holds();
         if holds {
             self.out.push(Do::Tell(notice.to_json()));
-            self.hear(notice, |_| true);
+            self.hear(notice, knows);
         }
         holds
     }
@@ -260,15 +291,17 @@ impl Agents {
             return is_news;
         }
         if self.revoked.len() >= MOST_REVOKED {
-            self.revoked.remove(self.revoked.iter().position(|it| !knows(&it.person)).unwrap_or(0));
+            let at = self.revoked.iter().position(|it| !knows(&it.person));
+            let Some(at) = at.or_else(|| knows(&notice.person).then_some(0)) else { return false };
+            self.revoked.remove(at);
         }
         self.revoked.push(notice);
         true
     }
 
-    /// What someone who comes into a space is told (`agrevs`): of the people it `knows`, the latest heard.
+    /// What someone who comes into a space is told (`agrevs`), in the order first heard.
     pub fn told(&self, knows: impl Fn(&str) -> bool) -> Vec<Json> {
-        self.revoked.iter().rev().filter(|it| knows(&it.person)).take(MOST_TOLD).map(Revocation::to_json).collect()
+        self.revoked.iter().filter(|it| knows(&it.person)).take(MOST_TOLD).map(Revocation::to_json).collect()
     }
 
     /// Whether an agent may no longer write for a person: at all, or already at some time.

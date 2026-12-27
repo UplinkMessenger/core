@@ -254,6 +254,24 @@ fn a_payment_that_the_chain_refused_is_over() {
 }
 
 #[test]
+fn a_recent_transfer_waits_for_its_receipt() {
+    for message in ["already known", "Nonce too low", "transaction already known: pending"] {
+        let mut host = Host::new();
+        host.refuses.insert("eth_sendRawTransaction", message);
+        let id = host.send(&TEST_MON, 1000);
+        assert_eq!(host.done().first(), Some(&Do::Payment(id, State::Unsure)));
+        assert_eq!(host.waits(), 1);
+        host.restart();
+        host.done();
+        host.takes(MAYA, 1000, 1);
+        host.wait(NOW + MINUTE);
+        let hash = hash_of(&host.quotes[0]);
+        assert!(host.done().contains(&Do::Payment(id, State::Sent(hash))));
+        assert_eq!(host.log.iter().filter(|it| *it == "eth_sendRawTransaction").count(), 1);
+    }
+}
+
+#[test]
 fn a_refusal_counts_only_where_the_chain_can_say_that_it_has_none() {
     let mut host = Host::new();
     host.refuses.insert("eth_sendRawTransaction", "already known");

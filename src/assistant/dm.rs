@@ -494,8 +494,18 @@ impl Chat {
             self.push(json!({"here": json!({"w": here.as_str()})}), TaskWay::Room);
         }
         let newest = &self.messages[self.messages.len().saturating_sub(TOLD)..];
-        let rows = newest.iter().map(|it| (MESSAGE, it.id.clone())).chain(self.states.keys().map(|it| (STATE, it.clone())));
-        let rows: Vec<_> = rows.chain(self.away.keys().map(|it| (AWAY, it.clone()))).collect();
+        // A task without a status reads as waiting. Hand over its status first.
+        let mut rows = Vec::new();
+        let mut sent = HashSet::new();
+        for it in newest {
+            if self.states.contains_key(&it.id) {
+                rows.push((STATE, it.id.clone()));
+                sent.insert(&it.id);
+            }
+            rows.push((MESSAGE, it.id.clone()));
+        }
+        rows.extend(self.states.keys().filter(|id| !sent.contains(id)).map(|it| (STATE, it.clone())));
+        rows.extend(self.away.keys().map(|it| (AWAY, it.clone())));
         for body in rows.iter().filter_map(|row| self.packet(row)).collect::<Vec<_>>() {
             self.push(body, TaskWay::Now);
         }

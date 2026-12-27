@@ -319,6 +319,7 @@ calls! {
         /// the key store could not be read. `quantum`: keys are handed to this device safe from a quantum computer too.
         pub fn circles_begin(core: &mut Core, keys: Option<&str>, device: &str, quantum: bool) {
             engine::begin(core, keys, device, quantum);
+            crate::agents::circles_ready(core);
             moves::tell_soon(core);
             finish(core);
         }

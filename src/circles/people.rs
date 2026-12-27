@@ -162,10 +162,23 @@ impl Circles {
             .any(|id| self.paid_until(seed, id).is_some_and(|until| until > made && until <= now))
     }
 
+    fn known_in(&self, seed: &str, circle: Option<&Circle>, id: &str) -> bool {
+        let part = |circle: &Circle| circle.record.can_sign(id) || circle.record.given.contains_key(id);
+        circle.is_some_and(part) || self.people.get(seed).is_some_and(|people| people.knows(id))
+    }
+
     /// Everyone a circle knows of.
     fn knows(&self, seed: &str, id: &str) -> bool {
-        let part = |circle: &Circle| circle.record.can_sign(id) || circle.record.given.contains_key(id);
-        self.held(seed).is_some_and(part) || self.people.get(seed).is_some_and(|people| people.knows(id))
+        self.known_in(seed, self.held(seed), id)
+    }
+
+    pub(crate) fn people_loaded(&self) -> bool {
+        self.begun
+    }
+
+    /// People known in any circle still on this device.
+    pub(crate) fn knows_person(&self, id: &str) -> bool {
+        id == self.my_id() || self.all.iter().any(|circle| self.known_in(&circle.seed, Some(circle), id))
     }
 }
 

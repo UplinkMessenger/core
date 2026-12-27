@@ -183,11 +183,17 @@ impl Revocation {
     pub fn is_by(&self, trusted: &Trusted) -> bool {
         self.seal.is_by(trusted)
     }
+    pub(super) fn by_wallet(&self) -> bool {
+        self.seal.v == 2
+    }
     /// Whether it counts. What a key took back stays taken back when the key is retired.
     pub fn holds(&self, trusted: &Trusted) -> bool {
+        self.is_by(trusted) && self.is_signed()
+    }
+    pub(super) fn is_signed(&self) -> bool {
         let Self { plugin, sha256, at, why, seal } = self;
         let two = Self::team_words(plugin, sha256, *at, why);
-        is_line(why, 200) && self.is_by(trusted) && seal.holds(&Self::words(plugin, sha256, *at, why), &two)
+        is_line(why, 200) && seal.holds(&Self::words(plugin, sha256, *at, why), &two)
     }
 }
 

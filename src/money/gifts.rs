@@ -463,8 +463,8 @@ impl Sending {
             return tell(core, Err((MoneyNo::Changed, String::new())));
         }
         core.money.gifts.busy = None;
-        let unknown = matches!(&did, Err((MoneyNo::Silent | MoneyNo::Unsure | MoneyNo::Underway, _)))
-            || matches!(&did, Err((MoneyNo::Stardust, code)) if code == "unreachable");
+        let unknown =
+            matches!(&did, Err((MoneyNo::Silent | MoneyNo::Unsure, _))) || matches!(&did, Err((MoneyNo::Stardust, code)) if code == "unreachable");
         if !unknown {
             core.money.gifts.pending.retain(|it| it.id != self.id);
             keep_pending(core);
@@ -531,6 +531,38 @@ mod tests {
             }
             let result = gift_consent(have, current, (change != "review").then_some(shown));
             assert_eq!(format!("{result:?}").to_lowercase(), expected.str().unwrap());
+        }
+    }
+
+    #[test]
+    fn each_gift_has_its_own_card() {
+        use crate::running::QUESTIONS;
+        use crate::wire::{In, Take};
+
+        for reopen in [false, true] {
+            let mut it = Device::new([("me_souls", "20")]);
+            start(&mut it);
+            it.turn(|core| gift_send(core, 1, offer(), offer(), "hello"));
+            let id = it.core.money.gifts.busy.clone().unwrap();
+            let first = Sending { number: 1, shown: offer(), id: id.clone(), note: "hello".into() };
+            it.turn(|core| first.end(core, Err((MoneyNo::Underway, String::new()))));
+            let reply = it.asked.iter().find(|a| QUESTIONS[a.question as usize].name == "money_did").unwrap();
+            let mut given = In::new(&reply.given);
+            assert_eq!(u32::take(&mut given).unwrap(), 1);
+            assert_eq!(<Option<MoneyNo> as Take>::take(&mut given).unwrap(), Some(MoneyNo::Underway));
+            let card = gift_read(&String::take(&mut given).unwrap()).unwrap();
+            assert_eq!(card, GiftCard { id: id.clone(), count: 7, note: "hello".into() });
+            assert!(given.finished());
+            if reopen {
+                it.open_again();
+                start(&mut it);
+            }
+            assert_eq!(gift_state(&it.core, &id, 7, "me", "friend"), GiftState::Unknown);
+            it.turn(|core| gift_send(core, 2, offer(), offer(), "hello"));
+            let next = it.core.money.gifts.busy.as_ref().unwrap();
+            assert_ne!(next, &id);
+            assert!(!it.kept(PENDING).contains(&id));
+            assert!(it.kept(PENDING).contains(next));
         }
     }
 
