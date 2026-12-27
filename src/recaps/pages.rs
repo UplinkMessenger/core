@@ -2,7 +2,7 @@
 use super::layout::{Layout, Options};
 use super::sections::{self, Mark, Section};
 use super::topics::{Ref, Topics};
-use super::{ahead, day};
+use super::ahead;
 use crate::json::Json;
 use crate::{calls, wire};
 
@@ -133,10 +133,6 @@ fn grid(page: Layout) -> RecapGrid {
 
 calls! {
     now {
-        /// Local time is supplied by the device, including an offset change within the coming week.
-        pub fn recap_plan(text: &str, sent: i64, offset: i64, change: Option<i64>, next: i64) -> Option<i64> {
-            super::front::plan(text,sent,&|at|if change.is_some_and(|time|at>=time){next}else{offset})
-        }
         /// The device's calendar resolves a skipped or repeated local time.
         pub fn recap_wall_time(text: &str, sent: i64, offset: i64) -> Option<i64> {
             super::front::wall_time(text, sent, offset)
@@ -147,12 +143,6 @@ calls! {
         pub fn recap_open_chat(input: RecapChatState) -> bool {
             let RecapChatState { muted, blocked, archived, snoozed, deleted, hidden, held, scam, service, away } = input;
             ahead::Closed{muted,blocked,archived,snoozed,deleted,hidden,held,scam,service,away}.may_read()
-        }
-        pub fn recap_hide(raw: &str, chat: &str, hide: bool) -> String {
-            day::hide(raw,chat,hide)
-        }
-        pub fn recap_topic_key(id: &str, address: Option<&str>) -> String {
-            Topics::key(id,address)
         }
         pub fn recap_topic_allowed(words: &str) -> bool {
             super::topics::may_be_in(words)
@@ -212,9 +202,6 @@ calls! {
         pub fn recap_folds(raw: &str) -> Vec<Vec<String>> {
             sections::folds(raw)
         }
-        pub fn recap_folded(groups: Vec<Vec<String>>) -> String {
-            sections::folds_written(&groups)
-        }
         pub fn recap_takes(layout: &str, kind: &str) -> bool {
             Layout::read(layout).is_some_and(|it| it.takes(kind))
         }
@@ -238,10 +225,6 @@ calls! {
         pub fn recap_grid(layout:&str,action:&str,key:&str,x:i64,y:i64,minimum:i64,options:&str)->Option<RecapGrid>{
             if matches!(action,"daily"|"community"){return Some(grid(Layout::usual(action=="community")));}
             Some(grid(edit_layout(layout,action,key,x,y,minimum,options)?))
-        }
-        /// Apply a single edit to the original layout of a gesture.
-        pub fn recap_layout(layout: &str, action: &str, key: &str, x: i64, y: i64, minimum: i64, options: &str) -> Option<String> {
-            Some(edit_layout(layout,action,key,x,y,minimum,options)?.written())
         }
     }
 }

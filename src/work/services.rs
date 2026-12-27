@@ -282,7 +282,6 @@ calls! {
                 _ => return None,
             }.to_string())
         }
-        pub fn work_version(body: &str) -> String { version(&Json::read(body).unwrap_or_default()) }
         pub fn work_expo_card(kind:&str, body:&str)->Option<WorkExpoCard> {
             let row=Json::read(body)?;
             if row.members().is_empty(){return None}
@@ -331,9 +330,6 @@ calls! {
             names.sort();
             names.dedup();
             names
-        }
-        pub fn work_identity(service: &str, person: &str, places: &str) -> Option<WorkIdentity> {
-            who(service, &Json::read(person)?, &Json::read(places)?)
         }
         pub fn work_scopes(places: &str, place: &str, host: &str) -> Vec<String> {
             let rows = Json::read(places).unwrap_or_default();

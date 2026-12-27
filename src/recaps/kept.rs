@@ -340,7 +340,7 @@ impl Kept {
         if self.choices.rests {
             // Time spent on a manual request was work, not part of the interrupted break.
             let carried = self.rest.saturating_sub(asked.began).max(0);
-            let worked = now.saturating_sub(asked.began).clamp(0, 86_400_000);
+            let worked = now.saturating_sub(asked.began);
             let next = rest(worked, matches!(asked.why, Why::Day | Why::Ahead | Why::Week));
             self.rest = now.saturating_add(carried.max(next));
         }
@@ -645,6 +645,7 @@ fn fresh(at: i64, now: i64) -> bool {
 
 /// How long a model rests after so much work: half of it, and twice as long for what nobody waits for.
 pub(super) fn rest(work: i64, unseen: bool) -> i64 {
+    let work = work.clamp(0, DAY);
     match work {
         ..32 => 0,
         _ if unseen => (work * 2).clamp(1_000, BACKGROUND_REST),

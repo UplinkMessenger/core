@@ -1,6 +1,7 @@
 //! A model that runs on this computer, in Ollama. It is asked over the loopback address alone and only answers with words:
 //! it has no tools, no files and no key. The models are those of a list, and none that Ollama would pass on to a server is
 //! ever asked.
+use super::desk::BEAT;
 use super::dm::{Chat, Draft, TaskStatus};
 use super::talk::Lines;
 use super::told::{is_about_uplink, uplink_guide};
@@ -31,8 +32,6 @@ pub const MODELS: [&str; 15] = [
 const SUMMARY: &str = "qwen3.5:27b";
 /// The words a model has room for where the guide to Uplink goes with the question.
 const ROOM_WITH_GUIDE: i64 = 8192;
-/// How often a task that is worked on says so.
-const BEAT: i64 = 20_000;
 
 /// Why there is no answer.
 #[derive(Clone, Debug, PartialEq)]

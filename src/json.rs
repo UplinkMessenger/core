@@ -28,6 +28,18 @@ pub struct Map(pub Vec<(String, Json)>);
 /// How deep lists and maps may lie in one another. Nothing of the app's goes past eight.
 const DEEPEST: usize = 128;
 
+/// A string as it stands, other values in JSON notation.
+pub(crate) fn said(one: &Json) -> String {
+    one.text().map_or_else(|| one.to_string(), Into::into)
+}
+
+/// Leave the map unchanged when there is no value.
+pub(crate) fn put(out: &mut Map, key: &str, one: Option<impl Into<Json>>) {
+    if let Some(one) = one {
+        out.set(key, one);
+    }
+}
+
 impl Json {
     /// None for what is no JSON.
     pub fn read(text: &str) -> Option<Self> {
@@ -75,7 +87,7 @@ impl Json {
         match self {
             Json::List(values) => format!("[{}]", values.iter().map(Self::displayed).collect::<Vec<_>>().join(", ")),
             Json::Map(m) => format!("{{{}}}", m.0.iter().map(|(k, v)| format!("{k}: {}", v.displayed())).collect::<Vec<_>>().join(", ")),
-            _ => self.text().map(|s| s.into_owned()).unwrap_or_else(|| self.to_string()),
+            _ => said(self),
         }
     }
     /// A text with no half letter in it.
@@ -95,6 +107,10 @@ impl Json {
     /// What a map holds, each under its name, in order; nothing for anything but a map.
     pub fn members(&self) -> &[(String, Self)] {
         self.map().map_or(&[], |it| &it.0)
+    }
+    /// The fields a reader does not handle, kept in their original order.
+    pub(crate) fn rest(&self, known: &[&str]) -> Map {
+        Map(self.members().iter().filter(|(key, _)| !known.contains(&key.as_str())).cloned().collect())
     }
     /// What a map holds under `key`; none for anything but a map.
     pub fn get(&self, key: &str) -> Option<&Self> {

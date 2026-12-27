@@ -83,10 +83,6 @@ fn went_back(key: &str, was: Option<&str>, now: &str) -> bool {
 
 calls! {
     now {
-        /// The files a set of names may be kept in. An empty name for the snapshot alone.
-        pub fn desk_files(keys:Vec<String>)->Vec<String> {
-            keys.iter().map(|key|file(key).unwrap_or_default().to_owned()).collect()
-        }
         /// A deletion, a setting or an older cursor requires a whole snapshot. Marks always go before activity.
         pub fn desk_beside(revision:&str, removed:bool, changes:Vec<DeskChange>)->Option<Vec<DeskPatch>> {
             if removed {return None;}
@@ -121,10 +117,6 @@ calls! {
         /// Whether the next write must fold the marks into the snapshot.
         pub fn desk_fold(marks:i64,record:i64,quitting:bool,marked:bool,torn:bool)->bool {
             torn || (quitting && (marked || marks>0)) || marks.saturating_mul(4)>record
-        }
-        /// The deadline of the first pending change, in milliseconds.
-        pub fn desk_delay(mac:bool,key:Option<&str>)->i64 {
-            if mac && key.is_some_and(|k|matches!(k,"relay_host_activity"|"analytics_queue")||k.starts_with("hub_room_at|")) {1500} else {200}
         }
         /// The profile and cache roots. An explicit profile never shares the default cache.
         pub fn desk_paths(folder:Option<&str>,mac:bool,windows:bool,review:bool,local:bool,roots:DeskRoots<'_>)->DeskPaths {

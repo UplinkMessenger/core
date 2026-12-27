@@ -85,13 +85,6 @@ fn number(text: &str) -> Option<String> {
 const MONTHS: [&str; 12] = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
 const WEEK: [&str; 7] = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
 
-fn date(year: i64, month: i64, day: i64) -> i64 {
-    let year = year - i64::from(month < 3);
-    let n = year.rem_euclid(400);
-    let days = year.div_euclid(400) * 146097 + n * 365 + n / 4 - n / 100 + (153 * ((month + 9) % 12) + 2) / 5 + day - 1;
-    (days - 719468) * DAY
-}
-
 fn day(s: &str, today: i64, rel: Option<&str>) -> Option<i64> {
     if let Some(rel) = rel {
         return Some(if matches!(rel, "today" | "tonight") { today } else { today + DAY });
@@ -114,8 +107,8 @@ fn day(s: &str, today: i64, rel: Option<&str>) -> Option<i64> {
         return None;
     }
     let year = time::day(today).rsplitn(3, '-').nth(2)?.parse().ok()?;
-    let at = date(y.unwrap_or(year), m, d);
-    Some(if y.is_none() && at < today - 7 * DAY { date(year + 1, m, d) } else { at })
+    let at = time::day_number(y.unwrap_or(year), m, d) * DAY;
+    Some(if y.is_none() && at < today - 7 * DAY { time::day_number(year + 1, m, d) * DAY } else { at })
 }
 
 fn when(s: &str, now: i64) -> Option<MessageTime> {

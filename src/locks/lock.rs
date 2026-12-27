@@ -30,7 +30,7 @@ pub enum Do {
     Keep(Zeroizing<String>),
     /// Keep this as the record, or nothing at all, and say whether it went ([`Lock::changed`]): only then it counts.
     Change(Option<Zeroizing<String>>),
-    /// Keep how the lock stands, for what shows words of the app's outside it ([`shows_words`]).
+    /// Keep the lock state for notifications and widgets.
     Say(String),
 }
 
@@ -471,6 +471,7 @@ impl Lock {
 /// Whether a notification may show a message's words, or a widget, going by how the lock was last [said](Do::Say) to
 /// stand. `here`: by this run of the app, since one that was closed may have left it open. A widget is drawn once and
 /// stays, so it shows none as soon as the app is left.
+#[cfg(test)]
 pub fn shows_words(said: &str, here: bool, widget: bool, now: i64) -> bool {
     match said {
         "" => true,

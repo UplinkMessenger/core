@@ -6,7 +6,7 @@ use crate::json::Json;
 use crate::text::units;
 
 /// The most that is told of the person's own notes, and of the one file of them that Codex has.
-const NOTES: usize = 60_000;
+pub(super) const NOTES: usize = 60_000;
 const NOTES_OF_CODEX: usize = 32_000;
 
 /// Where everything is in Uplink's own repositories, for a task about Uplink.

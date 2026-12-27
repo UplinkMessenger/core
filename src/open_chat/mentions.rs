@@ -1,9 +1,8 @@
 //! Names in the composer. Offsets are counted in UTF-16 units, as in a message.
 use crate::spaces::Mention;
 use crate::text::format::Named;
-use crate::text::{is_gap, letters, small, units};
+use crate::text::{is_gap, letters, units};
 use crate::{calls, wire};
-use std::cmp::Reverse;
 
 wire! {
     pub struct MentionPick<'a> {
@@ -19,13 +18,6 @@ wire! {
     pub struct NameQuery {
         pub start: u32,
         pub text: String,
-    }
-    pub struct NameChoice {
-        pub id: String,
-        pub name: String,
-        pub username: String,
-        pub here: bool,
-        pub last: i64,
     }
     pub struct NameEdit {
         pub names: Vec<Named>,
@@ -82,36 +74,6 @@ calls! {
             None
         }
 
-        /// Indices of the names to offer, in order.
-        pub fn names_matching(query: &str, people: Vec<NameChoice>, most: u32) -> Vec<u32> {
-            let lower = |s: &str| s.chars().map(small).collect::<String>();
-            let q = lower(query);
-            let inside = units::length(&q) >= 2;
-            let mut matched = Vec::new();
-            for (index, p) in people.iter().enumerate().filter(|(_, p)| !p.name.is_empty()) {
-                let name = lower(&p.name);
-                let username = lower(&p.username);
-                let rank = if name.starts_with(&q) {
-                    0
-                } else if username.starts_with(&q) || name.split(' ').skip(1).any(|w| w.starts_with(&q)) {
-                    1
-                } else if inside && (name.contains(&q) || username.contains(&q)) {
-                    2
-                } else {
-                    continue;
-                };
-                matched.push((
-                    rank,
-                    !p.here,
-                    Reverse(p.last),
-                    name.encode_utf16().collect::<Vec<_>>(),
-                    p.id.encode_utf16().collect::<Vec<_>>(),
-                    index as u32,
-                ));
-            }
-            matched.sort_unstable();
-            matched.into_iter().take(most as usize).map(|m| m.5).collect()
-        }
         /// A person's name as it stands after the @.
         pub fn name_in_words(name: &str) -> String {
             let one = name.split(is_gap).filter(|it| !it.is_empty()).collect::<Vec<_>>().join(" ");

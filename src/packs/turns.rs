@@ -178,11 +178,6 @@ calls! {
                 .and_then(review::Approval::read)
                 .is_some_and(|a| a.is_for(id, version, sha256) && a.is_by(&trust) && a.is_signed())
         }
-        /// An individual withdrawal.
-        pub fn pack_withdrawn(revocation: &str, keys: Vec<String>) -> bool {
-            let trust = Trusted { team: Some(keys.clone()), keys, ..Default::default() };
-            Json::read(revocation).as_ref().and_then(review::Revocation::read).is_some_and(|r| r.holds(&trust))
-        }
         /// Who may review packages, as the contract answered.
         pub fn pack_team(answer: &str) -> Option<Vec<String>> {
             review::team(answer)

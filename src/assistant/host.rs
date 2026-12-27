@@ -78,7 +78,7 @@ calls! {
                 rounds: super::run::ROUNDS, tokens: super::talk::WORDS,
                 direct: vec!["p2p".into(), "lan".into()], concurrency: vec![1, 2, 3, 5, 8],
                 connect: 20_000, receive: 600_000, transfer: 300_000, finish: 30_000,
-                shell: 1_200_000, interrupt: 3_000, interval: 5_000, slack: 90_000, notes: 60_000,
+                shell: 1_200_000, interrupt: 3_000, interval: 5_000, slack: 90_000, notes: super::told::NOTES as i64,
             }
         }
         pub fn assistant_slept(gap_us: i64) -> bool {

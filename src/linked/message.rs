@@ -3,6 +3,7 @@ use super::shown::*;
 use super::{flag, put, said, whole, word};
 use crate::json;
 use crate::json::{Json, Map};
+pub(super) use crate::shared_files::kept_ending as ending;
 use crate::text::{is_gap, units};
 
 /// A message as it is held: what the helper said of it (`{"from", "mine", "text", "media", …}`), with where it stands on
@@ -408,12 +409,6 @@ pub fn file_name(service: LinkedService, number: u32, media: &Json) -> String {
         _ => return format!("{number}{}", ending(&word(media.get("name")))),
     };
     format!("{number}{ending}")
-}
-
-/// The ending of a name with its dot, where that is one to ten plain letters and digits; else none.
-pub fn ending(name: &str) -> &str {
-    let at = name.rfind('.').filter(|at| (1..=10).contains(&(name.len() - at - 1)));
-    at.map(|at| &name[at..]).filter(|it| it[1..].bytes().all(|c| c.is_ascii_alphanumeric())).unwrap_or_default()
 }
 
 /// What a quote has for the words of its message: those that came along with it, or else what the message itself has.

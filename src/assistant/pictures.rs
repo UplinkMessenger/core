@@ -11,7 +11,7 @@ use crate::files::hex;
 use crate::json;
 use crate::json::{Json, Map};
 use crate::names;
-use crate::relays::address::{escaped, read_query};
+use crate::relays::address::{form, read_query};
 use crate::text::{base64, units};
 
 /// How long to wait before a picture that is being drawn is asked after again, and how often it is.
@@ -524,10 +524,6 @@ pub fn grant(answer: &str, had: Option<&str>, now: i64) -> Option<String> {
 /// Whether a kept token is at its end, or so near it that it might be on the way.
 pub fn is_stale(kept: &str, now: i64) -> bool {
     Json::read(kept).and_then(|it| it.get("expires")?.whole()).is_some_and(|it| it <= now.saturating_add(30_000))
-}
-
-fn form(all: &[(&str, &str)]) -> String {
-    all.iter().map(|(name, it)| format!("{}={}", escaped(name), escaped(it))).collect::<Vec<_>>().join("&")
 }
 
 #[cfg(test)]

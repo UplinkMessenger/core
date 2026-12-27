@@ -215,7 +215,6 @@ calls! {
             ThreadPositions {timeline:places(index.chat),strays:places(index.strays),threads}
         }
         pub fn inbox_list_key(network: &str, what: &str) -> String { lists::linked_list_key(network, what) }
-        pub fn inbox_listed(kept: &str) -> Vec<String> { lists::listed(kept).into_iter().map(Into::into).collect() }
         pub fn inbox_list_with(kept: &str, id: &str, present: bool) -> String { lists::list_with(kept,id,present) }
         /// Bound the host's cache of localized reasons between list repaints.
         pub fn inbox_scam_cache_limit() -> u32 { 4000 }

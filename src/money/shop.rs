@@ -191,11 +191,6 @@ calls! {
             let wear_as = piece.worn_as(level.max(1),&picked);
             Some(ShopLevel {level,top:piece.top_level(),next_price,purchase,picked,options,worn,wear_as})
         }
-        /// The pieces of this kind in the picker, owned first.
-        pub fn shop_picker(kind: &str, held: Vec<String>, store: bool) -> Vec<String> {
-            let Some(kind) = Kind::ALL.into_iter().find(|it| it.key() == kind) else { return vec![] };
-            worn::listed(kind, &held).into_iter().filter(|it| !store || it.is_open_to(&held) || it.price.is_none()).map(Piece::item).collect()
-        }
         /// Puts on these pieces at their owned levels. A preview shows the first level of an unowned piece.
         pub fn shop_look(worn: &str, choices: &str, held: Vec<String>, items: Vec<String>, preview: bool, remove: bool) -> Option<String> {
             let profile = profile(worn, choices);

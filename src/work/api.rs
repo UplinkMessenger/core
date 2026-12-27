@@ -101,7 +101,6 @@ calls! {
             Some(WorkRepo { base: format!("/repos/{repo}"), repo, reference, path: link.id, kind: link.kind.into() })
         }
         pub fn work_subject(card: LinkedCard) -> Option<WorkAddress> { Some(cards::subject(&card)?.give()) }
-        pub fn work_tone(words: &str) -> String { cards::stage(words).into() }
         pub fn work_post(card: Option<LinkedCard>, said: &str, at: Option<i64>, context: Option<WorkContext>) -> Option<WorkPost> {
             let card = card?;
             let mut said = said;

@@ -206,7 +206,6 @@ calls! {
         pub fn music_channel(closed: bool, label: Option<&str>, take: bool) -> bool {
             !closed && take && label == Some("music")
         }
-        pub fn music_opus_heard(silent: bool, lossless: bool) -> bool { !silent && !lossless }
         pub fn share_limits() -> ShareLimits {
             ShareLimits { interval: LINK_INTERVAL, viewers: LISTENERS, shares: SHARES as u32, sdp: SDP as u32, candidate: CANDIDATE as u32 }
         }

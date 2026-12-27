@@ -158,6 +158,12 @@ pub(super) fn read(record: &str) -> Option<Record> {
     Record::read(&Json::read(record)?)
 }
 
+/// A permission of the composer needs the right to post as well.
+pub(super) fn circle_requires_post(kind: SpaceKind, right: CircleRight) -> bool {
+    matches!(right, CircleRight::Claude | CircleRight::Codex | CircleRight::Delegate)
+        || right == CircleRight::Files && kind == SpaceKind::Text
+}
+
 calls! {
     now {
         /// The platform owns the key store. Coalesce changes before a write
@@ -232,11 +238,6 @@ calls! {
                 && [id, same].iter().any(|who| m.may(who, Some(space), CircleRight::Write))
                 && (!s.read_only() || [id, same].iter().any(|who| m.can_sign(who)))
         }
-        /// A permission of the composer needs the right to post as well.
-        pub fn circle_requires_post(kind: SpaceKind, right: CircleRight) -> bool {
-            matches!(right, CircleRight::Claude | CircleRight::Codex | CircleRight::Delegate)
-                || right == CircleRight::Files && kind == SpaceKind::Text
-        }
         pub fn circle_agent_choice(kind: SpaceKind, blend: bool, may: bool, writers: SpaceWriters, system: bool, sms: bool) -> bool {
             !blend && kind != SpaceKind::Files && may && (writers != SpaceWriters::Agents || (!system && !sms))
         }
@@ -260,10 +261,6 @@ calls! {
         /// Why a word can't be had, before any relay is asked.
         pub fn circle_word_problem(said: &str) -> Option<WordProblem> {
             invites::problem(said)
-        }
-        /// The link that brings whoever opens it to an invite word.
-        pub fn circle_word_link(word: &str) -> String {
-            invites::link(word)
         }
         /// The word in the first such link of a text.
         pub fn circle_word_in(text: &str) -> Option<String> {

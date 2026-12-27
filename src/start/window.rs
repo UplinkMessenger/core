@@ -2,10 +2,10 @@
 //! handles, while this module selects the handles to keep, visit or discard.
 use crate::open_chat::words::BubbleEffect;
 use crate::rail::{RailFolder, RailSlot};
+use crate::relays::address::component;
 use crate::text::units;
 use crate::time::{DAY, MINUTE, SECOND};
 use crate::{calls, names, wire};
-use std::fmt::Write;
 
 const MAX_PLACES: u32 = 100;
 const CIRCLE: &str = "circle:";
@@ -115,19 +115,6 @@ wire! {
         pub name: String,
         pub unified: bool,
     }
-}
-
-/// Uri.encodeComponent used in existing per-device sidebar settings.
-fn component(text: &str) -> String {
-    let mut out = String::new();
-    for byte in text.bytes() {
-        if byte.is_ascii_alphanumeric() || b"-_.!~*'()".contains(&byte) {
-            out.push(byte as char);
-        } else {
-            write!(out, "%{byte:02X}").unwrap();
-        }
-    }
-    out
 }
 
 fn history(count: u32, at: i64, over: bool) -> WindowHistory {

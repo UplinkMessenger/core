@@ -162,6 +162,38 @@ pub(crate) fn linked_list_key(network: &str, what: &str) -> String {
     format!("inbox_{network}_{what}")
 }
 
+/// A directory search is never added to the account's own contacts.
+pub(super) fn linked_directory(rows: &str, me: Option<&str>, hidden: Vec<&str>) -> Vec<FoundContact> {
+    let mut found: Vec<FoundContact> = Vec::new();
+    let hidden: HashSet<_> = hidden.into_iter().collect();
+    let Some(Json::List(rows)) = Json::read(rows) else { return found };
+    for row in rows {
+        if super::flag(row.get("bot")) {
+            continue;
+        }
+        let text = |key: &str| units::trim(&super::word(row.get(key))).to_owned();
+        let id = text("id");
+        if id.is_empty() || Some(id.as_str()) == me || hidden.contains(id.as_str()) {
+            continue;
+        }
+        let handle = text("handle");
+        let handle = handle.strip_prefix('@').unwrap_or(&handle);
+        let handle = (!handle.is_empty()).then(|| format!("@{handle}"));
+        let number = Some(text("number")).filter(|it| !it.is_empty());
+        let name = Some(text("name")).filter(|it| !it.is_empty()).or_else(|| handle.clone()).or_else(|| number.clone()).unwrap_or_else(|| id.clone());
+        let it = FoundContact { id, name, handle, number };
+        if let Some(old) = found.iter_mut().find(|old| old.id == it.id) {
+            *old = it;
+        } else {
+            found.push(it);
+            if found.len() == 50 {
+                break;
+            }
+        }
+    }
+    found
+}
+
 calls! {
     now {
         /// A burst of list writes is coalesced, but a continuous stream cannot defer it indefinitely.
@@ -309,37 +341,6 @@ calls! {
         }
         pub fn linked_accepts_lookup(query: &str) -> bool {
             (2..=100).contains(&units::length(units::trim(query)))
-        }
-        /// A directory search is never added to the account's own contacts.
-        pub fn linked_directory(rows: &str, me: Option<&str>, hidden: Vec<&str>) -> Vec<FoundContact> {
-            let mut found: Vec<FoundContact> = Vec::new();
-            let hidden: HashSet<_> = hidden.into_iter().collect();
-            let Some(Json::List(rows)) = Json::read(rows) else { return found };
-            for row in rows {
-                if super::flag(row.get("bot")) {
-                    continue;
-                }
-                let text = |key: &str| units::trim(&super::word(row.get(key))).to_owned();
-                let id = text("id");
-                if id.is_empty() || Some(id.as_str()) == me || hidden.contains(id.as_str()) {
-                    continue;
-                }
-                let handle = text("handle");
-                let handle = handle.strip_prefix('@').unwrap_or(&handle);
-                let handle = (!handle.is_empty()).then(|| format!("@{handle}"));
-                let number = Some(text("number")).filter(|it| !it.is_empty());
-                let name = Some(text("name")).filter(|it| !it.is_empty()).or_else(|| handle.clone()).or_else(|| number.clone()).unwrap_or_else(|| id.clone());
-                let it = FoundContact { id, name, handle, number };
-                if let Some(old) = found.iter_mut().find(|old| old.id == it.id) {
-                    *old = it;
-                } else {
-                    found.push(it);
-                    if found.len() == 50 {
-                        break;
-                    }
-                }
-            }
-            found
         }
     }
 }

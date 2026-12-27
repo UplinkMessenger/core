@@ -461,11 +461,6 @@ calls! {
             if page.is_some_and(|away| away != line.archived) { return None; }
             person_line(&line)
         }
-        /// Which chat of a person an answer goes to: the newest, unless a choice was made since.
-        pub fn list_target(addresses: Vec<String>, times: Vec<i64>, chosen: Option<&str>, at: i64) -> Option<String> {
-            let rows: Vec<_> = addresses.into_iter().zip(times).map(|(address, at)| Row { key:address.clone(), address, at, ..Row::default() }).collect();
-            people::target(chosen.map(|it|(it, at)), &rows.iter().collect::<Vec<_>>()).map(Into::into)
-        }
         /// A menu can ask between a network changing and its next notification.
         /// Use the latest rows with the same folding, sections and counts as the feed.
         pub fn list_unread(chosen: &str, kinds: Vec<ListKind>, others: bool, links: &str, items: Vec<ListItem>, now: i64) -> u32 {

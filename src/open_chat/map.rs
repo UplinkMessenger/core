@@ -6,11 +6,6 @@ use std::collections::{HashMap, HashSet};
 
 calls! {
     now {
-        /// The chat's key in a thread of its own.
-        pub fn map_thread(chat: &str, root: &str) -> String {
-            sections::thread_key(chat, root)
-        }
-
         /// Bookmarks in the order they were made.
         pub fn map_bookmarks(kept: &str) -> Vec<String> {
             let mut seen = HashSet::new();

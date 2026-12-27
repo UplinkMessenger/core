@@ -8,7 +8,7 @@ const HEIGHT: f64 = 1600.0;
 const WALK: f64 = 300.0;
 const EMPTY: f64 = 130.0;
 const MAX_GROUPS: usize = 24;
-const HUES: [&str;8] = ["purple", "green", "blue", "amber", "rose", "cyan", "orange", "mint"];
+pub(crate) const HUES: [&str;8] = ["purple", "green", "blue", "amber", "rose", "cyan", "orange", "mint"];
 
 wire! {
     pub struct FloorPoint {
@@ -48,7 +48,8 @@ wire! {
 }
 
 impl FloorPoint {
-    fn bounded(x:f64,y:f64) -> Self { Self{x:x.clamp(0.0,WIDTH), y:y.clamp(0.0,HEIGHT)} }
+    pub(crate) fn center() -> Self { Self { x: WIDTH / 2.0, y: HEIGHT / 2.0 } }
+    pub(crate) fn bounded(x:f64,y:f64) -> Self { Self{x:x.clamp(0.0,WIDTH), y:y.clamp(0.0,HEIGHT)} }
     fn distance(&self, other:&Self) -> f64 {
         let (x,y) = (self.x-other.x, self.y-other.y);
         (x*x+y*y).sqrt()
@@ -113,7 +114,7 @@ fn settle(mut groups: Vec<FloorGroup>, guests: Vec<FloorGuest>) -> FloorRoom {
         if !grew {break;}
     }
     let mine=members.first().copied().flatten();
-    let me=guests.first().map(|it|it.at.clone()).unwrap_or(FloorPoint{x:WIDTH/2.0,y:HEIGHT/2.0});
+    let me=guests.first().map(|it|it.at.clone()).unwrap_or_else(FloorPoint::center);
     let guests=guests.into_iter().zip(members).map(|(person,member)| FloorHearing {
         id:person.id,
         group:member.map(|i|groups[i].id.clone()),

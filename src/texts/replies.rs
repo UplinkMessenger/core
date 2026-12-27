@@ -291,19 +291,6 @@ fn chat(row: &Json) -> Option<SmsChatReply> {
     })
 }
 
-// Some old phone replies carried numbers as labels, and reactions have
-// always used Dart's interpolation (including for lists, maps and null).
-fn label(value: &Json) -> String {
-    match value {
-        Json::List(list) => format!("[{}]", list.iter().map(label).collect::<Vec<_>>().join(", ")),
-        Json::Map(map) => {
-            let fields = map.0.iter().map(|(key, value)| format!("{key}: {}", label(value))).collect::<Vec<_>>();
-            format!("{{{}}}", fields.join(", "))
-        }
-        _ => crate::linked::said(value),
-    }
-}
-
 fn message(row: &Json) -> Option<SmsMessageReply> {
     Some(SmsMessageReply {
         id: row.get("id")?.whole()?,
@@ -324,7 +311,7 @@ fn message(row: &Json) -> Option<SmsMessageReply> {
         missing: text(row, "missing")?,
         via: text(row, "via")?,
         read: unless_off(row, "read"),
-        reactions: rows(row.get("reactions"), |it| Some(label(it)))?,
+        reactions: rows(row.get("reactions"), |it| Some(it.displayed()))?,
     })
 }
 
@@ -350,8 +337,8 @@ fn peer(row: &Json) -> Option<SmsPeerReply> {
 
 fn channel(row: &Json) -> Option<SmsChannelReply> {
     row.map()?;
-    let id = label(row.get("id").unwrap_or(&Json::Null));
-    let name = row.get("name").filter(|it| !it.is_null()).map(label).unwrap_or_else(|| id.clone());
+    let id = row.get("id").unwrap_or(&Json::Null).displayed();
+    let name = row.get("name").filter(|it| !it.is_null()).map(Json::displayed).unwrap_or_else(|| id.clone());
     Some(SmsChannelReply {
         id,
         name,
@@ -464,7 +451,7 @@ calls! {
             Some(SmsScanReply { text: text(&row, "text")?, denied: yes(&row, "denied") })
         }
         pub fn sms_phone_addresses(reply: &str) -> Option<Vec<String>> {
-            rows(Some(&Json::read(reply)?), |value| Some(label(value)))
+            rows(Some(&Json::read(reply)?), |value| Some(value.displayed()))
         }
         pub fn sms_people_reply(reply: &str) -> Option<Vec<SmsPersonReply>> {
             rows(Some(&Json::read(reply)?),person)
@@ -494,7 +481,7 @@ calls! {
             let list=Json::read(reply)?;
             if list.is_null(){return Some(Vec::new())}
             list.list()?.iter().filter(|row| row.map().is_some()).map(|row| {
-                let named=|key:&str, fallback:&str| row.get(key).filter(|v|!v.is_null()).map(label).unwrap_or_else(||fallback.into());
+                let named=|key:&str, fallback:&str| row.get(key).filter(|v|!v.is_null()).map(Json::displayed).unwrap_or_else(||fallback.into());
                 Some(SmsDescribeReply {
                     uri:named("uri","null"),name:named("name","file"),size:field(row,"size",Json::whole)?.unwrap_or(-1),
                     mime:named("mime","application/octet-stream"),

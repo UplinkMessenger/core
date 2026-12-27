@@ -287,6 +287,13 @@ fn read(url: &str, id: &str, phase: &str, status: i64, body: &str) -> EmbedStep 
     ask("page", url)
 }
 
+fn embed_worth_showing(title: Option<&str>, image: Option<&str>) -> bool {
+    title.is_some_and(|s| !units::trim(s).is_empty()) || image.is_some_and(|s| !s.is_empty())
+}
+
+#[cfg(test)]
+fn embed_page(html: &str, service: Option<&str>) -> EmbedData { page(html, service.unwrap_or("")) }
+
 calls! {
     now {
         pub fn embed_hosts(id: &str) -> Vec<String> {
@@ -307,11 +314,7 @@ calls! {
                 expect_author: id != Some("spotify"),
             }
         }
-        pub fn embed_worth_showing(title: Option<&str>, image: Option<&str>) -> bool {
-            title.is_some_and(|s| !units::trim(s).is_empty()) || image.is_some_and(|s| !s.is_empty())
-        }
         pub fn embed_start(url: &str, link: EmbedLink, key: &str) -> EmbedStep { start(url, &link, key) }
-        pub fn embed_page(html: &str, service: Option<&str>) -> EmbedData { page(html, service.unwrap_or("")) }
         pub fn embed_read(url: &str, service: Option<&str>, phase: &str, status: i64, body: &str) -> EmbedStep {
             read(url, service.unwrap_or(""), phase, status, body)
         }

@@ -145,12 +145,6 @@ pub(crate) fn board(db: &Json, source: &Json, result: &Json) -> WorkBoard {
 
 calls! {
     now {
-        pub fn work_personal_page(row: &str, source: &str, blocks: &str, who: &str) -> WorkPage {
-            show(&Json::read(row).unwrap_or_default(), &Json::read(source).unwrap_or_default(), &Json::read(blocks).unwrap_or_default(), who)
-        }
-        pub fn work_personal_board(db: &str, source: &str, rows: &str) -> WorkBoard {
-            board(&Json::read(db).unwrap_or_default(), &Json::read(source).unwrap_or_default(), &Json::read(rows).unwrap_or_default())
-        }
         pub fn work_notion_change(key: &str, id: &str, name: &str) -> Option<String> {
             let (kind, field) = key.split_once('/')?;
             if !matches!(kind, "status" | "select") { return None; }

@@ -92,10 +92,6 @@ calls! {
         pub fn kept_ending(name: &str) -> String {
             kinds::kept_ending(name).into()
         }
-        /// Whether the system knows the kind by the name alone.
-        pub fn known_ending(name: &str) -> bool {
-            kinds::is_known(name)
-        }
         /// Whether opening these bytes would start a program.
         pub fn starts_as_program(head: &[u8], known: bool) -> bool {
             kinds::starts_as_program(head, known)

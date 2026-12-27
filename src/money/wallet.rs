@@ -300,18 +300,8 @@ calls! {
         pub fn wallet_same_address(one: &str, other: &str) -> bool {
             super::chain::same_address(one, other)
         }
-        /// Pairing URIs used Uri.encodeComponent, including %20 for spaces and the five reserved marks below.
         pub fn wallet_pair_link(universal: &str, uri: &str) -> String {
-            use std::fmt::Write;
-            let mut link = format!("{universal}/wc?uri=");
-            for c in uri.bytes() {
-                if c.is_ascii_alphanumeric() || b"-_.!~*'()".contains(&c) {
-                    link.push(c as char);
-                } else {
-                    write!(link, "%{c:02X}").expect("room");
-                }
-            }
-            link
+            format!("{universal}/wc?uri={}", crate::relays::address::component(uri))
         }
         pub fn money_chains() -> Vec<ChainSeen> {
             let seen = |it: &Chain| {

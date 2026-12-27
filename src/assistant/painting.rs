@@ -107,10 +107,6 @@ calls! {
         pub fn picture_vault(owner: &str) -> String {
             pictures::vault_name(owner)
         }
-        /// Whether to put this text in a header.
-        pub fn picture_token(token: &str) -> bool {
-            pictures::is_token(token)
-        }
         /// What is said to the service about the picture.
         pub fn picture_direction(kind: PictureKind) -> String {
             kind.direction().into()
@@ -133,10 +129,6 @@ calls! {
                 Some(port) => service.settings_at(owner, &format!("http://127.0.0.1:{port}/test")).into(),
                 None => service.codex_settings(owner).into(),
             }
-        }
-        /// Whether the browser may be opened here.
-        pub fn picture_may_open(service: PictureService, url: &str) -> bool {
-            service.may_open(url)
         }
         /// Where to send the sign-in or a renewal.
         pub fn picture_trade_url(service: PictureService) -> String {

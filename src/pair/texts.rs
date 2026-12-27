@@ -137,11 +137,6 @@ wire! {
         pub since_upgrade: i64,
         pub failures: u32,
     }
-    /// Conversations by id. Use the dates for ordering, and drop rows in gone.
-    pub struct PairList {
-        pub rows: Vec<String>,
-        pub gone: Vec<i64>,
-    }
     /// The next provider page to ask for, or the effects of the completed list.
     pub struct PairTextPage {
         pub ask: Option<String>,
@@ -983,17 +978,6 @@ calls! {
         /// The oldest send not yet taken, or the next one after the named send went or failed.
         pub fn pair_flush(core: &mut Core, key: Option<&str>, failed: bool) -> Option<String> {
             next_send(core, key, failed).map(|(_, _, request)| request)
-        }
-    }
-    feed {
-        /// The rows the computer has of its phone's list, then only the rows that changed or went.
-        pub fn pair_chats(core: &Core, first: bool) -> Option<PairList> {
-            let it = &core.pair.texts;
-            if !first && it.dirty.is_empty() && it.removed.is_empty() {
-                return None;
-            }
-            let rows = it.order.iter().filter(|id| first || it.dirty.contains(id)).map(|id| it.list[id].to_string()).collect();
-            Some(PairList { rows, gone: it.removed.iter().copied().collect() })
         }
     }
 }

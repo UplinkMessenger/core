@@ -97,7 +97,6 @@ calls! {
             let list = METHODS.list().unwrap_or_default().iter().filter(|m| dev || !matches!(m.get_str("name"), Some("plugins.devInstall" | "plugins.devRemove")));
             Json::List(list.cloned().collect()).to_string()
         }
-        pub fn api_allowed() -> Vec<String> { ALLOWED.map(String::from).to_vec() }
         /// Only methods registered on this device are advertised. The desktop may run just the agent gateway.
         pub fn api_describe(registry: &str, agent: bool) -> String {
             describe(&registry_of(registry), agent).to_string()

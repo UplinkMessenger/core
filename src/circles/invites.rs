@@ -93,6 +93,7 @@ pub fn problem(said: &str) -> Option<WordProblem> {
     }
 }
 
+#[cfg(test)]
 pub fn link(word: &str) -> String {
     format!("https://{}/c/{word}", HOSTS[0])
 }

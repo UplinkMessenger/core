@@ -1,5 +1,5 @@
 //! File sources, opening the two plugin folders, and the steps of a development download.
-use super::{drafts::developer_problem, format::MOST, installed::check_copy, review::Approval, turns::PackCopy};
+use super::{format::MOST, installed::check_copy, review::Approval, turns::PackCopy};
 use crate::json::{Json, Map};
 use crate::running::Kept;
 use crate::text::units;
@@ -300,9 +300,6 @@ calls! {
         }
         pub fn plugin_reload(source: DevelopmentSource, desktop: bool) -> DevelopmentRead {
             source.reload(desktop)
-        }
-        pub fn plugin_development_problem(allowed: bool, enabled: bool) -> Option<String> {
-            developer_problem(allowed, enabled).map(Into::into)
         }
         pub fn plugin_download() -> PluginDownload {
             PluginDownload { connect: 10, wait: 20, most: MOST as u32 }

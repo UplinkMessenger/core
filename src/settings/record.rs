@@ -199,15 +199,6 @@ fn beside(revision: &str, differences: Vec<SettingsDelta>) -> Option<SettingsPat
     Some(SettingsPatches { marks: patch(0, marks), activity: patch(1, activity) })
 }
 
-/// The string that a Dart preference map made of an older non-string value.
-pub(super) fn string(value: &Json) -> String {
-    match value {
-        Json::List(list) => format!("[{}]", list.iter().map(string).collect::<Vec<_>>().join(", ")),
-        Json::Map(map) => format!("{{{}}}", map.0.iter().map(|(k, v)| format!("{k}: {}", string(v))).collect::<Vec<_>>().join(", ")),
-        _ => value.text().map_or_else(|| value.to_string(), |s| s.into_owned()),
-    }
-}
-
 fn read(text: &str, paired: bool, marks: Option<&str>, activity: Option<&str>) -> Option<SettingsFile> {
     let record = match Json::read(text)? {
         Json::Map(record) => record,
@@ -222,7 +213,7 @@ fn read(text: &str, paired: bool, marks: Option<&str>, activity: Option<&str>) -
 
 fn from_map(mut record: Map, paired: bool, marks: Option<&str>, activity: Option<&str>) -> Option<SettingsFile> {
     let (base, buddies, revision, within, ours) = if paired {
-        let revision = record.remove(REVISION).as_ref().map(string);
+        let revision = record.remove(REVISION).as_ref().map(Json::displayed);
         (record, "[]".into(), revision, false, false)
     } else {
         let base = match record.remove("prefs") {
@@ -238,7 +229,7 @@ fn from_map(mut record: Map, paired: bool, marks: Option<&str>, activity: Option
         (base, buddies, revision, record.get("threads").is_some(), record.get("core").is_some_and(Json::is_one))
     };
     let halves = base.0.iter().filter(|(_, v)| matches!(v, Json::Halves(_))).map(|(k, v)| Kept { name: k.clone(), value: v.to_string() }).collect();
-    let prefs = base.0.into_iter().map(|(name, value)| Kept { name, value: string(&value) }).collect();
+    let prefs = base.0.into_iter().map(|(name, value)| Kept { name, value: value.displayed() }).collect();
     let patch = |text: Option<&str>, file: &str| -> Option<Option<Vec<Kept>>> {
         let (Some(text), Some(rev)) = (text, revision.as_deref()) else { return Some(None) };
         let patch = Json::read(text)?;

@@ -194,10 +194,6 @@ calls! {
             };
             page(&phone, &contacts, &friends, whom, typed, &on_phone).into_iter().map(shown).collect()
         }
-        /// What two ways to write a number agree in. Empty for what is no number.
-        pub fn search_number(number: &str) -> String {
-            last_ten(number)
-        }
         /// The places of the `most` of these who are best offered for what is written after an `@`.
         pub fn search_members(among: Vec<SearchMember>, written: &str, most: u32) -> Vec<u32> {
             members(written, &among, most as usize).into_iter().map(|at| at as u32).collect()

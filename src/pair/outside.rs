@@ -258,11 +258,6 @@ calls! {
             let auth = json!({"auth":named(key,"relay token",32),"role":if phone{"phone"}else{"desk"}}).and("temp", (key.len() == 16).then_some(true));
             Some(json!({"id":id(key),"channel":channel,"url":url,"hello":auth}).to_string())
         }
-        /// The name of a pairing in an incoming hello. It is still to be proved.
-        pub fn pair_who(frame: &[u8]) -> Option<String> {
-            let m = greeting(frame)?;
-            Some(m.get_str("id")?.into())
-        }
         /// A frame with its length for a local connection.
         pub fn pair_tcp(frame: &[u8]) -> Option<Vec<u8>> {
             (1..=MAX).contains(&frame.len()).then(|| [&(frame.len() as u32).to_be_bytes()[..], frame].concat())

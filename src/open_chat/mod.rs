@@ -108,7 +108,7 @@ calls! {
         /// messages are read; those of any other come by [`open_chat_put`].
         pub fn open_chat(core: &mut Core, chat: u32, own: Option<i64>, kind: ChatKind, folds: bool, most: u32, calendar: Vec<Ahead>) {
             let rows = Rows::new(kind, folds, Calendar(calendar));
-            core.open_chats.all.push(Page { chat, own, rows, deleting: vec![], view: None, older: false, known: false, news: None });
+            core.open_chats.all.push(Page { chat, own, rows, deleting: vec![], older: false, known: false, news: None });
             open_chat_older(core, chat, most);
         }
         /// It is found to be of another kind, or its reactions are put on their messages now, or no longer.
@@ -238,7 +238,6 @@ struct Page {
     own: Option<i64>,
     rows: Rows,
     deleting: Vec<(u32, Said)>,
-    view: Option<screen::ChatView>,
     older: bool,
     /// Its messages were read, if only that there are none.
     known: bool,

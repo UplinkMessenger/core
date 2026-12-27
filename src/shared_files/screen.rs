@@ -150,13 +150,6 @@ wire! {
         pub allowed:bool,
         pub transfers:bool,
     }
-    /// What is still taking room on the relay without a transfer here.
-    pub struct FilesUnfinished {
-        pub id:String,
-        pub mine:bool,
-        pub author:Option<String>,
-        pub remove:bool,
-    }
     pub struct FilesMenu {
         pub actions:Vec<String>,
         pub top:bool,
@@ -805,17 +798,6 @@ calls! {
         pub fn files_folder_problem(path: &str, home: Option<&str>, own: Vec<&str>, others: Vec<&str>, folds: bool) -> Option<String> {
             sync::why_not(path, home, &own, &others, folds).map(|why| format!("{why:?}"))
         }
-        /// Whether an entry counts when walking a folder. None means to include it.
-        pub fn files_walk(name: &str, deep: u32, link: bool, modified: Option<i64>, latest: i64) -> Option<String> {
-            let found = if link {
-                sync::Found::Link
-            } else if let Some(modified) = modified {
-                sync::Found::File(sync::Stamp { size: 0, modified })
-            } else {
-                sync::Found::Folder
-            };
-            sync::counts_before(name, found, deep as usize, latest).err().map(|why| why.map_or_else(|| "hidden".into(), |why| format!("{why:?}")))
-        }
         /// A pin must have an explicit recipient. Text and files default to this account.
         pub fn drop_target(fixed: Option<&str>, location: bool, account: Option<&str>) -> Option<String> {
             fixed.or(if location { None } else { account }).map(str::to_owned)
@@ -1000,20 +982,6 @@ calls! {
             let book = core.files.books.get(&space)?;
             let log = &book.space;
             menu(&log.list, &log.rules, &log.me, book.own, target, is_folder, device)
-        }
-        /// The transfers only the relay knows of, with their authors and removal rights.
-        pub fn files_unfinished(core: &mut Core, space: u32, going: Vec<&str>) -> Vec<FilesUnfinished> {
-            let Some(book) = core.files.books.get(&space) else { return vec![] };
-            let log = &book.space;
-            let going = going.into_iter().collect();
-            log.unfinished(&going)
-                .into_iter()
-                .map(|p| {
-                    let mine = log.me == p.by;
-                    let author = log.list.files().find(|f| f.by == p.by && !f.by_name.is_empty()).map(|f| f.by_name.clone());
-                    FilesUnfinished { id: p.id.clone(), mine, author, remove: !log.me.is_empty() && log.rules.may_change(&log.me, &p.by) }
-                })
-                .collect()
         }
         /// A single pass may begin. As long as removals are held nothing is sent for removal.
         pub fn files_sync_start(core: &mut Core, handle: u32) -> Option<FolderDecision> {

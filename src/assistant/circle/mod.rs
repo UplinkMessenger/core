@@ -163,6 +163,11 @@ fn plan(who: Assistant, q: &CirclePrompt, p: CircleFixPolicy, raw: Option<&str>)
     })
 }
 
+/// Whether a local program reported that its sign-in failed.
+fn circle_sign_in_failed(said:&str)->bool {
+    ["Not logged in","authentication_error","OAuth access token","Invalid API key","API Error: 401"].iter().any(|word|said.contains(word))
+}
+
 calls! {
     now {
         /// Named account and device from the circle manifest. Earlier manifests did not name a device.
@@ -239,8 +244,6 @@ calls! {
             }
             out
         }
-        /// The kept setup, including the separate opt-in for Codex.
-        pub fn circle_fix_setup(who:Assistant,raw:&str)->String {setup(who,raw).to_string()}
         /// Check device, space and person before acting on any command, including a stop.
         pub fn circle_fix_plan(who:Assistant,prompt:CirclePrompt,policy:CircleFixPolicy,raw:Option<&str>)->CircleFixPlan {
             plan(who,&prompt,policy,raw)
@@ -260,10 +263,6 @@ calls! {
             let name=who.name();
             let title=if what.is_empty(){reply.unwrap_or("the message above")}else{what};
             CircleWork{branch:format!("{name}/fix-{code}"),dir:format!("{repo}/.{name}/worktrees/{name}-fix-{code}"),title:cut(title,60),timeout:HOUR}
-        }
-        /// Whether a local program reported that its sign-in failed.
-        pub fn circle_sign_in_failed(said:&str)->bool {
-            ["Not logged in","authentication_error","OAuth access token","Invalid API key","API Error: 401"].iter().any(|word|said.contains(word))
         }
         /// The next patch number from the project's version line.
         pub fn circle_next_version(text:&str)->Option<String> {

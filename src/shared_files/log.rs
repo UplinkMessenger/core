@@ -4,7 +4,7 @@
 //! One thing is under way at a time. What is to be done stands in [`Space::todo`], and what came of it is told back under
 //! the same number.
 use super::Place;
-use super::client::{Answer, Info, Page, Part, Refusal, Request, Why, number};
+use super::client::{Answer, Info, Page, Refusal, Request, Why, number};
 use super::kept::{Files, Kept, Write};
 use super::list::{Entry, List, Op, Replay, Rules, roster_entry, signed, to_sign};
 use crate::circles::keys::{CircleKeys, Purpose};
@@ -381,7 +381,8 @@ impl Space {
     }
 
     /// The files that the relay has only a part of, and that nothing here is sending: `going` are those that are.
-    pub fn unfinished(&self, going: &HashSet<&str>) -> Vec<&Part> {
+    #[cfg(test)]
+    pub fn unfinished(&self, going: &HashSet<&str>) -> Vec<&super::client::Part> {
         let parts = self.info().into_iter().flat_map(|it| &it.parts);
         parts.filter(|it| !going.contains(&*it.id)).collect()
     }

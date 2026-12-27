@@ -322,6 +322,24 @@ fn unescaped(text: &str) -> Option<String> {
     String::from_utf8(bytes).ok()
 }
 
+/// A URI component, as used in pairing links and per-device settings.
+pub(crate) fn component(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for byte in text.bytes() {
+        if byte.is_ascii_alphanumeric() || b"-_.!~*'()".contains(&byte) {
+            out.push(char::from(byte));
+        } else {
+            write!(out, "%{byte:02X}").expect("room");
+        }
+    }
+    out
+}
+
+/// The fields of a form in the order supplied, with a plus for each space.
+pub(crate) fn form(fields: &[(&str, &str)]) -> String {
+    fields.iter().map(|(name, value)| format!("{}={}", escaped(name), escaped(value))).collect::<Vec<_>>().join("&")
+}
+
 /// A text as a value after an address's `?`.
 pub fn escaped(text: &str) -> String {
     let mut out = String::with_capacity(text.len());

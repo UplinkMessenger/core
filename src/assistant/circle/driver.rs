@@ -36,8 +36,6 @@ calls! {
         pub fn driver_members()->Vec<String> {browser::MEMBERS.iter().map(|s|s.to_string()).collect()}
         /// The address supplied to Page.navigate.
         pub fn driver_address(raw:&str)->Option<String> {browser::address(raw)}
-        /// A keyboard modifier held with a key.
-        pub fn driver_modifier(name:&str)->Option<i64>{modifier(name)}
         /// The requested sequence and the limits for its inputs.
         pub fn driver_input(name:&str,input:&str)->BrowserInput {
             let data=Json::read(input).unwrap_or_default();

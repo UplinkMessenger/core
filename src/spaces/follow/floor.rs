@@ -28,7 +28,8 @@ fn zero() -> FloorPoint { FloorPoint { x: 0.0, y: 0.0 } }
 pub(super) fn arrive(angle: f64, range: f64) -> SpaceMotion {
     let a = angle * std::f64::consts::TAU;
     let d = 40.0 + range * 110.0;
-    let at = FloorPoint { x: 1200.0 + a.cos() * d, y: 800.0 + a.sin() * d };
+    let center = FloorPoint::center();
+    let at = FloorPoint { x: center.x + a.cos() * d, y: center.y + a.sin() * d };
     SpaceMotion {
         me: FloorPlace { at, facing: 0.0, walking: false },
         way: zero(), target: None, stepped: None, said: None, tick_ms: None,
@@ -50,7 +51,7 @@ pub(super) fn move_on(mut motion: SpaceMotion, event: SpaceStep, point: Option<F
         }
         SpaceStep::Walk => {
             motion.way = zero();
-            motion.target = point.map(|p| FloorPoint { x: p.x.clamp(0.0, 2400.0), y: p.y.clamp(0.0, 1600.0) });
+            motion.target = point.map(|p| FloorPoint::bounded(p.x, p.y));
         }
         SpaceStep::Tick if motion.tick_ms.is_some() => {
             let elapsed = now.saturating_sub(motion.stepped.unwrap_or(now));
@@ -88,11 +89,10 @@ pub(super) fn move_on(mut motion: SpaceMotion, event: SpaceStep, point: Option<F
 pub(super) fn edit(action: SpaceGroupEdit, old: Option<FloorGroup>, count: u32, at: FloorPoint, name: &str, now: i64) -> Option<FloorGroup> {
     let words = || Some(floor_name(name)).filter(|n| !n.is_empty());
     if action == SpaceGroupEdit::Add {
-        if count >= 24 { return None; }
+        if !floor_can_add_group(count) { return None; }
         let name = words()?;
         let bytes = crate::crypto::random::<6>();
-        let hues = ["purple","green","blue","amber","rose","cyan","orange","mint"];
-        let hue = hues[usize::from(u16::from_be_bytes([bytes[0], bytes[1]])) % hues.len()].into();
+        let hue = HUES[usize::from(u16::from_be_bytes([bytes[0], bytes[1]])) % HUES.len()].into();
         return Some(FloorGroup { id: crate::files::hex(&bytes), name, at, hue, changed: now.max(1), gone: false });
     }
     let mut group = old.filter(|g| !g.gone)?;

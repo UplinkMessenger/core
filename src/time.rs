@@ -6,6 +6,14 @@ pub const MINUTE: i64 = 60 * SECOND;
 pub const HOUR: i64 = 60 * MINUTE;
 pub const DAY: i64 = 24 * HOUR;
 
+/// Days since 1970-01-01 for a calendar date, with January and February counted at the end of the preceding year.
+pub(crate) fn day_number(year: i64, month: i64, day: i64) -> i64 {
+    let year = year - i64::from(month < 3);
+    let n = year.rem_euclid(400);
+    let days = year.div_euclid(400) * 146_097 + n * 365 + n / 4 - n / 100 + (153 * ((month + 9) % 12) + 2) / 5 + day - 1;
+    days - 719_468
+}
+
 /// The day a time falls on by UTC, as `2027-02-01`.
 pub fn day(at: i64) -> String {
     // Years are counted from a March, so that a leap day is the last of one, and by 400 of them, which are always as long.

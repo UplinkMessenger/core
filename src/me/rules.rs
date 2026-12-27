@@ -481,12 +481,6 @@ calls! {
         pub fn profile_link_problem(name: &str, address: &str) -> Option<String> {
             links::Link::checked(name.into(), address.into()).err().map(|reason| format!("{reason:?}"))
         }
-        pub fn profile_link(name: &str, address: &str) -> ProfileLink {
-            match links::Link::new(name, address) {
-                Ok(link) => ProfileLink { name: link.name, address: link.address, problem: None },
-                Err(reason) => ProfileLink { name: String::new(), address: String::new(), problem: Some(format!("{reason:?}")) },
-            }
-        }
         pub fn profile_links(text: &str) -> Option<Vec<ProfileLink>> {
             Some(
                 links::Link::read_all(&Json::read(text)?)?
@@ -494,9 +488,6 @@ calls! {
                     .map(|link| ProfileLink { name: link.name, address: link.address, problem: None })
                     .collect(),
             )
-        }
-        pub fn profile_worn(text: &str) -> Option<String> {
-            Some(worn::Worn::read(&Json::read(text)?)?.to_json().to_string())
         }
         pub fn profile_score(key: &str) -> String {
             call_sign::score(key)

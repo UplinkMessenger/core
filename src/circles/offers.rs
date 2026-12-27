@@ -76,6 +76,18 @@ wire! {
     }
 }
 
+/// The public share follows all chosen circles. The first circle keeps any rounding remainder.
+pub(super) fn circle_offer_shares(limits: HostingLimits, chosen: Vec<&str>, rooms: Vec<String>) -> Vec<CircleHostShare> {
+    let saved: BTreeMap<_, _> = limits.shares.into_iter().map(|s| (s.room, s.weight)).collect();
+    let keys = chosen.into_iter().chain(limits.public.then_some("public")).collect::<Vec<_>>();
+    let weights = keys.iter().map(|key| saved.get(*key).copied().unwrap_or(1)).collect();
+    let shares = keys.into_iter().zip(hosting_budget(limits.disk, weights).shares).collect::<BTreeMap<_,_>>();
+    rooms.into_iter().map(|room| {
+        let disk = shares.get(room.as_str()).copied();
+        CircleHostShare {room, disk: disk.unwrap_or_default(), chosen: disk.is_some()}
+    }).collect()
+}
+
 calls! {
     now {
         pub fn circle_relay_current(saved: Option<&str>, signer: Option<&str>, member: bool) -> bool {
@@ -181,17 +193,6 @@ calls! {
                 Some(CircleRelayState::Declined) => Declined,
                 _ => Chosen,
             }
-        }
-        /// The public share follows all chosen circles. The first circle keeps any rounding remainder.
-        pub fn circle_offer_shares(limits: HostingLimits, chosen: Vec<&str>, rooms: Vec<String>) -> Vec<CircleHostShare> {
-            let saved: BTreeMap<_, _> = limits.shares.into_iter().map(|s| (s.room, s.weight)).collect();
-            let keys = chosen.into_iter().chain(limits.public.then_some("public")).collect::<Vec<_>>();
-            let weights = keys.iter().map(|key| saved.get(*key).copied().unwrap_or(1)).collect();
-            let shares = keys.into_iter().zip(hosting_budget(limits.disk, weights).shares).collect::<BTreeMap<_,_>>();
-            rooms.into_iter().map(|room| {
-                let disk = shares.get(room.as_str()).copied();
-                CircleHostShare {room, disk: disk.unwrap_or_default(), chosen: disk.is_some()}
-            }).collect()
         }
         /// Only grants for this exact address and identity may go to the relay.
         pub fn circle_host_grants(chosen: Vec<&str>, live: Vec<CircleHostedGrant>, relay: &str, address: &str, me: &str, paid: bool) -> CircleGrantList {

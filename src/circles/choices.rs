@@ -110,9 +110,6 @@ calls! {
         pub fn circle_right_names() -> Vec<String> {
             CircleRight::ALL.iter().map(|r| node(*r).into()).collect()
         }
-        pub fn circle_letters(bits: u32) -> String {
-            Rights::of_bits(bits).letters()
-        }
         /// What it says, why, and which follow-up actions are available.
         pub fn circle_explain(record: &str, me: &str, id: &str, seed: &str, right: CircleRight, quick: bool) -> Option<CircleAnswer> {
             let m = read(record)?;

@@ -111,7 +111,6 @@ calls! {
             let q = check::question(network, chat, attempt);
             GuardQuestion { kind: q.kind, text: q.text, answers: q.answers }
         }
-        pub fn guard_words(text: &str) -> Vec<String> { check::plain_words(text) }
         pub fn guard_prompt(question: GuardQuestion, again: bool) -> String { question.into_question().message(again) }
         pub fn guard_accepts(question: GuardQuestion, reply: &str) -> bool { question.into_question().is_answered_by(reply) }
         pub fn guard_candidate(chat: LinkedChat, groups: bool, personal: bool, marks: bool, contact: bool) -> bool {

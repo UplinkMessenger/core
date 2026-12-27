@@ -1,6 +1,5 @@
 //! Which banners, buttons and message actions a chat offers. None of these grant permission to send.
 use super::rows::{ChatKind, Stage};
-use crate::running::Core;
 use crate::{calls, names, wire};
 
 pub(crate) const LINKED_ATTACHMENT_LIMIT: u32 = 10;
@@ -126,20 +125,6 @@ calls! {
                 return 0;
             }
             last.saturating_add(i64::from(seconds) * 1000).saturating_sub(now).max(0)
-        }
-    }
-    turn {
-        /// What has changed at the device, never called as a row is drawn.
-        pub fn open_chat_facts(core: &mut Core, chat: u32, facts: ChatFacts) {
-            if let Some(page) = core.open_chats.of(chat) {
-                page.view = Some(view(&facts));
-            }
-        }
-    }
-    watch {
-        /// The composer and the reasons it may be closed.
-        pub fn open_chat_state(core: &Core, chat: u32) -> Option<ChatView> {
-            core.open_chats.all.iter().find(|page| page.chat == chat)?.view.clone()
         }
     }
 }

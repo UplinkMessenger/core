@@ -314,10 +314,6 @@ calls! {
         pub fn assistant_accepts(who: Assistant, key: &str) -> bool {
             who.accepts(key)
         }
-        /// The desk settings used both for drawing the switches and when working on a task.
-        pub fn assistant_settings(who: Assistant, settings: &str) -> String {
-            Setup::read(who, &Json::read(settings).unwrap_or(Json::Null)).json().to_string()
-        }
         /// What this computer may not do.
         pub fn assistant_refusal(who: Assistant, settings: &str, command: &str) -> Option<String> {
             Setup::read(who, &Json::read(settings).unwrap_or(Json::Null)).refusal(command)

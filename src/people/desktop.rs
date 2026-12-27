@@ -135,16 +135,8 @@ wire! {
     }
 }
 
-/// The old reader interpolated non-string values for fields displayed as text.
 fn text(j: &Json, key: &str) -> String {
-    fn printed(it: &Json) -> String {
-        match it {
-            Json::List(all) => format!("[{}]", all.iter().map(printed).collect::<Vec<_>>().join(", ")),
-            Json::Map(map) => format!("{{{}}}", map.0.iter().map(|(k, v)| format!("{k}: {}", printed(v))).collect::<Vec<_>>().join(", ")),
-            _ => it.text().map_or_else(|| it.to_string(), |t| t.into_owned()),
-        }
-    }
-    j.get(key).filter(|v| !v.is_null()).map(printed).unwrap_or_default()
+    j.get(key).filter(|v| !v.is_null()).map(Json::displayed).unwrap_or_default()
 }
 
 impl BuddyCard {

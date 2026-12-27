@@ -32,15 +32,8 @@ fn text(block: impl Into<String>) -> Json {
 fn field<'a>(object: &'a Json, key: &str) -> &'a Json {
     object.get(key).unwrap_or(&Json::Null)
 }
-pub(super) fn words(it: &Json) -> String {
-    match it {
-        Json::List(items) => format!("[{}]", items.iter().map(words).collect::<Vec<_>>().join(", ")),
-        Json::Map(items) => format!("{{{}}}", items.0.iter().map(|(k, v)| format!("{k}: {}", words(v))).collect::<Vec<_>>().join(", ")),
-        _ => it.text().map_or_else(|| it.to_string(), |s| s.into_owned()),
-    }
-}
 fn value(it: &Json, key: &str) -> String {
-    it.get(key).filter(|v| !v.is_null()).map(words).unwrap_or_default()
+    it.get(key).filter(|v| !v.is_null()).map(Json::displayed).unwrap_or_default()
 }
 fn stale(reference: &str) -> String {
     format!("Error: {reference} is stale or not found on the current page. Re-read the page to get fresh references.")
@@ -199,7 +192,7 @@ impl DriverPlan {
                 self.tell(format!("{} the left button at {}.", if down { "Pressed" } else { "Released" }, p.what));
             }
             "scroll" => {
-                let dir = input.get("scroll_direction").filter(|v| !v.is_null()).map(words).unwrap_or_else(|| "down".into());
+                let dir = input.get("scroll_direction").filter(|v| !v.is_null()).map(Json::displayed).unwrap_or_else(|| "down".into());
                 if !action.valid_direction {
                     return Err(format!("Error: scroll_direction must be up, down, left or right, not \"{dir}\"."));
                 }
@@ -393,12 +386,12 @@ impl DriverPlan {
             },
             Phase::Read=>{
                 if reply.map().is_none(){return Err(unreadable());}
-                if field(reply,"stale").bool()==Some(true){return Err(stale(&words(field(input,"ref"))));}
-                self.tell(words(field(reply,"text")));
+                if field(reply,"stale").bool()==Some(true){return Err(stale(&field(input,"ref").displayed()));}
+                self.tell(field(reply,"text").displayed());
             }
             Phase::Text=>{
                 let mut newlines=0;
-                let mut clean=words(reply);
+                let mut clean=reply.displayed();
                 clean.retain(|c|{if c=='\n'{newlines+=1;}else{newlines=0;}newlines<=2});
                 let clean=units::trim(&clean);
                 if clean.is_empty(){self.tell("(The page has no text.)");}
@@ -417,7 +410,7 @@ impl DriverPlan {
                 if reply.map().is_none(){return Err("Error: The element could not be set.".into());}
                 if reply.get_str("error")==Some("stale"){return Err(stale(ref_of(field(input,"target"))?));}
                 if !field(reply,"error").is_null(){return Err(format!("Error: {}",value(reply,"error")));}
-                self.after(words(field(reply,"ok")));
+                self.after(field(reply,"ok").displayed());
             }
             _=>return Err(unreadable()),
         }
@@ -433,7 +426,7 @@ impl DriverPlan {
                 return Err("Error: region must be [x0, y0, x1, y1] in viewport pixels.".into());
             };
             let Some(z) = driver_zoom(values) else {
-                return Err(format!("Error: The region {} is empty within the 1280×800 viewport.", words(region)));
+                return Err(format!("Error: The region {} is empty within the 1280×800 viewport.", region.displayed()));
             };
             if phase == Phase::Begin {
                 self.send("Page.getLayoutMetrics", json!({}));
@@ -465,7 +458,7 @@ impl DriverPlan {
                 self.next = Phase::Jpeg;
             }
             Phase::Picture | Phase::Jpeg if !zoom => {
-                let data = words(field(reply, "data"));
+                let data = field(reply, "data").displayed();
                 let ext = if phase == Phase::Picture { "png" } else { "jpg" };
                 self.do_it(Op::Keep, ext, &data);
                 self.next = Phase::Kept;
@@ -479,7 +472,7 @@ impl DriverPlan {
                     let original = Json::read(&request.carry).unwrap_or_default();
                     (value(&original, "data"), field(&original, "png").bool() == Some(true))
                 } else {
-                    (words(field(reply, "data")), phase == Phase::Picture)
+                    (field(reply, "data").displayed(), phase == Phase::Picture)
                 };
                 let source = json!({"type":"base64","media_type":if png{"image/png"}else{"image/jpeg"},"data":data});
                 self.blocks = Some(json!([json!({"type":"image","source":source}), text(description)]).to_string());

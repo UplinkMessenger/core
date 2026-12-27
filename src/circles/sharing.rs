@@ -665,25 +665,6 @@ calls! {
             blends::bring(core, work, circle, seed, guest);
             finish(core);
         }
-        pub fn blends_sweep(core: &mut Core, only: Option<&str>) {
-            let now = core.now;
-            let spaces: Vec<_> = core
-                .circles
-                .all
-                .iter()
-                .flat_map(|c| {
-                    c.record
-                        .spaces
-                        .iter()
-                        .filter(|s| s.host().is_some() && only.is_none_or(|id| id == s.seed))
-                        .map(|s| (c.seed.clone(), s.seed.clone()))
-                })
-                .collect();
-            for (seed, space) in spaces {
-                blends::leave_out(core, &seed, &space, move |g| g.lapsed(now), |_, _| ());
-            }
-            finish(core);
-        }
         pub fn blend_leave(core: &mut Core, work: u32, circle: &str, seed: &str) {
             leave(core, work, circle, seed);
             finish(core);

@@ -48,7 +48,7 @@ impl Setup {
             prs: is_on("prs"),
             merge: is_on("merge"),
             release: is_on("release"),
-            more: Map(from.members().iter().filter(|it| !FIELDS.contains(&it.0.as_str())).cloned().collect()),
+            more: from.rest(&FIELDS),
         }
     }
 

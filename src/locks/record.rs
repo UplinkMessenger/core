@@ -71,7 +71,7 @@ impl Record {
             step: or_none("codeStep"),
             user: it.get_str("keyUser").filter(|it| is_hex(it, 32)).map(Into::into),
             keys: it.get("keys").and_then(Json::list).unwrap_or_default().iter().filter_map(Key::read).collect(),
-            rest: rest(&it, &["v", "kdf", "salt", "hash", "m", "t", "after", "bio", "fails", "until", "code", "codeStep", "keyUser", "keys"]),
+            rest: it.rest(&["v", "kdf", "salt", "hash", "m", "t", "after", "bio", "fails", "until", "code", "codeStep", "keyUser", "keys"]),
         })
     }
 
@@ -105,7 +105,7 @@ impl Key {
             point: it.get_str("xy").filter(|xy| is_hex(xy, 128))?.into(),
             name: named(&it.get_text("name").unwrap_or_default()),
             count: it.get("n").and_then(Json::int).unwrap_or(0).max(0),
-            rest: rest(it, &["id", "xy", "name", "n"]),
+            rest: it.rest(&["id", "xy", "name", "n"]),
         })
     }
 
@@ -118,10 +118,6 @@ impl Key {
 
 fn named(name: &str) -> String {
     if name.is_empty() { "Security key" } else { name }.into()
-}
-
-fn rest(it: &Json, known: &[&str]) -> Map {
-    Map(it.members().iter().filter(|(key, _)| !known.contains(&&**key)).cloned().collect())
 }
 
 /// How long nothing is taken after so many wrong tries in a row, in milliseconds.

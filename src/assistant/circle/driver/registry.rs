@@ -240,7 +240,7 @@ calls! {
         pub fn driver_choose(registry:BrowserRegistry,input:&str)->BrowserChoice{
             let data=Json::read(input).unwrap_or_default();
             let id=data.get("tab_id").filter(|v|!v.is_null());
-            let requested=id.map(super::plan::words);
+            let requested=id.map(Json::displayed);
             let tab=requested.as_ref().or(registry.active.as_ref());
             let page=registry.pages.iter().find(|p|Some(&p.id)==tab).cloned();
             let error=requested.filter(|_|page.is_none()).map(|id|{

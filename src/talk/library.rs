@@ -11,18 +11,6 @@ wire! {
     pub struct RecordingIndex { pub order: Vec<u32>, pub body: String }
 }
 
-// The old loader used Dart string interpolation for display names.
-fn display(value: &Json) -> String {
-    match value {
-        Json::List(rows) => format!("[{}]", rows.iter().map(display).collect::<Vec<_>>().join(", ")),
-        Json::Map(map) => {
-            let entries = map.0.iter().map(|(k, v)| format!("{k}: {}", display(v))).collect::<Vec<_>>();
-            format!("{{{}}}", entries.join(", "))
-        }
-        _ => value.text().map_or_else(|| value.to_string(), |s| s.into_owned()),
-    }
-}
-
 fn read(raw: &str) -> Option<Vec<RecordingEntry>> {
     let mut out = Vec::new();
     let doc = Json::read(raw)?;
@@ -32,7 +20,7 @@ fn read(raw: &str) -> Option<Vec<RecordingEntry>> {
             return None;
         }
         let field = |name: &str| row.get(name).filter(|it| !it.is_null());
-        let label = |name| field(name).map(display).unwrap_or_default();
+        let label = |name| field(name).map(Json::displayed).unwrap_or_default();
         let list = |name| field(name).map_or(Some(&[][..]), Json::list);
         let seconds = field("seconds").map_or(Some(0), Json::whole)?;
         out.push(RecordingEntry {
@@ -43,7 +31,7 @@ fn read(raw: &str) -> Option<Vec<RecordingEntry>> {
             space: label("space"),
             by: label("by"),
             seed: label("seed"),
-            people: list("people")?.iter().map(display).collect(),
+            people: list("people")?.iter().map(Json::displayed).collect(),
             markers: list("markers")?.iter().filter_map(Json::real).collect(),
             mixed_from: row.get_text("from"),
             video: row.get("video").and_then(Json::bool).unwrap_or_default(),

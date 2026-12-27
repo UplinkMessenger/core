@@ -42,11 +42,6 @@ calls! {
             choices::catalog(computer,store)
         }
 
-        /// A name scoped to this account, as kept by other devices.
-        pub fn settings_hidden(account: &str, service: &str, user: &str, workspace: Option<&str>) -> String {
-            crate::packs::portable::hidden_name(account,service,user,workspace)
-        }
-
         /// Whether a value belongs to the named shared part and is one this device understands.
         pub fn settings_accepts(part: &str, name: &str, value: &str) -> bool {
             choices::accepts(part,name,value)

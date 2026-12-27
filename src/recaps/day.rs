@@ -1,9 +1,7 @@
 //! The last day, a card for each chat that something was said in, or that has something missed however old. Reading a card
 //! leaves its chat unread, and nothing is fetched for one.
 use super::asked::{self, Kind};
-use super::names_in;
 use crate::{calls, wire};
-use crate::json::Json;
 use crate::text::units;
 use crate::time::{DAY, MINUTE};
 use std::cmp::Reverse;
@@ -371,8 +369,10 @@ pub fn page_keys(community: &str) -> (String, String) {
 }
 
 /// The chats left out of a page once `chat` is too, or no longer is. Those that are not here for now stay among them.
+#[cfg(test)]
 pub fn hide(kept: &str, chat: &str, hide: bool) -> String {
-    let mut all = names_in(kept);
+    use crate::json::Json;
+    let mut all = super::names_in(kept);
     if hide {
         all.insert(chat.into())
     } else {

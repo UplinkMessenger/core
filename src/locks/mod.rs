@@ -112,14 +112,8 @@ calls! {
         pub fn lock_valid(pin: &str) -> bool {
             lock::is_pin(pin)
         }
-        pub fn lock_choices() -> Vec<i64> {
-            record::AFTER.to_vec()
-        }
         pub fn lock_wait(fails: i64, until: i64, now: i64) -> i64 {
             until.saturating_sub(now).clamp(0, record::wait_after(fails))
-        }
-        pub fn lock_shows_words(said: &str, here: bool, widget: bool, now: i64) -> bool {
-            lock::shows_words(said, here, widget, now)
         }
         pub fn lock_secret() -> String {
             code::new_secret().to_string()

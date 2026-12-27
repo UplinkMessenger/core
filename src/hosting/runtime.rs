@@ -353,9 +353,7 @@ calls! {
         pub fn hosting_saved_hub(text:&str,default_via:&str)->String{
             canonical(text).filter(|s|s.ends_with("/hub")).unwrap_or_else(||default_via.to_owned())
         }
-        pub fn hosting_actions(before:HostCounters,after:HostCounters)->Vec<String>{events(before,after)}
         pub fn hosting_move(state:HostPosition)->HostMove{movement(state)}
-        pub fn hosting_network(state:HostObservation)->HostingAction{network(state)}
         pub fn hosting_background(away:bool,running:bool,starting:bool,on:bool)->HostingAction{
             use HostingAction::*;
             if away && (running||starting){PauseLater}else if !away && on && !running{Start}else{Idle}

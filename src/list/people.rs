@@ -213,6 +213,7 @@ fn newest<'a>(chats: &[&'a Row]) -> Option<&'a Row> {
 
 /// The address of the chat a person's next message goes to: the one that was chosen, unless something newer has come in
 /// another since, or else the one with the newest message.
+#[cfg(test)]
 pub fn target<'a>(chosen: Option<(&str, i64)>, chats: &[&'a Row]) -> Option<&'a str> {
     let rows = chats.iter().map(|it| (it.address.as_str(), it.at.saturating_mul(1000)));
     target_micros(chosen, rows)

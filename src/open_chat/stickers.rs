@@ -19,6 +19,11 @@ wire! {
     }
 }
 
+#[cfg(test)]
+fn reaction_bare(emoji: &str) -> String {
+    crate::linked::bare(emoji)
+}
+
 calls! {
     now {
         pub fn sticker_name(asset: &str) -> String {
@@ -51,9 +56,6 @@ calls! {
                 packs.push(ChatStickerPack { id: "uplink".into(), name: "Uplink".into(), stickers });
             }
             StickerCatalogue { assets, packs }
-        }
-        pub fn reaction_bare(emoji: &str) -> String {
-            crate::linked::bare(emoji)
         }
     }
 }

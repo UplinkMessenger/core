@@ -87,6 +87,8 @@ fn fields(r: MeterReport, last: Option<i64>) -> Json {
     .and("work_count_totalMs_maxMs_empty", Some(work(r.work)))
 }
 
+fn meter_limit(benchmark:bool)->u32{if benchmark{120}else{60}}
+
 calls! {
     now {
         pub fn meter_report(report:MeterReport,samples:Vec<MeterReading>,limit:u32)->String{
@@ -98,7 +100,6 @@ calls! {
             MeterPolicy{seen:HERE,away:AWAY,summary:SUMMARY,spike:SPIKE,slow:SLOW_FRAME,stall:STALL,
                 asleep:ASLEEP,history:90,log:500,beat:100,trials:3}
         }
-        pub fn meter_limit(benchmark:bool)->u32{if benchmark{120}else{60}}
         pub fn meter_heartbeat(benchmark:bool,tick:i64)->Option<String>{
             (tick.saturating_mul(meter_policy().beat as i64)>=meter_limit(benchmark) as i64*1000)
                 .then(||if benchmark{"timeout"}else{"completed"}.to_owned())

@@ -40,7 +40,7 @@ impl Spec {
         let kind = SearchKind::named(it.get_str("k")?)?;
         let is_deep = it.get("d").is_some_and(|it| it.bool() == Some(true));
         let scope = maybe(it, "s", |it| it.str().map(Into::into))?;
-        let rest = rest(it, &["q", "f", "k", "d", "s"]);
+        let rest = it.rest(&["q", "f", "k", "d", "s"]);
         let mut read = Self { text: it.get_text("q")?, filters: Vec::new(), kind, is_deep, scope, rest };
         it.get("f")?.list()?.iter().map(filter).collect::<Option<Vec<_>>>()?.into_iter().for_each(|it| read.narrow(it));
         Some(read)
@@ -101,7 +101,7 @@ impl Saved {
             since: whole("since")?,
             last: whole("last")?,
             seen: Ordered::read(it.get("seen")?, Json::int)?,
-            rest: rest(it, &["name", "spec", "trigger", "effect", "since", "last", "seen"]),
+            rest: it.rest(&["name", "spec", "trigger", "effect", "since", "last", "seen"]),
         })
     }
 
@@ -181,7 +181,7 @@ impl Library {
                 places: maybe(&it, "threads", |it| Ordered::read(it, |it| it.str().map(Into::into)))?.unwrap_or_default(),
                 reminders: Ordered::read(it.get("reminders")?, Json::int)?,
                 digest,
-                rest: rest(&it, &KEPT),
+                rest: it.rest(&KEPT),
                 ..Self::default()
             })
         });
@@ -473,9 +473,6 @@ fn maybe<T>(it: &Json, key: &str, read: impl Fn(&Json) -> Option<T>) -> Option<O
 }
 
 /// What a newer version has written besides these. It is kept, after them.
-fn rest(it: &Json, known: &[&str]) -> Map {
-    Map(it.members().iter().filter(|(key, _)| !known.contains(&&**key)).cloned().collect())
-}
 fn with_rest(it: Json, rest: &Map) -> Json {
     let mut it = it.into_map();
     it.0.extend(rest.0.iter().cloned());

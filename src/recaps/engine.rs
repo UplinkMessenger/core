@@ -153,7 +153,7 @@ calls! {
     now {
         /// The pause between requests for a model.
         pub fn recap_rest(work: i64, unseen: bool) -> i64 {
-            super::kept::rest(work.clamp(0, 86_400_000), unseen)
+            super::kept::rest(work, unseen)
         }
     }
     turn {

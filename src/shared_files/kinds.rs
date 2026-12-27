@@ -1,5 +1,6 @@
 //! What a file is by its name and by its first bytes: which kind it is shown as, and whether opening it would run something.
 use super::lower;
+pub(super) use crate::signed::size;
 use crate::text::is_gap;
 
 /// In the order a list sorted by type has them.
@@ -168,9 +169,4 @@ pub fn starts_as_program(head: &[u8], known: bool) -> bool {
         [&b"[Desktop Entry]"[..], b"[Flatpak Ref]", b"[Flatpak Repo]"].iter().any(|it| line[gaps..].starts_with(it))
     };
     head.starts_with(b"#!") || head.starts_with(b"\xef\xbb\xbf#!") || is_java || head.split(|c| matches!(c, b'\n' | b'\r')).any(is_link)
-}
-
-/// A size in words, as it is said beside a file.
-pub fn size(bytes: i64) -> String {
-    crate::signed::size(bytes)
 }

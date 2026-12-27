@@ -527,9 +527,6 @@ calls! {
         pub fn game_program(path: &str, extra: Vec<&str>) -> Option<String> {
             game(path, &extra)
         }
-        pub fn game_bundle(path: &str) -> Option<String> {
-            bundle(path).map(String::from)
-        }
         pub fn game_player(id: &str) -> bool {
             music_app(id)
         }

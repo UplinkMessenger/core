@@ -191,6 +191,7 @@ impl Revocation {
         self.seal.v == 2
     }
     /// Whether it counts. What a key took back stays taken back when the key is retired.
+    #[cfg(test)]
     pub fn holds(&self, trusted: &Trusted) -> bool {
         self.is_by(trusted) && self.is_signed()
     }

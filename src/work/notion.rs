@@ -123,6 +123,10 @@ fn board(db: &Json, url: &str, result: &Json) -> WorkNotionCard {
     }
 }
 
+pub(super) fn work_priority(value: &str) -> String { cards::importance(value).into() }
+
+pub(super) fn work_field_is(name: &str, what: &str) -> bool { cards::field(name, what) }
+
 calls! {
     now {
         pub fn work_notion_error(status: i64) -> Option<String> {
@@ -136,8 +140,6 @@ calls! {
                 "blue" | "purple" | "pink" => "going", _ => "quiet",
             }.into()
         }
-        pub fn work_field_is(name: &str, what: &str) -> bool { cards::field(name, what) }
-        pub fn work_priority(value: &str) -> String { cards::importance(value).into() }
         pub fn work_notion_card(url: &str, database: bool, record: &str, children: &str) -> WorkNotionCard {
             let record = Json::read(record).unwrap_or_default();
             let children = Json::read(children).unwrap_or_default();

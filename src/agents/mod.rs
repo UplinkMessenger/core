@@ -147,6 +147,10 @@ fn paper(text: &str) -> Option<Paper> {
     Paper::read(&Json::read(text)?)
 }
 
+fn agent_is_handle(text: &str) -> bool {
+    is_hex(text, 32)
+}
+
 calls! {
     now {
         /// The agent editor's display order differs from that of the circle editor.
@@ -364,9 +368,6 @@ calls! {
         }
         pub fn agent_handle(seed: &str, circle: bool) -> String {
             if circle { circle_handle(seed) } else { space_handle(seed) }
-        }
-        pub fn agent_is_handle(text: &str) -> bool {
-            is_hex(text, 32)
         }
         pub fn agent_paper(text: &str) -> Option<String> {
             Some(paper(text)?.to_json().to_string())

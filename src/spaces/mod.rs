@@ -25,7 +25,7 @@ mod web_roster;
 
 use crate::crypto::signed_by;
 use crate::files::is_hex;
-use crate::json::{Json, Map};
+pub(crate) use crate::json::{put, said};
 use crate::text::units;
 use crate::text::units::start;
 #[cfg(not(target_family = "wasm"))]
@@ -42,21 +42,9 @@ pub(crate) fn bare_name(name: &str) -> String {
     units::trim(units::trim(name).trim_start_matches('@')).into()
 }
 
-/// Puts what there is under `key`.
-pub(crate) fn put(out: &mut Map, key: &str, one: Option<impl Into<Json>>) {
-    if let Some(one) = one {
-        out.set(key, one);
-    }
-}
-
 /// What a list or a text holds, where it holds anything.
 fn filled<T: ?Sized + AsRef<[U]>, U>(all: &T) -> Option<&T> {
     (!all.as_ref().is_empty()).then_some(all)
-}
-
-/// What stands in a list, as text: a text as it is, and anything else as it is written.
-pub(crate) fn said(one: &Json) -> String {
-    one.text().map_or_else(|| one.to_string(), Into::into)
 }
 
 /// The bytes of a hex text. An odd digit at its end counts for nothing, as in every app there is.

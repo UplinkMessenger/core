@@ -13,6 +13,7 @@ mod text;
 
 use crate::{
     calls,
+    relays::address::form,
     running::{Core, Engine},
     text::{base64, units},
 };
@@ -24,7 +25,7 @@ use std::{
     sync::{Arc, Mutex, MutexGuard},
     task::{Context, Poll, Waker},
 };
-use text::{form, seg, stamp};
+use text::{seg, stamp};
 
 const VERSION: i64 = 1;
 const READY: &str = "ready";
@@ -390,7 +391,6 @@ calls! {
         }
         pub fn office_answered(ready:bool,fault:Option<&str>)->bool{ready&&fault.is_none()}
         pub fn office_probe(now:bool,first:Option<&str>)->Option<String>{now.then(||first.map(Into::into)).flatten()}
-        pub fn office_plain(html:&str)->String{text::plain(html)}
         pub fn office_challenge(verifier:&str)->String{auth::challenge(verifier)}
         pub fn office_scopes(google:bool)->Vec<String>{auth::scopes(google)}
         pub fn office_delete(mine:bool,sent:bool,google_adapter:bool)->bool{mine&&(sent||google_adapter)}

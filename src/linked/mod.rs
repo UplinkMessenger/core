@@ -36,7 +36,10 @@ pub(crate) mod threads;
 mod workspaces;
 pub(crate) mod workspace;
 
-use crate::json::{Json, Map};
+use crate::json::Json;
+#[cfg(test)]
+use crate::json::Map;
+pub(crate) use crate::json::{put, said};
 pub use account::{Account, Ask};
 pub use accounts::{CALLS, Linked, asks, linked_closed, linked_keep_old_form, linked_messages, with_helper};
 pub use check::CALLS as CHECK;
@@ -57,12 +60,7 @@ pub(crate) use message::{bare, file_number};
 pub use shelf::Shelf;
 pub use shown::*;
 
-/// Anything as text: a text as it is, and the rest as it is written.
-pub(crate) fn said(one: &Json) -> String {
-    one.text().map_or_else(|| one.to_string(), Into::into)
-}
-
-/// The same for what may not be there, which is empty.
+/// Missing and null fields give the empty string.
 pub(crate) fn word(one: Option<&Json>) -> String {
     one.filter(|it| !it.is_null()).map(said).unwrap_or_default()
 }
@@ -73,12 +71,5 @@ pub(crate) fn flag(one: Option<&Json>) -> bool {
 
 /// Any number, without what comes after its point.
 pub(crate) fn whole(one: Option<&Json>) -> Option<i64> {
-    one?.real().filter(|it| it.is_finite()).and_then(|real| one?.int().or(Some(real as i64)))
-}
-
-/// Puts what there is under `key`.
-pub(crate) fn put(out: &mut Map, key: &str, one: Option<impl Into<Json>>) {
-    if let Some(one) = one {
-        out.set(key, one);
-    }
+    one?.whole()
 }

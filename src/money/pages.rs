@@ -240,10 +240,6 @@ calls! {
         pub fn pay_check(shown: PayReview, current: PayReview, same_session: bool, ready: bool, own: bool, valid: bool) -> bool {
             same_session && ready && !own && valid && shown == current
         }
-        /// A request is marked paid only by a newer payment in the opposite direction with the same terms.
-        pub fn money_cards(lines: Vec<MoneyLine>) -> Vec<CardMark> {
-            marks(lines)
-        }
         pub fn money_grouped(value: &str, places: u32, most: u32) -> String {
             let (sign, digits) = value.strip_prefix('-').map_or(("", value), |it| ("-", it));
             let places = places.min(78);

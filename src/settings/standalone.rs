@@ -269,7 +269,7 @@ calls! {
         pub fn standalone_secrets(text: &str, known: Vec<String>, add: Option<&str>) -> SecretIndex {
             let kept = Json::read(text).unwrap_or_default();
             let mut seen = HashSet::new();
-            let mut names: Vec<String> = kept.list().unwrap_or_default().iter().map(record::string)
+            let mut names: Vec<String> = kept.list().unwrap_or_default().iter().map(Json::displayed)
                 .filter(|s| seen.insert(s.clone())).collect();
             let saved = names.len();
             names.extend(known.into_iter().chain(add.map(str::to_owned)).filter(|s| seen.insert(s.clone())));

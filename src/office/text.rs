@@ -115,25 +115,16 @@ pub(super) fn images(s: &str) -> Vec<String> {
     IMAGE.all(s).into_iter().filter_map(|r| Some(s[r].rsplit_once("src=\"")?.1.strip_suffix('"')?.replace("&amp;", "&"))).collect()
 }
 
-fn escaped(s: &str, segment: bool) -> String {
+pub(super) fn seg(s: &str) -> String {
     let mut out = String::new();
     for byte in s.bytes() {
-        if byte.is_ascii_alphanumeric() || b"-._~".contains(&byte) || segment && b":@!'()*".contains(&byte) {
+        if byte.is_ascii_alphanumeric() || b"-._~:@!'()*".contains(&byte) {
             out.push(char::from(byte));
-        } else if byte == b' ' && !segment {
-            out.push('+');
         } else {
             let _ = write!(out, "%{byte:02X}");
         }
     }
     out
-}
-
-pub(super) fn seg(s: &str) -> String {
-    escaped(s, true)
-}
-pub(super) fn form(items: &[(&str, &str)]) -> String {
-    items.iter().map(|(key, value)| format!("{}={}", escaped(key, false), escaped(value, false))).collect::<Vec<_>>().join("&")
 }
 
 /// The v1 office protocol counts microseconds, including those after the millisecond.
@@ -142,17 +133,13 @@ pub(super) fn stamp(date: &Value) -> Option<i64> {
     let (day, clock) = s.split_once(['T', 't', ' '])?;
     let n = |s: &str| s.parse::<i64>().ok();
     let mut date = day.split('-');
-    let mut year = n(date.next()?)?;
+    let year = n(date.next()?)?;
     let month = n(date.next()?)?;
     let day = n(date.next()?)?;
     if !(1..=9999).contains(&year) || !(1..=12).contains(&month) || !(1..=31).contains(&day) {
         return None;
     }
-    year -= i64::from(month <= 2);
-    let era = year / 400;
-    let y = year % 400;
-    let m = if month > 2 { month - 3 } else { month + 9 };
-    let days = era * 146097 + y * 365 + y / 4 - y / 100 + (153 * m + 2) / 5 + day - 1 - 719468;
+    let days = time::day_number(year, month, day);
     let mut clock = clock.trim_end_matches(['Z', 'z']);
     let mut offset = 0;
     if let Some(i) = clock.find(['+', '-']) {

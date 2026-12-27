@@ -1,5 +1,5 @@
 //! Spotify's buttons, and what the queue looks like after each press.
-use super::music::{Deck, Heard, NoAdd, Press, Queued, Song, State, is_cover, is_track, room_for, song_in};
+use super::music::{Deck, Heard, NoAdd, Press, Song, State, is_cover, is_track, song_in};
 use crate::json::Json;
 use crate::running::Core;
 use crate::{calls, names, wire};
@@ -46,7 +46,6 @@ calls! {
         pub fn song_state(data: &str, now: i64) -> Option<State> { State::read(&Json::read(data)?, now) }
         pub fn song_say(state: State) -> String { state.write().to_string() }
         pub fn song_place(state: State, now: i64) -> i64 { state.place(now) }
-        pub fn song_room(next: Vec<Queued>, by: &str) -> Option<NoAdd> { room_for(&next, by).err() }
     }
     turn {
         pub fn deck_begin(core: &mut Core, call: u32, me: &str, opens: bool) {
