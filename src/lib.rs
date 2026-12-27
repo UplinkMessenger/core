@@ -165,6 +165,7 @@ static PARTS: &[&[&[calls::Call]]] = &[
     assistant::CALLS,
     assistant::jobs::CALLS,
     assistant::painting::CALLS,
+    assistant::models::CALLS,
     locks::CALLS,
     locks::outside::CALLS,
     agents::CALLS,

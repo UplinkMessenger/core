@@ -17,6 +17,7 @@ pub use engine::{Assistants, CALLS};
 #[cfg(not(target_family = "wasm"))]
 mod editor;
 mod local;
+pub mod models;
 mod openai;
 pub mod painting;
 mod pictures;

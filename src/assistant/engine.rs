@@ -62,6 +62,7 @@ wire! {
         pub view: TaskView,
     }
     pub struct AssistantRows {
+        pub stats: super::models::AssistantStats,
         pub reset: bool,
         pub rows: Vec<AssistantRow>,
         pub unread: u32,
@@ -546,7 +547,7 @@ calls! {
                 Line::Said(text) => (0,0,Some(text)),
                 Line::Nothing => (0,0,None),
             };
-            Some(AssistantRows { reset, rows, unread: listed.unread as u32, asking, working, said })
+            Some(AssistantRows { stats:super::models::stats(chat), reset, rows, unread: listed.unread as u32, asking, working, said })
         }
     }
 }
