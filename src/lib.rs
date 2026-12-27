@@ -41,6 +41,7 @@ mod notes;
 mod open_chat;
 mod packets;
 mod packs;
+mod pair;
 mod people;
 mod pictures;
 mod rail;
@@ -104,6 +105,10 @@ static PARTS: &[&[&[calls::Call]]] = &[
     files::CALLS,
     crypto::P256,
     packets::SEALED,
+    pair::CALLS,
+    pair::outside::CALLS,
+    pair::texts::CALLS,
+    pair::phone::CALLS,
     crypto::SEALS,
     crypto::STRETCH,
     crypto::CHAIN,

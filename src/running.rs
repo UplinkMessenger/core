@@ -728,6 +728,8 @@ engines! {
     elsewhere: Elsewhere,
     /// Wallets, Stardust, circles that cost something, and names on the chain.
     money: Money,
+    /// A phone and the computers that borrow its texts.
+    pair: crate::pair::Pair,
     /// Accounts at other apps.
     linked: Linked,
     helper_files: crate::helpers::store::Store,
