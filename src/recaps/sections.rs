@@ -7,6 +7,7 @@ use crate::patterns;
 use crate::text::recap::tidy;
 use crate::text::topics::{TopicMark, TopicRules, topic_sections};
 use crate::text::{letters, small, units};
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
 /// The fewest messages a section has, unless the chat paused or a day ended, and the most.
@@ -69,10 +70,53 @@ pub struct Section {
     pub group: u32,
 }
 
+/// A message as its chat is cut into sections: what it says is told by [`asks`] and [`subjects`], which a host keeps for each
+/// text, so that a message that comes into a long chat has none of the others read again.
+#[derive(Clone, Debug)]
+pub struct Cut<'a> {
+    pub id: &'a str,
+    pub at: i64,
+    pub day: i32,
+    pub who: &'a str,
+    pub mine: bool,
+    pub event: bool,
+    pub asks: bool,
+    /// Read for the newest [`READ`] messages alone.
+    pub words: Vec<Cow<'a, str>>,
+}
+
+/// How many of the newest messages have their words read: the first of the newest is held against the five before it.
+pub const READ: usize = REACH + 5;
+
+/// The words of a message that tell what it is about.
+pub fn subjects(text: &str) -> Vec<String> {
+    words(units::cut(text, 256))
+}
+
 /// The sections of a chat, given oldest first. `turns`: only the person's own messages begin one, as with an assistant.
 /// `folds` are the messages the person closed together, by id: they stay one section while they stand as they did, so that
 /// no other message is ever hidden with them.
 pub fn sections(marks: &[Mark], turns: bool, bookmarks: &HashSet<&str>, folds: &[Vec<String>]) -> Vec<Section> {
+    let mut later = marks.iter().filter(|it| !it.event).count();
+    let cut = marks.iter().map(|it| {
+        let read = !it.event && later <= READ && !it.hidden;
+        later -= usize::from(!it.event);
+        Cut {
+            id: it.id,
+            at: it.at,
+            day: it.day,
+            who: it.who,
+            mine: it.mine,
+            event: it.event,
+            asks: !turns && !it.event && !it.hidden && ends_asking(it.text),
+            words: if read { subjects(it.text).into_iter().map(Cow::Owned).collect() } else { Vec::new() },
+        }
+    });
+    cut_sections(&cut.collect::<Vec<_>>(), turns, bookmarks, folds)
+}
+
+/// [`sections`] of messages whose words were read before.
+pub fn cut_sections(marks: &[Cut], turns: bool, bookmarks: &HashSet<&str>, folds: &[Vec<String>]) -> Vec<Section> {
     let said: Vec<usize> = (0..marks.len()).filter(|&i| !marks[i].event).collect();
     let folds: HashMap<&str, &[String]> = folds.iter().filter_map(|ids| Some((ids.first()?.as_str(), ids.as_slice()))).collect();
     let fold = |j: usize| {
@@ -89,25 +133,21 @@ pub fn sections(marks: &[Mark], turns: bool, bookmarks: &HashSet<&str>, folds: &
             at: mark.at,
             turn: j > 0 && mark.who != marks[said[j - 1]].who,
             mine: mark.mine,
-            asks: !turns && !mark.hidden && ends_asking(mark.text),
+            asks: !turns && mark.asks,
             day,
             bookmark: bookmarks.contains(mark.id),
             fold: fold(j).unwrap_or(0) as u32,
         }
     });
     let cut = cut.collect();
-    // The first of the newest is held against the five before it.
-    let mut ids = HashMap::new();
-    let recent = &said[said.len().saturating_sub(REACH + 5)..];
+    let mut ids: HashMap<&str, u32> = HashMap::new();
+    let recent = &said[said.len().saturating_sub(READ)..];
     let words = recent.iter().map(|&i| {
-        let words = if marks[i].hidden { Vec::new() } else { words(units::cut(marks[i].text, 256)) };
-        words
-            .into_iter()
-            .map(|word| {
-                let next = ids.len() as u32;
-                *ids.entry(word).or_insert(next)
-            })
-            .collect()
+        let words = marks[i].words.iter().map(|word| {
+            let next = ids.len() as u32;
+            *ids.entry(word).or_insert(next)
+        });
+        words.collect()
     });
     let words = words.collect();
     let rules = TopicRules { fewest: FEWEST, most: SECTION, reach: REACH as u32, turns };

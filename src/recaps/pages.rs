@@ -1,10 +1,11 @@
 //! Chat maps and dashboard requests. Indices point into the original rows held by the screen.
 use super::ahead;
 use super::layout::{Layout, Options};
-use super::sections::{self, Mark, Section};
+use super::sections::{self, Cut, Mark, Section};
 use super::topics::{Ref, Topics};
 use crate::json::Json;
 use crate::{calls, wire};
+use std::borrow::Cow;
 
 wire! {
     pub struct RecapChatState {
@@ -55,6 +56,17 @@ wire! {
         pub text: &'a str,
         pub event: bool,
         pub hidden: bool,
+    }
+    /// A message as its chat is cut into sections. The id is needed only where there are bookmarks or folds.
+    pub struct RecapCut<'a> {
+        pub id: &'a str,
+        pub at: i64,
+        pub day: i32,
+        pub who: &'a str,
+        pub mine: bool,
+        pub event: bool,
+        pub asks: bool,
+        pub words: Vec<&'a str>,
     }
     pub struct RecapRange {
         pub first: u32,
@@ -173,10 +185,26 @@ calls! {
                 save:(action!="destination").then(||topics.written()).filter(|next|next!=raw),
             })
         }
-        /// Oldest first, with the end index exclusive.
-        pub fn recap_ranges(marks: Vec<RecapMark>, turns: bool, bookmarks: Vec<&str>, folds: Vec<Vec<String>>) -> Vec<RecapRange> {
-            sections::sections(&read(marks), turns, &bookmarks.into_iter().collect(), &folds)
+        /// Oldest first, with the end index exclusive. Every message is told by what [recapAsks] and [recapSubjects] said of its
+        /// text, which stays the same: keep both by the text, and a new message costs the reading of one.
+        pub fn recap_ranges(marks: Vec<RecapCut>, turns: bool, bookmarks: Vec<&str>, folds: Vec<Vec<String>>) -> Vec<RecapRange> {
+            let marks: Vec<_> = marks.into_iter().map(|it| Cut {
+                id: it.id, at: it.at, day: it.day, who: it.who, mine: it.mine, event: it.event, asks: it.asks,
+                words: it.words.into_iter().map(Cow::Borrowed).collect(),
+            }).collect();
+            sections::cut_sections(&marks, turns, &bookmarks.into_iter().collect(), &folds)
                 .into_iter().map(|it|RecapRange{ first:it.from as u32, end:it.to as u32, count:it.count as u32, group:it.group }).collect()
+        }
+        /// Whether each of these texts ends on a question.
+        pub fn recap_asks(texts: Vec<&str>) -> Vec<bool> {
+            texts.into_iter().map(super::asked::ends_asking).collect()
+        }
+        /// What each of these texts is about. Asked for the newest [recapRead] messages alone.
+        pub fn recap_subjects(texts: Vec<&str>) -> Vec<Vec<String>> {
+            texts.into_iter().map(sections::subjects).collect()
+        }
+        pub fn recap_read() -> u32 {
+            sections::READ as u32
         }
         pub fn recap_excerpt(marks: Vec<RecapMark>) -> RecapExcerpt {
             let marks=read(marks);
