@@ -165,6 +165,24 @@ fn page_and_vpn_answers_match_dart() {
 }
 
 #[test]
+fn a_block_named_for_an_account_or_a_space_is_kept_under_a_name_that_says_nothing() {
+    assert!(!page_block_quiet("heads") && !page_block_quiet("rows-0") && !page_block_quiet("old"));
+    for name in ["space/5f1c/heads", "assistant/0xabc/claude/rows-0", "space/é"] {
+        assert!(page_block_quiet(name));
+        let place = page_block_place(name, &[7; 32]);
+        assert!(place.at.starts_with("chats:~") && !place.at.contains('/') && place.at.len() == 39, "{}", place.at);
+        assert_eq!(place.at, page_block_place(name, &[7; 32]).at);
+        assert_ne!(place.at, page_block_place(name, &[8; 32]).at);
+        let record = [&place.head[..], b"what it holds"].concat();
+        let read = page_block_name(&place.at, &record).unwrap();
+        assert_eq!((read.name.as_str(), &record[read.skip as usize..]), (name, &b"what it holds"[..]));
+        assert!(page_block_name(&place.at, &record[..5]).is_none());
+        assert!(page_block_name("chats:heads", &record).is_none());
+    }
+    assert!(page_block_name("chats:~", &[255; 4]).is_none());
+}
+
+#[test]
 fn page_ownership_watch_and_storage() {
     use PageLock::*;
     assert_eq!(page_lock(None, false, false).action, Free);

@@ -29,6 +29,16 @@ wire! {
         pub history: bool,
         pub old: String,
     }
+    /// Where a block goes whose name says too much, and what is put ahead of its bytes so that it can be read back.
+    pub struct PageBlockPlace {
+        pub at: String,
+        pub head: Vec<u8>,
+    }
+    /// A block's own name, and how much of the record comes before its bytes.
+    pub struct PageBlockName {
+        pub name: String,
+        pub skip: u32,
+    }
     pub struct PageSchema {
         pub records: String,
         pub seal: String,
@@ -56,6 +66,8 @@ wire! {
 }
 
 const CHATS: &str = "chats:";
+/// What begins the name of a block kept under one that says nothing.
+const QUIET: &str = "chats:~";
 const OLD: &str = "old";
 const REQUEST: &str = "yield";
 const YIELDING: &str = "yielding";
@@ -194,6 +206,26 @@ calls! {
         }
         pub fn page_block(name: &str) -> String {
             if name == OLD { "history".into() } else { format!("{CHATS}{name}") }
+        }
+        /// Whether a block is kept under a name that says nothing: its own names an account or a space, and the
+        /// browser holds a record's name as it is.
+        pub fn page_block_quiet(name: &str) -> bool {
+            name.contains('/')
+        }
+        /// `key` is this browser's own, so that no one can look for a name they know.
+        pub fn page_block_place(name: &str, key: &[u8]) -> PageBlockPlace {
+            let mut head = (name.len() as u32).to_le_bytes().to_vec();
+            head.extend(name.as_bytes());
+            let mac = u128::from_be_bytes(crate::crypto::hmac(key, name.as_bytes())[..16].try_into().unwrap());
+            PageBlockPlace { at: format!("{QUIET}{mac:032x}"), head }
+        }
+        /// The name in the first bytes of the record kept `at`; none where the record's own name is the block's, or
+        /// where the bytes are no such record.
+        pub fn page_block_name(at: &str, head: &[u8]) -> Option<PageBlockName> {
+            at.strip_prefix(QUIET)?;
+            let (size, rest) = head.split_first_chunk::<4>()?;
+            let name = rest.get(..u32::from_le_bytes(*size) as usize)?;
+            Some(PageBlockName { name: std::str::from_utf8(name).ok()?.to_owned(), skip: 4 + name.len() as u32 })
         }
         pub fn page_blocks(keys: Vec<String>, old: bool) -> PageBlocks {
             let history = old || keys.is_empty();
