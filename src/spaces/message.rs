@@ -320,7 +320,12 @@ impl Mention {
 
     /// Those that can be believed of `text`, in order and none over another: each begins at an "@" and lies inside the
     /// words, on one line. One that names somebody the words don't show would call them without anyone seeing it.
-    pub fn checked(mut all: Vec<Self>, text: &str) -> Vec<Self> {
+    pub fn checked(all: Vec<Self>, text: &str) -> Vec<Self> {
+        Self::believed(all, text, false)
+    }
+
+    /// A workspace may also link a channel by name. It never counts as a person in a space.
+    pub(crate) fn believed(mut all: Vec<Self>, text: &str, channels: bool) -> Vec<Self> {
         if all.is_empty() {
             return all;
         }
@@ -328,7 +333,7 @@ impl Mention {
         let mut from = 0;
         all.sort_by_key(|it| (it.start, it.length));
         all.retain(|it| {
-            let good = it.start >= from && it.is_in(&text);
+            let good = it.start >= from && it.is_in(&text, channels);
             from = if good { it.start + it.length } else { from };
             good
         });
@@ -336,7 +341,7 @@ impl Mention {
         all
     }
 
-    fn is_in(&self, text: &[u16]) -> bool {
+    fn is_in(&self, text: &[u16], channels: bool) -> bool {
         let id = is_word(&self.id, 64, |c| c.is_ascii_alphanumeric() || b"_.:-".contains(&c));
         let place = usize::try_from(self.start).ok().zip((2..=Self::LONGEST).contains(&self.length).then_some(self.length as usize));
         let Some(words) = place.and_then(|(start, length)| text.get(start..)?.get(..length)).filter(|_| id) else { return false };
@@ -344,7 +349,8 @@ impl Mention {
         let after = text.get(self.start as usize + words.len());
         let halved = after.is_some_and(|it| (0xdc00..0xe000).contains(it)) && (0xd800..0xdc00).contains(&words[words.len() - 1]);
         let words = String::from_utf16_lossy(words);
-        words.starts_with('@') && !halved && !words.contains('\n') && units::trim(&words) == words
+        let channel = channels && words.starts_with('#') && self.id.strip_prefix("n:channel:").is_some_and(|id| !id.is_empty());
+        (words.starts_with('@') || channel) && !halved && !words.contains('\n') && units::trim(&words) == words
     }
 
     pub fn write(&self) -> Json {

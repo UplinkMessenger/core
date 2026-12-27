@@ -1,6 +1,7 @@
 //! What people wrote: how it is compared, the pieces a week's summary is asked for in, and the sections of a chat's map.
 pub(crate) mod base64;
 pub(crate) mod companies;
+pub(crate) mod format;
 pub(crate) mod letters;
 pub(crate) mod offers;
 pub(crate) mod patterns;

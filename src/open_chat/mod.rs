@@ -5,20 +5,28 @@
 //! The messages of a friend by username are the core's own ([`crate::chats`]): a page reads the newest of them, and older ones
 //! as the person reads back. Those of any other chat are handed over by whoever has them. Either way a page is told what is
 //! new, what is another and what is gone, and no row twice that is as it was.
+pub mod draft;
+#[cfg(test)]
+mod export;
 pub mod given;
 pub mod going;
 pub mod later;
+pub mod map;
+pub mod mentions;
 #[cfg(test)]
 mod page_tests;
 pub mod rows;
 #[cfg(test)]
 mod rule_tests;
+pub mod screen;
 #[cfg(test)]
 mod tests;
+pub mod typing;
 pub mod words;
 
 use crate::chats::{CALL, ChatRow, ChatState, Placed};
 use crate::running::{Core, Engine};
+use crate::text::format::{self, Formatted, Named};
 use crate::time::{Ahead, Calendar};
 use crate::{calls, wire};
 use rows::{ChatKind, News, RowLook, Rows, Said, Stage};
@@ -36,6 +44,12 @@ wire! {
         pub message: String,
         pub own: Option<ChatRow>,
         pub look: RowLook,
+        /// Stretches of sent_with(words).text. None when drawn as written.
+        pub formatted: Option<Formatted>,
+    }
+    pub struct RowNames {
+        pub message: String,
+        pub names: Vec<Named>,
     }
     /// An effect to play over a chat, with the words it plays on.
     pub struct Playing {
@@ -74,7 +88,7 @@ calls! {
         /// messages are read; those of any other come by [`open_chat_put`].
         pub fn open_chat(core: &mut Core, chat: u32, own: Option<i64>, kind: ChatKind, folds: bool, most: u32, calendar: Vec<Ahead>) {
             let rows = Rows::new(kind, folds, Calendar(calendar));
-            core.open_chats.all.push(Page { chat, own, rows, older: false, known: false, news: None });
+            core.open_chats.all.push(Page { chat, own, rows, view: None, older: false, known: false, news: None });
             open_chat_older(core, chat, most);
         }
         /// It is found to be of another kind, or its reactions are put on their messages now, or no longer.
@@ -87,6 +101,14 @@ calls! {
         /// there are older ones than those here, which is said as they are read.
         pub fn open_chat_put(core: &mut Core, chat: u32, put: Vec<Said>, gone: Vec<&str>, older: Option<bool>) {
             change(core, chat, older, put.into_iter().map(|it| (it.at, it)).collect(), &gone);
+        }
+        /// The names in the words of a handed-over message. An empty list takes off those it had.
+        pub fn open_chat_names(core: &mut Core, chat: u32, named: Vec<RowNames>) {
+            if let Some(page) = core.open_chats.of(chat) {
+                for one in named {
+                    page.rows.name(one.message,one.names);
+                }
+            }
         }
         /// The lines that stand among its messages and are none, all of them. One is shown once the messages of its time are.
         pub fn open_chat_lines(core: &mut Core, chat: u32, lines: Vec<Said>) {
@@ -139,6 +161,7 @@ calls! {
                 message: it.said.key.clone(),
                 own: page.own.and_then(|_| own_row(&it.said)),
                 look: it.look.clone(),
+                formatted: format::format(words::sent_with(&it.said.words).text,page.rows.named(&it.said.key)),
             };
             let play = news.map_or(&[][..], |it| &it.play).iter();
             Some(OpenNews {
@@ -161,12 +184,14 @@ const WAKE: &str = "open chats";
 #[derive(Default)]
 pub struct OpenChats {
     all: Vec<Page>,
+    typing: typing::Typing,
 }
 
 struct Page {
     chat: u32,
     own: Option<i64>,
     rows: Rows,
+    view: Option<screen::ChatView>,
     older: bool,
     /// Its messages were read, if only that there are none.
     known: bool,

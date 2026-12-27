@@ -245,3 +245,19 @@ fn what_waits_is_done_when_its_time_comes() {
     device.turn(|_| {});
     assert_eq!((asked(&mut device), device.wake), (vec![("snooze_over", "text:7".into())], None));
 }
+
+#[test]
+fn a_name_changes_only_its_row_and_goes_when_the_words_change() {
+    let mut page = page(|device| {
+        device.turn(|core| open_chat(core, 1, None, ChatKind::Network, false, 10, vec![]));
+        device.turn(|core| open_chat_put(core, 1, vec![said("a", 0, "**@Ada** (sent with Slam effect)"), said("b", 1, "Hi")], vec![], Some(false)));
+    });
+    let names = || vec![RowNames { message: "a".into(), names: vec![Named { start: 2, length: 4, id: "ada".into() }] }];
+    assert_eq!(page.tells(|core| open_chat_names(core, 1, names())), 1);
+    let shown = page.rows[1].formatted.as_ref().unwrap();
+    assert_eq!(shown.named[0].id, "ada");
+    assert_eq!(shown.spans.last().unwrap().end, 8);
+    assert_eq!(page.tells(|core| open_chat_names(core, 1, names())), 0);
+    page.turn(|core| open_chat_put(core, 1, vec![said("a", 0, "**@Bob**")], vec![], None));
+    assert!(page.rows[1].formatted.as_ref().unwrap().named.is_empty());
+}

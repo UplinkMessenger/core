@@ -24,6 +24,7 @@ use crate::text::units;
 use crate::text::units::start;
 #[cfg(not(target_family = "wasm"))]
 pub use kept::TABLES;
+pub(crate) use message::Mention;
 
 /// Whether a text is made of `letters` alone, one to `most` of them.
 fn is_word(text: &str, most: usize, letters: impl Fn(u8) -> bool) -> bool {

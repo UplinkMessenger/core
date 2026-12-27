@@ -42,6 +42,9 @@ names! {
         Refused,
         /// The files went, and the words with them did not. Only the words are to be sent again.
         CaptionLeft,
+        Blocked,
+        SlowMode,
+        TooManyFiles,
     }
     pub enum SendStep {
         /// The words, to a friend, by the app's own way.
@@ -54,6 +57,10 @@ names! {
         Resend,
         GoogleGroup,
         FriendGroup,
+        Network,
+        NetworkFiles,
+        Space,
+        SpaceFiles,
         /// The copy that had failed is taken away, once the message went. Where that fails it is told, and the message has
         /// gone all the same.
         DeleteOld,
@@ -133,11 +140,29 @@ calls! {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Chat<'a> {
     /// Texts to these numbers and usernames. `friend` is whether the one it is to is a friend.
-    People { to: &'a [&'a str], friend: bool },
+    People {
+        to: &'a [&'a str],
+        friend: bool,
+    },
     /// A group of Google Messages, and whether its people are known.
-    GoogleGroup { known: bool },
+    GoogleGroup {
+        known: bool,
+    },
     /// A group of friends, and whether nothing can be written in it, here or at all.
-    FriendGroup { closed: bool },
+    FriendGroup {
+        closed: bool,
+    },
+    Network {
+        blocked: bool,
+        writable: bool,
+        files: bool,
+    },
+    Space {
+        blocked: bool,
+        writable: bool,
+        files: bool,
+        waiting: bool,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -168,6 +193,12 @@ fn first(asks: Asks, chat: Chat<'_>, what: What, from: Sender) -> Result<(SendSt
     }
     let going = |step| Ok((step, false));
     match chat {
+        Chat::Network { blocked: true, .. } | Chat::Space { blocked: true, .. } => Err(NoWay::Blocked),
+        Chat::Network { writable: false, .. } | Chat::Space { writable: false, .. } => Err(NoWay::Closed),
+        Chat::Space { waiting: true, .. } => Err(NoWay::SlowMode),
+        Chat::Network { files: false, .. } | Chat::Space { files: false, .. } if what.files => Err(NoWay::NoFiles),
+        Chat::Network { .. } => going(if what.files { SendStep::NetworkFiles } else { SendStep::Network }),
+        Chat::Space { .. } => going(if what.files { SendStep::SpaceFiles } else { SendStep::Space }),
         Chat::People { to, friend } => people(asks, to, friend, what, from),
         Chat::GoogleGroup { known } => {
             let here = asks == Asks::Written || asks == Asks::Again && !what.files;

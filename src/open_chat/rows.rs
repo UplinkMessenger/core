@@ -2,6 +2,7 @@
 //! and has no row of its own; where the message is not found it stays a row, so nothing is hidden that is not shown
 //! elsewhere. What changed is told ([`Rows::change`]), and only the rows that it touches are made again.
 use super::words::{CORRECTION, Forms, Quote, ScreenEffect, effect_for, reacted_effect, read_reaction, read_tip, sent_with};
+use crate::text::format::Named;
 use crate::text::units;
 use crate::time::{Calendar, MINUTE};
 use crate::{names, wire};
@@ -199,6 +200,7 @@ pub struct Rows {
     calendar: Calendar,
     all: BTreeMap<Place, Held>,
     places: HashMap<String, Place>,
+    names: HashMap<String, Vec<Named>>,
     /// The first text that says each tip: one paid tip counts on one message.
     tips: HashMap<String, Place>,
     /// The newest message of the person's.
@@ -224,6 +226,7 @@ impl Rows {
             calendar,
             all: BTreeMap::new(),
             places: HashMap::new(),
+            names: HashMap::new(),
             tips: HashMap::new(),
             newest_mine: None,
             new: None,
@@ -234,6 +237,25 @@ impl Rows {
             changed: BTreeSet::new(),
             gone: Vec::new(),
         }
+    }
+
+    pub(super) fn name(&mut self, key: String, names: Vec<Named>) {
+        let Some(place) = self.places.get(&key) else { return };
+        if self.named(&key) == names {
+            return;
+        }
+        if names.is_empty() {
+            self.names.remove(&key);
+        } else {
+            self.names.insert(key, names);
+        }
+        if self.all[place].on.is_none() {
+            self.changed.insert(*place);
+        }
+    }
+
+    pub(super) fn named(&self, key: &str) -> &[Named] {
+        self.names.get(key).map_or(&[], Vec::as_slice)
     }
 
     /// The rows, the newest first.
@@ -299,6 +321,7 @@ impl Rows {
         let mut work = Work::default();
         let mut news = News::default();
         for key in gone {
+            self.names.remove(*key);
             if let Some(place) = self.places.get(*key).copied() {
                 self.take(place, &mut work);
             }
@@ -383,6 +406,9 @@ impl Rows {
             return self.insert(place, said.key.clone(), said, work);
         };
         let Some(held) = self.all.get_mut(&place).filter(|it| it.row.said != said || place.1 != at) else { return };
+        if held.row.said.words != said.words {
+            self.names.remove(&said.key);
+        }
         if place.1 == at && held.row.said.as_before(&said) {
             held.day = self.calendar.day(said.at);
             held.row.said = said;
