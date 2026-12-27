@@ -54,6 +54,9 @@ pub struct Shelves {
     all_went: bool,
     /// The most messages kept of one room.
     pub(super) most: usize,
+    /// Only a successful read in this session permits replacing that room's
+    /// old files. Missing entries have yet to be checked, including on restart.
+    pub(super) file_reads: HashMap<String, bool>,
     /// The books that were asked for, by room.
     books: HashMap<String, Books>,
     /// How many messages the rooms have that some were added to: counting them each time would take longer than all else.
@@ -70,10 +73,11 @@ impl Shelves {
         Some(Self::over(Box::new(Memory::from(blocks)?), most))
     }
     fn over(shelf: Box<dyn Shelf>, most: usize) -> Self {
-        Self { shelf, moved: BTreeMap::new(), all_went: false, most, books: HashMap::new(), counts: HashMap::new() }
+        Self { shelf, moved: BTreeMap::new(), all_went: false, most, file_reads: HashMap::new(), books: HashMap::new(), counts: HashMap::new() }
     }
 
     pub fn forget(&mut self) {
+        self.file_reads.clear();
         self.books.clear();
         self.counts.clear();
         self.moved.clear();

@@ -22,6 +22,11 @@ pub trait Shelf: Send {
         false
     }
 
+    /// A stable mark for this database, shared by its accounts. A memory-only account has none.
+    fn database_id(&self) -> Option<String> {
+        None
+    }
+
     /// Keeps a chat, in place of the one with its id.
     fn put(&mut self, id: &str, chat: &Chat);
     /// Lets go of a chat with its messages.

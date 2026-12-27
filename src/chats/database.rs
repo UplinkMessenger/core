@@ -182,6 +182,9 @@ impl Shelf for Database {
     fn old_form(&mut self, whole: bool) -> io::Result<Option<Vec<u8>>> {
         self.old_form.as_ref().map_or(Ok(None), |path| text_of(path, whole))
     }
+    fn old_form_missing(&self) -> bool {
+        self.old_form.as_ref().is_some_and(|path| matches!(path.try_exists(), Ok(false)))
+    }
     fn keep_old_form(&mut self, text: Vec<u8>) -> io::Result<()> {
         let Some(path) = &self.old_form else { return Ok(()) };
         // Written beside its place and then put there, so that there is always a whole one.

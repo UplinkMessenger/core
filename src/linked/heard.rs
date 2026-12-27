@@ -96,6 +96,7 @@ impl Account {
         // Another account than the one whose chats are held. On Slack each workspace says whose it is.
         if self.service != LinkedService::Slack && !me.is_empty() && self.me.as_ref().is_some_and(|had| *had != me) {
             self.forget();
+            self.mark_history();
             // The form before has the other account's chats until it is written again.
             self.shelf.set_note(carry::READ, Some(""));
             self.erased = true;

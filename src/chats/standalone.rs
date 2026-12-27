@@ -257,10 +257,10 @@ calls! {
             }
         }
 
-        /// Settling drains writes and deletions without forcing a periodic export.
+        /// Settling writes any pending changes without waiting for the next large export.
         /// The username history must still be attempted if a linked store fails.
         pub fn username_checkpoint(settling: bool, after: Option<i64>) -> HistoryCheckpoint {
-            let after_ms = if settling { 36_500 * crate::time::DAY } else { after.unwrap_or(crate::time::HOUR) };
+            let after_ms = if settling { 0 } else { after.unwrap_or(crate::time::HOUR) };
             HistoryCheckpoint { first: HistoryCopy::Linked, always: HistoryCopy::Username, after_ms }
         }
 
@@ -496,7 +496,15 @@ mod tests {
                 actual.push(crate::json!([name, plan.after_ms]));
             }
         }
-        assert_eq!(recording.get("flush").unwrap().list().unwrap(), actual);
+        // Keep the recorded order and normal interval. On exit the final copy
+        // now includes pending changes even if a large file was just written.
+        let recorded = recording.get("flush").unwrap().list().unwrap();
+        assert_eq!(recorded.len(), actual.len());
+        assert_eq!(recorded[..2], actual[..2]);
+        for (then, now) in recorded[2..].iter().zip(&actual[2..]) {
+            let name = then.list().unwrap()[0].str().unwrap();
+            assert_eq!(now, &crate::json!([name, 0]));
+        }
         assert_eq!(username_checkpoint(false, Some(0)).after_ms, 0);
     }
 

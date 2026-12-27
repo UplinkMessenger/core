@@ -16,11 +16,21 @@ fn choice(room: &str, part: &str) -> String {
 /// The messages of a room's file, with what its `tail` says of them since. The tail is lots of lines, each lot after a
 /// line that says how long the file was that it goes with: a version that knows no tail writes the file alone. None
 /// where the file is no list.
-fn messages_in(file: &[u8], tail: &[u8]) -> Option<Vec<Message>> {
+fn messages_in(file: &[u8], tail: &[u8]) -> Option<(Vec<Message>, bool)> {
     let Some(Json::List(rows)) = Json::read(str::from_utf8(file).ok()?) else { return None };
     let (mut said, mut is_ours) = (HashMap::new(), true);
-    for line in String::from_utf8_lossy(tail).split(['\n', '\r']) {
-        let Some(line @ Json::Map(_)) = Json::read(line) else { continue };
+    let text = String::from_utf8_lossy(tail);
+    let mut complete = matches!(text, std::borrow::Cow::Borrowed(_));
+    for line in text.split(['\n', '\r']) {
+        if line.trim().is_empty() {
+            continue;
+        }
+        let Some(line @ Json::Map(_)) = Json::read(line) else {
+            // A final append may be interrupted. Keep all complete messages
+            // visible, but do not retire the original tail.
+            complete = false;
+            continue;
+        };
         if let Some(length) = line.get("on").and_then(Json::int) {
             is_ours = length == file.len() as i64;
             if !is_ours {
@@ -37,7 +47,7 @@ fn messages_in(file: &[u8], tail: &[u8]) -> Option<Vec<Message>> {
     }
     let mut all: Vec<_> = rows.into_iter().filter_map(message_in).filter(|it| !said.contains_key(&it.id)).collect();
     all.extend(said.into_values().flatten());
-    Some(all)
+    Some((all, complete))
 }
 
 /// A message as it was kept: its own JSON, with its author at the end.
@@ -71,6 +81,12 @@ fn map<'a>(all: impl Iterator<Item = (&'a str, String)>) -> String {
     format!("{{{}}}", all.join(","))
 }
 
+enum Earlier<'a> {
+    Choices,
+    File(&'a [u8], &'a [u8]),
+    Unavailable,
+}
+
 impl Shelves {
     /// Takes in what another version of the app wrote of a room since the core last read or wrote it, as what came from
     /// another device: what is kept already stays, and the newer word counts. `file`: that with its messages, and the
@@ -78,9 +94,30 @@ impl Shelves {
     ///
     /// What is signed is as unchecked as it was there.
     pub fn take_old(&mut self, room: &str, file: Option<(&[u8], &[u8])>, choices: &[(String, String)], now: i64) {
+        let source = file.map_or(Earlier::Choices, |(file, tail)| Earlier::File(file, tail));
+        self.take_parts(room, source, choices, now, false);
+        // A good transfer in memory can be exported in memory. It does not
+        // establish that a physical file has been checked.
+        if self.file_reads.get(room) == Some(&true) {
+            self.file_reads.remove(room);
+        }
+    }
+
+    /// The two files are one record. A missing base with a tail still beside
+    /// it is not a fresh installation. The room's other choices remain usable.
+    pub fn take_files(&mut self, room: &str, readable: bool, file: Option<&[u8]>, tail: Option<&[u8]>, choices: &[(String, String)], now: i64) {
+        let source = match (readable, file, tail) {
+            (false, _, _) | (true, None, Some(_)) => Earlier::Unavailable,
+            (true, Some(file), tail) => Earlier::File(file, tail.unwrap_or_default()),
+            (true, None, None) => Earlier::Choices,
+        };
+        self.take_parts(room, source, choices, now, true);
+    }
+
+    fn take_parts(&mut self, room: &str, source: Earlier<'_>, choices: &[(String, String)], now: i64, disk: bool) {
         let text = |part: &str| choices.iter().find(|it| it.0 == choice(room, part)).map_or("", |it| &it.1);
 
-        self.take_old_messages(room, file, [":d", "m", "amh"].map(text), now);
+        self.take_old_messages(room, source, [":d", "m", "amh"].map(text), now, disk);
         let (said, seals) = self.sealed_news(room, [":r", ":rs"], text);
         for it in reactions_in(&said, &seals) {
             self.books(room, |books| books.react(&it));
@@ -108,7 +145,7 @@ impl Shelves {
         }
     }
 
-    fn take_old_messages(&mut self, room: &str, file: Option<(&[u8], &[u8])>, [deletions, messages, held]: [&str; 3], now: i64) {
+    fn take_old_messages(&mut self, room: &str, source: Earlier<'_>, [deletions, messages, held]: [&str; 3], now: i64, disk: bool) {
         // Deletions go first, for nothing they took away to come back.
         for it in self.news(room, ":d", deletions).iter().filter_map(deletion_in) {
             self.books(room, |books| books.bury(&it));
@@ -117,12 +154,15 @@ impl Shelves {
             }
         }
 
-        let messages = match file {
-            Some((file, tail)) if self.is_news(room, "m", file, tail) => messages_in(file, tail),
-            None if self.is_news(room, "m", messages.as_bytes(), b"") => messages_in(messages.as_bytes(), b""),
-            _ => Some(Vec::new()),
+        // Validate before recording a fingerprint. In particular, a bad
+        // snapshot must not replace the last successful import mark.
+        let (readable, messages) = match source {
+            Earlier::Unavailable => (false, Vec::new()),
+            Earlier::Choices if messages.is_empty() => (true, Vec::new()),
+            Earlier::Choices => self.take_rows(room, messages.as_bytes(), b"", disk),
+            Earlier::File(file, tail) => self.take_rows(room, file, tail, disk),
         };
-        let messages = messages.unwrap_or_default();
+        self.file_reads.insert(room.into(), readable);
         for it in &messages {
             if self.shelf.message(room, &it.id).is_some_and(|had| is_newer(it, &had)) {
                 self.put(room, it);
@@ -140,11 +180,32 @@ impl Shelves {
         }
     }
 
+    fn take_rows(&mut self, room: &str, file: &[u8], tail: &[u8], disk: bool) -> (bool, Vec<Message>) {
+        let Some((rows, complete)) = messages_in(file, tail) else { return (false, vec![]) };
+        // A partial tail can still contribute rows to a transfer in memory,
+        // but never authorizes replacing the two files on disk.
+        if !complete {
+            return (!disk, rows);
+        }
+        (true, if self.is_news(room, "m", file, tail) { rows } else { vec![] })
+    }
+
+    pub fn files_checked(&self, room: &str) -> bool {
+        self.file_reads.contains_key(room)
+    }
+
+    pub fn file_write_failed(&mut self, room: &str) {
+        self.file_reads.remove(room);
+        self.books(room, |it| it.strike(Book::Before, "m", ""));
+    }
+
     /// What of a room the version before this one doesn't find as it is now, each by the name of its choice. Where
     /// messages are kept in files, the text named `hangout_<room>_m` is the room's file, and the one beside it is to go.
     pub fn give_old(&mut self, room: &str) -> Vec<(String, String)> {
         let mut all = self.old_books(room);
-        all.push(("m".into(), choice(room, "m"), self.old_rows(room)));
+        if self.file_reads.get(room) != Some(&false) {
+            all.push(("m".into(), choice(room, "m"), self.old_rows(room)));
+        }
         // An empty one that was never there is not missed, but for `:i`: that none of the messages is the circle's alone, and
         // that nobody has asked yet, are two things.
         all.retain(|(part, _, text)| {
@@ -281,5 +342,64 @@ impl Books {
     }
     fn texts_on(&self, book: Book, about: &str) -> Vec<String> {
         self.lines(book, about).iter().map(|line| line.said.clone()).collect()
+    }
+}
+
+#[cfg(test)]
+mod file_tests {
+    use super::*;
+
+    fn shelves() -> Shelves {
+        Shelves::in_blocks(&[], super::super::FEW).unwrap()
+    }
+
+    fn checked(kept: &mut Shelves, room: &str) -> bool {
+        kept.books(room, |books| books.is_marked(Book::Before, "m"))
+    }
+
+    #[test]
+    fn a_failed_read_blocks_only_this_rooms_file_until_a_good_read() {
+        let mut kept = shelves();
+        let names = [(choice("one", ":n"), r#"{"aa":"Ada"}"#.to_owned())];
+        let message = br#"[{"id":"news","at":1,"x":"hello","f":"aa"}]"#;
+        let row = messages_in(message, b"").unwrap().0;
+        assert!(!kept.files_checked("one"));
+        kept.take_files("one", false, None, None, &names, 3);
+        assert!(kept.files_checked("one"));
+        assert_eq!(kept.read("one").name_of("aa"), Some("Ada"));
+        for room in ["one", "two"] {
+            kept.add(room, row.clone(), 4);
+        }
+        kept.take_files("two", true, None, None, &[], 4);
+        assert!(kept.give_old("one").is_empty());
+        assert!(!checked(&mut kept, "one"));
+        assert!(kept.give_old("two").iter().any(|(name, _)| name == &choice("two", "m")));
+        kept.take_files("one", true, None, Some(b"orphan"), &[], 4);
+        assert!(kept.give_old("one").is_empty());
+        kept.take_files("one", true, Some(b"[]"), None, &[], 5);
+        assert!(kept.give_old("one").iter().any(|(name, _)| name == &choice("one", "m")));
+        kept.file_write_failed("one");
+        assert!(!kept.files_checked("one"));
+        assert!(!checked(&mut kept, "one"));
+        kept.take_files("one", true, Some(b"[]"), None, &[], 6);
+        assert!(kept.give_old("one").iter().any(|(_, text)| text.contains("news")));
+        kept.forget();
+        assert!(!kept.files_checked("one"));
+    }
+
+    #[test]
+    fn an_interrupted_tail_still_shows_complete_rows_without_retiring_the_original() {
+        let mut kept = shelves();
+        let row = br#"{"id":"news","at":1,"x":"hello","f":"aa"}"#;
+        for partial in [b"{".as_slice(), b"\xff"] {
+            let tail = [row.as_slice(), b"\n", partial].concat();
+            kept.take_files("one", true, Some(b"[]"), Some(&tail), &[], 4);
+            assert_eq!(kept.page("one", None, 10).len(), 1);
+            assert!(!checked(&mut kept, "one"));
+            assert!(kept.give_old("one").is_empty());
+        }
+        kept.take_files("one", true, Some(b"[]"), Some(row), &[], 4);
+        assert!(checked(&mut kept, "one"));
+        assert!(kept.give_old("one").iter().any(|(_, text)| text.contains("news")));
     }
 }

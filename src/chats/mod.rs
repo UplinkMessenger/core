@@ -7,6 +7,7 @@
 //!
 //! Who is a friend is told by whoever runs the core, until that is known here too.
 mod carry;
+pub(crate) mod copies;
 #[cfg(not(target_family = "wasm"))]
 mod database;
 mod marks;
@@ -122,6 +123,10 @@ wire! {
     }
 }
 
+// Keep the first Android wake short enough to leave time for delivery.
+// The import runs only for a history smaller than this many bytes.
+const SCREENLESS_LIMIT: u64 = 1024 * 1024;
+
 calls! {
     now {
         /// The order that puts `times` oldest first, those of one moment staying as they were.
@@ -136,6 +141,11 @@ calls! {
         /// database at `file` are opened ([`chats_begin`]), which can be long work.
         pub fn chats_left_over(file: &str, old_form: &str) -> bool {
             left_over(file.as_ref(), old_form.as_ref())
+        }
+        /// Whether an Android start with no screen should wait for one before opening chats.
+        /// Look only at the prefix and size. A large export beside its own database needs no import.
+        pub fn chats_need_screen(file: &str, old_form: &str) -> bool {
+            chats_left_over(file, old_form) && std::fs::metadata(old_form).is_ok_and(|it| it.len() >= SCREENLESS_LIMIT)
         }
     }
     turn {
@@ -186,11 +196,26 @@ calls! {
         pub fn chats_export(core: &mut Core) -> Vec<u8> {
             core.chats.export()
         }
-        /// Keeps them in that form for an older version to find, unless that was done less than `after` milliseconds ago and
-        /// nothing was deleted since. Leaves no log file behind.
+        /// The host notifies the core of its lifecycle even if there is no friends account.
+        pub fn chats_visible(core: &mut Core, visible: bool) {
+            core.copies_hidden = !visible;
+            copies::schedule(core);
+            if !visible {
+                copies::save(core, crate::time::HOUR);
+            }
+        }
+        /// Before a quit or a change of database, even a large pending copy must be written.
+        pub fn chats_finish(core: &mut Core) {
+            copies::save(core, 0);
+        }
+        /// Save changes. Only a large repeated write waits for the remaining interval.
         pub fn chats_keep_old_form(core: &mut Core, after: i64) {
-            let then = core.chats.shelf.note(EXPORTED);
-            if core.chats.behind || core.is_later(FORGET) || then.is_none_or(|then| !(0..after).contains(&(core.now - then))) {
+            if !core.chats.are_open() { return; }
+            // Restore a removed copy at the next ordinary interval. A failed
+            // existence check must not be mistaken for a missing file.
+            let missing = !core.chats.shelf.copy.dirty && core.chats.shelf.old_form_missing()
+                && core.chats.shelf.note(EXPORTED).is_none_or(|at| !(0..after).contains(&core.now.saturating_sub(at)));
+            if missing || core.chats.behind || core.is_later(FORGET) || core.chats.shelf.copy.write(core.now, after) {
                 keep_old_form(core);
             }
             core.chats.shelf.empty_log();
@@ -580,6 +605,7 @@ pub struct Chats {
 /// message is never taken in and kept nowhere, and a core that failed is opened again.
 #[derive(Default)]
 struct Desk {
+    copy: copies::CopyPlan,
     shelf: Option<Box<dyn Shelf>>,
     /// The rows that this turn put or took away, by their conversation.
     moved: BTreeMap<i64, BTreeSet<i64>>,
@@ -599,14 +625,31 @@ impl DerefMut for Desk {
     }
 }
 impl Desk {
-    fn over(shelf: impl Shelf + 'static) -> Self {
-        Self { shelf: Some(Box::new(shelf)), moved: BTreeMap::new() }
+    fn over(mut shelf: impl Shelf + 'static) -> Self {
+        let copy = copies::CopyPlan::opened(shelf.note(copies::SIZE), shelf.note(EXPORTED));
+        Self { copy, shelf: Some(Box::new(shelf)), moved: BTreeMap::new() }
+    }
+    fn edited(&mut self) {
+        if !self.copy.dirty {
+            self.set_note(copies::SIZE, -1);
+            self.copy.dirty = true;
+        }
+    }
+    fn set_head(&mut self, head: &Head) {
+        self.edited();
+        self.deref_mut().set_head(head);
+    }
+    fn drop_head(&mut self, thread: i64) {
+        self.edited();
+        self.deref_mut().drop_head(thread);
     }
     fn put(&mut self, at: &Placed) {
+        self.edited();
         self.moved.entry(at.thread).or_default().insert(at.row.id);
         self.deref_mut().put(at);
     }
     fn drop_row(&mut self, at: &Placed) {
+        self.edited();
         self.moved.entry(at.thread).or_default().insert(at.row.id);
         self.deref_mut().drop_row(at.row.id);
     }
@@ -1343,7 +1386,13 @@ impl Chats {
         let text = self.in_old_form(self.next + APART);
         self.shelf.empty_log();
         self.behind = true;
-        self.shelf.keep_old_form(text)?;
+        let size = text.len() as i64;
+        if let Err(error) = self.shelf.keep_old_form(text) {
+            self.shelf.copy.failed(now);
+            return Err(error);
+        }
+        self.shelf.copy.written(now, size);
+        self.shelf.set_note(copies::SIZE, size);
         self.behind = false;
         self.shelf.set_note(EXPORTED, now);
         // Several messages and the export can share a millisecond. A row

@@ -31,6 +31,16 @@ impl Shelf for Shelved {
     fn lasts(&self) -> bool {
         true
     }
+    fn database_id(&self) -> Option<String> {
+        // The empty network belongs to the database, so an account being forgotten never changes this.
+        let sql = "SELECT said FROM linked_notes WHERE network = '' AND what = 'database'";
+        if let Some(id) = self.0.one(sql, [], |row| row.get(0)) {
+            return Some(id);
+        }
+        let id = super::carry::new_mark();
+        self.0.change("INSERT INTO linked_notes (network, what, said) VALUES ('', 'database', ?1)", [&id]);
+        Some(id)
+    }
     fn chats(&self) -> BTreeMap<String, Chat> {
         let sql = "SELECT id, body, tail FROM linked_chats WHERE network = ?1";
         let rows = self.0.find(sql, [self.1], |row| Ok((row.get(0)?, row.get::<_, String>(1)?, row.get::<_, String>(2)?)));

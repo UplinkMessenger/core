@@ -6,6 +6,7 @@ use crate::{calls, names, wire};
 names! {
     pub enum OutgoingRoute { Username, UsernameAlone, Text, TextsOff }
     pub enum ButtonAction { Nothing, Reply, MarkRead, Mute }
+    pub enum ChatButtonStep { Ignore, Reopen, Reply, Read, Mute, Unsent }
     pub enum MenuAction {
         NewMessage, Topics, MarkRead, Plugins, Feedback, VoiceCall, VideoCall, Dial, Archive, Mute, Unmute,
         CallKeys, Tor, Vpn, Search, NextChat, PreviousChat, ClosePage, ToggleSidebar, Back, Forward
@@ -90,6 +91,23 @@ calls! {
                 _ => ButtonAction::Nothing,
             };
             NoticeButton { action, reply:reply.into(), tries:30, every_ms:crate::time::SECOND }
+        }
+
+        /// A notification can outlive its conversation. Reopen the store at most
+        /// once for this press, then look up the original thread again.
+        pub fn chat_button_step(action: ButtonAction, thread: i64, available: bool, found: bool, retried: bool) -> ChatButtonStep {
+            use ChatButtonStep::*;
+            if thread < 1 << 40 || action == ButtonAction::Nothing { return Ignore; }
+            if !available && !retried { return Reopen; }
+            if !available || !found {
+                return if action == ButtonAction::Reply { Unsent } else { Ignore };
+            }
+            match action {
+                ButtonAction::Reply => Reply,
+                ButtonAction::MarkRead => Read,
+                ButtonAction::Mute => Mute,
+                ButtonAction::Nothing => Ignore,
+            }
         }
 
         /// In the order in which the picker offers them.

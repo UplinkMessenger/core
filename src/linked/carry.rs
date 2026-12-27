@@ -11,11 +11,20 @@ use crate::helpers::{phone, signal};
 use crate::json;
 use crate::json::{Json, Map};
 use crate::text::units;
+use std::collections::HashSet;
 
 /// The note that it was read.
 pub(super) const READ: &str = "old form read";
+/// The last place the older app was given. A delayed message can have an earlier time but not an earlier place.
+pub(super) const THROUGH: &str = "exported through";
+/// Follows the linked account between databases, changing on sign-out. It contains no account details.
+const HISTORY: &str = "history";
 /// How it begins where nobody has written over it since the core did.
 const OURS: &str = "{\"core\":1,";
+
+pub(super) fn new_mark() -> String {
+    format!("{:032x}", u128::from_le_bytes(crate::crypto::random()))
+}
 
 /// A workspace, as a helper gives it and as it is kept. None for one with no id.
 pub fn workspace(from: &Json) -> Option<LinkedWorkspace> {
@@ -48,16 +57,128 @@ pub fn workspace_json(it: &LinkedWorkspace) -> Json {
     out.into()
 }
 
+/// Rows the other writer was never given, and the chat they need if it was not in the file.
+struct Pending {
+    chat: String,
+    body: Map,
+    rows: Vec<Message>,
+}
+
 impl Account {
-    /// Takes in what was kept in the form before, in place of what is held: the first time, and where another version
-    /// wrote it since. What makes no sense in it is left out alone, as other people wrote some of it. False where nothing
-    /// was taken: the core wrote it, or it is no such text at all.
-    pub fn read_old(&mut self, text: &str) -> bool {
-        if text.starts_with(OURS) && self.shelf.note(READ).is_some() {
-            return false;
+    fn keeps_history(&self) -> bool {
+        matches!(self.service, LinkedService::Signal | LinkedService::WhatsApp)
+    }
+
+    pub(super) fn mark_history(&mut self) {
+        // A legacy writer cannot pass on a mark. A temporary store reading its non-empty file
+        // knows nothing about a change of login, so must not invent one.
+        if self.keeps_history() && self.shelf.note(HISTORY).is_none() && (!self.has_something() || self.shelf.note(READ).is_none()) {
+            self.shelf.set_note(HISTORY, Some(&new_mark()));
         }
-        let Some(all) = Json::read(text).filter(|it| it.map().is_some()) else { return false };
-        self.forget();
+    }
+
+    pub(super) fn mark_exported_rows(&mut self) {
+        if self.keeps_history() {
+            self.shelf.set_note(THROUGH, Some(&self.places.to_string()));
+        }
+    }
+
+    /// The file written by the app always has both maps, even after signing out. Do not mistake
+    /// an unrelated object or a damaged collection for a request to empty the account.
+    pub(crate) fn read_old_file(&mut self, text: &str) -> Option<bool> {
+        let all = Json::read(text)?;
+        if !Self::has_history(&all, "chats") {
+            return None;
+        }
+        Some(self.take_old(text, &all))
+    }
+
+    pub(crate) fn has_history(all: &Json, chats: &str) -> bool {
+        let Some(chats) = all.get(chats).and_then(Json::map) else { return false };
+        let Some(messages) = all.get("messages").and_then(Json::map) else { return false };
+        chats.0.iter().all(|(_, chat)| chat.map().is_some())
+            && messages.0.iter().all(|(_, rows)| rows.list().is_some_and(|rows| rows.iter().all(|row| row.map().is_some())))
+    }
+
+    /// Also exercise the row reader on partial collections, independently of the file checks.
+    #[cfg(test)]
+    pub fn read_old(&mut self, text: &str) -> bool {
+        Json::read(text).filter(|it| it.map().is_some()).is_some_and(|all| self.take_old(text, &all))
+    }
+
+    /// Only rows included in a previous export can have been deleted in the other app. The first
+    /// core exports recorded only the clock. Before any export there is nothing to discard.
+    fn keep_pending(&mut self) -> Vec<Pending> {
+        let note = |key| self.shelf.note(key).and_then(|it| it.parse::<i64>().ok());
+        let (through, exported) = (note(THROUGH), note(super::accounts::EXPORTED));
+        let mut pending = Vec::new();
+        for (chat, had) in std::mem::take(&mut self.chats) {
+            let mut rows = had.messages.unwrap_or_else(|| self.shelf.messages(&chat));
+            rows.retain(|it| match through {
+                Some(place) => it.place > place,
+                None => exported.is_none_or(|when| it.at > when),
+            });
+            self.shelf.remove(&chat);
+            if !rows.is_empty() {
+                pending.push(Pending { chat, body: had.is, rows });
+            }
+        }
+        pending
+    }
+
+    /// A row present on both sides is taken once from the file, with its edits and transfers.
+    fn restore_pending(&mut self, pending: Vec<Pending>) {
+        for Pending { chat, body, mut rows } in pending {
+            let current = self.chats.entry(chat.clone()).or_insert_with(|| Chat { is: body.clone(), ..Chat::fresh() });
+            let known: HashSet<_> = current.all().iter().map(|it| it.id.as_str()).collect();
+            rows.retain(|it| !known.contains(it.id.as_str()));
+            if rows.is_empty() {
+                continue;
+            }
+            for mut row in rows {
+                row.changed = true;
+                row.give_up();
+                current.place(row);
+            }
+            if let Some(newest) = current.all().last().map(|it| it.at).filter(|at| *at > current.number("last")) {
+                current.set("last", newest);
+                let unread = whole(body.get("unread")).unwrap_or_default();
+                current.set("unread", current.number("unread").max(unread));
+            }
+            self.settle(&chat);
+        }
+    }
+
+    fn take_old(&mut self, text: &str, all: &Json) -> bool {
+        if text.starts_with(OURS) {
+            let matches = match self.shelf.database_id() {
+                Some(id) => all.get("db").and_then(Json::str) == Some(id.as_str()),
+                None => all.get("db").is_none() && self.shelf.note(READ).is_some(),
+            };
+            if matches {
+                return false;
+            }
+        }
+        let history = all.get(HISTORY).and_then(Json::str);
+        let changed = history.is_some_and(|there| match self.shelf.note(HISTORY) {
+            Some(here) => there != here,
+            // A database that had only an unmarked history now sees a fresh login. Until the
+            // first successful read it has no baseline for comparison.
+            None => self.shelf.note(READ).is_some(),
+        });
+        let empty = |key: &str| all.get(key).is_none_or(|it| it.members().is_empty());
+        let cleared = empty("chats") && empty("messages");
+        // An empty file is how the former app signed out. A different history also covers a sign-out
+        // followed by a new sign-in before this database is opened again.
+        let pending = if self.keeps_history() && !cleared && !changed {
+            self.keep_pending()
+        } else {
+            self.forget();
+            Vec::new()
+        };
+        if self.keeps_history() && history.is_some() {
+            self.shelf.set_note(HISTORY, history);
+        }
         self.shelf.set_note(READ, Some(""));
         let pairs = |key: &str| all.get(key).and_then(Json::map).map(|it| it.0.as_slice()).unwrap_or_default();
         for (id, body) in pairs("chats") {
@@ -79,7 +200,9 @@ impl Account {
             }
         }
         all.get("workspaces").and_then(Json::list).unwrap_or_default().iter().for_each(|it| self.take_workspace(it));
+        let unique = self.keeps_history();
         for (chat, messages) in pairs("messages") {
+            let mut ids = HashSet::new();
             for m in messages.list().unwrap_or_default().iter().filter_map(Json::map) {
                 self.places += 1;
                 let mut is = m.clone();
@@ -90,7 +213,7 @@ impl Account {
                     LinkedService::Signal => {
                         if id.is_empty() {
                             id = at.to_string();
-                            if self.held(chat, &id).is_some() {
+                            if ids.contains(&id) {
                                 id = format!("{id}-{}", word(is.get("from")));
                             }
                         }
@@ -99,12 +222,16 @@ impl Account {
                     LinkedService::WhatsApp => put(&mut is, "media", phone::with_stickers(m.get("media"))),
                     _ => {}
                 }
+                if unique && !id.is_empty() && !ids.insert(id.clone()) {
+                    continue;
+                }
                 let mut it = Message { id, at, is, place, changed: true };
                 it.give_up();
                 self.made(chat).place(it);
             }
             self.settle(chat);
         }
+        self.restore_pending(pending);
         self.shelf.set_note("sources", all.get("localSources").map(Json::to_string).as_deref());
         self.chats.values_mut().for_each(|it| it.is_new = false);
         true
@@ -136,6 +263,10 @@ impl Account {
         };
         let mut all = Map::default();
         put(&mut all, "core", Some(1).filter(|_| is_ours));
+        if is_ours {
+            put(&mut all, "db", self.shelf.database_id());
+        }
+        put(&mut all, HISTORY, self.shelf.note(HISTORY));
         all.set("chats", Map(chats));
         put(&mut all, "localSources", self.shelf.note("sources").and_then(|it| Json::read(&it)));
         if !self.workspaces.is_empty() {

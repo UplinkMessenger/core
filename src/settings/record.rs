@@ -21,6 +21,13 @@ wire! {
         /// Original escaped strings that could not be represented as UTF-8.
         pub halves: Vec<Kept>,
     }
+    /// A damaged base must be preserved before opening with defaults. A bad
+    /// activity patch instead leaves its valid base untouched and stops opening.
+    pub struct DesktopSettings {
+        pub damaged: bool,
+        pub record: Option<SettingsFile>,
+        pub size: i64,
+    }
     /// A choice that differs between the base, the last successful write and now.
     pub struct SettingsDelta {
         pub name: String,
@@ -37,6 +44,11 @@ wire! {
 
 calls! {
     now {
+        /// A sibling outside the ordinary write targets. The host reserves a
+        /// new name if the clock has returned to a time used before.
+        pub fn settings_unreadable_name(path: &str, millis: i64) -> String {
+            format!("{path}.unreadable-{millis}")
+        }
         /// Where a choice may be kept beside the record, or empty for the record alone.
         pub fn settings_place(name: &str) -> String {
             place(name).into()
@@ -54,6 +66,16 @@ calls! {
     }
 
     aside {
+        /// Only called for bytes that were read successfully. Like the Dart
+        /// UTF-8 decoder, accept a single leading byte order mark.
+        pub fn desktop_settings(bytes: &[u8], marks: Option<&str>, activity: Option<&str>) -> DesktopSettings {
+            let text = std::str::from_utf8(bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes)).ok();
+            let Some((text, Json::Map(base))) = text.and_then(|s| Some((s, Json::read(s)?))) else {
+                return DesktopSettings { damaged: true, record: None, size: 0 };
+            };
+            let record = from_map(base, true, marks, activity);
+            DesktopSettings { damaged: false, record, size: units::length(text) as i64 }
+        }
         /// None where the record makes no sense. A failed read is never passed as an empty record.
         pub fn settings_file(text: &str, paired: bool, marks: Option<&str>, activity: Option<&str>) -> Option<SettingsFile> {
             read(text, paired, marks, activity)
@@ -187,7 +209,7 @@ pub(super) fn string(value: &Json) -> String {
 }
 
 fn read(text: &str, paired: bool, marks: Option<&str>, activity: Option<&str>) -> Option<SettingsFile> {
-    let mut record = match Json::read(text)? {
+    let record = match Json::read(text)? {
         Json::Map(record) => record,
         // A paired desktop's flat preferences file may contain a valid
         // non-map. Older desktops read that as no choices. A standalone
@@ -195,6 +217,10 @@ fn read(text: &str, paired: bool, marks: Option<&str>, activity: Option<&str>) -
         _ if paired => Map::default(),
         _ => return None,
     };
+    from_map(record, paired, marks, activity)
+}
+
+fn from_map(mut record: Map, paired: bool, marks: Option<&str>, activity: Option<&str>) -> Option<SettingsFile> {
     let (base, buddies, revision, within, ours) = if paired {
         let revision = record.remove(REVISION).as_ref().map(string);
         (record, "[]".into(), revision, false, false)
@@ -235,4 +261,32 @@ fn read(text: &str, paired: bool, marks: Option<&str>, activity: Option<&str>) -
     let activity = patch(activity, "activity");
     let activity = if paired { activity? } else { activity.flatten() };
     Some(SettingsFile { prefs, buddies, revision, within, ours, marks, activity, halves })
+}
+
+#[cfg(test)]
+mod file_tests {
+    use super::*;
+
+    #[test]
+    fn only_a_damaged_snapshot_is_put_aside() {
+        for bytes in [b"".as_slice(), b"{", b"[]", b"{\x22bad\xff\x22:1}"] {
+            let kept = desktop_settings(bytes, None, None);
+            assert!(kept.damaged && kept.record.is_none());
+        }
+        assert_eq!(settings_unreadable_name("prefs.json", 12), "prefs.json.unreadable-12");
+        assert_eq!(settings_unreadable_name("standalone.json", 13), "standalone.json.unreadable-13");
+
+        let base = r#"{"__uplink_activity_base_v1":"one","theme":"dark","title":"🌍"}"#;
+        let bytes = [b"\xef\xbb\xbf".as_slice(), base.as_bytes()].concat();
+        let kept = desktop_settings(&bytes, None, None);
+        assert!(!kept.damaged);
+        assert_eq!(kept.size, base.encode_utf16().count() as i64);
+        assert_eq!(kept.record.unwrap().prefs[0].value, "dark");
+
+        let patch = r#"{"base":"one","changes":{"theme":"light"}}"#;
+        let invalid = desktop_settings(&bytes, None, Some(patch));
+        assert!(!invalid.damaged && invalid.record.is_none());
+        let stale = desktop_settings(&bytes, None, Some(r#"{"base":"another"}"#));
+        assert!(!stale.damaged && stale.record.is_some());
+    }
 }

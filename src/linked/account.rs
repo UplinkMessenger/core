@@ -202,7 +202,8 @@ impl Account {
             faces_asked: HashMap::new(),
             last_typing: None,
             tickets: 0,
-            places: shelf.last_place(),
+            // Deleting the newest message must not let another reuse its exported place.
+            places: shelf.last_place().max(shelf.note(carry::THROUGH).and_then(|it| it.parse().ok()).unwrap_or_default()),
             files: HashMap::new(),
             shown: RefCell::default(),
             shelf,

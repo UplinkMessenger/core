@@ -127,8 +127,31 @@ calls! {
         /// and the app's choices about it, as they are. That is done before anything of the space is heard.
         pub fn room_take_old(core: &mut Core, space: &str, file: Option<&[u8]>, tail: Option<&[u8]>, choices: Vec<Kept>) {
             let (now, choices) = (core.now, choices.into_iter().map(|it| (it.name, it.value)).collect::<Vec<_>>());
-            let file = file.map(|file| (file, tail.unwrap_or_default()));
-            core.rooms.shelves.iter_mut().for_each(|it| it.take_old(space, file, &choices, now));
+            if let Some(shelves) = core.rooms.shelves.as_mut() {
+                if file.is_some() || tail.is_some() {
+                    shelves.take_files(space, true, file, tail, &choices, now);
+                } else {
+                    shelves.take_old(space, None, &choices, now);
+                }
+            }
+        }
+        /// Reads of an actual snapshot and tail distinguish an unavailable
+        /// file from a missing one. Other room choices are independent.
+        pub fn room_take_files(core: &mut Core, space: &str, readable: bool, file: Option<&[u8]>, tail: Option<&[u8]>, choices: Vec<Kept>) {
+            let (now, choices) = (core.now, choices.into_iter().map(|it| (it.name, it.value)).collect::<Vec<_>>());
+            if let Some(shelves) = core.rooms.shelves.as_mut() {
+                shelves.take_files(space, readable, file, tail, &choices, now);
+            }
+        }
+        /// After a restart the device must check the files again before exporting.
+        pub fn room_files_checked(core: &mut Core, space: &str) -> bool {
+            core.rooms.shelves.as_ref().is_some_and(|it| it.files_checked(space))
+        }
+        /// No export mark may survive a failed write. Read again before retry.
+        pub fn room_file_write_failed(core: &mut Core, space: &str) {
+            if let Some(shelves) = core.rooms.shelves.as_mut() {
+                shelves.file_write_failed(space);
+            }
         }
         /// What an earlier version would not find of a space as it is now, as choices of the app. The one that is named
         /// `hangout_<space>_m` is the file with its messages, written whole before the one beside it is deleted.

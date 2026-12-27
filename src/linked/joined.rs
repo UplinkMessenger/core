@@ -256,7 +256,12 @@ fn an_account_is_kept_and_carried_over_and_what_is_deleted_leaves_both_forms() {
 
     it.turn(|core| linked_sign_out(core, network, 90));
     assert!(it.rows.is_empty() && it.lines.is_empty());
-    assert!(std::fs::read_to_string(&old).unwrap().starts_with("{\"core\":1,\"chats\":{}"), "a version before finds none of it either");
+    let cleared = std::fs::read_to_string(&old).unwrap();
+    assert!(cleared.starts_with(r#"{"core":1,"db":""#));
+    let cleared = Json::read(&cleared).unwrap();
+    for key in ["chats", "messages"] {
+        assert_eq!(cleared.get(key), Some(&json!({})), "a version before finds none of it either");
+    }
     std::fs::remove_dir_all(folder).unwrap();
 }
 
@@ -377,4 +382,23 @@ fn searching_unopened_chats_reads_their_messages_without_subscribing_to_them() {
     assert!(it.lines.is_empty() && it.opened.is_empty());
     it.turn(|core| linked_open(core, network, vec!["t"]));
     assert_eq!(it.texts("t"), ["first", "second"]);
+}
+
+#[test]
+fn a_put_away_keeps_changes_to_a_linked_chat_in_the_same_hour() {
+    let folder = std::env::temp_dir().join(format!("uplink-core-{}-linked-put-away", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let old = folder.join("chats.json").to_str().unwrap().to_owned();
+    let mut seat = Seat::new(LinkedService::Messenger);
+    seat.turn(|core| core.database = Some(Database::open(None, core.now, false).unwrap()));
+    seat.begin(Some(&old));
+    seat.signs_in();
+    seat.says(message("t", "1", "first"));
+    seat.turn(|core| linked_keep_old_form(core, 0));
+    assert!(std::fs::read_to_string(&old).unwrap().contains("first"));
+    seat.says(message("t", "2", "second"));
+    seat.turn(|core| linked_keep_old_form(core, HOUR));
+    let body = std::fs::read_to_string(&old).unwrap();
+    std::fs::remove_dir_all(folder).unwrap();
+    assert!(body.contains("second"));
 }

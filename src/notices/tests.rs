@@ -67,9 +67,9 @@ fn phones_and_codes() {
     assert!(shown[0].body.is_empty());
     assert_eq!(recent_codes(texts, now), [RecentCode { code: "482913".into(), at: now }]);
     assert!(peek_friends(r#"[{"s":"invited"}]"#));
-    assert_eq!(peek_action(0, 3, true, true), PeekAction::Reset);
-    assert_eq!(peek_action(2, 1, true, true), PeekAction::Settle);
-    assert_eq!(peek_action(2, 1, false, true), PeekAction::Fetch);
+    assert_eq!(peek_action(0, 3, true, true, Some(true)), PeekAction::Reset);
+    assert_eq!(peek_action(2, 1, true, true, Some(true)), PeekAction::Settle);
+    assert_eq!(peek_action(2, 1, false, true, Some(true)), PeekAction::Fetch);
     assert_eq!(
         text_notice(TextAlert { thread: 1, open: false, muted: false, bubble: true, latest: Some("ok"), hush: "", senders: vec![], stranger: false }),
         TextNotice::Bubble
@@ -419,4 +419,17 @@ fn phone_conversations_keep_bridge_groups_out_of_the_carrier_reply_path() {
     assert!(phone_chime(true, false, true, false).sound);
     let line = |outgoing, read| PhoneLineState { outgoing, read };
     assert_eq!(phone_unread(vec![line(false, false), line(true, false), line(false, true), line(false, false)]), [3, 0]);
+}
+
+#[test]
+fn an_android_wake_with_unavailable_chats_still_needs_a_generic_notice() {
+    // The phone has signed in but its chats failed to open. A packet is still held,
+    // and the user has not been told of it. Do not just settle the connection.
+    let (held, told, here, running) = (1, 0, true, true);
+    assert_eq!(peek_action(held, told, here, running, Some(false)), PeekAction::Fetch);
+    assert_eq!(peek_action(held, held, here, running, Some(false)), PeekAction::Wait, "the same count is not announced again");
+    assert_eq!(peek_action(held, told, here, false, None), PeekAction::Wait, "a computer alone is still quiet");
+    assert_eq!(peek_action(held, told, here, running, None), PeekAction::Fetch, "the phone is still opening");
+    assert_eq!(peek_action(0, held, here, running, Some(false)), PeekAction::Reset);
+    assert_eq!(peek_action(held, told, here, running, Some(true)), PeekAction::Settle, "the retry succeeded");
 }

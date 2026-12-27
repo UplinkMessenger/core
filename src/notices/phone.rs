@@ -234,11 +234,13 @@ calls! {
             all.iter().any(|it|matches!(it.get("s").and_then(Json::str),Some("yes"|"asked"|"invited")))
         }
 
-        pub fn peek_action(held: i32, told: i32, here: bool, running: bool) -> PeekAction {
-            if held==0 {PeekAction::Reset}
-            else if here && running { PeekAction::Settle }
-            else if held<=told || here {PeekAction::Wait}
-            else {PeekAction::Fetch}
+        /// A running phone can settle the connection without another look only after its conversations
+        /// opened. While starting or shut, a new count still needs the fetch and its generic fallback.
+        pub fn peek_action(held: i32, told: i32, here: bool, running: bool, chats_open: Option<bool>) -> PeekAction {
+            if held == 0 { PeekAction::Reset }
+            else if here && running && chats_open == Some(true) { PeekAction::Settle }
+            else if held <= told || (here && !running) { PeekAction::Wait }
+            else { PeekAction::Fetch }
         }
         pub fn peek_done(elapsed: i64, since: i64, least: i64, most: i64, quiet: i64) -> bool {
             elapsed>=most || (elapsed>=least && since>=quiet)

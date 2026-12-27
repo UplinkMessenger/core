@@ -123,6 +123,9 @@ pub trait Shelf: Send {
     /// will do.
     fn old_form(&mut self, whole: bool) -> Result<Option<Vec<u8>>>;
     fn keep_old_form(&mut self, text: Vec<u8>) -> Result<()>;
+    fn old_form_missing(&self) -> bool {
+        false
+    }
     /// The file `record` has them in that form. It gets a second name there, which takes next to no room.
     fn old_form_is(&mut self, _record: &str) -> Result<()> {
         Ok(())

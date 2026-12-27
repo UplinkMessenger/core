@@ -1108,6 +1108,32 @@ fn it_is_known_beforehand_whether_an_older_version_left_any() {
 }
 
 #[test]
+fn only_a_large_pending_history_needs_a_screen_on_android() {
+    let folder = Folder::new("screenless");
+    let (db, old) = (folder.file("username_chats.db"), folder.file("username_chats.json"));
+    assert!(!chats_need_screen(&db, &old));
+    let pad = |text: &str, size: u64| {
+        let mut bytes = text.as_bytes().to_vec();
+        bytes.resize(size as usize, b' ');
+        std::fs::write(&old, bytes).unwrap();
+    };
+    let before = r#"{"next":1,"threads":[]}"#;
+    let backup = r#"{"core":1,"next":1,"threads":[]}"#;
+    for text in [before, backup] {
+        pad(text, SCREENLESS_LIMIT - 1);
+        assert!(chats_left_over(&db, &old));
+        assert!(!chats_need_screen(&db, &old));
+        pad(text, SCREENLESS_LIMIT);
+        assert!(chats_need_screen(&db, &old));
+    }
+    std::fs::write(&db, b"present").unwrap();
+    assert!(!chats_need_screen(&db, &old), "a large export already in the database");
+    pad(before, SCREENLESS_LIMIT + 1);
+    assert!(chats_need_screen(&db, &old), "the earlier app changed a large history");
+    assert_eq!(std::fs::metadata(&old).unwrap().len(), SCREENLESS_LIMIT + 1);
+}
+
+#[test]
 fn no_log_file_is_left_behind() {
     let mut seat = Seat::new("log");
     let log = seat.folder.file("chats-wal");
@@ -1509,4 +1535,35 @@ fn a_late_delivery_result_belongs_only_to_the_conversation_that_sent_it() {
             }
         });
     }
+}
+
+#[test]
+fn put_away_writes_small_changes_even_in_the_same_hour() {
+    let mut seat = Seat::new("two-put-aways");
+    seat.hears("@maya", "one", 1010);
+    seat.device.turn(|core| chats_keep_old_form(core, 0));
+    seat.hears("@maya", "two", 1020);
+    seat.device.turn(|core| chats_keep_old_form(core, 3_600_000));
+    assert_eq!(seat.old()["threads"][0]["rows"][1]["b"], "two");
+    seat.device.turn(|core| chats_visible(core, false));
+    seat.hears("@maya", "three", 1030);
+    seat.device.turn(|core| chats_visible(core, true));
+    seat.device.wait(6 * 60_000, |_| {});
+    assert_eq!(seat.old()["threads"][0]["rows"][2]["b"], "three");
+}
+
+#[test]
+fn a_large_copy_is_revisited_without_another_visibility_change() {
+    let mut seat = Seat::new("delayed-large-copy");
+    seat.hears("@maya", "first", 1001);
+    seat.device.turn(|core| {
+        chats_finish(core);
+        core.chats.shelf.copy.written(core.now, 2_000_000);
+    });
+    seat.hears("@maya", "last", 1002);
+    seat.device.turn(|core| chats_visible(core, false));
+    assert_eq!(seat.old()["threads"][0]["rows"].as_array().unwrap().len(), 1);
+    seat.device.turn(|core| chats_visible(core, true));
+    seat.device.wait(3_600_000, |_| {});
+    assert_eq!(seat.old()["threads"][0]["rows"][1]["b"], "last");
 }

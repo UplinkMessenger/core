@@ -143,7 +143,7 @@ impl Helper<Matrix> {
     /// Takes in what was kept before the core had it, in place of what is held: rooms and messages as the helper said
     /// them. False where it is no such text at all.
     pub fn read_old(&mut self, now: i64, text: &str) -> bool {
-        let Some(Json::Map(all)) = Json::read(text) else { return false };
+        let Some(all) = Json::read(text).filter(|it| Account::has_history(it, "rooms")) else { return false };
         self.now = now;
         self.account.forget();
         self.network.forget();

@@ -9,6 +9,7 @@ use super::word;
 use super::workspace_rules::WorkspaceNotice;
 use crate::blocks::{Block, take_own};
 use crate::calls::Refusal;
+use crate::chats::copies::{CopyPlan, SIZE};
 use crate::helpers::telegram::{LinkedClient, LinkedSeen};
 use crate::helpers::{LinkedSigning, LinkedStage, LinkedTrouble, Spoken};
 use crate::json::Json;
@@ -335,7 +336,15 @@ calls! {
             let mut account = Account::on(network, shelf);
             account.chosen(&off, &hidden);
             let mut it = Running::on(Spoken::of(account, client, leaving), old_form);
+            if it.old.is_some() {
+                let note = |name| it.account().shelf.note(name).and_then(|s| s.parse::<i64>().ok());
+                let bytes = note(SIZE);
+                if bytes.is_some() || it.account().has_something() {
+                    it.copy = CopyPlan::opened(bytes, note(EXPORTED));
+                }
+            }
             it.read_old(core.now);
+            if it.old.is_none() { it.copy = CopyPlan::default(); }
             let chosen = it.account().shelf.note(CHOSEN);
             core.linked.on.retain(|had| had.service() != network);
             core.linked.on.push(it);
@@ -349,25 +358,24 @@ calls! {
             core.linked.on.retain(|it| it.service() != network);
             set_timers(core);
         }
-        /// Keeps the accounts as an older version does, unless that was done less than `after` milliseconds ago and nothing was
-        /// deleted since.
+        /// Keep changes for an older version. Erasure and a memory-only account cannot wait.
         pub fn linked_keep_old_form(core: &mut Core, after: i64) {
             let now = core.now;
             core.not_later(FORGET);
             core.not_later(SAVE);
             for it in &mut core.linked.on {
-                let then = it.account().shelf.note(EXPORTED).and_then(|it| it.parse::<i64>().ok());
-                let is_old = then.is_none_or(|then| !(0..after).contains(&(now - then)));
-                if is_old && it.account().has_something() {
+                if it.account().erased || it.is_unwritten || it.copy.write(now, after) {
                     it.keep_old(now);
                 }
-                it.keep_unwritten(now);
             }
         }
         /// Keeps what the app holds of messages that were chosen; none for nothing.
         pub fn linked_keep_chosen(core: &mut Core, network: LinkedService, said: Option<&str>) {
             with(core, network, |it| {
-                it.account_mut().shelf.set_note(CHOSEN, said);
+                if it.account().shelf.note(CHOSEN).as_deref() != said {
+                    it.edited();
+                    it.account_mut().shelf.set_note(CHOSEN, said);
+                }
                 it.is_unwritten |= !it.account().shelf.lasts() && it.old.is_some();
             });
         }
@@ -614,7 +622,7 @@ calls! {
 
 /// The note under which the app keeps what it holds of chosen messages, and that of when the form before was written.
 const CHOSEN: &str = "sources";
-const EXPORTED: &str = "exported";
+pub(super) const EXPORTED: &str = "exported";
 /// The one timer there is for what the accounts wait for, and that for what was deleted to go from the form before.
 const DUE: &str = "linked";
 const FORGET: &str = "linked forget";
@@ -639,6 +647,10 @@ pub struct Linked {
 }
 
 impl Linked {
+    pub(crate) fn copies(&self) -> impl Iterator<Item = &CopyPlan> {
+        self.on.iter().filter(|it| it.old.is_some()).map(|it| &it.copy)
+    }
+
     /// The same row the network has already given the screen.
     pub fn listed(&self, network: LinkedService, id: &str) -> Option<&LinkedChat> {
         let it = self.on.iter().find(|it| it.service() == network)?;
@@ -659,6 +671,7 @@ struct Running {
     old: Option<String>,
     /// Whether something changed since that form was written, where it is all there is.
     is_unwritten: bool,
+    copy: CopyPlan,
     /// The numbers the app gave to what it began, by the account's own.
     numbers: BTreeMap<i64, Vec<i64>>,
     /// When the next mute ends.
@@ -684,6 +697,9 @@ fn with<T>(core: &mut Core, network: LinkedService, what: impl FnOnce(&mut Runni
     it.helper.go_on(now);
     let news = &it.account().news;
     if news.list || !news.chats.is_empty() {
+        if it.account().has_something() {
+            it.edited();
+        }
         it.mute_ends = it.account().mute_ends(now);
         it.is_unwritten |= !it.account().shelf.lasts() && it.old.is_some() && it.account().has_something();
     }
@@ -732,7 +748,11 @@ pub fn with_helper(core: &mut Core, network: LinkedService, what: impl FnOnce(&m
 
 /// Has the core wake for what the accounts that run wait for.
 fn set_timers(core: &mut Core) {
-    let writes = |core: &mut Core| linked_keep_old_form(core, i64::MAX);
+    let writes = |core: &mut Core| {
+        for it in &mut core.linked.on {
+            it.keep_unwritten(core.now);
+        }
+    };
     let is_erased = core.linked.on.iter().any(|it| it.account().erased && it.old.is_some());
     let is_unwritten = core.linked.on.iter().any(|it| it.is_unwritten);
     for (name, is_set, after) in [(FORGET, is_erased, SOON), (SAVE, is_unwritten, SAVE_AFTER)] {
@@ -799,6 +819,7 @@ impl Running {
             now: 0,
             old: old.map(Into::into),
             is_unwritten: false,
+            copy: CopyPlan::default(),
             numbers,
             mute_ends: None,
             rows,
@@ -829,31 +850,75 @@ impl Running {
     // --- the form before
 
     fn read_old(&mut self, now: i64) {
-        // One that isn't text is damaged, and is written again once there is something to keep.
-        let text = self.old.as_ref().and_then(|path| std::fs::read(path).ok()).and_then(|it| String::from_utf8(it).ok());
-        let was_read = text.is_some_and(|text| self.helper.read_old(now, &text));
-        if was_read && self.account().shelf.lasts() {
-            self.keep_old(now);
+        let Some(path) = self.old.as_deref() else { return };
+        let bytes = match std::fs::read(path) {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
+            Err(_) => {
+                // The file may still hold the only copy. Do not export over it, even if it becomes writable later.
+                self.old = None;
+                return;
+            }
+        };
+        let text = std::str::from_utf8(&bytes).ok();
+        match text.and_then(|text| self.helper.read_old(now, text)) {
+            Some(true) if self.account().shelf.lasts() => {
+                // A stop after the new mark is written must not leave it pointing at the rows from before this import.
+                if self.service() != LinkedService::Matrix {
+                    self.account_mut().commit();
+                }
+                self.keep_old(now);
+            }
+            Some(_) => {}
+            None => {
+                let aside = format!("{path}.unreadable-{now}");
+                if !matches!(std::path::Path::new(&aside).try_exists(), Ok(false)) || std::fs::rename(path, aside).is_err() {
+                    self.old = None;
+                }
+            }
         }
     }
     /// Keeps it in that form. Where that can't be written it is tried again the next time.
+    fn edited(&mut self) {
+        if self.old.is_some() && !self.copy.dirty {
+            self.copy.dirty = true;
+            self.account_mut().shelf.set_note(SIZE, Some("-1"));
+        }
+    }
+
     fn keep_old(&mut self, now: i64) {
-        let Some(path) = &self.old else { return };
+        let Some(path) = self.old.clone() else { return };
         let lasts = self.account().shelf.lasts();
+        let mut size = 0;
         let is_kept = if self.service() == LinkedService::Matrix {
-            // Its server gives all of it again to an older version too, so none is left for one.
-            if lasts || !self.account().has_something() {
-                _ = std::fs::remove_file(path);
+            // The file is no longer needed once both the room rows and their transaction are durable.
+            if lasts {
+                self.account_mut().commit();
             }
-            true
+            if lasts || !self.account().has_something() {
+                match std::fs::remove_file(path) {
+                    Ok(()) => true,
+                    Err(error) => error.kind() == std::io::ErrorKind::NotFound,
+                }
+            } else {
+                true
+            }
         } else {
-            put_file(path, &self.account().old_form(lasts))
+            self.account_mut().mark_history();
+            let text = self.account().old_form(lasts);
+            size = text.len() as i64;
+            put_file(&path, &text)
         };
-        if is_kept {
+        if !is_kept {
+            self.copy.failed(now);
+        } else {
+            self.copy.written(now, size);
+            self.account_mut().shelf.set_note(SIZE, Some(&size.to_string()));
             self.is_unwritten = false;
             let account = self.account_mut();
             account.erased = false;
             account.shelf.set_note(EXPORTED, Some(&now.to_string()));
+            account.mark_exported_rows();
         }
     }
 
@@ -1277,3 +1342,6 @@ mod transfer_tests {
         assert!(!linked_download(LinkedService::Signal, 0, None).found);
     }
 }
+
+#[cfg(all(test, not(target_family = "wasm")))]
+mod history_tests;

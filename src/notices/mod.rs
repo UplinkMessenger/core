@@ -3,6 +3,7 @@ mod guard;
 mod inbox;
 mod menu;
 mod phone;
+mod replies;
 #[cfg(test)]
 mod tests;
 
@@ -83,6 +84,7 @@ struct Pending {
 pub struct Notices {
     session: i64,
     waiting: BTreeMap<i64, Pending>,
+    replies: std::collections::VecDeque<replies::Unsent>,
     fresh: Vec<FriendNotice>,
     alerts: Alerts,
     guard: HumanCheck,
@@ -99,7 +101,10 @@ const TIMER: &str = "notices: friends";
 pub(crate) fn chats_closed(core: &mut Core) {
     core.not_later(TIMER);
     let session = core.notices.session;
-    *core.notices = Notices { session, ..Notices::default() };
+    // A reopen first closes the old database. The unsent text must
+    // survive that step but never an account change or a process exit.
+    let replies = std::mem::take(&mut core.notices.replies);
+    *core.notices = Notices { session, replies, ..Notices::default() };
 }
 
 calls! {
@@ -160,6 +165,14 @@ calls! {
         }
     }
     turn {
+        /// Retain a failed notification reply in this process only. No delivery is scheduled.
+        pub fn notice_hold_reply(core: &mut Core, store: &str, thread: i64, words: &str) {
+            replies::hold(core, store, thread, words);
+        }
+        /// Return held words to the conversation for manual review, once.
+        pub fn notice_recover_replies(core: &mut Core, store: &str) {
+            replies::recover(core, store);
+        }
         /// A new desktop handler inherits no pending notifications.
         pub fn notices_begin(core: &mut Core, session: i64) {
             core.not_later(TIMER);

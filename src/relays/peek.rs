@@ -76,8 +76,13 @@ calls! {
             Json::Map(reply).to_string()
         }
 
-        pub fn peek_taken(said: bool, held: Option<i32>, here: bool) -> bool {
-            said || held == Some(0) || here
+        /// True when the phone has taken the message, false for the generic notice, none to look
+        /// again. Sign-in alone tells nothing while the phone is opening its conversations.
+        pub fn peek_taken(said: bool, held: Option<i32>, here: bool, chats_open: Option<bool>) -> Option<bool> {
+            if said || held == Some(0) { Some(true) }
+            else if chats_open == Some(false) { Some(false) }
+            else if here && chats_open == Some(true) { Some(true) }
+            else { None }
         }
     }
 }
@@ -102,7 +107,18 @@ mod tests {
         let answer = peek_frame(url, r#"{"ok":true,"peek":true,"held":1,"here":true}"#);
         assert_eq!(answer.step, PeekStep::Held);
         assert_eq!(answer.held, 1);
-        assert!(peek_taken(false, Some(answer.held), answer.here));
-        assert!(!peek_taken(false, None, false));
+        assert_eq!(peek_taken(false, Some(answer.held), answer.here, Some(true)), Some(true));
+        assert_eq!(peek_taken(false, None, false, Some(true)), None);
     }
+}
+
+#[test]
+fn a_signed_in_phone_with_closed_chats_has_not_taken_the_message() {
+    assert_eq!(peek_taken(false, Some(1), true, Some(false)), Some(false));
+    assert_eq!(peek_taken(false, Some(1), true, None), None);
+    assert_eq!(peek_taken(false, Some(1), true, Some(true)), Some(true));
+    assert_eq!(peek_taken(false, Some(1), false, Some(true)), None);
+    assert_eq!(peek_taken(false, Some(0), true, Some(false)), Some(true));
+    assert_eq!(peek_taken(true, None, false, Some(false)), Some(true));
+    assert_eq!(peek_taken(false, None, false, Some(false)), Some(false));
 }

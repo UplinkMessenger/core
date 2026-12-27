@@ -128,7 +128,10 @@ calls! {
         }
         /// Whose account is signed in to.
         pub fn signed_in(core: &mut Core, me: &str) {
-            if core.me != me { crate::start::account_changed(core); }
+            if core.me != me {
+                core.notices.forget_replies();
+                crate::start::account_changed(core);
+            }
             core.me = me.into();
         }
     }
@@ -664,6 +667,7 @@ macro_rules! engines {
             pub database: Option<Database>,
             open: bool,
             kept: HashMap<String, String>,
+            pub(crate) copies_hidden: bool,
             timers: BTreeMap<&'static str, (i64, Due)>,
             soon: VecDeque<Next>,
             questions: u32,
@@ -932,6 +936,9 @@ impl Core {
         self.finish();
         open_chat::follow(self);
         search::follow(self);
+        if self.chats.mark.changed.get() || self.linked.mark.changed.get() || self.copies_hidden {
+            crate::chats::copies::schedule(self);
+        }
         let blocks = self.commit();
         let mut seen = Vec::new();
         let mut watches = std::mem::take(&mut self.watches);

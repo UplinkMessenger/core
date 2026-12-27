@@ -87,11 +87,11 @@ impl Spoken {
         each!(self, it => it.is_busy())
     }
 
-    /// Takes in what a version before the core kept of the account, or one that ran since. False where nothing was.
-    pub fn read_old(&mut self, now: i64, text: &str) -> bool {
+    /// None if the file made no sense, false if this account already has it.
+    pub fn read_old(&mut self, now: i64, text: &str) -> Option<bool> {
         match self {
-            Self::Matrix(it) => it.read_old(now, text),
-            it => it.account_mut().read_old(text),
+            Self::Matrix(it) => it.read_old(now, text).then_some(true),
+            it => it.account_mut().read_old_file(text),
         }
     }
 

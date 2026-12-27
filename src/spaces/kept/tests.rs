@@ -872,3 +872,15 @@ fn nothing_an_older_version_can_leave_stops_the_core() {
         drop(Shelves::in_blocks(&blocks, FEW));
     }
 }
+
+#[test]
+fn a_broken_space_file_is_neither_acknowledged_nor_replaced() {
+    for mut device in Device::both("broken-room") {
+        device.shelves.take_old(ROOM, Some((b"[", b"")), &[], 9);
+        assert!(!device.books(|it| it.is_marked(Book::Before, "m")));
+        device.shelves.add(ROOM, vec![message("new", 5)], 9);
+        assert!(device.old(ROOM, "_m").is_empty());
+        device.shelves.take_old(ROOM, Some((b"[]", b"")), &[], 10);
+        assert!(device.old(ROOM, "_m").contains("new"));
+    }
+}
