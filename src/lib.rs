@@ -58,6 +58,7 @@ mod strangers;
 mod talk;
 mod text;
 mod themes;
+mod texts;
 mod time;
 pub mod update;
 mod work;
@@ -88,6 +89,13 @@ static PARTS: &[&[&[calls::Call]]] = &[
     search::linked::CALLS,
     text::TOPICS,
     text::RECAP,
+    texts::keys::CALLS,
+    texts::mms::CALLS,
+    texts::pdu::CALLS,
+    texts::phone::CALLS,
+    texts::page::CALLS,
+    texts::people::CALLS,
+    texts::local::CALLS,
     strangers::CALLS,
     linked::workspace::CALLS,
     linked::workspace::collections::CALLS,
