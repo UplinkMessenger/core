@@ -69,7 +69,7 @@ calls! {
 }
 
 /// A silence that ends a section whatever is said after it, and one that ends a section of some length.
-const LONG_PAUSE: i64 = 20 * MINUTE;
+pub(crate) const LONG_PAUSE: i64 = 20 * MINUTE;
 const PAUSE: i64 = 5 * MINUTE;
 
 struct Chat<'a> {

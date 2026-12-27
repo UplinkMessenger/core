@@ -189,6 +189,13 @@ pub(super) fn stats(chat: &super::dm::Chat) -> AssistantStats {
     out
 }
 
+pub(super) fn task_filter(filter: &str) -> &str {
+    match filter {
+        "you" | "working" | "done" | "archived" => filter,
+        _ => "all",
+    }
+}
+
 calls! {
     now {
         /// A task that stops sending progress may be on a sleeping computer.
@@ -317,7 +324,7 @@ calls! {
         /// Arrange only the tasks present in this thread view, given oldest first. Indices refer to that list.
         pub fn assistant_arrange(items:Vec<AssistantTaskItem>,layout:&str,filter:&str,total:u32,archived:bool)->TaskArrangement {
             let layout=match layout {"timeline"|"board"|"terminal"=>layout,_=>"focus"};
-            let filter=match filter {"you"|"working"|"done"|"archived"=>filter,_=>"all"};
+            let filter=task_filter(filter);
             let mut order:Vec<_>=(0..items.len() as u32).rev().collect();
             let updated:Vec<i64>=items.iter().map(|m|m.at.max(m.latest)).collect();
             let mut lanes=vec![vec![],vec![],vec![]];

@@ -13,7 +13,7 @@ use crate::text::{is_gap, units};
 
 /// The most bytes of JSON that go in one of the relay's packets, with room for what seals it.
 pub const WIRE_MOST: usize = 52 * 1024;
-const FILES_MOST: usize = 10;
+pub(super) const FILES_MOST: usize = 10;
 /// The most units of words: of a message of words, and of one with files or a sticker.
 const WORDS_MOST: usize = 4000;
 const BESIDE_MOST: usize = 2000;

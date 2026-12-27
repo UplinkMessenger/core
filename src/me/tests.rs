@@ -127,6 +127,49 @@ fn pending_answers_are_by_network_and_end_when_the_link_changes() {
 }
 
 #[test]
+fn explicit_username_errors_reach_the_editor_and_leave_the_name_retryable() {
+    let mut d = Device::new([]);
+    observe(&mut d);
+    d.turn(start);
+    d.turn(|c| outside::profile_greeted(c, crate::relays::choice::HOME));
+    d.turn(|c| handle_request(c, 1, "claim", "", "maya", ""));
+    let failed = r#"{"dir":"err","about":"claim","err":"Connection lost"}"#;
+    d.turn(|c| heard(c, 7, failed));
+    assert_eq!(d.kept("me_username"), "");
+    d.turn(|c| handle_request(c, 2, "claim", "", "maya", ""));
+    d.turn(|c| heard(c, 7, r#"{"dir":"claim","ok":true}"#));
+    assert_eq!(d.kept("me_username"), "maya");
+    d.turn(|c| handle_request(c, 3, "release", "", "", ""));
+    d.turn(|c| heard(c, 7, r#"{"dir":"name"}"#));
+    let offline = r#"{"dir":"err","about":"release","err":"Offline, try later"}"#;
+    d.turn(|c| heard(c, 7, offline));
+    assert_eq!(d.kept("me_username"), "maya");
+    assert_eq!(results(&d), [(1, Some("relay".into())), (2, None), (3, Some("relay".into()))]);
+    let replies: Vec<_> = effects(&d).into_iter().filter(|it| it.kind == "done").map(|it| it.value).collect();
+    assert_eq!(replies, [failed, "", offline]);
+}
+
+#[test]
+fn holdings_subscribed_before_profile_begin_follow_kept_and_incoming_badges() {
+    let mut d = Device::new([]);
+    d.feed(92, |core, first, _, out| {
+        if let Some(held) = profile_held(core, first) {
+            held.put(out)
+        }
+        crate::calls::Outcome::Done
+    });
+    d.turn(|c| c.keep("me_special", "founder,alpha".into()));
+    d.turn(start);
+    d.turn(|c| profile_holdings(c, r#"{"special":["alpha","founder"],"show":"alpha"}"#));
+    let held: Vec<_> = d.seen.iter().filter(|it| it.watch == 92).map(|it| badges::ProfileHeld::take(&mut In::new(&it.what)).unwrap()).collect();
+    assert_eq!(held.len(), 3);
+    assert!(held[0].special.is_empty());
+    assert_eq!(held[1].special, ["founder", "alpha"]);
+    assert_eq!(held[1].shown.as_deref(), Some("founder"));
+    assert_eq!(held[2].shown.as_deref(), Some("alpha"));
+}
+
+#[test]
 fn badges_and_items_have_their_own_orders() {
     let mut d = Device::new([("me_packs", "wings"), ("me_owned", "old")]);
     observe(&mut d);

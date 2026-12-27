@@ -1,4 +1,5 @@
 //! How the app runs a relay on this device. The host opens files, doors, sockets and platform services.
+pub(crate) mod control;
 pub(crate) mod device;
 pub(crate) mod kept;
 pub(crate) mod manage;

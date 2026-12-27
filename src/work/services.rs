@@ -5,6 +5,17 @@ use crate::json::{Json, Map};
 use std::collections::HashSet;
 
 wire! {
+    pub struct WorkIssueCard {
+        pub status: WorkIssue, pub events:i64, pub people:i64, pub owner:Option<String>,pub owner_id:String,
+        pub version:String,pub url:String,pub title:String,pub project:String,pub culprit:String,
+    }
+    pub struct WorkExpoCard {
+        pub status:WorkBuild,pub platform:String,pub version:String,pub app:String,pub actor:String,
+        pub profile:String,pub queue:Option<i64>,pub finished:bool,pub error:String,pub words:String,pub note:String,
+    }
+    pub struct WorkDesign {
+        pub picture:Option<WorkImage>,pub author:String,pub folder:String,pub title:String,
+    }
     pub struct WorkIdentity {
         pub id: String, pub name: String, pub more: u32, pub who: String, pub who_id: String, pub places: String,
     }
@@ -120,6 +131,12 @@ fn who(service: &str, me: &Json, extra: &Json) -> Option<WorkIdentity> {
     }
     out.places = Json::from(places).to_string();
     Some(out)
+}
+
+fn version(row:&Json)->String {
+    let v=word(row,"appVersion",30);
+    let n=word(row,"appBuildVersion",30);
+    if v.is_empty(){n}else if n.is_empty(){v}else{format!("{v} ({n})")}
 }
 
 fn build(kind: &str, row: &Json) -> WorkBuild {
@@ -247,11 +264,47 @@ calls! {
                 _ => return None,
             }.to_string())
         }
-        pub fn work_version(body: &str) -> String {
-            let row = Json::read(body).unwrap_or_default();
-            let v = word(&row, "appVersion", 30);
-            let n = word(&row, "appBuildVersion", 30);
-            if v.is_empty() { n } else if n.is_empty() { v } else { format!("{v} ({n})") }
+        pub fn work_version(body: &str) -> String { version(&Json::read(body).unwrap_or_default()) }
+        pub fn work_expo_card(kind:&str, body:&str)->Option<WorkExpoCard> {
+            let row=Json::read(body)?;
+            if row.members().is_empty(){return None}
+            let status=build(kind,&row);
+            let submission=kind=="submission";
+            let platform=work_platforms(vec![row.get_text("platform").unwrap_or_default()]).pop().unwrap_or_default();
+            let version=version(if submission {get(&row,"submittedBuild")} else {&row});
+            let error=word(get(&row,"error"),"message",300);
+            let failed=row.get_str("status")==Some("ERRORED");
+            let finished=row.get_str("status")==Some("FINISHED");
+            let queue=get(&row,"queuePosition").whole().filter(|n|status.waiting && *n>0);
+            let words=if failed || submission {error.clone()} else {fallback(word(&row,"message",300),&word(&row,"gitCommitMessage",300))};
+            let note=if failed && !error.is_empty(){error.clone()}else{version.clone()};
+            Some(WorkExpoCard {
+                status, platform, version, app:word(get(&row,"app"),"name",60), actor:word(get(&row,"initiatingActor"),"displayName",60),
+                profile:word(&row,"buildProfile",40), queue, finished, error:if failed{error}else{String::new()},words,note,
+            })
+        }
+        pub fn work_issue_card(body:&str,who:&str,id:&str)->WorkIssueCard {
+            let row=Json::read(body).unwrap_or_default();
+            let to=get(&row,"assignedTo");
+            let release=get(&row,"firstRelease");
+            let field=if get(release,"shortVersion").is_null(){"version"}else{"shortVersion"};
+            let count=get(&row,"count");
+            let events=count.int().or_else(||crate::text::units::integer(count.str()?)).unwrap_or(0);
+            WorkIssueCard {
+                status:issue(&row,who),events,people:get(&row,"userCount").whole().unwrap_or(0),
+                owner:(!to.members().is_empty()).then(||word(to,"name",60)),
+                owner_id:match to.get("id"){None|Some(Json::Null)=>String::new(),Some(v)=>v.text().map_or_else(||v.to_string(),Into::into)},
+                version:word(release,field,40),url:api::work_url(row.get_str("permalink").unwrap_or_default()),
+                title:fallback(word(&row,"title",160),id),project:word(get(&row,"project"),"name",60),culprit:word(&row,"culprit",140),
+            }
+        }
+        pub fn work_design(body:&str,frame:&str)->Option<WorkDesign>{
+            let file=Json::read(body)?;
+            if file.members().is_empty(){return None}
+            Some(WorkDesign{
+                picture:work_image(body,Some(&api::work_url(frame))),author:word(get(&file,"last_touched_by"),"handle",60),
+                folder:word(&file,"folder_name",60),title:word(&file,"name",200),
+            })
         }
         pub fn work_platforms(values: Vec<String>) -> Vec<String> {
             let mut names = values.into_iter().filter_map(|s| match s.to_ascii_lowercase().as_str() {
@@ -316,6 +369,36 @@ calls! {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn service_card_fields_match_the_recorded_reads() {
+        let recording = Json::read(include_str!("../../vectors/work_device_v1.json")).unwrap();
+        let cards: Vec<_> = recording.list().unwrap().iter().filter_map(Json::list).filter(|r| r.len() == 9).collect();
+        assert_eq!(cards.len(), 5);
+        for (i, state) in ["FINISHED", "ERRORED", "IN_QUEUE"].into_iter().enumerate() {
+            let input = r#"{"status":"STATE","platform":"IOS","appVersion":"2","buildProfile":"preview","gitCommitMessage":"Small fix","error":{"message":"Oops"},"queuePosition":7,"app":{"name":"Harbor"},"initiatingActor":{"displayName":"Lee"}}"#;
+            let card = work_expo_card("build", &input.replace("STATE", state)).unwrap();
+            let row = cards[i];
+            assert_eq!(Some(format!("{} build {}", card.platform, card.version).as_str()), row[1].str());
+            assert_eq!(Some(card.app.as_str()), row[2].str());
+            assert_eq!(Some(card.words.as_str()), row[4].str());
+            assert_eq!(Some(card.actor.as_str()), row[5].str());
+            assert_eq!(Some(card.status.needs), row[7].bool());
+            assert_eq!(Some(card.status.moving), row[8].bool());
+            assert_eq!(card.queue, (state == "IN_QUEUE").then_some(7));
+        }
+        let issue = work_issue_card(r#"{"title":"Oops","count":"22","userCount":2,"firstRelease":{"version":"v2"},"assignedTo":{"id":"2","name":"R"},"project":{"name":"Sample"},"status":"unresolved"}"#,"","4509");
+        assert_eq!(Some(issue.title.as_str()), cards[3][1].str());
+        assert_eq!(Some(issue.project.as_str()), cards[3][2].str());
+        assert_eq!(issue.owner.as_deref(), cards[3][5].str());
+        assert_eq!((issue.events, issue.people, issue.version.as_str()), (22, 2, "v2"));
+        let design = work_design(r#"{"name":"Plan","folder_name":"Test","last_touched_by":{"handle":"Fran"}}"#, "").unwrap();
+        assert_eq!(Some(design.title.as_str()), cards[4][1].str());
+        assert_eq!(Some(design.folder.as_str()), cards[4][2].str());
+        assert_eq!(Some(design.author.as_str()), cards[4][5].str());
+        assert!(work_design("{}", "").is_none());
+        assert!(work_expo_card("build", "null").is_none());
+    }
 
     #[test]
     fn a_vercel_preview_prefers_its_team_and_production_stays_production() {

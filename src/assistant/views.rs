@@ -46,6 +46,19 @@ pub enum Busy {
 }
 
 impl Busy {
+    pub(super) fn of(status: Option<TaskStatus>, doing: &str, runner: &str, quiet: Option<i64>, ahead: usize, running: usize) -> Option<Self> {
+        match status {
+            None => (running > 0).then_some(Self::Tasks(running)),
+            Some(TaskStatus::Running) => Some(match (quiet, units::trim(doing)) {
+                (Some(time), _) => Self::Quiet(runner.to_owned(), (time / MINUTE).clamp(1, 9999)),
+                (_, "") => Self::Working,
+                (_, "Thinking" | "Starting") => Self::Thinking,
+                (_, doing) => Self::On(doing.into()),
+            }),
+            Some(TaskStatus::Waiting) => Some(Self::Waiting(ahead + running)),
+            _ => None,
+        }
+    }
     /// Whether it is drawn as something that moves.
     pub fn is_live(&self) -> bool {
         !matches!(self, Self::Quiet(..) | Self::Waiting(_))
@@ -87,19 +100,11 @@ impl Chat {
     pub fn busy(&self, thread: Option<&str>, now: i64) -> Option<Busy> {
         let running = self.count(TaskStatus::Running);
         let Some(task) = thread.map(|it| self.task_of(it)) else {
-            return (running > 0).then_some(Busy::Tasks(running));
+            return Busy::of(None, "", "", None, 0, running);
         };
         let state = self.state(task);
-        match state.status {
-            TaskStatus::Running => Some(match (self.quiet(task, now), units::trim(&state.doing)) {
-                (Some(quiet), _) => Busy::Quiet(state.runner, (quiet / MINUTE).clamp(1, 9_999)),
-                (_, "") => Busy::Working,
-                (_, "Thinking" | "Starting") => Busy::Thinking,
-                (_, doing) => Busy::On(doing.into()),
-            }),
-            TaskStatus::Waiting => Some(Busy::Waiting(self.ahead(task) + running)),
-            _ => None,
-        }
+        let ahead = if state.status == TaskStatus::Waiting { self.ahead(task) } else { 0 };
+        Busy::of(Some(state.status), &state.doing, &state.runner, self.quiet(task, now), ahead, running)
     }
 
     /// The person writes in the thread that `at` is in. That brings a task back that was put away. True where the words are

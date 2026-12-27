@@ -14,6 +14,10 @@ const LONGER: u32 = 6;
 /// A message follows one that seems to be from a little later, whoever's clock it was written by.
 const AHEAD: i64 = 1000;
 
+pub(in crate::spaces) fn next_time(now: i64, last: i64) -> i64 {
+    if last >= now && last.saturating_sub(now) < AHEAD { last.saturating_add(1) } else { now }
+}
+
 /// What of a space open to websites pages are told, where it is on nothing that is the circle's alone.
 const FOR_PAGES: [&str; 8] = ["msg", "edit", "del", "vote", "react", "roster", "automod", "amok"];
 const BLEND: [&str; 4] = ["blend", "blend?", "blend-hi", "blend-bye"];
@@ -64,7 +68,7 @@ impl At<'_> {
     /// When a message written now is from: after the last that is shown, where that is of the same moment.
     fn next_time(&self) -> i64 {
         let last = self.shelves.page(&self.room.space.room, None, 1).first().map_or(0, |it| it.at);
-        if (self.now..self.now + AHEAD).contains(&last) { last + 1 } else { self.now }
+        next_time(self.now, last)
     }
 
     pub fn edit(&mut self, id: &str, words: &str, mentions: &str) -> bool {
@@ -153,8 +157,12 @@ impl At<'_> {
     }
 }
 
+pub(in crate::spaces) fn message_id() -> String {
+    crate::files::hex(&crate::crypto::random::<8>())
+}
+
 fn new_id() -> Json {
-    crate::files::hex(&crate::crypto::random::<8>()).into()
+    message_id().into()
 }
 
 impl What {

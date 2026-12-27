@@ -11,6 +11,7 @@ mod database;
 mod desk;
 mod dm;
 mod engine;
+pub mod host;
 pub mod jobs;
 mod outside;
 pub use dm::TaskWay;

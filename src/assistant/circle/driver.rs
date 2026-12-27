@@ -1,5 +1,9 @@
-//! Commands given to the browser driver. The browser process, page scripts and socket belong to the computer.
+//! Commands given to the browser driver. The browser process and socket belong to the computer.
 pub mod chords;
+pub mod plan;
+pub mod registry;
+#[cfg(test)]
+mod replay;
 use super::super::browser;
 use crate::json::Json;
 use crate::text::{is_gap, units};

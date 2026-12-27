@@ -339,7 +339,9 @@ calls! {
             (!tasks.is_empty()).then(|| tasks.clone())
         }
         pub fn profile_held(core: &Core, first: bool) -> Option<badges::ProfileHeld> {
-            (first || core.own_profile.holdings_changed).then(|| badges::held(core))
+            // Read the profile on the first turn too. The values themselves
+            // come from kept choices, which don't mark this feed as a reader.
+            (core.own_profile.holdings_changed || first).then(|| badges::held(core))
         }
         pub fn profile_photos(core: &Core, first: bool) -> Option<ProfilePhotos> {
             if !first && !core.own_profile.pictures {

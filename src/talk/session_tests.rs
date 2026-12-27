@@ -263,6 +263,12 @@ fn replay(call: &Json) {
             lines.insert(it.ours.get(&number(&row(line)[0])).copied().unwrap_or_default(), all);
         }
         let mut expected = Done { said: row(&step_[3]).to_vec(), lines, rest: ids(&step_[5]) };
+        // The original recording only left an acknowledged room. A pending
+        // join also registers the room for reconnect, so a timeout now has
+        // exactly one more mandatory action. Keep the Dart trace unchanged.
+        if expected.rest.iter().any(|action| action == "over Unanswered") {
+            expected.rest.push("exit".into());
+        }
         // Sounds and the rest have no order that anyone could tell.
         expected.rest.sort();
         done.rest.sort();
@@ -604,9 +610,7 @@ fn a_call_that_is_left_while_it_is_come_into_is_not_come_into() {
     it.todo();
     it.tick(16_000);
     let out = it.todo();
-    assert_eq!(out.last(), Some(&Do::Over(Why::Unanswered)));
-    assert_eq!(out.iter().filter(|step| **step == Do::Exit).count(), 1);
-    assert!(!out.iter().any(|step| matches!(step, Do::Play(_))));
+    assert_eq!(out, [Do::Exit, Do::Media(false), Do::Changed, Do::Over(Why::Unanswered)]);
 }
 
 #[test]

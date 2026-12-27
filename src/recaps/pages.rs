@@ -45,6 +45,7 @@ wire! {
         pub reply: Option<u32>,
     }
     pub struct RecapChunk {
+        pub said: Vec<u32>,
         pub section: u32,
         pub text: String,
         pub worth: bool,
@@ -161,7 +162,13 @@ calls! {
         pub fn recap_chunks(marks: Vec<RecapMark>, ranges: Vec<RecapRange>) -> Vec<RecapChunk> {
             let ranges:Vec<_>=ranges.into_iter().map(|it|Section{from:it.first as usize,to:it.end as usize,count:it.count as usize,group:it.group}).collect();
             if ranges.iter().any(|it|it.from>it.to || it.to>marks.len()) {return Vec::new();}
-            sections::chunks(&read(marks),&ranges).into_iter().map(|it|RecapChunk{section:it.section as u32,text:it.text,worth:it.worth}).collect()
+            let marks = read(marks);
+            sections::chunks(&marks, &ranges).into_iter().map(|it| {
+                let span = &ranges[it.section];
+                let said = (span.from..span.to).filter(|i| sections::spoken(&marks[*i]))
+                    .map(|i| (marks.len() - 1 - i) as u32).collect();
+                RecapChunk { section: it.section as u32, text: it.text, worth: it.worth, said }
+            }).collect()
         }
         pub fn recap_words(text: &str) -> Vec<String> {
             sections::words(text)

@@ -10,15 +10,15 @@ use crate::text::{letters, small, units};
 use std::collections::{HashMap, HashSet};
 
 /// The fewest messages a section has, unless the chat paused or a day ended, and the most.
-const FEWEST: u32 = 4;
-const SECTION: u32 = 18;
+pub(super) const FEWEST: u32 = 4;
+pub(super) const SECTION: u32 = 18;
 /// How many of the newest messages are read for what they are about, or by a model.
 pub const REACH: usize = 400;
 /// How many letters a model reads of a section, and of one message in it.
 const ROOM: usize = 3200;
 const MESSAGE: usize = 900;
 /// How long an answer may be.
-const BRIEF: usize = 220;
+pub(super) const BRIEF: usize = 220;
 
 /// A message of a chat, or a line about something that happened there.
 #[derive(Clone, Copy, Debug)]
@@ -132,6 +132,10 @@ pub struct Chunk {
 }
 
 /// The whole sections among the newest messages, oldest first, without those that say nothing.
+pub(super) fn spoken(mark: &Mark) -> bool {
+    !mark.event && !mark.hidden && !units::trim(mark.text).is_empty()
+}
+
 pub fn chunks(marks: &[Mark], sections: &[Section]) -> Vec<Chunk> {
     let mut count = 0;
     let recent = sections.iter().rposition(|section| {
@@ -140,7 +144,7 @@ pub fn chunks(marks: &[Mark], sections: &[Section]) -> Vec<Chunk> {
     });
     let recent = recent.map_or(0, |last| last + 1);
     let chunk = |(i, section): (usize, &Section)| {
-        let read = |mark: &&Mark| !mark.event && !mark.hidden && !units::trim(mark.text).is_empty();
+        let read = |mark: &&Mark| spoken(mark);
         let said: Vec<_> = marks[section.from..section.to].iter().filter(read).map(|m| (m.mine, m.name, m.text)).collect();
         prompt(recent + i, &said)
     };

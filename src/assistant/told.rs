@@ -141,10 +141,14 @@ fn allowed(setup: &Setup) -> String {
 
 /// The person's own notes on their work, as the model is told them after all else: each file with what it is.
 pub fn notes(assistant: Assistant, files: &[(&str, &str)]) -> String {
+    notes_with_limit(assistant, files, NOTES)
+}
+
+pub(super) fn notes_with_limit(assistant: Assistant, files: &[(&str, &str)], most: usize) -> String {
     if assistant == Assistant::Codex {
         return files.first().map(|it| it.1.chars().take(NOTES_OF_CODEX).collect()).unwrap_or_default();
     }
-    let mut left = NOTES;
+    let mut left = most;
     let mut parts = Vec::new();
     for (title, body) in files {
         let body = units::trim(body);

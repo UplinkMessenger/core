@@ -7,7 +7,7 @@ use crate::text::{base64, units};
 /// The largest file believed: a tebibyte.
 const MOST: i64 = 1 << 40;
 /// The largest small picture kept, in bytes.
-const THUMB_MOST: usize = 18 * 1024;
+pub(super) const THUMB_MOST: usize = 18 * 1024;
 /// What a sealed chunk holds where nothing else is said.
 const CHUNK: i64 = 256 * 1024;
 

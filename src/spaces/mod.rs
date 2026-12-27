@@ -1,12 +1,16 @@
 //! What is said in a space and who may say it: messages, the packets they go in, rosters, and what each author signs.
 //! And what a device keeps of it ([`kept`]).
 mod cards;
+pub mod composer;
+pub mod feed;
+pub mod follow;
 pub(crate) mod file;
 mod kept;
 pub mod list;
 pub mod live;
 pub(crate) mod message;
 mod packets;
+pub mod pairing;
 pub mod pages;
 mod polls;
 pub mod room;

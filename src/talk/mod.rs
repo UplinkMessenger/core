@@ -5,6 +5,8 @@
 //! how it asks for [`sound`] and the [`music`] played to it; [`ringing`] what there is to answer; and [`elsewhere`] a call
 //! on another of the account's devices.
 pub mod captions;
+pub mod controls;
+pub mod preview;
 pub mod media;
 pub mod lossless;
 pub mod screen;

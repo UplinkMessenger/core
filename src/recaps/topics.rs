@@ -2,7 +2,7 @@
 //! again each time, and are not shown where they are gone, or are others now. A code to sign in with is in no topic.
 use crate::crypto::sha256;
 use crate::files::hex;
-use crate::json;
+use crate::{json, wire};
 use crate::json::{Json, Map};
 use crate::strangers::codes;
 use crate::text::units;
@@ -23,19 +23,21 @@ fn owned(it: &Json) -> Option<String> {
     it.str().map(str::to_owned)
 }
 
+wire! {
 /// Which message it is, and what it said, as hashes.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Ref {
+pub struct TopicReference {
     pub provider: String,
     pub scope: String,
     pub chat: String,
     pub message: String,
     pub at: i64,
-    revision: String,
+    pub revision: String,
     /// The same as long as it is the same message, and as long as it says the same.
     pub id: String,
     pub version: String,
 }
+}
+pub type Ref = TopicReference;
 
 /// Where a message was found. Each kind is named by what makes it the same one on another day, or on another device.
 pub enum Place<'a> {
@@ -111,7 +113,7 @@ impl Ref {
         Some(Self::new(owned(provider)?, owned(scope)?, owned(chat)?, owned(message)?, at.int()?, owned(revision)?))
     }
 
-    fn written(&self) -> Json {
+    pub(super) fn written(&self) -> Json {
         let [provider, scope, chat, message, revision] =
             [&self.provider, &self.scope, &self.chat, &self.message, &self.revision].map(|it| it.as_str());
         json!([provider, scope, chat, message, self.at, revision])
@@ -156,7 +158,7 @@ impl Topic {
         Some(Self { name: owned(it.get("name")?)?, refs, change, suggests, dismissed: dismissed.iter().filter_map(owned).collect() })
     }
 
-    fn written(&self) -> Json {
+    pub(super) fn written(&self) -> Json {
         let refs: Vec<Json> = self.refs.iter().map(Ref::written).collect();
         let mut it = Map::default();
         it.set("name", self.name.as_str());
@@ -361,8 +363,13 @@ impl Topics {
             }
         }
         let asks = |name: &str| suggest.iter().rev().find(|(one, _)| *one == name).map(|(_, on)| *on);
+        let refs = refs.into_iter().map(|(name, refs)| (name.to_owned(), refs)).collect();
+        self.join(refs, &asks, &|name, it| gone.contains(it.line(name).as_str()));
+    }
+
+    pub(super) fn join(&mut self, mut refs: Vec<(String, Vec<Ref>)>, asks: &dyn Fn(&str) -> Option<bool>, gone: &dyn Fn(&str, &Ref) -> bool) {
         for topic in &mut self.0 {
-            topic.refs.retain(|it| !gone.contains(it.line(&topic.name).as_str()));
+            topic.refs.retain(|it| !gone(&topic.name, it));
             if let Some(at) = refs.iter().position(|(name, _)| *name == topic.name) {
                 for it in refs.remove(at).1 {
                     if topic.refs.iter().all(|had| had.id != it.id) {
@@ -373,7 +380,7 @@ impl Topics {
             topic.settle();
             topic.suggests = asks(&topic.name).unwrap_or(topic.suggests);
         }
-        self.0.extend(refs.into_iter().map(|(name, refs)| Topic::named(name, refs, asks(name).unwrap_or(true))));
+        self.0.extend(refs.into_iter().map(|(name, refs)| Topic::named(&name, refs, asks(&name).unwrap_or(true))));
         self.0.retain(|topic| !topic.refs.is_empty());
     }
 }

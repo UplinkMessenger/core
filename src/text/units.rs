@@ -38,9 +38,34 @@ fn is_gap(c: char) -> bool {
     c.is_whitespace() || c == '\u{feff}'
 }
 
+/// Dart's int.tryParse with the default radix. Signed decimal or a hexadecimal bit pattern.
+pub fn integer(text: &str) -> Option<i64> {
+    let s = trim(text);
+    let raw = s.strip_prefix(['+', '-']).unwrap_or(s);
+    if let Some(hex) = raw.strip_prefix("0x").or_else(|| raw.strip_prefix("0X")) {
+        if !hex.as_bytes().first()?.is_ascii_hexdigit() {
+            return None;
+        }
+        let n = u64::from_str_radix(hex, 16).ok()? as i64;
+        return Some(if s.starts_with('-') { n.wrapping_neg() } else { n });
+    }
+    s.parse().ok()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn signed_integers_and_hexadecimal_settings() {
+        assert_eq!(integer("\u{feff}+1234\u{85}"), Some(1234));
+        assert_eq!(integer("0x1e6b"), Some(7787));
+        assert_eq!(integer("-0Xf"), Some(-15));
+        assert_eq!(integer("0xffffffffffffffff"), Some(-1));
+        assert_eq!(integer("0x+1"), None);
+        assert_eq!(integer("9223372036854775808"), None);
+        assert_eq!(integer("0x10000000000000000"), None);
+    }
 
     #[test]
     fn they_are_counted_as_dart_counts() {

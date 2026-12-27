@@ -10,6 +10,7 @@ mod answers;
 mod cards;
 mod links;
 mod reads;
+pub(crate) mod requests;
 
 use crate::text::{is_gap, units};
 use address::Address;

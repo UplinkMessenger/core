@@ -299,6 +299,12 @@ fn finish(core: &mut Core, network: &str, action: Action, said: Option<&Json>, e
             if matches!(action, Action::Name)
                 && let Some(names) = core.own_profile.directory.names.as_mut()
             {
+                if error == Some("relay") && names.failed_change(core.now) {
+                    if let Some(n) = core.own_profile.directory.changing.take() {
+                        profile_done(core, n, error, &body())
+                    }
+                    return;
+                }
                 names.heard(success, core.now);
                 if let Some(reply) = success {
                     reuse_name(core, reply)

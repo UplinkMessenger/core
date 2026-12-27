@@ -1,7 +1,8 @@
 //! What else goes with a topic, and what of it may change what was planned: found by the words, times and places in it, here on
 //! the device and by no model.
 use super::topics::{Ref, Topics, may_be_in};
-use crate::patterns;
+pub mod watch;
+use crate::{names, patterns};
 use crate::text::letters::is_word;
 use crate::text::{is_gap, small, units};
 use std::cmp::Reverse;
@@ -64,15 +65,17 @@ fn time(words: &str) -> Option<Time> {
     clock.into_iter().chain(bare).max_by_key(|(at, _)| *at).map(|(_, time)| time)
 }
 
+names! {
 /// What was changed, as far as the words tell.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Changed {
+pub enum TopicDifference {
     TimeAndPlace,
     Time,
     Place,
     Date,
     Plan,
 }
+}
+pub type Changed = TopicDifference;
 
 /// What a text says that a topic is compared by.
 struct Details {
@@ -88,8 +91,9 @@ struct Details {
 
 impl Details {
     fn of(text: &str) -> Self {
-        // One space for every gap: the patterns know no others.
-        let words = text.split(is_gap).filter(|word| !word.is_empty()).collect::<Vec<_>>().join(" ").chars().map(small).collect::<String>();
+        // The patterns only know ASCII gaps. Keep repeated spaces: the exact
+        // wording and a matched place are compared to earlier messages.
+        let words: String = text.chars().map(|c| if is_gap(c) { ' ' } else { small(c) }).collect();
         let last = |pattern: &crate::text::patterns::Pattern| pattern.all(&words).pop().map(|at| words[at].to_owned());
         let negated = NEGATED.is_in(&words);
         Self {

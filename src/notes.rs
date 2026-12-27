@@ -2,14 +2,14 @@
 mod history;
 mod lines;
 
-use crate::{calls, wire};
+use crate::{calls, names, wire};
 use history::{History, Heard};
 use crate::crypto::sha256;
 use crate::files::hex;
 use crate::json::{Json, Map};
 use crate::text::{is_gap, units};
 use crate::time::SECOND;
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 
 fn paragraphs<'a>(messages: impl Iterator<Item = &'a str>) -> String {
     let mut out = String::new();
@@ -129,75 +129,10 @@ impl Note {
     }
 }
 
-wire! {
-    pub struct NoteView {
-        pub head: Option<String>,
-        pub text: String,
-        pub history: String,
-    }
-    pub struct NoteEdit {
-        pub note: NoteView,
-        pub tell: Option<String>,
-        pub answer: Option<String>,
-        pub ask: bool,
-    }
-    pub struct NoteWaiting {
-        pub number: i64,
-        pub body: String,
-    }
-    pub struct NoteOutbox {
-        pub waiting: Vec<NoteWaiting>,
-        pub next: i64,
-        pub sending: Option<i64>,
-        pub failed: u32,
-    }
-    pub struct NoteDelivery {
-        pub outbox: NoteOutbox,
-        pub send: Option<NoteWaiting>,
-        pub retry: Option<i64>,
-    }
-    pub struct NoteOpened {
-        pub note: NoteView,
-        pub folded: Option<i64>,
-        pub outbox: NoteOutbox,
-    }
-    pub struct NoteMessage {
-        pub body: String,
-        pub at: i64,
-    }
-    pub struct NoteImport {
-        pub text: Option<String>,
-        pub id: Option<String>,
-        pub folded: Option<i64>,
-    }
-    pub struct NoteGreeting {
-        pub device: String,
-        pub head: Option<String>,
-        pub at: i64,
-    }
-    pub struct NoteRequests {
-        pub asked: Option<i64>,
-        pub failed: u32,
-        pub greeted: Vec<NoteGreeting>,
-        pub waiting: bool,
-    }
-    pub struct NoteRequest {
-        pub requests: NoteRequests,
-        pub send: Option<String>,
-        pub after: Option<i64>,
-    }
-}
-
-fn view(history: &History) -> NoteView {
-    NoteView { head: history.head.clone(), text: history.text().into(), history: history.kept().to_string() }
-}
-
-fn edited(mut history: History, heard: Heard) -> NoteEdit {
-    history.trim();
-    NoteEdit {
-        note: view(&history), tell: heard.tell.map(|v| v.to_string()), answer: heard.answer.map(|v| v.to_string()), ask: heard.ask,
-    }
-}
+const ASK: i64 = 5 * SECOND;
+const GAP: i64 = 30 * SECOND;
+const SAVE: i64 = 1500;
+const KEEP: i64 = 2 * SECOND;
 
 impl Note {
     fn outbox(&self) -> NoteOutbox {
@@ -215,90 +150,390 @@ impl Note {
     }
 }
 
-const ASK: i64 = 5 * SECOND;
-const GAP: i64 = 30 * SECOND;
+struct NoteRequest {
+    requests: NoteRequests,
+    send: Option<String>,
+    after: Option<i64>,
+}
+
+fn request(requests: NoteRequests, head: Option<&str>, device: &str, went: Option<bool>, now: i64) -> NoteRequest {
+    let mut state = requests;
+    let mut send = None;
+    let mut after = None;
+    if let Some(ok) = went {
+        if ok {
+            state.failed = 0;
+        } else {
+            state.asked = None;
+            state.failed = state.failed.saturating_add(1);
+            if state.failed <= 24 { after = Some(ASK); }
+        }
+    } else {
+        if !device.is_empty() {
+            state.greeted.retain(|g| now.saturating_sub(g.at) < GAP);
+            if state.greeted.iter().any(|g| g.device == device && g.head.as_deref() == head) {
+                return NoteRequest { requests: state, send, after };
+            }
+            if state.greeted.len() >= 64 { state.greeted.remove(0); }
+            state.greeted.push(NoteGreeting { device: device.into(), head: head.map(str::to_owned), at: now });
+            state.waiting = true;
+        }
+        let gap = if state.waiting { ASK } else { GAP };
+        let wait = state.asked.map_or(0, |at| at.saturating_add(gap).saturating_sub(now));
+        if wait > 0 {
+            after = Some(wait);
+        } else {
+            state.waiting = false;
+            state.asked = Some(now);
+            send = Some(crate::json!({"k": "q"}).and("h", head).to_string());
+        }
+    }
+    NoteRequest { requests: state, send, after }
+}
+
+names! {
+    pub enum NoteClock { Save, Keep, Ask, Tell }
+    pub enum NotePostKind { Ask, Answer, Immediate, Queued }
+}
+
+wire! {
+    pub struct NoteWaiting {
+        pub number: i64,
+        pub body: String,
+    }
+    pub struct NoteOutbox {
+        pub waiting: Vec<NoteWaiting>,
+        pub next: i64,
+        pub sending: Option<i64>,
+        pub failed: u32,
+    }
+    pub struct NoteGreeting {
+        pub device: String,
+        pub head: Option<String>,
+        pub at: i64,
+    }
+    pub struct NoteRequests {
+        pub asked: Option<i64>,
+        pub failed: u32,
+        pub greeted: Vec<NoteGreeting>,
+        pub waiting: bool,
+    }
+    pub struct NoteAnswered {
+        pub id: String,
+        pub at: i64,
+    }
+    pub struct NoteSession {
+        pub saved: NoteSaved,
+        pub editor: NoteEditor,
+    }
+    pub struct NoteEditor {
+        pub draft: Option<String>,
+        pub empty: bool,
+    }
+    pub struct NoteTyping {
+        pub editor: NoteEditor,
+        pub actions: NoteActions,
+    }
+    pub struct NoteSaved {
+        pub history: String,
+        pub head: Option<String>,
+        pub text: String,
+        pub folded: Option<i64>,
+        pub outbox: NoteOutbox,
+        pub requests: NoteRequests,
+        pub due: Option<i64>,
+        pub answered: Vec<NoteAnswered>,
+    }
+    pub struct NoteEnvelope {
+        pub message: bool,
+        pub device: String,
+    }
+    pub struct NoteMessage {
+        pub body: String,
+        pub at: i64,
+    }
+    pub struct NotePost {
+        pub kind: NotePostKind,
+        pub body: String,
+        pub keep: bool,
+        pub number: Option<i64>,
+    }
+    pub struct NoteAlarm {
+        pub clock: NoteClock,
+        pub delay: Option<i64>,
+    }
+    pub struct NoteWork {
+        pub state: NoteSession,
+        pub actions: NoteActions,
+    }
+    pub struct NoteActions {
+        pub writes: Vec<String>,
+        pub alarms: Vec<NoteAlarm>,
+        pub posts: Vec<NotePost>,
+        pub notify: u32,
+    }
+    pub struct NoteDelays {
+        pub save: i64,
+        pub ask: i64,
+        pub answer: i64,
+    }
+}
+
+impl Default for NoteRequests {
+    fn default() -> Self {
+        Self { asked: None, failed: 0, greeted: vec![], waiting: false }
+    }
+}
+
+impl Default for NoteActions {
+    fn default() -> Self {
+        Self { writes: vec![], alarms: vec![], posts: vec![], notify: 0 }
+    }
+}
+
+impl NoteActions {
+    fn alarm(&mut self, clock: NoteClock, delay: Option<i64>) {
+        self.alarms.push(NoteAlarm { clock, delay });
+    }
+
+    fn post(&mut self, kind: NotePostKind, body: String, ticket: Option<u64>) {
+        let keep = matches!(kind, NotePostKind::Immediate | NotePostKind::Queued);
+        self.posts.push(NotePost { kind, body, keep, number: ticket.map(|n| n as i64) });
+    }
+}
+
+#[derive(Default)]
+struct Document {
+    note: Note,
+    history: History,
+    typed: Option<String>,
+    requests: NoteRequests,
+    due: Option<i64>,
+    answered: HashMap<String, i64>,
+    work: NoteActions,
+}
+
+impl Document {
+    fn open(raw: &str) -> Self {
+        let note = Note::open(raw);
+        let history = History::read(&note.history);
+        Self { note, history, ..Self::default() }
+    }
+
+    fn resume(session: NoteSession) -> Self {
+        let NoteSession { saved: state, editor } = session;
+        let history = Json::read(&state.history).unwrap_or_default();
+        Self {
+            history: History::read(&history),
+            note: Note { folded: state.folded, history, ..Note::resume(state.outbox) },
+            typed: editor.draft, requests: state.requests, due: state.due,
+            answered: state.answered.into_iter().map(|row| (row.id, row.at)).collect(),
+            work: NoteActions::default(),
+        }
+    }
+
+    fn state(self) -> NoteSession {
+        let editor = NoteEditor { empty: self.empty(), draft: self.typed };
+        let saved = NoteSaved {
+            history: self.history.kept().to_string(), text: self.history.text().into(), head: self.history.head,
+            folded: self.note.folded, outbox: self.note.outbox(), requests: self.requests, due: self.due,
+            answered: self.answered.into_iter().map(|(id, at)| NoteAnswered { id, at }).collect(),
+        };
+        NoteSession { saved, editor }
+    }
+
+    fn empty(&self) -> bool {
+        self.typed.is_none() && self.history.head.is_none()
+    }
+
+    fn text(&self) -> &str {
+        self.typed.as_deref().unwrap_or_else(|| self.history.text())
+    }
+
+    fn edit(&mut self, words: String) {
+        if let Some(edit) = note_edit(self.text(), words) {
+            self.typed = edit.editor.draft;
+            self.work.alarms.extend(edit.actions.alarms);
+            self.work.notify += edit.actions.notify;
+        }
+    }
+
+    fn keep(&mut self) {
+        self.work.alarm(NoteClock::Keep, None);
+        self.note.history = self.history.kept();
+        self.work.writes.push(self.note.save());
+    }
+
+    fn flush(&mut self, now: i64) {
+        self.work.alarm(NoteClock::Save, None);
+        if let Some(text) = self.typed.take() {
+            let id = format!("s{}", hex(&crate::crypto::random::<9>()));
+            self.write(&text, now, &id);
+        }
+    }
+
+    fn write(&mut self, text: &str, at: i64, id: &str) {
+        let tell = self.history.write(text, at, id);
+        self.apply(Heard { tell, ..Heard::default() }, at);
+        self.keep();
+    }
+
+    fn fold(&mut self, messages: Vec<NoteMessage>, now: i64) {
+        let messages = messages.iter().map(|m| (m.at, m.body.as_str())).collect::<Vec<_>>();
+        let current = (!self.empty()).then(|| self.typed.as_deref().unwrap_or_else(|| self.history.text()));
+        match self.note.fold(current, &messages) {
+            Fold::Start { text, id } => self.write(&text, 0, &id),
+            Fold::Append(text) => {
+                self.edit(text);
+                self.flush(now);
+            }
+            Fold::Keep => return self.keep(),
+        }
+        self.work.notify += 1;
+    }
+
+    fn ask(&mut self, device: &str, went: Option<bool>, now: i64) {
+        let action = request(std::mem::take(&mut self.requests), self.history.head.as_deref(), device, went, now);
+        self.requests = action.requests;
+        if let Some(delay) = action.after {
+            let due = now.saturating_add(delay);
+            if self.due.is_none_or(|at| due < at) {
+                self.due = Some(due);
+                self.work.alarm(NoteClock::Ask, Some(delay));
+            }
+        }
+        if let Some(body) = action.send {
+            self.work.alarm(NoteClock::Ask, None);
+            self.due = None;
+            self.work.post(NotePostKind::Ask, body, None);
+        } else if went == Some(true) {
+            self.deliver();
+        }
+    }
+
+    fn hear(&mut self, input: &str, now: i64) {
+        let Some(body) = Json::read(input) else { return };
+        if self.typed.is_some() {
+            // A malformed message must not commit half-typed work.
+            if History::read(&self.history.kept()).hear(&body).is_none() { return; }
+            self.flush(now);
+        }
+        let before = self.history.head.clone();
+        let Some(change) = self.history.hear(&body) else { return };
+        self.apply(change, now);
+        if self.history.head != before {
+            self.work.alarm(NoteClock::Keep, Some(KEEP));
+            self.work.notify += 1;
+        }
+    }
+
+    fn apply(&mut self, change: Heard, now: i64) {
+        self.history.trim();
+        if let Some(body) = change.tell {
+            if self.note.waiting.is_empty() {
+                self.work.post(NotePostKind::Immediate, body.to_string(), None);
+            } else {
+                self.queue(body);
+            }
+        }
+        if let Some(body) = change.answer && let Some(id) = body.get_str("i") {
+            let handover = body.get("n").and_then(Json::bool) == Some(true);
+            let key = if handover { format!("n{id}") } else { id.into() };
+            self.answered.retain(|_, at| now.saturating_sub(*at) < GAP);
+            if let std::collections::hash_map::Entry::Vacant(entry) = self.answered.entry(key) {
+                entry.insert(now);
+                self.work.post(NotePostKind::Answer, body.to_string(), None);
+            }
+        }
+        if change.ask { self.ask("", None, now); }
+    }
+
+    fn queue(&mut self, body: Json) {
+        self.note.enqueue(body);
+        self.deliver();
+        self.keep();
+    }
+
+    fn deliver(&mut self) {
+        if let Some((number, body)) = self.note.send() {
+            self.work.alarm(NoteClock::Tell, None);
+            self.work.post(NotePostKind::Queued, body.to_string(), Some(number));
+        }
+    }
+
+    fn posted(&mut self, post: NotePost, went: bool, now: i64) {
+        match post.kind {
+            NotePostKind::Ask => self.ask("", Some(went), now),
+            NotePostKind::Immediate if !went => {
+                if let Some(body) = Json::read(&post.body) { self.queue(body); }
+            }
+            NotePostKind::Queued => {
+                let Some(number) = post.number else { return };
+                self.note.sent(number as u64, went, now);
+                if went { self.keep(); }
+                if let Some(at) = self.note.later {
+                    self.work.alarm(NoteClock::Tell, Some(at.saturating_sub(now)));
+                } else {
+                    self.deliver();
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+fn event(state: NoteSession, work: impl FnOnce(&mut Document)) -> NoteWork {
+    let mut doc = Document::resume(state);
+    work(&mut doc);
+    let actions = std::mem::take(&mut doc.work);
+    NoteWork { state: doc.state(), actions }
+}
 
 calls! {
     now {
-        pub fn note_open(raw: &str) -> NoteOpened {
-            let note = Note::open(raw);
-            NoteOpened { note: view(&History::read(&note.history)), folded: note.folded, outbox: note.outbox() }
+        pub fn note_kind() -> String { "note-mine".into() }
+        pub fn note_room(started: bool, own: bool, keep: bool) -> Option<String> {
+            (started && own).then(|| if keep { "kept".into() } else { "live".into() })
         }
-        pub fn note_keep(history: &str, folded: Option<i64>, outbox: NoteOutbox) -> String {
-            Note { history: Json::read(history).unwrap_or_default(), folded, ..Note::resume(outbox) }.save()
+        pub fn note_incoming(sealed: bool, own: bool, me: Option<&str>, peer: &str, kind: &str,
+            hello: &str, device: Option<&str>, declared: Option<&str>) -> Option<NoteEnvelope> {
+            if !sealed || !own || me != Some(peer) { return None; }
+            if kind == note_kind() { return Some(NoteEnvelope { message: true, device: String::new() }); }
+            (kind == hello).then(|| NoteEnvelope { message: false, device: device.or(declared).unwrap_or_default().to_owned() })
         }
-        pub fn note_write(history: &str, text: &str, at: i64, id: &str) -> NoteEdit {
-            let mut current = History::read(&Json::read(history).unwrap_or_default());
-            let tell = current.write(text, at, id);
-            edited(current, Heard { tell, ..Heard::default() })
+        pub fn note_delays() -> NoteDelays { NoteDelays { save: SAVE, ask: ASK, answer: GAP } }
+        pub fn note_open(raw: &str) -> NoteSession { Document::open(raw).state() }
+        pub fn note_paragraphs(messages: Vec<&str>) -> String { paragraphs(messages.into_iter()) }
+        /// A keystroke needs only the text and the timer. Never copy the saved history just for typing.
+        pub fn note_edit(before: &str, text: String) -> Option<NoteTyping> {
+            if before == text { return None; }
+            let mut actions = NoteActions::default();
+            actions.alarm(NoteClock::Save, Some(SAVE));
+            actions.notify = 1;
+            Some(NoteTyping { editor: NoteEditor { draft: Some(text), empty: false }, actions })
         }
-        pub fn note_receive(history: &str, message: &str) -> Option<NoteEdit> {
-            let mut current = History::read(&Json::read(history)?);
-            let heard = current.hear(&Json::read(message)?)?;
-            Some(edited(current, heard))
+        pub fn note_flush(state: NoteSession, now: i64) -> NoteWork { event(state, |doc| doc.flush(now)) }
+        pub fn note_keep(state: NoteSession) -> NoteWork { event(state, Document::keep) }
+        pub fn note_fold(state: NoteSession, messages: Vec<NoteMessage>, now: i64) -> NoteWork {
+            event(state, |doc| doc.fold(messages, now))
         }
-        pub fn note_paragraphs(messages: Vec<&str>) -> String {
-            paragraphs(messages.into_iter())
+        pub fn note_receive(state: NoteSession, message: &str, now: i64) -> NoteWork {
+            event(state, |doc| doc.hear(message, now))
         }
-        pub fn note_fold(folded: Option<i64>, text: Option<&str>, messages: Vec<NoteMessage>) -> NoteImport {
-            let mut note = Note { folded, ..Note::default() };
-            let messages = messages.iter().map(|m| (m.at, m.body.as_str())).collect::<Vec<_>>();
-            let (text, id) = match note.fold(text, &messages) {
-                Fold::Start { id, text } => (Some(text), Some(id)),
-                Fold::Append(text) => (Some(text), None),
-                Fold::Keep => (None, None),
-            };
-            NoteImport { text, id, folded: note.folded }
+        pub fn note_ask(state: NoteSession, device: &str, now: i64) -> NoteWork { event(state, |doc| doc.ask(device, None, now)) }
+        pub fn note_posted(state: NoteSession, post: NotePost, went: bool, now: i64) -> NoteWork {
+            event(state, |doc| doc.posted(post, went, now))
         }
-        pub fn note_send(outbox: NoteOutbox, body: Option<&str>, sent: Option<i64>, went: bool, now: i64) -> NoteDelivery {
-            let mut note = Note::resume(outbox);
-            if let Some(item) = body.and_then(Json::read) { note.enqueue(item); }
-            if let Some(id) = sent { note.sent(id as u64, went, now); }
-            let retry = note.later.map(|at| at.saturating_sub(now));
-            let send = if retry.is_none() {
-                note.send().map(|(id, body)| NoteWaiting { number: id as i64, body: body.to_string() })
-            } else { None };
-            NoteDelivery { outbox: note.outbox(), send, retry }
-        }
-        pub fn note_answer_key(body: &str) -> Option<String> {
-            let answer = Json::read(body)?;
-            let name = answer.get_str("i")?;
-            let handover = answer.get("n").and_then(Json::bool) == Some(true);
-            Some(if handover { format!("n{name}") } else { name.into() })
-        }
-        pub fn note_ask(requests: NoteRequests, head: Option<&str>, device: &str, went: Option<bool>, now: i64) -> NoteRequest {
-            let mut state = requests;
-            let mut send = None;
-            let mut after = None;
-            if let Some(ok) = went {
-                if ok {
-                    state.failed = 0;
-                } else {
-                    state.asked = None;
-                    state.failed = state.failed.saturating_add(1);
-                    if state.failed <= 24 { after = Some(ASK); }
+        pub fn note_alarm(state: NoteSession, clock: NoteClock, now: i64) -> NoteWork {
+            event(state, |doc| match clock {
+                NoteClock::Save => doc.flush(now),
+                NoteClock::Keep => doc.keep(),
+                NoteClock::Ask => {
+                    doc.due = None;
+                    doc.ask("", None, now);
                 }
-            } else {
-                if !device.is_empty() {
-                    state.greeted.retain(|g| now.saturating_sub(g.at) < GAP);
-                    if state.greeted.iter().any(|g| g.device == device && g.head.as_deref() == head) {
-                        return NoteRequest { requests: state, send, after };
-                    }
-                    if state.greeted.len() >= 64 { state.greeted.remove(0); }
-                    state.greeted.push(NoteGreeting { device: device.into(), head: head.map(str::to_owned), at: now });
-                    state.waiting = true;
-                }
-                let gap = if state.waiting { ASK } else { GAP };
-                let wait = state.asked.map_or(0, |at| at.saturating_add(gap).saturating_sub(now));
-                if wait > 0 {
-                    after = Some(wait);
-                } else {
-                    state.waiting = false;
-                    state.asked = Some(now);
-                    send = Some(crate::json!({"k": "q"}).and("h", head).to_string());
-                }
-            }
-            NoteRequest { requests: state, send, after }
+                NoteClock::Tell => doc.deliver(),
+            })
         }
     }
 }
@@ -307,6 +542,29 @@ calls! {
 mod tests {
     use super::*;
     use crate::json;
+
+    #[test]
+    fn unreadable_input_never_commits_a_draft() {
+        let mut session = note_open("");
+        let edit = note_edit("", "unsaved".into()).unwrap();
+        assert_eq!(edit.actions.alarms[0].delay, Some(SAVE));
+        session.editor = edit.editor;
+        let step = note_receive(session, r#"{"k":"v"}"#, 100);
+        assert!(step.actions.writes.is_empty());
+        assert_eq!(step.state.editor.draft.as_deref(), Some("unsaved"));
+    }
+
+    #[test]
+    fn an_earlier_device_wakeup_replaces_but_never_delays_a_pending_request() {
+        let sent = note_ask(note_open(""), "", 100);
+        let waiting = note_ask(sent.state, "", 100);
+        assert_eq!(waiting.state.saved.due, Some(100 + GAP));
+        let sooner = note_ask(waiting.state, "other", 101);
+        assert_eq!(sooner.state.saved.due, Some(100 + ASK));
+        let repeated = note_ask(sooner.state, "other", 102);
+        assert!(repeated.actions.alarms.is_empty());
+        assert_eq!(repeated.state.saved.due, Some(100 + ASK));
+    }
 
     #[test]
     fn migration_folds_new_messages_once() {

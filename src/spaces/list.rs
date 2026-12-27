@@ -14,6 +14,7 @@ const READ: &str = "voice_read";
 const SEEN: &str = "voice_seen";
 const LEFT: &str = "voice_left_at";
 const GONE: &str = "voice_gone";
+pub(super) const GONE_MOST: usize = 300;
 const CAME: &str = "voice_came";
 const ARCHIVED: &str = "voice_archived";
 const PEOPLE: &str = "voice_people";
@@ -195,7 +196,7 @@ impl List {
         let seen = Marks::read(&get(SEEN, false), false);
         let read = Marks::read(&get(READ, false), true);
         let mut gone = strings(&get(GONE, true));
-        gone.drain(..gone.len().saturating_sub(300));
+        gone.drain(..gone.len().saturating_sub(GONE_MOST));
         let mut left = Marks::read(&get(LEFT, false), false);
         for id in &gone {
             if left.get(id).is_none() {
@@ -235,7 +236,7 @@ impl List {
         self.left.leave(seed, now, when, self.came.get(seed).unwrap_or(0), mine);
         set(&mut self.gone, seed, false);
         self.gone.push(seed.into());
-        if self.gone.len() > 300 {
+        if self.gone.len() > GONE_MOST {
             self.gone.remove(0);
         }
         self.own.retain(|c| c.seed != seed);

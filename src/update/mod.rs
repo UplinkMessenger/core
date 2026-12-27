@@ -1,6 +1,7 @@
 //! An update put together from the package already here, of which only the changed pieces are fetched. A map (UCMAP01)
 //! says what pieces a package has. The core checks the feed and plans the transfer. The host fetches the bytes and
 //! performs platform verification on the assembled package before installing it.
+pub(crate) mod desktop;
 pub(crate) mod plan;
 use crate::calls;
 use crate::calls::Refusal;

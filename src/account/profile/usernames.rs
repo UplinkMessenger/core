@@ -248,6 +248,17 @@ impl Usernames {
         false
     }
 
+    /// The directory gave an explicit error for a manual claim or release.
+    /// Leave the name as it was and let the caller pass on the full reply.
+    /// An earlier question about the old name is still only a best-effort read.
+    pub(crate) fn failed_change(&mut self, now: i64) -> bool {
+        if !matches!(self.steps.front(), Some(Step::Left(..))) {
+            return false;
+        }
+        self.end(now);
+        true
+    }
+
     /// The relay's answer to what was asked last.
     pub fn heard(&mut self, answer: Option<&Json>, now: i64) {
         let is_ok = answer.is_some_and(|it| it.get("ok").and_then(Json::bool) == Some(true));

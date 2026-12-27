@@ -9,7 +9,7 @@ use std::path::Path;
 
 const BLOCK: i64 = 4 << 20;
 const MINIMUM: i64 = 1 << 20;
-const FEED_MAX: usize = 64 << 10;
+pub(super) const FEED_MAX: usize = 64 << 10;
 
 wire! {
     pub struct UpdateFile {

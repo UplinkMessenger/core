@@ -1,0 +1,125 @@
+//! Service request scheduling. Handles for timers, HTTP and pending futures
+//! live on the device. A grant passes directly to the oldest waiting handle.
+use crate::text::units;
+use crate::time::{MINUTE, SECOND};
+use crate::{calls, wire};
+
+wire! {
+    pub struct WorkEndpoint {pub host:String,pub header:String,pub prefix:String,pub version:Option<String>}
+    pub struct WorkGate {pub occupied:u32,pub first:u32,pub next:u32}
+    pub struct WorkPermit {pub gate:WorkGate,pub wait:Option<u32>,pub wake:Option<u32>}
+    pub struct WorkMemo {pub reuse:bool,pub discard:Option<String>,pub until:i64}
+    pub struct WorkNetwork {pub timeout:i64,pub socket:i64,pub maximum:i64,pub accept:String,pub agent:String}
+}
+
+fn permit(gate: Option<WorkGate>, limit: u32, finished: bool) -> WorkPermit {
+    let mut gate = gate.unwrap_or(WorkGate { occupied: 0, first: 0, next: 0 });
+    let mut wait = None;
+    let mut wake = None;
+    if finished {
+        if gate.first != gate.next {
+            wake = Some(gate.first);
+            gate.first = gate.first.wrapping_add(1);
+        } else {
+            gate.occupied = gate.occupied.saturating_sub(1);
+        }
+    } else if gate.occupied >= limit {
+        wait = Some(gate.next);
+        gate.next = gate.next.wrapping_add(1);
+    } else {
+        gate.occupied += 1;
+    }
+    WorkPermit { gate, wait, wake }
+}
+
+fn memo(at: i64, until: Option<i64>, size: u32, first: Option<String>) -> WorkMemo {
+    if let Some(until) = until.filter(|u| at < *u) {
+        return WorkMemo { reuse: true, discard: None, until };
+    }
+    WorkMemo { reuse: false, discard: if size >= 40 { first } else { None }, until: at.saturating_add(10 * MINUTE * 1000) }
+}
+
+calls! {
+    now {
+        pub fn work_permit(state:Option<WorkGate>,limit:u32,finished:bool)->WorkPermit {permit(state,limit,finished)}
+        /// Times are in microseconds, matching the native clock of the original requests.
+        pub fn work_memo(at:i64,until:Option<i64>,size:u32,first:Option<String>)->WorkMemo {memo(at,until,size,first)}
+        /// Only the request shape crosses here. The credential stays with the device.
+        pub fn work_endpoint(service:&str)->Option<WorkEndpoint>{
+            let host=match service{
+                "sentry"=>"sentry.io","expo"=>"api.expo.dev","notion"=>"api.notion.com",
+                "linear"=>"api.linear.app","figma"=>"api.figma.com","vercel"=>"api.vercel.com",_=>return None
+            };
+            let header=if service=="figma"{"X-Figma-Token"}else{"Authorization"};
+            let prefix=if matches!(service,"figma"|"linear"){""}else{"Bearer "};
+            let version=(service=="notion").then(||"2025-09-03".into());
+            Some(WorkEndpoint{host:host.into(),header:header.into(),prefix:prefix.into(),version})
+        }
+        pub fn work_network()->WorkNetwork {
+            WorkNetwork{timeout:20*SECOND,socket:15*SECOND,maximum:4<<20,accept:"application/json".into(),agent:"Uplink".into()}
+        }
+        pub fn work_retry_seconds(value:&str)->Option<i64>{
+            units::integer(value)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::json::Json;
+    #[test]
+    fn dart_permits_transfer_in_order() {
+        let recorded = Json::read(include_str!("../../vectors/work_device_v1.json")).unwrap();
+        let mut schedule = Vec::new();
+        let mut gate = None;
+        let mut queue = std::collections::HashMap::new();
+        for i in 0..5 {
+            let p = permit(gate, 2, false);
+            gate = Some(p.gate);
+            if let Some(t) = p.wait {
+                queue.insert(t, i);
+            } else {
+                schedule.push(crate::json!(["enter", i]));
+            }
+        }
+        for i in [1, 0, 3, 2, 4] {
+            schedule.push(crate::json!(["leave", i]));
+            let p = permit(gate, 2, true);
+            gate = Some(p.gate);
+            if let Some(t) = p.wake {
+                schedule.push(crate::json!(["enter", queue.remove(&t).unwrap()]));
+            }
+        }
+        assert_eq!(schedule, &recorded.list().unwrap()[..10]);
+        assert_eq!(gate.unwrap().occupied, 0);
+        assert!(queue.is_empty());
+    }
+    #[test]
+    fn recorded_service_requests() {
+        let recorded = Json::read(include_str!("../../vectors/work_device_v1.json")).unwrap();
+        let rows = recorded.list().unwrap();
+        for entry in &rows[rows.len() - 6..] {
+            let r = entry.list().unwrap();
+            let endpoint = work_endpoint(r[0].str().unwrap()).unwrap();
+            assert_eq!(Some(endpoint.host.as_str()), r[1].str());
+            let mut headers = crate::json::Map::default();
+            headers.set(&endpoint.header, format!("{}sample", endpoint.prefix));
+            if let Some(v) = endpoint.version {
+                headers.set("Notion-Version", v);
+            }
+            assert_eq!(Json::Map(headers), r[2]);
+        }
+        assert!(work_endpoint("unknown").is_none());
+    }
+    #[test]
+    fn memo_boundary_and_expiry() {
+        let choice = memo(10, None, 40, Some("oldest".into()));
+        assert_eq!(choice.discard.as_deref(), Some("oldest"));
+        assert_eq!(choice.until, 600_000_010);
+        assert!(memo(choice.until - 1, Some(choice.until), 40, None).reuse);
+        assert!(!memo(choice.until, Some(choice.until), 40, None).reuse);
+        assert_eq!(work_retry_seconds("  +12 "), Some(12));
+        assert_eq!(work_retry_seconds("none"), None);
+    }
+}

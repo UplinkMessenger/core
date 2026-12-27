@@ -1,6 +1,7 @@
 //! A Discord server as channels to choose from, then as a circle and a report of what had no place.
 mod archive;
 mod engine;
+pub(crate) mod helper;
 pub use engine::{CALLS, CloneTask, Copies};
 mod plan;
 mod roles;

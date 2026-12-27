@@ -65,6 +65,10 @@ wire! {
         pub stats: super::models::AssistantStats,
         pub reset: bool,
         pub rows: Vec<AssistantRow>,
+        /// Only when the message order changed. State-only updates do not repeat it.
+        pub order: Option<Vec<String>>,
+        /// Sorted waiting timestamps, for queue positions in the composer.
+        pub waiting: Vec<i64>,
         pub unread: u32,
         pub asking: u32,
         pub working: u32,
@@ -548,7 +552,9 @@ calls! {
                 Line::Said(text) => (0,0,Some(text)),
                 Line::Nothing => (0,0,None),
             };
-            Some(AssistantRows { stats:super::models::stats(chat), reset, rows, unread: listed.unread as u32, asking, working, said })
+            let order=(reset||!chat.changed_messages.is_empty()).then(||chat.messages().iter().map(|m|m.id.clone()).collect());
+            let waiting=chat.tasks().filter(|m|chat.status(&m.id)==TaskStatus::Waiting).map(|m|m.at).collect();
+            Some(AssistantRows { stats:super::models::stats(chat), reset, rows, order, waiting, unread: listed.unread as u32, asking, working, said })
         }
     }
 }

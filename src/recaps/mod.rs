@@ -14,8 +14,10 @@ mod outside;
 pub mod front;
 pub mod kept;
 pub mod layout;
+pub mod maps;
 pub mod pages;
 pub mod launcher;
+pub mod quotes;
 pub mod requests;
 pub mod rows;
 pub mod history;
@@ -24,6 +26,7 @@ pub mod sections;
 pub mod shown;
 pub mod suggest;
 pub mod topics;
+pub mod warm;
 pub mod week;
 pub mod widgets;
 

@@ -12,7 +12,7 @@ mod here;
 mod outside;
 mod rights;
 mod run;
-mod say;
+pub(super) mod say;
 pub(crate) mod shown;
 #[cfg(test)]
 mod tests;

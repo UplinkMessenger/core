@@ -8,18 +8,18 @@ use std::collections::{HashMap, VecDeque};
 pub const FEWEST: usize = 12;
 /// How many of a chat's messages are read for it, and how many of its threads have one too.
 pub const NEWEST: usize = 400;
-const THREADS: usize = 2;
+pub(super) const THREADS: usize = 2;
 /// How many chats at once: on a phone only what is in view, on a computer what may be next too.
-const PHONE: usize = 4;
-const LINKED: usize = 16;
-const JOINED: usize = 4;
-const EACH: usize = 12;
-const SPACES: usize = 8;
+pub(super) const PHONE: usize = 4;
+pub(super) const LINKED: usize = 16;
+pub(super) const JOINED: usize = 4;
+pub(super) const EACH: usize = 12;
+pub(super) const SPACES: usize = 8;
 /// How many chats are remembered to be in view.
-const VIEW: usize = 10;
+pub(super) const VIEW: usize = 10;
 /// A chat's history is asked for once in this time, and one chat's a second.
-const AGAIN: i64 = 15 * MINUTE;
-const APART: i64 = 1_000;
+pub(super) const AGAIN: i64 = 15 * MINUTE;
+pub(super) const APART: i64 = 1_000;
 
 /// What stands against reading a chat for the person where they did not open it. Any of it does.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
