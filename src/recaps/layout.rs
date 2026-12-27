@@ -12,7 +12,7 @@ const NARROWEST: i64 = 3;
 const FEEDS: usize = 12;
 
 /// Every kind of part: its name, its usual width and height, and the least height it is drawn in.
-const PARTS: [(&str, i64, i64, i64); 29] = [
+pub(super) const PARTS: [(&str, i64, i64, i64); 29] = [
     ("brief", 7, 6, 5),
     ("mentions", 5, 6, 4),
     ("unread", 4, 5, 4),

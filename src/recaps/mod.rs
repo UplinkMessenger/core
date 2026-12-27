@@ -5,6 +5,7 @@
 #![allow(dead_code)] // until the app asks it
 pub mod ahead;
 pub mod asked;
+pub mod dashboard;
 #[cfg(not(target_family = "wasm"))]
 pub mod database;
 pub mod day;
