@@ -99,6 +99,15 @@ fn grants(raw: &str) -> Option<Map> {
     grants.0.iter().all(|(_, s)| s.str().is_some()).then_some(grants)
 }
 
+fn attachment(kind: PictureKind, bytes: [u8; 12]) -> String {
+    let prefix = match kind {
+        PictureKind::Image => "mcp-image",
+        PictureKind::Sticker => "ghost-sticker-mcp-sticker",
+        PictureKind::Reaction => "ghost-sticker-mcp-reaction",
+    };
+    format!("{prefix}-{}.png", crate::files::hex(&bytes))
+}
+
 fn frame(kind: PictureFrameKind, id: Option<i64>, body: Option<&Json>) -> PictureFrame {
     PictureFrame { kind, id, text: body.map(ToString::to_string).unwrap_or_default() }
 }
@@ -227,6 +236,10 @@ calls! {
             it
         }
         /// Timeouts in seconds, and byte ceilings before and after decoding.
+        /// Attachment readers distinguish a sticker or reaction by this name.
+        pub fn picture_attachment(kind: PictureKind) -> String {
+            attachment(kind, crate::crypto::random())
+        }
         pub fn picture_limits()->AssistantPictureLimits{limits()}
         pub fn picture_callback_url(service:PictureService)->String{format!("http://{}/{}/callback",pictures::HERE,service.name)}
         /// Size is bounded on both axes and by pixel count before a codec is instantiated.
@@ -409,6 +422,18 @@ mod second_pass_blends {
         assert_eq!(picture_save(&left, "access", None).as_deref(), Some(""));
         assert!(picture_save("broken", "a", None).is_none());
         assert!(picture_direct(" via-codex ").is_none());
+    }
+    #[test]
+    fn recorded_picture_attachment_names() {
+        let cases = Json::read(include_str!("../../../vectors/picture_attachment_v9.json")).unwrap();
+        for row in cases.list().unwrap() {
+            let r = row.list().unwrap();
+            let kind = PictureKind::named(r[0].str().unwrap()).unwrap();
+            let name = attachment(kind, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 173, 255]);
+            assert_eq!(Some(name.as_str()), r[1].str());
+            let sticker = crate::shared_files::screen::files_sticker(&name);
+            assert_eq!(sticker.as_deref(), r[0].str().filter(|_| kind != PictureKind::Image));
+        }
     }
     #[test]
     fn recorded_sizes_frames_and_tools_match_dart() {

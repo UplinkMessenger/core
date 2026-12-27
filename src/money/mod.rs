@@ -9,6 +9,7 @@ pub mod cards;
 pub mod catalog;
 pub mod chain;
 pub mod connect;
+pub mod drawer;
 pub mod gifts;
 pub mod holders;
 pub mod names;

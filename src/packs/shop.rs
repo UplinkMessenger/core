@@ -20,6 +20,8 @@ wire! {
         pub wait:i64,
     }
     pub struct MarketFailure {
+        pub relay:bool,
+        pub status:u32,
         pub code:String,
         pub words:String,
         pub issues:String,
@@ -33,6 +35,7 @@ wire! {
 
     pub struct MarketPlan {
         pub hashes: Vec<String>,
+        pub workers: u32,
         pub omitted: Vec<MarketOmitted>,
         pub verified: Vec<String>,
         pub checked: u32,
@@ -146,7 +149,14 @@ calls! {
                 Ok(asks::Answer::Same) => response.same = true,
                 Ok(asks::Answer::File(_)) => (),
                 Ok(asks::Answer::Said(data)) => response.said = Some(super::models::response(op,data).to_string()),
-                Err(no) => response.failure = Some(MarketFailure { code: no.code, words: no.words, issues: Json::List(no.issues).to_string() }),
+                Err(no) => {
+                    let status = match (no.relay, no.code.as_str()) {
+                        (false, "too_large") => 0,
+                        (false, "review_denied") => 403,
+                        _ => status,
+                    };
+                    response.failure = Some(MarketFailure { relay: no.relay, status, code: no.code, words: no.words, issues: Json::List(no.issues).to_string() });
+                }
             }
             response
         }
@@ -192,7 +202,8 @@ calls! {
             packs.store.pending = hashes.len() as u32;
             packs.store.fetching = hashes.iter().cloned().collect();
             packs.market = market;
-            MarketPlan { hashes, omitted, verified, checked, problem }
+            let workers = super::market_device::market_workers(packs.store.pending);
+            MarketPlan { hashes, workers, omitted, verified, checked, problem }
         }
         /// Whether this package belongs on the shelf and in the cache.
         pub fn market_take(core: &mut Core, sha256: &str, package: Option<&[u8]>) -> bool {

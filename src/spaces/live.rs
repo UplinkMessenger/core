@@ -510,6 +510,14 @@ calls! {
                 body: body.into(),
             })
         }
+        /// Skip the poll lookup entirely while the room is loading its history.
+        pub fn space_gathering_scan(reached: bool, history: bool, empty: bool) -> bool {
+            reached && !history && !empty
+        }
+        /// Avoid reading the full roster or the device record for expired gatherings.
+        pub fn space_gathering_key(room: &str, now: i64, deadlines: Vec<i64>) -> Option<String> {
+            deadlines.into_iter().any(|end| end > now).then(|| format!("gatherings_{room}"))
+        }
         /// Mark a gathering seen even when its notification is suppressed.
         pub fn space_gathering_alerts(input: GatheringAlertsInput) -> SpaceAlerts {
             let GatheringAlertsInput { now, kept, room, space, circle, voice, on, showing, snoozed, in_call, goals } = input;
@@ -543,6 +551,27 @@ calls! {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn recorded_gathering_lookup_and_expiry() {
+        // v0.16.6 GatheringAlerts.changed, including whether gatheringPolls was called.
+        let cases = Json::read(include_str!("../../vectors/gathering_scan_v0166.json")).unwrap();
+        let mut rows = cases.list().unwrap().iter();
+        for reached in [false, true] {
+            for history in [false, true] {
+                for empty in [false, true] {
+                    for ends in [&[][..], &[99], &[100], &[101], &[99, 101], &[101, 100]] {
+                        let row = rows.next().unwrap().list().unwrap();
+                        let scan = space_gathering_scan(reached, history, empty);
+                        let key = if scan { space_gathering_key("x-💬", 100, ends.to_vec()) } else { None };
+                        assert_eq!(Some(scan), row[0].bool());
+                        assert_eq!(key.as_deref(), row[1].str());
+                    }
+                }
+            }
+        }
+        assert!(rows.next().is_none());
+    }
+
     #[test]
     fn invite_as_reviewed() {
         let guests = vec![

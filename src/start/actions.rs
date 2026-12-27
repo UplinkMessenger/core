@@ -8,6 +8,11 @@ names! {
     pub enum PageIntro { Next, Stop, Show }
 }
 wire! {
+    pub struct PageDraftPlace<'a> {
+        pub room: &'a str,
+        pub actor: &'a str,
+        pub thread: Option<&'a str>,
+    }
     pub struct PageComposerInput<'a> {
         pub text: &'a str,
         pub editing: bool,
@@ -255,8 +260,14 @@ calls! {
         pub fn page_floor_refresh() -> i64 {
             crate::time::MINUTE
         }
-        pub fn page_floor_restore(sent: bool, empty: bool) -> bool {
-            !sent && empty
+        /// Thread roots are local to the conversation and the signed-in person.
+        pub fn page_draft_change(before: PageDraftPlace, after: PageDraftPlace) -> bool {
+            before != after
+        }
+        /// A failed asynchronous send may restore only its original untouched
+        /// editor. Switching conversations or submitting again supersedes it.
+        pub fn page_floor_restore(sent: bool, empty: bool, submitted: i64, current: i64) -> bool {
+            !sent && empty && submitted == current
         }
         pub fn page_call_list(people: Vec<PageCallMember>) -> PageCallList {
             let mut view = PageCallList { others: vec![], videos: vec![], count: 0 };

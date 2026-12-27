@@ -16,9 +16,12 @@ wire! {
         pub admins_only: bool,
         pub writers: SpaceWriters,
         pub guarded: bool,
+        pub room_writes: bool,
     }
     pub struct CircleChannelRules {
         pub allowed: u32,
+        pub write: bool,
+        pub attach: bool,
         pub slow: i64,
         pub read_only: bool,
         pub admins_only: bool,
@@ -65,8 +68,13 @@ calls! {
         /// A space manager is exempt from slow mode. A blend has its own moderation.
         pub fn circle_channel_rules(view: CircleChannelView) -> CircleChannelRules {
             let rights = view.rights.map_or(Rights::ALL, Rights::of_bits);
+            // A files list may allow uploads independently. Sending one in
+            // chat also needs the roster's permission for this thread.
+            let write = view.room_writes && rights.has(CircleRight::Write);
             CircleChannelRules {
                 allowed: rights.bits(),
+                write,
+                attach: write && rights.has(CircleRight::Files),
                 slow: if rights.has(CircleRight::Spaces) { 0 } else { view.slow },
                 read_only: !view.blend && view.read_only,
                 admins_only: !view.blend && view.admins_only,
@@ -104,7 +112,7 @@ calls! {
             let mut seen: HashSet<_> = done.into_iter().collect();
             let newly_told = answer.split(' ').filter(|seed| !seed.is_empty() && seen.insert(*seed)).map(str::to_owned).collect();
             let told = circles.iter().filter(|seed| seen.contains(**seed)).count();
-            CircleMoveProgress { newly_told, told: told as u32, total: circles.len() as u32, complete: seen.len() >= circles.len() }
+            CircleMoveProgress { newly_told, told: told as u32, total: circles.len() as u32, complete: told == circles.len() }
         }
         /// Preserve the order of asks in the account feed.
         pub fn circle_ask_rows(seed: &str, circles: Vec<&str>) -> Vec<u32> {
@@ -140,6 +148,38 @@ mod tests {
         assert_eq!(circle_post_route(true, false, false, Some(8)).at, None);
     }
     #[test]
+    fn roster_and_role_intersection_and_handover_completion_match_release() {
+        let recorded: Value = serde_json::from_str(include_str!("../../vectors/rooms_access_v1.json")).unwrap();
+        for row in recorded["compose"].as_array().unwrap() {
+            let b = |i: usize| row[i].as_bool().unwrap();
+            let mut rights = vec![];
+            if b(1) {
+                rights.push(CircleRight::Write);
+            }
+            if b(2) {
+                rights.push(CircleRight::Files);
+            }
+            let view = circle_channel_rules(CircleChannelView {
+                room_writes: b(0),
+                rights: Some(Rights::of(&rights).bits()),
+                blend: false,
+                slow: 0,
+                read_only: false,
+                admins_only: false,
+                writers: SpaceWriters::Both,
+                guarded: false,
+            });
+            assert_eq!((view.write, view.attach), (b(3), b(4)));
+        }
+        for row in recorded["steps"].as_array().unwrap() {
+            let done = row[0].as_array().unwrap().iter().map(|seed| seed.as_str().unwrap()).collect();
+            let step = circle_move_progress(vec!["near", "far"], done, row[1].as_str().unwrap());
+            assert_eq!(row[2], step.told);
+            assert_eq!(row[3], step.complete);
+        }
+    }
+
+    #[test]
     fn circle_adapter_matches_dart() {
         let old: Value = serde_json::from_str(include_str!("../../vectors/circle_adapter_dart.json")).unwrap();
         for row in old["space"].as_array().unwrap() {
@@ -152,6 +192,7 @@ mod tests {
                 read_only: b(3),
                 admins_only: true,
                 guarded: false,
+                room_writes: false,
             });
             assert_eq!(json!([view.slow, view.read_only, view.admins_only, view.writers as u8]), json!(&row.as_array().unwrap()[4..]));
         }

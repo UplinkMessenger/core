@@ -1,6 +1,12 @@
 //! The form's running checks, submission groups, and moderator actions.
 //! The app owns the pending HTTP futures and the text fields.
-use super::{author::author_version, names::version, words::is_plain};
+use super::{
+    author::author_version,
+    browse::{ShelfConsent, plugin_consent},
+    device::{PluginDisclosure, plugin_disclosed},
+    names::version,
+    words::is_plain,
+};
 use crate::{calls, text::units, wire};
 use std::collections::{HashMap, HashSet};
 
@@ -43,6 +49,11 @@ wire! {
         pub extra:bool,
         pub tabs:u32,
         pub kinds:u32,
+    }
+    pub struct AuthorTally {
+        pub updated: u32,
+        pub first_failure: Option<u32>,
+        pub more: u32,
     }
     pub struct AuthorUpdates {
         pub quiet:Vec<u32>,
@@ -195,6 +206,18 @@ calls! {
                 tabs,kinds:rows.len() as u32-tabs,
             }
         }
+        /// Compare the same wording saved with a developer installation.
+        pub fn author_consent(reaches:Vec<PluginDisclosure>,adds:Vec<String>,previous:Vec<String>)->ShelfConsent{
+            plugin_consent(plugin_disclosed(reaches,vec![]),adds,previous)
+        }
+        /// Report the first failure in attempted order even when later updates succeeded.
+        pub fn author_tally(success:Vec<bool>)->AuthorTally{
+            let mut failed = success.iter().enumerate().filter_map(|(i,&ok)| (!ok).then_some(i as u32));
+            let first_failure = failed.next();
+            let more = failed.count() as u32;
+            let updated = success.len() as u32 - more - u32::from(first_failure.is_some());
+            AuthorTally { updated, first_failure, more }
+        }
         pub fn author_updates(query:&str,ask:Vec<bool>)->AuthorUpdates{
             let quiet:Vec<_>=ask.iter().enumerate().filter_map(|(i,&a)|(!a).then_some(i as u32)).collect();
             let offer=units::trim(query).is_empty()&&ask.len()>1&&!quiet.is_empty();
@@ -263,6 +286,26 @@ wire! {
 mod tests {
     use super::*;
     use crate::{json, json::Json};
+
+    #[test]
+    fn recorded_disclosures_and_update_results() {
+        let cases: serde_json::Value = serde_json::from_str(include_str!("../../vectors/market_review_v9.json")).unwrap();
+        for r in cases["bulk"].as_array().unwrap() {
+            let tally = author_tally(serde_json::from_value(r[0].clone()).unwrap());
+            assert_eq!(serde_json::json!(tally.updated), r[1]);
+            assert_eq!(serde_json::json!(tally.first_failure), r[2]);
+            assert_eq!(serde_json::json!(tally.more), r[3]);
+        }
+        for r in cases["consent"].as_array().unwrap() {
+            let reaches = vec![
+                PluginDisclosure { label: "Read".into(), hint: r[0].as_str().map(String::from) },
+                PluginDisclosure { label: "All".into(), hint: None },
+            ];
+            let result = author_consent(reaches, vec!["Setting".into(), "Other".into()], serde_json::from_value(r[1].clone()).unwrap());
+            assert_eq!(serde_json::json!(result.reaches), r[2]);
+            assert_eq!(serde_json::json!(result.adds), r[3]);
+        }
+    }
 
     #[test]
     fn released_author_panel() {

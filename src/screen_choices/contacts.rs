@@ -1,10 +1,26 @@
 //! Contact views and the decisions behind introductions, invites and badge rows.
+use super::gates::ScreenBadgeCache;
 use crate::me::rules::{profile_notes, profile_score};
 use crate::text::{base64, units};
 use crate::{calls, wire};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 wire! {
+    pub struct ScreenContactMenu {
+        pub copy: Option<String>,
+        pub username: Option<String>,
+        pub block_number: bool,
+    }
+    pub struct ScreenBadgeList { pub key: String, pub badges: Vec<String> }
+    pub struct ScreenBadgePick { pub key: String, pub badge: String }
+    pub struct ScreenBadgeReply {
+        pub ids: Vec<String>,
+        pub names: Vec<String>,
+        pub by_id: Vec<ScreenBadgeList>,
+        pub by_name: Vec<ScreenBadgeList>,
+        pub show_by_id: Vec<ScreenBadgePick>,
+        pub show_by_name: Vec<ScreenBadgePick>,
+    }
     pub struct ScreenContact {pub friend:bool,pub in_phone:bool,pub routes:Vec<String>}
     pub struct ScreenContactRow {pub person:u32,pub route:Option<u32>}
     pub struct ScreenContactSection {pub id:String,pub rows:Vec<ScreenContactRow>}
@@ -45,6 +61,37 @@ calls! {
     now {
         pub fn screen_routes(person:ScreenContact,filter:&str,phone:bool)->Vec<u32>{
             routes(&person,filter,phone)
+        }
+        /// A username is blocked as a friend. Only telephone numbers go to the device's block list.
+        pub fn screen_contact_menu(number: Option<&str>, can_block: bool) -> ScreenContactMenu {
+            let copy = number.filter(|s| !s.is_empty());
+            let username = copy.filter(|s| s.starts_with('@'));
+            ScreenContactMenu {
+                copy: copy.map(str::to_owned), username: username.map(str::to_owned),
+                block_number: can_block && copy.is_some() && username.is_none(),
+            }
+        }
+        /// Update only the entries requested. A missing reply clears any previous
+        /// grants and showcase. The legacy case fallback only applied to badges.
+        pub fn screen_badge_batch(reply: ScreenBadgeReply) -> Vec<ScreenBadgeCache> {
+            let groups = [
+                ("i", reply.ids, reply.by_id, reply.show_by_id),
+                ("u", reply.names, reply.by_name, reply.show_by_name),
+            ];
+            let mut updates = vec![];
+            for (prefix, keys, lists, choices) in groups {
+                let badges: HashMap<_, _> = lists.into_iter().map(|it| (it.key, it.badges)).collect();
+                let shown: HashMap<_, _> = choices.into_iter().map(|it| (it.key, it.badge)).collect();
+                for raw in keys {
+                    let key = if prefix == "u" { raw.chars().map(crate::text::small).collect() } else { raw.clone() };
+                    updates.push(ScreenBadgeCache {
+                        key: format!("{prefix}:{key}"),
+                        badges: badges.get(&key).or_else(|| badges.get(&raw)).cloned().unwrap_or_default(),
+                        shown: shown.get(&key).cloned(),
+                    });
+                }
+            }
+            updates
         }
         pub fn screen_contact_view(view:&str)->String{
             match view{"cards"|"networks"=>view.into(),_=>"directory".into()}
@@ -202,6 +249,39 @@ calls! {
 mod tests {
     use super::*;
     use crate::json::Json;
+    #[test]
+    fn contact_actions_and_badge_assignments_match_release() {
+        let old: serde_json::Value = serde_json::from_str(include_str!("../../vectors/rooms_contacts_v1.json")).unwrap();
+        for row in old["menus"].as_array().unwrap() {
+            let person =
+                ScreenContact { friend: row[0].as_bool().unwrap(), in_phone: false, routes: vec!["chat".into(), "phone".into(), "other".into()] };
+            let ways = screen_routes(person, "all", row[1].as_bool().unwrap());
+            let menu = screen_contact_menu(row[3].as_str(), row[2].as_bool().unwrap());
+            assert_eq!(row[4], serde_json::json!(ways));
+            assert_eq!(row[5].as_str(), menu.copy.as_deref());
+            assert_eq!(row[6].as_str(), menu.username.as_deref());
+            assert_eq!(row[7], menu.block_number);
+        }
+        let list = |key: &str, values: &[&str]| ScreenBadgeList { key: key.into(), badges: values.iter().map(|s| s.to_string()).collect() };
+        let pick = |key: &str, value: &str| ScreenBadgePick { key: key.into(), badge: value.into() };
+        let rows = screen_badge_batch(ScreenBadgeReply {
+            ids: vec!["A".into(), "b".into()],
+            names: vec!["Kai".into(), "Jan".into(), "Bea".into(), "C".into()],
+            by_id: vec![list("A", &["alpha"]), list("a", &["team"]), list("extra", &["helper"])],
+            by_name: vec![
+                list("kai", &["alpha", "bughunter"]),
+                list("Kai", &["team"]),
+                list("Jan", &["founder"]),
+                list("bea", &[]),
+                list("Bea", &["team"]),
+            ],
+            show_by_id: vec![pick("A", "alpha")],
+            show_by_name: vec![pick("kai", "alpha"), pick("Jan", "founder")],
+        });
+        let actual: Vec<_> = rows.into_iter().map(|it| serde_json::json!([it.key, it.badges, it.shown])).collect();
+        assert_eq!(old["badges"], serde_json::json!(actual));
+    }
+
     #[test]
     fn screen_contacts_dart_answers() {
         let answers = Json::read(include_str!("../../vectors/contact_choices_v3.json")).unwrap();

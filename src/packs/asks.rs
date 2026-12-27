@@ -122,6 +122,8 @@ pub enum Answer {
 /// Why not: the relay's code and its words, or `unreachable`, `too_large` and `review_denied`.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct No {
+    /// Whether the relay supplied this refusal rather than a local protocol check.
+    pub relay: bool,
     pub code: String,
     pub words: String,
     /// What is wrong with a package, as the relay says it.
@@ -314,7 +316,7 @@ impl Ask {
 
 impl MarketOp {
     /// The method and the address after the marketplace's own; none where a name in it has not the form such names have.
-    fn route(self, id: &str, n: u32) -> Option<(&'static str, String)> {
+    pub(super) fn route(self, id: &str, n: u32) -> Option<(&'static str, String)> {
         let one = |of: &str, id: &str, length| is_hex(id, length).then(|| format!("/{of}/{id}"));
         let plugin = |id: &str, what: &str| is_id(id).then(|| format!("/plugins/{id}/{what}"));
         Some(match self {
@@ -401,7 +403,9 @@ impl MarketOp {
             (_, 200) if is_file => return Ok(Answer::File(body)),
             _ => {}
         }
-        let said = std::str::from_utf8(&body).ok().and_then(Json::read);
+        // Dart utf8.decode removes one initial BOM. Size checks still use the received bytes.
+        let raw = body.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&body);
+        let said = std::str::from_utf8(raw).ok().and_then(Json::read);
         let Some(Json::Map(said)) = said else { return Err(no("unreachable")) };
         if said.get("ok") != Some(&Json::Bool(true)) {
             let text = |name| said.get(name).and_then(Json::text).unwrap_or_default().into_owned();
@@ -410,6 +414,7 @@ impl MarketOp {
             return Err(match text("error") {
                 code if code == "not_admin" && is_review && !is_persons => no("review_denied"),
                 code => No {
+                    relay: true,
                     code: if code.is_empty() { "broken".into() } else { code },
                     words: text("message"),
                     issues: said.get("issues").and_then(Json::list).unwrap_or_default().iter().filter(|it| it.map().is_some()).cloned().collect(),

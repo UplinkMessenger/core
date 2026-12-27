@@ -95,11 +95,14 @@ wire! {
         pub address: String,
         pub problem: Option<String>,
     }
+    /// Parsed fields are diagnostic only when a problem is present.
     pub struct ProfileProof {
         pub problem: Option<String>,
-        pub key: Vec<u8>,
+        pub bad_line: Option<String>,
+        pub did: String,
+        pub key: Option<Vec<u8>>,
         pub words: String,
-        pub at: i64,
+        pub at: Option<i64>,
     }
     pub struct ProfileNote {
         pub at: f64,
@@ -503,8 +506,19 @@ calls! {
         }
         pub fn profile_check(text: &str) -> ProfileProof {
             match proof::check(text) {
-                Ok(it) => ProfileProof { problem: None, key: it.key.into(), words: it.words, at: it.at },
-                Err(reason) => ProfileProof { problem: Some(format!("{reason:?}")), key: vec![], words: String::new(), at: 0 },
+                Ok(it) => ProfileProof {
+                    problem: None, bad_line: None, did: proof::did(&it.key),
+                    key: Some(it.key.into()), words: it.words, at: Some(it.at),
+                },
+                Err(reason) => {
+                    // The released reader kept whatever fields it could read even on failure.
+                    let raw = proof::parse(text).unwrap_or_default();
+                    let key = proof::key_of(&raw.account);
+                    ProfileProof {
+                        problem: Some(format!("{reason:?}")), bad_line: raw.bad_line, did: raw.account,
+                        key: key.map(Vec::from), words: raw.words, at: key.and_then(|_| proof::read_time(&raw.at)),
+                    }
+                }
             }
         }
     }

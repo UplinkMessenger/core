@@ -111,8 +111,17 @@ pub enum Bad {
     Signature,
 }
 
-/// Finds a proof in a text and checks it.
-pub fn check(text: &str) -> Result<Proven, Bad> {
+/// Text fields only. A parsed account and statement are never evidence of ownership.
+#[derive(Default)]
+pub(crate) struct Parsed {
+    pub account: String,
+    pub words: String,
+    pub at: String,
+    pub bad_line: Option<String>,
+    signature: String,
+}
+
+pub(crate) fn parse(text: &str) -> Result<Parsed, Bad> {
     let text = lines(text);
     let after = text.split_once(BEGIN).ok_or(Bad::NoProof)?.1;
     let inside = after.split_once(END).ok_or(Bad::NoProof)?.0;
@@ -122,7 +131,9 @@ pub fn check(text: &str) -> Result<Proven, Bad> {
     let mut lines = inside.split('\n').map(trim).skip_while(|line| line.is_empty());
     let (mut account, mut at, mut signature) = ("", "", "");
     for line in lines.by_ref().take_while(|line| !line.is_empty()) {
-        let (name, value) = line.split_once(':').ok_or(Bad::Changed)?;
+        let Some((name, value)) = line.split_once(':') else {
+            return Ok(Parsed { bad_line: Some(line.to_owned()), ..Parsed::default() });
+        };
         match trim(name).to_lowercase().as_str() {
             "account" => account = trim(value),
             "signed" => at = trim(value),
@@ -131,10 +142,19 @@ pub fn check(text: &str) -> Result<Proven, Bad> {
         }
     }
     let words = tidy(&lines.collect::<Vec<_>>().join("\n"));
-    let key = key_of(account).ok_or(Bad::Account)?;
+    Ok(Parsed { account: account.into(), words, at: at.into(), signature: signature.into(), bad_line: None })
+}
+
+/// Finds a proof in a text and checks it.
+pub fn check(text: &str) -> Result<Proven, Bad> {
+    let Parsed { account, words, at, signature, bad_line } = parse(text)?;
+    if bad_line.is_some() {
+        return Err(Bad::Changed);
+    }
+    let key = key_of(&account).ok_or(Bad::Account)?;
     let signature = base64::from_link(&signature.replace('+', "-").replace('/', "_")).filter(|it| it.len() == 64).ok_or(Bad::Changed)?;
-    let signed_at = read_time(at).ok_or(Bad::Changed)?;
-    let it = Statement { did: account.into(), at: at.into(), words };
+    let signed_at = read_time(&at).ok_or(Bad::Changed)?;
+    let it = Statement { did: account, at, words };
     if !verify(&key, it.to_sign().as_bytes(), &signature) {
         return Err(Bad::Signature);
     }

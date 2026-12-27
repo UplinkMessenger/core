@@ -46,7 +46,7 @@ impl Invite {
             _ => return None,
         };
         let it = Self { is_circle, link: text("l")?, name: text("n")?, by: text("by")? };
-        (said.get("v").and_then(Json::int) == Some(1) && is_join_link(&it.link)).then_some(it)
+        (said.get("v").is_some_and(Json::is_one) && is_join_link(&it.link)).then_some(it)
     }
     pub fn to_json(&self) -> Json {
         json!({"v": 1, "k": self.kind(), "l": self.link.as_str(), "n": self.name.as_str(), "by": self.by.as_str()})
@@ -164,8 +164,8 @@ pub struct Taking {
     /// Which number was asked for last, and when.
     asked: Option<(String, i64)>,
     is_asking: bool,
-    /// What the relay need not keep.
-    done: Vec<String>,
+    /// Relay order and whether each copy must be dropped even without an offer.
+    copies: Vec<(String, bool)>,
     out: Vec<Do>,
 }
 
@@ -175,17 +175,18 @@ impl Taking {
     }
     /// When it asks again.
     pub fn wake(&self) -> Option<i64> {
-        self.asked.as_ref().map(|(_, at)| at + EVERY)
+        self.asked.as_ref().map(|(_, at)| at.saturating_add(EVERY))
     }
 
     /// To be called once the circles and spaces are read, when the relay is met, when a number is proved, and as time passes.
     pub fn tick(&mut self, proved: Option<&str>, now: i64) {
         let Some(proved) = proved.and_then(number) else { return };
-        if self.asked.as_ref().is_some_and(|(was, at)| *was == proved && (*at..at + EVERY).contains(&now)) {
+        // The phone clock can move back. Keep the original deadline, as the app's elapsed-time check did.
+        if self.asked.as_ref().is_some_and(|(was, at)| *was == proved && now.saturating_sub(*at) < EVERY) {
             return;
         }
         self.out.push(Do::Ask(json!({"dir": "invites", "h": handle_key("phone", &proved)})));
-        (self.is_asking, self.done) = (true, vec![]);
+        (self.is_asking, self.copies) = (true, vec![]);
         self.asked = Some((proved, now));
     }
 
@@ -206,8 +207,11 @@ impl Taking {
         let mut offered = vec![];
         for one in all {
             match one {
-                Ok(it) => offered.push(it),
-                Err(NotOpen(id)) => self.done.push(id),
+                Ok(it) => {
+                    self.copies.push((it.id.clone(), false));
+                    offered.push(it);
+                }
+                Err(NotOpen(id)) => self.copies.push((id, true)),
             }
         }
         match offered.is_empty() {
@@ -218,8 +222,14 @@ impl Taking {
 
     /// Those need not wait on the relay any more.
     pub fn held(&mut self, ids: &[&str]) {
-        self.done.extend(ids.iter().map(|it| it.to_string()));
-        let done = std::mem::take(&mut self.done);
+        let done = std::mem::take(&mut self.copies)
+            .into_iter()
+            .filter_map(|(id, unreadable)| (unreadable || ids.contains(&id.as_str())).then_some(id))
+            .collect();
+        self.acknowledge(done);
+    }
+
+    fn acknowledge(&mut self, done: Vec<String>) {
         if let Some((number, _)) = self.asked.as_ref().filter(|_| !done.is_empty()) {
             let ids = Json::List(done.into_iter().map(Into::into).collect());
             self.out.push(Do::Ask(json!({"dir": "invites-drop", "h": handle_key("phone", number), "ids": ids})));
@@ -263,7 +273,7 @@ crate::calls! {
         }
         pub fn invites_held(proved: &str, ids: Vec<&str>) -> Option<String> {
             let mut it = Taking { asked: Some((number(proved)?, 0)), ..Taking::default() };
-            it.held(&ids);
+            it.acknowledge(ids.into_iter().map(str::to_owned).collect());
             let Do::Ask(ask) = it.todo().pop()? else { return None };
             Some(ask.to_string())
         }

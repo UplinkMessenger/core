@@ -203,6 +203,7 @@ wire! {
         pub opening: i64,
         pub interval: i64,
         pub repeat: i64,
+        pub command_ms: i64,
     }
     pub struct GameElapsed {
         pub hours: i64,
@@ -249,6 +250,10 @@ wire! {
     pub struct GameFacts {
         pub game: bool,
         pub name: String,
+    }
+    pub struct GameProbe {
+        pub extract: Option<String>,
+        pub facts: GameFacts,
     }
     pub struct GamePrefs {
         pub on: bool,
@@ -302,6 +307,9 @@ wire! {
     }
 }
 
+const CATEGORY: &str = "LSApplicationCategoryType";
+const APP_NAME: &str = "CFBundleName";
+
 fn line(s: &str) -> String {
     let text = s.replace(['\u{2028}', '\u{2029}', '\x7f'], " ").replace(|c: char| c < ' ', " ");
     units::trim(&text).chars().take(60).collect()
@@ -350,7 +358,7 @@ calls! {
             GameWatch { attach: !assigned, observe: !assigned && supported }
         }
         pub fn game_timing() -> GameTiming {
-            GameTiming { opening: 20 * SECOND, interval: 30 * SECOND, repeat: 5 * 60 * SECOND }
+            GameTiming { opening: 20 * SECOND, interval: 30 * SECOND, repeat: 5 * 60 * SECOND, command_ms: 12 * SECOND }
         }
         pub fn game_since(now: i64, position: i64) -> i64 { now.saturating_sub(position) }
         /// Preserve sub-millisecond boundary cases for the local display.
@@ -425,13 +433,34 @@ calls! {
         }
         pub fn game_facts(text: &str, fallback: &str) -> GameFacts {
             let info = Json::read(text).unwrap_or_default();
-            let name = ["CFBundleDisplayName", "CFBundleName"]
+            let name = ["CFBundleDisplayName", APP_NAME]
                 .into_iter()
                 .filter_map(|k| info.get_str(k))
                 .map(units::trim)
                 .find(|s| !s.is_empty())
                 .unwrap_or(fallback);
-            GameFacts { game: info.get_str("LSApplicationCategoryType").is_some_and(|it| it.contains("games")), name: name.into() }
+            GameFacts { game: info.get(CATEGORY).is_some_and(|it| it.displayed().contains("games")), name: name.into() }
+        }
+        /// Try a converted plist first. Some bundles cannot be converted, in which case
+        /// read the category alone, then the name only for a game. A failed command stops.
+        pub fn game_probe(bundle: &str, field: Option<&str>, output: Option<&str>) -> GameProbe {
+            let mut facts = GameFacts { game: false, name: game_app_name(bundle) };
+            let extract = match (field, output) {
+                (None, Some(text)) if units::trim(text).starts_with('{') => {
+                    facts = game_facts(text, &facts.name);
+                    None
+                }
+                (None, Some(_)) => Some(CATEGORY.into()),
+                (Some(CATEGORY), Some(value)) if value.contains("games") => Some(APP_NAME.into()),
+                (Some(APP_NAME), Some(value)) => {
+                    facts.game = true;
+                    let name = units::trim(value);
+                    if !name.is_empty() { facts.name = name.into(); }
+                    None
+                }
+                _ => None,
+            };
+            GameProbe { extract, facts }
         }
         pub fn game_app_name(bundle: &str) -> String {
             let name = bundle.rsplit('/').next().unwrap_or_default();
@@ -626,6 +655,29 @@ mod activity_tests {
             }
         }
     }
+    #[test]
+    fn recorded_mac_bundle_reads() {
+        let all = Json::read(include_str!("../vectors/game_probe_v9.json")).unwrap();
+        assert_eq!(game_timing().command_ms, 12_000);
+        for row in all.list().unwrap() {
+            let r = row.list().unwrap();
+            let mut reads = Vec::new();
+            let mut field: Option<String> = None;
+            for output in r[0].list().unwrap() {
+                reads.push(field.clone().unwrap_or_else(|| "json".into()));
+                let probe = game_probe("/Users/demo/Example.ApP", field.as_deref(), output.str());
+                field = probe.extract;
+                if field.is_none() {
+                    assert_eq!(Some(probe.facts.game), r[2].bool());
+                    assert_eq!(Some(probe.facts.name.as_str()), r[3].str());
+                    break;
+                }
+            }
+            assert_eq!(field, None);
+            assert_eq!(Json::from(reads), r[1]);
+        }
+    }
+
     #[test]
     fn device_recordings() {
         let all = Json::read(include_str!("../vectors/market_device_v1.json")).unwrap();

@@ -10,6 +10,20 @@ use crate::{calls, names, wire};
 
 names! {
     pub enum ClearDraft { Now, OnAcceptance, Never }
+    pub enum DraftPrompt { Topic, Group }
+    pub enum DraftChange { Words, Files, Edit, Destination, Reply, Account, Mentions, Options, Upload }
+    pub enum DraftResume { Proceed, Abandon, Retargeted, Expired }
+    /// The linked send operation for an admitted draft. Workspace text carries
+    /// mention entities. Account uploads report each accepted file separately.
+    pub enum LinkedDispatch {
+        Direct,
+        Reply,
+        ThreadReply,
+        Compose,
+        Files,
+        ThreadFiles,
+        AccountFiles,
+    }
 }
 
 wire! {
@@ -22,8 +36,23 @@ wire! {
         pub target: Option<String>,
         pub destination: Option<String>,
     }
+    /// An editable suggestion passed from a recap to a conversation.
+    pub struct ComposerOffer {
+        pub key: String,
+        pub words: String,
+    }
+    pub struct ComposerTransfer {
+        pub waiting: Vec<ComposerOffer>,
+        pub selected: Option<String>,
+    }
+    /// A local picker result. Only private copies can be discarded by a composer.
+    pub struct DraftFile<'a> {
+        pub path: &'a str,
+        pub owned: bool,
+    }
     pub struct DraftPlan {
         pub going: Going,
+        pub dispatch: Option<LinkedDispatch>,
         pub clear: ClearDraft,
         pub pending: bool,
         pub track_files: bool,
@@ -66,6 +95,27 @@ calls! {
         ) -> DraftPlan {
             prepare(chat, from, text, quote, effect, named)
         }
+        /// Resume a topic freshness check or a group notification prompt. Topic
+        /// checks precede mention selection, while group approval covers the
+        /// complete outgoing draft, options and identity at confirmation time.
+        pub fn draft_resume(prompt: DraftPrompt, approved: bool, changes: Vec<DraftChange>) -> DraftResume {
+            use DraftChange::*;
+            use DraftResume::*;
+            if changes.iter().any(|change| matches!(change, Words | Files | Edit)) {
+                return Abandon;
+            }
+            if prompt == DraftPrompt::Group && (!approved || changes.iter().any(|change| *change != Destination)) {
+                return Abandon;
+            }
+            if changes.contains(&Destination) {
+                Retargeted
+            } else if approved {
+                Proceed
+            } else {
+                Expired
+            }
+        }
+
         /// A failed send gives back just what did not go, and never writes over a new draft.
         pub fn draft_return(outcome: DraftOutcome, written: &str, left: &str) -> DraftReturn {
             let DraftOutcome { clear, why, files, accepted, same_place, untouched, linked } = outcome;
@@ -94,6 +144,40 @@ calls! {
                 _ => GiveBack::Nothing,
             };
             DraftReturn { back, drop_files, clear: clear_after }
+        }
+
+        /// Keep only the last suggestion for each conversation. Opening a specific
+        /// message or thread never consumes it, and an explicit draft wins.
+        pub fn composer_handoff(
+            waiting: Vec<ComposerOffer>, key: &str, offer: Option<String>, draft: Option<String>, focused: bool,
+        ) -> ComposerTransfer {
+            let mut waiting = waiting;
+            let at = waiting.iter().position(|row| row.key == key);
+            let selected = if let Some(words) = offer {
+                if let Some(i) = at {
+                    waiting[i].words = words;
+                } else {
+                    waiting.push(ComposerOffer { key: key.into(), words });
+                }
+                None
+            } else if focused || draft.is_some() {
+                draft
+            } else {
+                at.map(|i| waiting.remove(i).words)
+            };
+            ComposerTransfer { waiting, selected }
+        }
+
+        /// Which discarded entries to delete, once each and in selection order.
+        /// A retained draft or upload takes precedence over a discarded duplicate.
+        /// Indices keep the original device paths on the host.
+        pub fn draft_release(discarded: Vec<DraftFile>, kept: Vec<&str>) -> Vec<u32> {
+            use std::collections::HashSet;
+            let kept: HashSet<_> = kept.into_iter().collect();
+            let mut seen = HashSet::new();
+            discarded.into_iter().enumerate().filter_map(|(i, file)| {
+                (file.owned && !kept.contains(file.path) && seen.insert(file.path)).then_some(i as u32)
+            }).collect()
         }
 
         /// A local draft stays separate from edits. A copy from another device needs an explicit press.
@@ -138,12 +222,13 @@ fn prepare(chat: ChatFacts, from: Sender, text: &str, quote: Option<&str>, effec
         let body = quote.map_or_else(|| words.to_owned(), |reply| answer_text(sent_with(reply).text, words));
         with_effect(body, effect)
     };
-    let target = has(Replying) || view.kind == ChatKind::Thread || has(InThread);
-    let track_files = linked && (has(AccountHelper) || has(Workspace) || target);
+    let thread = view.kind == ChatKind::Thread || has(InThread);
+    let target = has(Replying) || thread;
+    let helper = has(AccountHelper) || has(Workspace);
+    let track_files = linked && (helper || target);
     let addresses: Vec<_> = chat.to.iter().map(String::as_str).collect();
     let writable = view.closed.is_none();
     let route = if linked {
-        let thread = view.kind == ChatKind::Thread || has(InThread);
         let allowed = has(Files) && (!thread || has(ThreadFiles)) && (!has(Replying) || has(Workspace));
         Chat::Network { blocked: has(Blocked), writable, files: allowed }
     } else if space {
@@ -171,13 +256,125 @@ fn prepare(chat: ChatFacts, from: Sender, text: &str, quote: Option<&str>, effec
         ClearDraft::Now
     };
     let pending = !linked && !space && clear == ClearDraft::Now;
-    DraftPlan { going, clear, pending, track_files, body, groups }
+    let dispatch = if linked && going.why.is_none() {
+        use LinkedDispatch as Via;
+        Some(match (files, helper, thread, target) {
+            (true, true, _, _) => Via::AccountFiles,
+            (true, _, true, _) => Via::ThreadFiles,
+            (true, _, _, _) => Via::Files,
+            (false, _, _, _) if has(Workspace) => Via::Compose,
+            (false, _, true, _) => Via::ThreadReply,
+            (false, _, _, true) => Via::Reply,
+            _ => Via::Direct,
+        })
+    } else {
+        None
+    };
+    DraftPlan { going, dispatch, clear, pending, track_files, body, groups }
 }
 
 #[cfg(test)]
 mod tests {
     use super::super::going::SendStep;
     use super::*;
+
+    #[test]
+    fn a_prompt_only_authorizes_the_draft_it_reviewed() {
+        use crate::json::Json;
+        use DraftChange::*;
+        let book = Json::read(include_str!("../../vectors/chat_review.json")).unwrap();
+        for row in book.get("cases").unwrap().list().unwrap() {
+            let [group, approved, changes, wanted] = row.list().unwrap() else { panic!() };
+            let prompt = if group.bool().unwrap() { DraftPrompt::Group } else { DraftPrompt::Topic };
+            let changes = changes
+                .list()
+                .unwrap()
+                .iter()
+                .map(|change| match change.str().unwrap() {
+                    "files" => Files,
+                    "edit" => Edit,
+                    "words" => Words,
+                    "destination" => Destination,
+                    "notify" | "broadcast" => Options,
+                    "tags" => Mentions,
+                    "reply" => Reply,
+                    "account" => Account,
+                    "upload" => Upload,
+                    what => panic!("{what}"),
+                })
+                .collect();
+            let answer = draft_resume(prompt, approved.bool().unwrap(), changes);
+            assert_eq!(format!("{answer:?}"), wanted.str().unwrap(), "{row:?}");
+        }
+        // A merged conversation may switch the underlying destination during the prompt.
+        assert_eq!(draft_resume(DraftPrompt::Group, true, vec![Destination]), DraftResume::Retargeted);
+    }
+
+    #[test]
+    fn linked_dispatch_matches_the_released_composer() {
+        use crate::json::Json;
+        use ChatFact::*;
+        let book = Json::read(include_str!("../../vectors/chat_linked_dispatch.json")).unwrap();
+        for row in book.get("cases").unwrap().list().unwrap() {
+            let route = row.get_str("route").unwrap();
+            let target = row.get_str("target").unwrap();
+            let mut facts = vec![Files, ThreadFiles];
+            if route != "direct" {
+                facts.push(AccountHelper);
+            }
+            if route == "workspace" {
+                facts.push(Workspace);
+            }
+            if target == "reply" {
+                facts.push(Replying);
+            }
+            let kind = if target == "thread" { ChatKind::Thread } else { ChatKind::Network };
+            let files = u32::from(row.get("files").unwrap().bool().unwrap());
+            let plan = draft_send(ChatFacts { kind, facts, files, to: vec![] }, Sender::Own, "  Hello  ", None, None, vec![]);
+            assert_eq!(format!("{:?}", plan.dispatch.unwrap()), row.get_str("step").unwrap());
+            assert_eq!(Some(plan.track_files), row.get("track").unwrap().bool());
+            assert_eq!(plan.body, if route == "workspace" && files != 0 { "Hello" } else { "  Hello  " });
+        }
+
+        let chat = ChatFacts { kind: ChatKind::Network, facts: vec![Files, Replying], files: 1, to: vec![] };
+        let rejected = draft_send(chat, Sender::Own, "caption", None, None, vec![]);
+        assert_eq!((rejected.going.why, rejected.dispatch), (Some(NoWay::NoFiles), None));
+    }
+
+    #[test]
+    fn recap_suggestions_wait_for_the_right_composer_and_are_taken_once() {
+        use crate::json::Json;
+        let book = Json::read(include_str!("../../vectors/chat_handoff.json")).unwrap();
+        let mut waiting = vec![];
+        for row in book.get("transitions").unwrap().list().unwrap() {
+            let [key, offer, draft, focused, selected] = row.list().unwrap() else { panic!() };
+            let result =
+                composer_handoff(waiting, key.str().unwrap(), offer.str().map(String::from), draft.str().map(String::from), focused.bool().unwrap());
+            assert_eq!(result.selected.as_deref(), selected.str(), "{row:?}");
+            waiting = result.waiting;
+        }
+        assert!(waiting.is_empty());
+    }
+
+    #[test]
+    fn only_unused_private_copies_are_released_once() {
+        use crate::json::Json;
+        let book = Json::read(include_str!("../../vectors/chat_copies.json")).unwrap();
+        for row in book.get("cases").unwrap().list().unwrap() {
+            let discarded = row.get("discarded").unwrap().list().unwrap();
+            let files = discarded
+                .iter()
+                .map(|it| {
+                    let [path, owned] = it.list().unwrap() else { panic!() };
+                    DraftFile { path: path.str().unwrap(), owned: owned.bool().unwrap() }
+                })
+                .collect();
+            let kept = row.get("kept").unwrap().list().unwrap().iter().map(|it| it.str().unwrap()).collect();
+            let release = draft_release(files, kept);
+            let paths: Vec<_> = release.into_iter().map(|i| discarded[i as usize].list().unwrap()[0].clone()).collect();
+            assert_eq!(Json::List(paths), *row.get("release").unwrap());
+        }
+    }
 
     #[test]
     fn a_batch_only_gives_back_what_is_left() {

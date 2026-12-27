@@ -337,6 +337,7 @@ static PARTS: &[&[&[calls::Call]]] = &[
     money::gifts::CALLS,
     money::shop::CALLS,
     money::pages::CALLS,
+    money::drawer::CALLS,
     money::pass_page::CALLS,
     money::passes::CALLS,
     money::spending::CALLS,

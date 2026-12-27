@@ -261,3 +261,63 @@ fn a_name_changes_only_its_row_and_goes_when_the_words_change() {
     page.turn(|core| open_chat_put(core, 1, vec![said("a", 0, "**@Bob**")], vec![], None));
     assert!(page.rows[1].formatted.as_ref().unwrap().named.is_empty());
 }
+
+#[test]
+fn deleting_waits_for_acceptance_and_allows_retry_after_refusal() {
+    use crate::json::Json;
+    let cases = Json::read(include_str!("../../vectors/chat_delete.json")).unwrap();
+    for case in cases.get("cases").unwrap().list().unwrap() {
+        let [accepted, count, wanted, told] = case.list().unwrap() else { panic!() };
+        let mut p = page(|device| {
+            device.turn(|core| {
+                open_chat(core, 1, None, ChatKind::Texts, false, 10, vec![]);
+                open_chat_put(core, 1, vec![said("b", NOW - 1, "other"), said("a", NOW, "hello")], vec![], Some(false));
+            });
+        });
+        let start = |core: &mut Core| open_chat_delete(core, 1, "a", NOW, "hello");
+        let first = p.turn(start);
+        let duplicate = p.turn(start);
+        assert!(duplicate.busy);
+        assert_eq!([&first, &duplicate].iter().filter(|it| it.ticket.is_some()).count() as i64, count.int().unwrap());
+        assert_eq!(p.words(), ["a", "b"]);
+        let ok = accepted.bool().unwrap();
+        let removed = p.turn(|core| open_chat_deleted(core, 1, first.ticket.unwrap(), ok));
+        assert_eq!(!removed, told.bool().unwrap());
+        assert_eq!(Json::from(p.words()), *wanted);
+        assert_eq!(p.turn(start).ticket.is_some(), !ok);
+    }
+}
+
+#[test]
+fn a_late_deletion_never_discards_an_edit_or_the_next_sessions_row() {
+    let open = |core: &mut Core| {
+        open_chat(core, 1, None, ChatKind::Texts, false, 10, vec![]);
+        open_chat_put(core, 1, vec![said("a", NOW, "old")], vec![], Some(false));
+    };
+    let mut p = page(|device| device.turn(open));
+    let begin = |core: &mut Core| open_chat_delete(core, 1, "a", NOW, "old");
+    let ticket = p.turn(begin).ticket.unwrap();
+    p.turn(|core| open_chat_put(core, 1, vec![said("a", NOW, "edited")], vec![], None));
+    assert!(!p.turn(|core| open_chat_deleted(core, 1, ticket, true)));
+    assert_eq!(p.words(), ["a"]);
+    assert!(p.turn(begin).ticket.is_none());
+    let previous = p.turn(|core| open_chat_delete(core, 1, "a", NOW, "edited")).ticket.unwrap();
+    p.turn(|core| {
+        open_chat_end(core, 1);
+        open(core);
+    });
+    let current = p.turn(begin).ticket.unwrap();
+    assert!(!p.turn(|core| open_chat_deleted(core, 1, previous, true)));
+    assert_eq!(p.words(), ["a"]);
+    assert!(p.turn(|core| open_chat_deleted(core, 1, current, true)));
+    assert!(p.rows.is_empty());
+}
+
+#[test]
+fn a_refused_deletion_in_a_core_owned_chat_needs_no_phone_read() {
+    let (mut p, _) = with_maya(2, 2);
+    let name = p.rows[0].message.clone();
+    let ticket = p.turn(|core| open_chat_delete(core, 1, &name, NOW - 60 * MINUTE, "1")).ticket.unwrap();
+    assert!(!p.turn(|core| open_chat_deleted(core, 1, ticket, false)));
+    assert_eq!(p.words(), ["1", "0"]);
+}

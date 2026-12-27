@@ -7,6 +7,11 @@ use crate::text::units;
 use crate::{calls, json, wire};
 
 wire! {
+    pub struct ApiWindow {
+        pub start: u32,
+        pub end: u32,
+        pub refusal: Option<ApiRoute>,
+    }
     pub struct ApiPluginPlan {
         pub available: bool,
         pub dry: bool,
@@ -45,6 +50,17 @@ wire! {
 
 calls! {
     now {
+        /// Only these rows need to cross the bridge. A network failure or
+        /// device read error still takes precedence over a bad range.
+        pub fn api_window(method: &str, count: u32, limit: i64) -> ApiWindow {
+            if limit < 0 {
+                let why = format!("RangeError (end): Invalid value: Not greater than or equal to 0: {limit}");
+                return ApiWindow { start: 0, end: 0, refusal: Some(error(None, "failed", &why)) };
+            }
+            let size = limit.min(i64::from(count)) as u32;
+            let start = if method == "app.log" { count - size } else { 0 };
+            ApiWindow { start, end: start + size, refusal: None }
+        }
         pub fn api_plugin_plan(store: bool, options: &str) -> ApiPluginPlan {
             let opt = Json::read(options).unwrap_or_default();
             ApiPluginPlan {

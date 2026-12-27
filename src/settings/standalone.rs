@@ -264,15 +264,16 @@ calls! {
             let safe = name.chars().filter(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || *c == '_').collect::<String>();
             format!("secret-{safe}.key")
         }
-        pub fn standalone_secrets(text: &str, add: Option<&str>) -> SecretIndex {
+        /// The live folder may know names whose index write did not finish. Keep those
+        /// through the next save or wipe, together with any names read since then.
+        pub fn standalone_secrets(text: &str, known: Vec<String>, add: Option<&str>) -> SecretIndex {
             let kept = Json::read(text).unwrap_or_default();
             let mut seen = HashSet::new();
             let mut names: Vec<String> = kept.list().unwrap_or_default().iter().map(record::string)
                 .filter(|s| seen.insert(s.clone())).collect();
-            let write = add.filter(|n| !seen.contains(*n)).map(|name| {
-                names.push(name.to_owned());
-                Json::List(names.iter().cloned().map(Json::Text).collect()).to_string()
-            });
+            let saved = names.len();
+            names.extend(known.into_iter().chain(add.map(str::to_owned)).filter(|s| seen.insert(s.clone())));
+            let write = (add.is_some() && names.len() > saved).then(|| Json::from(names.clone()).to_string());
             SecretIndex { names, write }
         }
         pub fn standalone_identity(kept: Option<&str>) -> StoredIdentity {
@@ -368,6 +369,21 @@ calls! {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn replay_interrupted_index_write() {
+        let recorded = Json::read(include_str!("../../vectors/standalone_store_v0166.json")).unwrap();
+        let first = standalone_secrets(r#"["original","original"]"#, vec![], Some("first"));
+        assert_eq!(first.write.as_deref(), recorded.get_str("saved"));
+        let second = standalone_secrets("[]", first.names, Some("second"));
+        let wiping = standalone_secrets("[]", second.names, None);
+        assert_eq!(Json::from(wiping.names.clone()), *recorded.get("pending").unwrap());
+        assert!(wiping.write.is_none());
+        let next = standalone_secrets("[]", wiping.names, Some("third"));
+        assert_eq!(next.write.as_deref(), recorded.get_str("repaired"));
+        let again = standalone_secrets(next.write.as_deref().unwrap(), next.names, Some("first"));
+        assert!(again.write.is_none());
+    }
 
     fn request(method: &str) -> StandaloneRequest<'_> {
         StandaloneRequest { method, closed: false, quiet: false, secret: false, uri: None, most: None }

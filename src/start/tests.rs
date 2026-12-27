@@ -225,3 +225,24 @@ fn host_pairing_matches_the_previous_start() {
         assert_eq!((host.on, host.linked, host.adopted), (StartOn::Computer, b(3), b(4)));
     }
 }
+
+#[test]
+fn retry_load_matches_released_attempts_and_waits() {
+    use super::choices::StoreProblem::*;
+    let recorded = crate::json::Json::read(include_str!("../../vectors/standalone_store_v0166.json")).unwrap();
+    let cases = recorded.get("retries").unwrap().list().unwrap();
+    let mut rows = cases.chunks_exact(5);
+    for problem in [Unavailable, Lost, Keychain] {
+        for case in rows.next().unwrap() {
+            let [tries, expected] = case.list().unwrap() else { panic!() };
+            let mut attempt = 1;
+            while let Some(wait) = store_retry(problem, attempt, tries.int(), None) {
+                assert_eq!(Some(wait), recorded.get("wait").unwrap().int());
+                assert_eq!(store_retry(problem, attempt, tries.int(), Some(0)), Some(0));
+                attempt += 1;
+                assert!(attempt <= 4);
+            }
+            assert_eq!(Some(attempt), expected.int());
+        }
+    }
+}

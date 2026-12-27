@@ -485,3 +485,20 @@ fn a_call_is_named_by_the_hash_of_what_it_is() {
     assert_eq!(call("transfer(address,uint256)", &[]), "0xa9059cbb");
     assert_eq!(hexed(&[]), "0x");
 }
+
+/// ChainStardust.from, heldN, heldUntil and toJson from v0.16.6, run on the Dart VM.
+#[test]
+fn held_earnings_keep_the_first_mint_and_original_wire_order() {
+    let recorded = Json::read(include_str!("../../../vectors/stardust_held_v0166.json")).unwrap();
+    for case in list(&recorded) {
+        let [held, count, first, utc, kept] = list(case) else { panic!() };
+        let entry = OnChain::read(&json!({"chain": 10143, "token": OWN, "held": held.clone()})).unwrap();
+        assert_eq!(entry.held_n, number(count));
+        assert_eq!(entry.first_mint, first.int());
+        assert_eq!(entry.first_mint.map(|_| true), utc.bool());
+        let saved = entry.write();
+        assert_eq!(saved.get("held").unwrap(), kept);
+        assert!(saved.get("heldN").is_none() && saved.get("firstMint").is_none());
+        assert_eq!(OnChain::read(&saved).unwrap(), entry);
+    }
+}

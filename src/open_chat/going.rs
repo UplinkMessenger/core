@@ -215,11 +215,13 @@ fn people(asks: Asks, to: &[&str], friend: bool, what: What, from: Sender) -> Re
     let names = to.iter().any(|it| is_username(it));
     let one = to.len() == 1;
     let by_name = one && names;
-    if to.is_empty() {
-        return Err(NoWay::Nobody);
-    }
+    // Android reads both recipients and parts from the failed MMS by id.
+    // The thread can still be loading its own list of people.
     if asks == Asks::Again && what.files {
         return Ok((SendStep::Resend, false));
+    }
+    if to.is_empty() {
+        return Err(NoWay::Nobody);
     }
     if asks == Asks::Together {
         return match (names, what.files) {

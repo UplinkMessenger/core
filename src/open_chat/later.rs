@@ -2,6 +2,7 @@
 //! wakes for the next of them, whichever that is.
 //!
 //! Both are kept under the names and in the forms the app always had, which its other devices read too.
+use super::next_revision;
 use crate::json;
 use crate::json::{Json, Map};
 use crate::running::{Core, Engine, planned_due, snooze_over};
@@ -46,6 +47,8 @@ wire! {
     /// A message that was written to go later.
     pub struct ScheduledMessage {
         pub id: String,
+        /// Session-only identity of the row that opened a time picker. Never kept on disk.
+        pub revision: u32,
         /// Where it goes, as whoever sends it reads that: a kind of chat, and which.
         pub kind: String,
         pub target: String,
@@ -123,11 +126,11 @@ calls! {
         pub fn schedule_cancel(core: &mut Core, id: &str) {
             does(core, |waits| waits.cancel(id));
         }
-        /// Sets another time for a message, which has another name from then on. False where it is being sent, or is no longer
-        /// there.
-        pub fn schedule_move(core: &mut Core, id: &str, at: i64) -> bool {
+        /// Only change the exact entry that opened the picker. A failed send replaces the entry even
+        /// if it fails with the same reason and the same number of tries.
+        pub fn schedule_move(core: &mut Core, id: &str, revision: u32, at: i64) -> bool {
             let now = core.now;
-            does(core, |waits| waits.move_to(id, at, now))
+            does(core, |waits| waits.move_if_current(id, revision, at, now))
         }
         /// Sends one now, however often it failed, where it is still there and not on its way.
         pub fn schedule_now(core: &mut Core, id: &str) {
@@ -165,7 +168,7 @@ calls! {
     feed {
         /// The messages that wait, the soonest first.
         pub fn scheduled(core: &Core, first: bool) -> Option<Vec<ScheduledMessage>> {
-            (first || core.waits.news.0).then(|| core.waits.planned.iter().map(as_message).collect())
+            (first || core.waits.news.0).then(|| core.waits.planned.iter().map(|one| core.waits.message(one)).collect())
         }
         pub fn snoozed(core: &Core, first: bool) -> Option<Away> {
             (first || core.waits.news.1).then(|| core.waits.snoozed.shown())
@@ -227,6 +230,9 @@ pub struct Later {
     due: Option<String>,
     /// When those that failed are tried again.
     again: HashMap<String, i64>,
+    /// Newly loaded rows share a starting revision. New entries and retries get their own.
+    initial: u32,
+    revisions: HashMap<String, u32>,
     made: u64,
     pub(super) snoozed: Snoozed,
     /// Whether the messages that wait, and what is put away, are others than was told.
@@ -277,7 +283,7 @@ impl Later {
         let list = Json::read(planned).and_then(|it| Some(it.list()?.to_vec())).unwrap_or_default();
         let mut planned: Vec<Map> = list.into_iter().map(Json::into_map).filter(whole).collect();
         planned.sort_by_key(|it| number(it, "at"));
-        Self { planned, snoozed: Snoozed::read(snoozed), ..Self::default() }
+        Self { planned, initial: next_revision(), snoozed: Snoozed::read(snoozed), ..Self::default() }
     }
 
     pub fn todo(&mut self) -> Vec<Do> {
@@ -303,6 +309,7 @@ impl Later {
     /// Keeps a message to go at a time, and answers what it is known by.
     pub fn plan(&mut self, (kind, target, who): (&str, &str, &str), words: &str, at: i64, now: i64) -> String {
         let id = self.name(now);
+        self.revisions.insert(id.clone(), next_revision());
         let mut one = json!({"id": id.as_str(), "k": kind, "t": target, "x": words, "at": at}).into_map();
         if !who.is_empty() {
             one.set("w", who);
@@ -314,7 +321,17 @@ impl Later {
 
     pub fn cancel(&mut self, id: &str) {
         self.planned.retain(|it| text(it, "id") != id);
+        self.again.remove(id);
+        self.revisions.remove(id);
         self.keep_planned();
+    }
+
+    fn revision(&self, id: &str) -> u32 {
+        self.revisions.get(id).copied().unwrap_or(self.initial)
+    }
+
+    fn move_if_current(&mut self, id: &str, revision: u32, at: i64, now: i64) -> bool {
+        revision == self.revision(id) && self.move_to(id, at, now)
     }
 
     /// Sets another time for one, under another name, so that nothing under way with the old one touches it. False where it is
@@ -325,6 +342,9 @@ impl Later {
         };
         let name = self.name(now);
         let mut one = self.planned.remove(found);
+        self.again.remove(id);
+        self.revisions.remove(id);
+        self.revisions.insert(name.clone(), next_revision());
         one.set("id", name);
         one.set("at", at);
         one.remove("n");
@@ -337,7 +357,7 @@ impl Later {
     /// Sends one now, however often it failed, where it is still there and not on its way.
     pub fn send_now(&mut self, id: &str) {
         if let Some(one) = self.planned.iter().find(|it| text(it, "id") == id).filter(|_| !self.sending.contains_key(id)) {
-            self.out.push(Do::Send(as_message(one)));
+            self.out.push(Do::Send(self.message(one)));
             self.sending.insert(id.into(), 0);
         }
     }
@@ -355,11 +375,15 @@ impl Later {
         self.again.remove(id);
         if let Some(at) = self.planned.iter().position(|it| text(it, "id") == id) {
             match failed {
-                None => drop(self.planned.remove(at)),
+                None => {
+                    self.planned.remove(at);
+                    self.revisions.remove(id);
+                }
                 Some(why) => {
                     self.planned[at].set("n", tries.unwrap_or(0) + 1);
                     self.planned[at].set("p", why);
-                    self.again.insert(id.into(), now + TRIED_AGAIN);
+                    self.revisions.insert(id.into(), next_revision());
+                    self.again.insert(id.into(), now.saturating_add(TRIED_AGAIN));
                 }
             }
             self.keep_planned();
@@ -368,8 +392,14 @@ impl Later {
     }
 
     fn name(&mut self, now: i64) -> String {
-        self.made += 1;
-        format!("{}-{}", now.saturating_mul(1000), self.made)
+        // A restart can share a clock tick with a saved message.
+        loop {
+            self.made += 1;
+            let id = format!("{}-{}", now.saturating_mul(1000), self.made);
+            if !self.sending.contains_key(&id) && !self.planned.iter().any(|it| it.get("id").and_then(Json::str) == Some(id.as_str())) {
+                return id;
+            }
+        }
     }
 
     /// Those that go by themselves when their time comes.
@@ -386,7 +416,7 @@ impl Later {
             return;
         }
         let Some(one) = self.waiting().find(|it| self.due_at(it) <= now) else { return };
-        let (id, tries, send) = (text(one, "id"), number(one, "n"), Do::Send(as_message(one)));
+        let (id, tries, send) = (text(one, "id"), number(one, "n"), Do::Send(self.message(one)));
         self.sending.insert(id.clone(), tries);
         self.due = Some(id);
         self.out.push(send);
@@ -465,18 +495,20 @@ impl Later {
         self.news.1 = true;
         self.out.push(Do::Keep(SNOOZED, self.snoozed.kept().to_string()));
     }
-}
 
-fn as_message(one: &Map) -> ScheduledMessage {
-    ScheduledMessage {
-        id: text(one, "id"),
-        kind: text(one, "k"),
-        target: text(one, "t"),
-        text: text(one, "x"),
-        at: number(one, "at"),
-        who: text(one, "w"),
-        stuck: number(one, "n") >= TRIES,
-        problem: one.get("p").and_then(Json::text).map(|it| it.into_owned()),
+    fn message(&self, one: &Map) -> ScheduledMessage {
+        let id = text(one, "id");
+        ScheduledMessage {
+            revision: self.revision(&id),
+            id,
+            kind: text(one, "k"),
+            target: text(one, "t"),
+            text: text(one, "x"),
+            at: number(one, "at"),
+            who: text(one, "w"),
+            stuck: number(one, "n") >= TRIES,
+            problem: one.get("p").and_then(Json::text).map(|it| it.into_owned()),
+        }
     }
 }
 
@@ -585,6 +617,67 @@ impl Snoozed {
 #[cfg(test)]
 mod choices {
     use super::*;
+    #[test]
+    fn picker_only_replaces_the_entry_it_opened() {
+        let fixtures = Json::read(include_str!("../../vectors/chat_picker.json")).unwrap();
+        for row in fixtures.get("cases").unwrap().list().unwrap() {
+            let action = row.get_str("action").unwrap();
+            let mut later = Later::new("", "");
+            let id = later.plan(("text", "A", ""), "Hello", 360_000, 0);
+            if matches!(action, "failedAgain" | "latest") {
+                later.send_now(&id);
+                later.went(&id, Some("offline"), 0);
+            }
+            let opened = later.message(&later.planned[0]);
+            match action {
+                "unchanged" | "latest" => {}
+                "cancelled" => later.cancel(&id),
+                "sending" => later.send_now(&id),
+                "failed" | "failedAgain" | "delivered" => {
+                    later.send_now(&id);
+                    later.went(&id, (action != "delivered").then_some("offline"), 0);
+                }
+                "changed" => assert!(later.move_if_current(&id, opened.revision, 360_000, 0)),
+                "unrelated" => {
+                    later.plan(("text", "A", ""), "Two", 360_000, 0);
+                }
+                "reloaded" => later = Later::new(&Json::from(later.planned.clone()).to_string(), ""),
+                _ => panic!("{action}"),
+            }
+            let moved = later.move_if_current(&id, opened.revision, 420_000, 0);
+            assert_eq!(Some(moved), row.get("move").unwrap().bool(), "{action}");
+            if matches!(action, "failed" | "failedAgain") {
+                let old = &later.planned[0];
+                assert_eq!((number(old, "at"), number(old, "n")), (360_000, 1));
+                assert!(old.get("revision").is_none());
+                assert_eq!(later.wake(), Some(360_000));
+            }
+        }
+    }
+
+    #[test]
+    fn a_restart_on_the_same_tick_cannot_reuse_a_saved_id() {
+        let mut later = Later::new(r#"[{"id":"1000-1","k":"text","t":"A","x":"Hello","at":2}]"#, "");
+        let other = later.plan(("text", "B", ""), "Goodbye", 3, 1);
+        assert_ne!(other, "1000-1");
+        later.cancel(&other);
+        assert_eq!(later.planned.len(), 1);
+        assert_eq!(text(&later.planned[0], "t"), "A");
+    }
+
+    #[test]
+    fn immediate_undo_removes_a_chat_and_a_message_without_a_wake() {
+        let book = Json::read(include_str!("../../vectors/chat_handoff.json")).unwrap();
+        let mut later = Later::new("", "");
+        later.snooze("text:3", 9000, "", "");
+        later.snooze("text:3#a", 9000, "", "");
+        later.unsnooze("text:3");
+        later.unsnooze("text:3#a");
+        let shown = later.snoozed.shown();
+        assert_eq!(json!([shown.chats.is_empty(), shown.messages.is_empty()]), *book.get("undo").unwrap());
+        assert_eq!(later.wake(), None);
+    }
+
     #[test]
     fn old_times() {
         let fixture = Json::read(include_str!("../../vectors/chat_decisions_v1.json")).unwrap();

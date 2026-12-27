@@ -37,9 +37,23 @@ use crate::time::{Ahead, Calendar};
 use crate::{calls, wire};
 use rows::{ChatKind, News, RowLook, Rows, Said, Stage};
 use std::collections::BTreeSet;
+use std::sync::atomic::{AtomicU32, Ordering};
 use words::ScreenEffect;
 
+/// A picker or a device request can outlive a page or even the core that
+/// requested it. Do not let a delayed answer act on a newly loaded row.
+fn next_revision() -> u32 {
+    static NEXT: AtomicU32 = AtomicU32::new(1);
+    NEXT.fetch_add(1, Ordering::Relaxed)
+}
+
 wire! {
+    /// At most one pending deletion per source row. A missing ticket without
+    /// another request means the message has gone or changed since the press.
+    pub struct OpenDelete {
+        pub ticket: Option<u32>,
+        pub busy: bool,
+    }
     /// A row of an open chat.
     pub struct OpenRow {
         /// How many are newer.
@@ -94,7 +108,7 @@ calls! {
         /// messages are read; those of any other come by [`open_chat_put`].
         pub fn open_chat(core: &mut Core, chat: u32, own: Option<i64>, kind: ChatKind, folds: bool, most: u32, calendar: Vec<Ahead>) {
             let rows = Rows::new(kind, folds, Calendar(calendar));
-            core.open_chats.all.push(Page { chat, own, rows, view: None, older: false, known: false, news: None });
+            core.open_chats.all.push(Page { chat, own, rows, deleting: vec![], view: None, older: false, known: false, news: None });
             open_chat_older(core, chat, most);
         }
         /// It is found to be of another kind, or its reactions are put on their messages now, or no longer.
@@ -107,6 +121,32 @@ calls! {
         /// there are older ones than those here, which is said as they are read.
         pub fn open_chat_put(core: &mut Core, chat: u32, put: Vec<Said>, gone: Vec<&str>, older: Option<bool>) {
             change(core, chat, older, put.into_iter().map(|it| (it.at, it)).collect(), &gone);
+        }
+        /// The animation has ended. Keep the source row until the device confirms
+        /// deletion, so a refusal needs no second phone read or rollback.
+        pub fn open_chat_delete(core: &mut Core, chat: u32, key: &str, at: i64, words: &str) -> OpenDelete {
+            let missing = OpenDelete { ticket: None, busy: false };
+            let Some(page) = core.open_chats.of(chat) else { return missing };
+            if page.deleting.iter().any(|(_, old)| old.key == key) {
+                return OpenDelete { ticket: None, busy: true };
+            }
+            let row = page.rows.rows().find(|it| it.said.key == key && it.said.at == at && it.said.words == words);
+            let Some(row) = row else { return missing };
+            let ticket = next_revision();
+            page.deleting.push((ticket, row.said.clone()));
+            OpenDelete { ticket: Some(ticket), busy: false }
+        }
+        /// A later edit or a replacement page belongs to a different request.
+        /// Never drop its row on an old completion, even when the id matches.
+        pub fn open_chat_deleted(core: &mut Core, chat: u32, ticket: u32, accepted: bool) -> bool {
+            let Some(page) = core.open_chats.of(chat) else { return false };
+            let Some(at) = page.deleting.iter().position(|(id, _)| *id == ticket) else { return false };
+            let (_, was) = page.deleting.swap_remove(at);
+            if !accepted || !page.rows.rows().any(|it| it.said == was) {
+                return false;
+            }
+            change(core, chat, None, vec![], &[&was.key]);
+            true
         }
         /// The names in the words of a handed-over message. An empty list takes off those it had.
         pub fn open_chat_names(core: &mut Core, chat: u32, named: Vec<RowNames>) {
@@ -197,6 +237,7 @@ struct Page {
     chat: u32,
     own: Option<i64>,
     rows: Rows,
+    deleting: Vec<(u32, Said)>,
     view: Option<screen::ChatView>,
     older: bool,
     /// Its messages were read, if only that there are none.

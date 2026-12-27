@@ -17,9 +17,15 @@ names! {
         State, Person, CallNote, Conversation, People, Messages, Read, SetOpen, DeleteThread, DeleteMessage,
         Archive, Flag, Draft, SaveDraft,
     }
-    pub enum DeliveryStep { Empty, Send, Retry, Sent, Failed }
+    pub enum DeliveryStep { Retry, Sent, Failed }
+    pub enum HistoryCopy { Linked, Username }
 }
 wire! {
+    pub struct HistoryCheckpoint {
+        pub first: HistoryCopy,
+        pub always: HistoryCopy,
+        pub after_ms: i64,
+    }
     pub struct UsernameRequest<'a> {
         pub method: &'a str,
         pub overlay: bool,
@@ -251,14 +257,15 @@ calls! {
             }
         }
 
-        pub fn username_delivery(empty: bool, sent: Option<bool>, attempt: i64, tries: i64) -> DeliveryStep {
-            match sent {
-                None if empty => DeliveryStep::Empty,
-                None => DeliveryStep::Send,
-                Some(true) => DeliveryStep::Sent,
-                Some(false) if attempt < tries => DeliveryStep::Retry,
-                Some(false) => DeliveryStep::Failed,
-            }
+        /// Settling drains writes and deletions without forcing a periodic export.
+        /// The username history must still be attempted if a linked store fails.
+        pub fn username_checkpoint(settling: bool, after: Option<i64>) -> HistoryCheckpoint {
+            let after_ms = if settling { 36_500 * crate::time::DAY } else { after.unwrap_or(crate::time::HOUR) };
+            HistoryCheckpoint { first: HistoryCopy::Linked, always: HistoryCopy::Username, after_ms }
+        }
+
+        pub fn username_delivery(sent: bool, attempt: i64, tries: i64) -> DeliveryStep {
+            if sent { DeliveryStep::Sent } else if attempt < tries { DeliveryStep::Retry } else { DeliveryStep::Failed }
         }
 
         pub fn username_address(username: &str) -> String { format!("@{username}") }
@@ -476,14 +483,32 @@ mod tests {
         assert_eq!(route("conversation", 0, false), OverlayRoute { local: false, phone: true });
     }
     #[test]
+    fn checkpoint_order_includes_the_second_write_on_failure() {
+        let recording = crate::json::Json::read(include_str!("../../vectors/review_choices.json")).unwrap();
+        let mut actual = vec![];
+        for settling in [false, true] {
+            let plan = username_checkpoint(settling, None);
+            for copy in [plan.first, plan.always] {
+                let name = match copy {
+                    HistoryCopy::Username => "username",
+                    HistoryCopy::Linked => "linked",
+                };
+                actual.push(crate::json!([name, plan.after_ms]));
+            }
+        }
+        assert_eq!(recording.get("flush").unwrap().list().unwrap(), actual);
+        assert_eq!(username_checkpoint(false, Some(0)).after_ms, 0);
+    }
+
+    #[test]
     fn requests_do_not_rename_a_friend() {
         let device = |id, state, at| DirectoryDevice { id, username: "Bee", state, at };
         let list = username_devices(vec![device("a", "yes", 1), device("b", "yes", 2), device("c", "asked", 3)]);
         assert_eq!(list.len(), 1);
         assert_eq!(list[0].place, 1);
         assert_eq!(list[0].others, ["a"]);
-        assert_eq!(username_delivery(false, Some(false), 3, 4), DeliveryStep::Retry);
-        assert_eq!(username_delivery(false, Some(false), 4, 4), DeliveryStep::Failed);
+        assert_eq!(username_delivery(false, 3, 4), DeliveryStep::Retry);
+        assert_eq!(username_delivery(false, 4, 4), DeliveryStep::Failed);
         assert_eq!(username_recipient(vec!["one".into(), "two".into()]), None);
     }
 }

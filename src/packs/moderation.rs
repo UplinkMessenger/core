@@ -3,10 +3,28 @@ use super::{
     compare,
     format::{self, Asked},
 };
-use crate::{calls, crypto::sha256, files::hex, json::Json, wire};
+use crate::{calls, crypto::sha256, files::hex, json::Json, names, wire};
 use std::collections::HashMap;
 
+names! {
+    pub enum ReviewRecovery { SignIn, Manual }
+}
 wire! {
+    pub struct ReviewSeen {
+        pub hash: String,
+        pub shots: Vec<String>,
+        pub revoke: bool,
+    }
+    pub struct ReviewRevision {
+        pub reset: bool,
+        pub shots: Vec<String>,
+        pub revoke: bool,
+    }
+    pub struct ReviewDelivery {
+        pub refresh: bool,
+        pub clear_note: bool,
+        pub retry: Option<ReviewRecovery>,
+    }
     pub struct ReviewEntry {
         pub sid: String,
         pub name: String,
@@ -134,6 +152,23 @@ calls! {
         pub fn review_audit(bytes:&[u8],app:&str,row:ReviewListing,previous:Option<&[u8]>,advertised:Option<&str>) -> ReviewAudit {
             audit(bytes,app,row,previous,advertised)
         }
+        /// Retain a decision only for the same package and the same ordered pictures.
+        pub fn review_revision(seen:Option<ReviewSeen>,hash:&str,previous:Option<&str>,parsed:Option<Vec<String>>,listed:Vec<String>) -> ReviewRevision {
+            let shots = parsed.unwrap_or(listed);
+            let reset = seen.as_ref().is_some_and(|old| old.hash != hash || old.shots != shots);
+            let revoke = !reset && previous.is_some() && seen.is_some_and(|old| old.revoke);
+            ReviewRevision { reset, shots, revoke }
+        }
+        /// A retry reuses the original signed decision; a refusal is never sent again automatically.
+        pub fn review_delivery(decision:&str,delegated:bool,error:Option<&str>) -> ReviewDelivery {
+            let retry = if super::author_panel::review_retry(error) { Some(ReviewRecovery::SignIn) }
+                else if error == Some("unreachable") { Some(ReviewRecovery::Manual) } else { None };
+            ReviewDelivery {
+                refresh: error.is_none() && delegated && decision == "approve",
+                clear_note: error.is_none() && decision != "start",
+                retry,
+            }
+        }
         /// A missing download blocks approval without claiming a mismatch.
         pub fn review_blocked(read:ReviewAudit,access:ReviewAccess) -> Option<String> {
             refusal(&read,&access).map(String::from)
@@ -153,6 +188,32 @@ calls! {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn recorded_revisions_and_retries() {
+        let cases: serde_json::Value = serde_json::from_str(include_str!("../../vectors/market_review_v9.json")).unwrap();
+        for r in cases["revision"].as_array().unwrap() {
+            let strings = |i: usize| serde_json::from_value::<Vec<String>>(r[i].clone()).unwrap();
+            // v0.16.6 starts unchecked. Only an already displayed item can have a selected switch.
+            let revoke = r[8].as_bool().unwrap();
+            let seen = r[0].as_str().map(|hash| ReviewSeen { hash: hash.into(), shots: strings(1), revoke });
+            assert!(seen.is_some() || !revoke);
+            let next = review_revision(seen, "package", r[4].as_str(), r[2].as_array().map(|_| strings(2)), strings(3));
+            assert_eq!(next.shots, strings(5));
+            assert_eq!(next.reset, r[6].as_bool().unwrap());
+            assert_eq!(next.revoke, r[7].as_bool().unwrap());
+        }
+        for r in cases["delivered"].as_array().unwrap() {
+            let next = review_delivery(r[0].as_str().unwrap(), r[1].as_bool().unwrap(), r[2].as_str());
+            let retry = next.retry.map(|why| match why {
+                ReviewRecovery::SignIn => "signIn",
+                ReviewRecovery::Manual => "manual",
+            });
+            assert_eq!(next.refresh, r[3].as_bool().unwrap());
+            assert_eq!(next.clear_note, r[4].as_bool().unwrap());
+            assert_eq!(retry, r[5].as_str());
+        }
+    }
+
     #[test]
     fn queues_keep_server_order_and_current_is_independent_of_search() {
         let row = |id: &str, status: &str| ReviewEntry {

@@ -24,6 +24,8 @@ use crate::{calls, names, wire};
 use std::collections::BTreeSet;
 
 names! {
+    pub enum CircleSave { Idle, Queued, Writing, Pending, Failed }
+    pub enum CircleSaveEvent { Change, Start, Stored, Error }
     /// What a person does with an invite that waits.
     pub enum InviteAnswer { Accept, Later, Dismiss, Seen }
     /// What becomes of someone in a circle: out for good, out until they come in again, or let back in.
@@ -158,6 +160,21 @@ pub(super) fn read(record: &str) -> Option<Record> {
 
 calls! {
     now {
+        /// The platform owns the key store. Coalesce changes before a write
+        /// starts, then schedule one more snapshot if it changed in flight.
+        /// An explicit flush observes the last attempted write, as on release.
+        pub fn circle_key_save(state: CircleSave, event: CircleSaveEvent) -> CircleSave {
+            use CircleSave::*;
+            use CircleSaveEvent::*;
+            match (state, event) {
+                (Writing | Pending, Change) => Pending,
+                (_, Change) | (Pending, Stored | Error) => Queued,
+                (Queued, Start) => Writing,
+                (Writing, Stored) => Idle,
+                (Writing, Error) => Failed,
+                _ => state,
+            }
+        }
         /// The name a relay knows this circle by.
         pub fn circle_room_hash(room: &str) -> String {
             super::relays::room_hash(room)
@@ -995,6 +1012,34 @@ mod updates {
         core.circle_pages.settle();
         core.circles.settle();
         assert!(circle_updates(core, false).is_none());
+    }
+
+    #[test]
+    fn changes_coalesce_and_an_explicit_flush_reports_the_last_write() {
+        use CircleSave::*;
+        use CircleSaveEvent::*;
+        for row in include_str!("../../vectors/rooms_save_v1.jsonl").lines() {
+            let input = Json::read(row).unwrap();
+            let [first, queued, last, writes, failed] = input.list().unwrap() else { panic!() };
+            let result = |error: &Json| if error.bool().unwrap() { Error } else { Stored };
+            let mut state = circle_key_save(circle_key_save(Idle, Change), Change);
+            let mut issued = vec![];
+            assert_eq!(state, Queued);
+            state = circle_key_save(state, Start);
+            issued.push("b");
+            if queued.bool().unwrap() {
+                state = circle_key_save(circle_key_save(state, Change), Change);
+            }
+            state = circle_key_save(state, result(first));
+            if state == Queued {
+                state = circle_key_save(state, Start);
+                issued.push("d");
+                state = circle_key_save(state, result(last));
+            }
+            assert_eq!(writes, &Json::from(issued));
+            assert_eq!(state, if failed.bool().unwrap() { Failed } else { Idle });
+            assert_eq!(circle_key_save(state, Change), Queued);
+        }
     }
 
     #[test]

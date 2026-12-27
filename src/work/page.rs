@@ -1,9 +1,17 @@
 //! Choosing a reader and a place for a link before anyone is asked for it.
 #![expect(clippy::too_many_arguments, reason = "work_translation accepts borrowed source text and the named state of the card controls")]
-use crate::{calls, text::units, wire};
+use crate::{calls, names, text::units, wire};
 use std::collections::BTreeSet;
 
+names! {
+    pub enum WorkWatchAction { Ignore, Read, Idle, Item, Error }
+}
 wire! {
+    pub struct WorkWatchReply { pub action: WorkWatchAction, pub refresh: Option<u32> }
+    pub struct WorkSettingsAccount { pub service: String, pub name: String, pub expired: bool }
+    pub struct WorkSettingsRow {
+        pub service: String, pub off: bool, pub public_only: bool, pub expired: bool, pub names: Vec<String>,
+    }
     pub struct WorkInsertion {pub start:u32,pub end:u32}
     pub struct WorkEntrySource {pub service:String,pub still:bool,pub copy:bool,pub supplied:bool}
     pub struct WorkEmbedPlan {pub observe:bool,pub check_loaded:bool,pub readers:Vec<u32>}
@@ -42,6 +50,23 @@ const SERVICES: [&str; 7] = ["notion", "sentry", "vercel", "expo", "linear", "fi
 
 calls! {
     now {
+        /// Account order follows the reader list. GitHub's plugin has a separate
+        /// source and works with public repositories before a sign-in.
+        pub fn work_settings_rows(accounts: Vec<WorkSettingsAccount>, github: bool, logins: Vec<String>) -> Vec<WorkSettingsRow> {
+            SERVICES.into_iter().map(|service| {
+                let mine = accounts.iter().filter(|a| a.service == service);
+                let expired = mine.clone().any(|a| a.expired);
+                let off = service == "github" && !github;
+                let names = match service {
+                    "github" if off => vec![],
+                    "github" => logins.iter().map(|login| format!("@{login}")).collect(),
+                    _ => mine.map(|a| a.name.clone()).collect(),
+                };
+                let public_only = service == "github" && !off && names.is_empty();
+                WorkSettingsRow { service: service.into(), off, public_only, expired, names }
+            }).collect()
+        }
+
         /// The two saved preferences. Unknown apps and duplicate names go away on the next change.
         pub fn work_page_preferences(look:&str, skipped:&str, service:&str, skip:Option<bool>)->WorkPagePrefs {
             let mut names:BTreeSet<_>=skipped.split(',').filter(|s|SERVICES.contains(s)).collect();
@@ -136,6 +161,21 @@ calls! {
             let clear=!source||ready&&!reads;
             WorkWatchPlan{next:if clear{"stop"}else if ready{"read"}else{"prepare"}.into(),waiting:!clear&&!kept&&!error,clear:clear||kept}
         }
+        /// An older account's completion must not replace the current item or
+        /// start a refresh. Preparing an empty vault can still finish a wait.
+        pub fn work_watch_finish(request: i64, current: i64, prepared: Option<bool>, trouble: Option<&str>, moving: bool) -> WorkWatchReply {
+            use WorkWatchAction::*;
+            let action = match (prepared, trouble) {
+                _ if request != current => Ignore,
+                (Some(true), _) => Read,
+                (Some(false), _) => Idle,
+                (_, Some("cancelled")) => Ignore,
+                (_, Some(_)) => Error,
+                _ => Item,
+            };
+            let refresh = crate::panels::work_panel_refresh(action == Item && moving);
+            WorkWatchReply { action, refresh }
+        }
         /// Oldest first, by inclusive index in the newest-first input. Only runs of at least two are grouped.
         pub fn work_post_runs(rows:Vec<WorkRunInput>)->Vec<WorkPostRun> {
             let mut runs=vec![];
@@ -168,6 +208,33 @@ calls! {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn reader_rows_and_late_replies_match_the_work_page() {
+        let before: serde_json::Value = serde_json::from_str(include_str!("../../vectors/rooms_work_v1.json")).unwrap();
+        for row in before["settings"].as_array().unwrap() {
+            let accounts = [("sentry", "Team B", false), ("notion", "Design", false), ("sentry", "Team A", true)]
+                .map(|(service, name, expired)| WorkSettingsAccount { service: service.into(), name: name.into(), expired })
+                .to_vec();
+            let logins = row[1].as_array().unwrap().iter().map(|s| s.as_str().unwrap().to_owned()).collect();
+            let settings = work_settings_rows(accounts, row[0].as_bool().unwrap(), logins);
+            let actual: Vec<_> = settings.into_iter().map(|s| serde_json::json!([s.service, s.off, s.public_only, s.expired, s.names])).collect();
+            assert_eq!(row[2], serde_json::json!(actual));
+        }
+        for row in before["read"].as_array().unwrap() {
+            let result = row[1].as_str().unwrap();
+            let prepared = match result {
+                "ready" => Some(true),
+                "unready" => Some(false),
+                _ => None,
+            };
+            let trouble = matches!(result, "cancelled" | "error").then_some(result);
+            let current = if row[0].as_bool().unwrap() { 1 } else { 2 };
+            let reply = work_watch_finish(1, current, prepared, trouble, result == "moving");
+            assert_eq!(row[2], format!("{:?}", reply.action).to_lowercase());
+            assert_eq!(row[3], reply.refresh.is_some());
+        }
+    }
+
     #[test]
     fn account_changes_and_cancellation() {
         assert_eq!(work_page_source("github", true, true), "github");

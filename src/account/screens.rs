@@ -13,6 +13,7 @@ use unicode_segmentation::UnicodeSegmentation;
 const MIN_PASSWORD: usize = 10;
 
 names! {
+    pub enum SignupImage { Local, Remote, Decode, Omit }
     pub enum EntryPage {
         Welcome, Create, WriteWords, CheckWords, Credentials, PhoneNumber, VerifyCode, Approval,
         RecoveryWords, NewPassword, DifferentIdentity, StartOver, CheckPin, CheckPassword,
@@ -63,6 +64,10 @@ wire! {
         pub signed_in: bool,
         pub username: Option<&'a str>,
         pub claimed: &'a str,
+    }
+    pub struct SignupRead {
+        pub keep: Option<u32>,
+        pub wait: Option<u32>,
     }
     pub struct SignupPhoto {
         pub connect: u32,
@@ -147,9 +152,24 @@ calls! {
         pub fn entry_photo(scheme: &str) -> Option<SignupPhoto> {
             (scheme == "https").then_some(SignupPhoto {connect:10_000,wait:20_000,most:8*1024*1024,status:200})
         }
-        /// Ask a newly linked network again while its profile has no name.
-        pub fn entry_profile_retry(reads: u32, named: bool, ready: bool) -> Option<u32> {
-            (ready && !named && reads < 4).then_some(if reads == 0 {0} else {2000})
+        /// Read a local picture first. An empty file is a result, unlike a missing file.
+        pub fn entry_picture(path: Option<&str>, url: Option<&str>, tried: Option<SignupImage>, bytes: Option<i64>) -> SignupImage {
+            use SignupImage::*;
+            match bytes {
+                Some(n) if n > 0 => Decode,
+                Some(_) => Omit,
+                None if tried.is_none() && path.is_some_and(|s| !s.is_empty()) => Local,
+                None if matches!(tried, None | Some(Local)) && url.is_some_and(|s| !s.is_empty()) => Remote,
+                None => Omit,
+            }
+        }
+        /// A reply without a name can still supply the username and bio. Retain it over
+        /// a failed read. The host checks the live connection after each requested wait.
+        pub fn entry_profile_read(replies: Vec<Option<bool>>) -> SignupRead {
+            let keep = replies.iter().rposition(Option::is_some);
+            let named = keep.is_some_and(|i| replies[i] == Some(true));
+            let wait = (!named && replies.len() < 4).then_some(if replies.is_empty() { 0 } else { 2000 });
+            SignupRead { keep: keep.map(|i| i as u32), wait }
         }
         /// The code both devices compare when approving a request by password.
         pub fn entry_comparison(request: &str, by: &str) -> String {
@@ -244,7 +264,7 @@ calls! {
             now.saturating_add(15 * DAY)
         }
         pub fn entry_reminder(now: i64, at: &str, no_password: bool, backed_up: bool) -> bool {
-            no_password && !backed_up && units::trim(at).parse::<i64>().ok().is_none_or(|t| now >= t)
+            no_password && !backed_up && units::integer(at).is_none_or(|t| now >= t)
         }
         /// Whether a move may still be contested here.
         pub fn entry_may_contest(now: i64, moved: i64, keeps_words: bool) -> bool {

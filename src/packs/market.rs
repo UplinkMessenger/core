@@ -9,7 +9,7 @@ use super::review::{Approval, is_teams};
 use crate::json;
 use crate::json::{Json, Map};
 use crate::time::{HOUR, MINUTE};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// How many listings are looked at, the newest first.
 const LOOKED_AT: usize = 200;
@@ -135,13 +135,23 @@ impl Market {
     /// Whether anything in the list is a wallet's word: the team is to be known before it is looked at.
     pub fn needs_team(&self) -> bool {
         let lines = self.list.as_ref().and_then(|list| list.get("plugins")?.list()).unwrap_or_default();
-        lines.iter().filter_map(|line| line.get("approval")).any(is_teams)
+        let team = |line: &Json| line.get("approval").is_some_and(is_teams);
+        if lines.len() <= LOOKED_AT {
+            return lines.iter().any(team);
+        }
+        let mut ordered: Vec<_> = lines.iter().collect();
+        ordered.sort_by_key(|line| std::cmp::Reverse(line.get("updatedAt").and_then(Json::whole).unwrap_or_default()));
+        ordered.into_iter().take(LOOKED_AT).any(team)
     }
 
     /// Goes through the list. The hashes of the packages to fetch are given back, each to be given to [`Market::take`]:
     /// only those that hold are worth it, so a relay can't have a device read what nobody approved.
     pub fn look(&mut self, packs: &Installed) -> Vec<String> {
-        self.look_with(packs, |entry| entry.approval.is_signed(), |_, _| {})
+        // Keep the public set of missing hashes in its canonical order. A live
+        // download queue takes the priority order from look_with directly.
+        let mut hashes = self.look_with(packs, |entry| entry.approval.is_signed(), |_, _| {});
+        hashes.sort();
+        hashes
     }
 
     pub(super) fn look_with(
@@ -182,10 +192,8 @@ impl Market {
             let pack = at.and_then(|at| had.swap_remove(at).pack);
             self.shelf.push(Listing { is_waiting: pack.is_none(), entry, pack });
         }
-        let mut wanted: Vec<_> = self.shelf.iter().filter(|one| one.is_waiting).map(|one| one.entry.sha256.clone()).collect();
-        wanted.sort();
-        wanted.dedup();
-        wanted
+        let mut asked = HashSet::new();
+        self.shelf.iter().filter(|one| one.is_waiting && asked.insert(&one.entry.sha256)).map(|one| one.entry.sha256.clone()).collect()
     }
 
     /// Takes a package that was asked for, or that it couldn't be had. True where it is on the shelf now and worth keeping.

@@ -531,6 +531,23 @@ fn a_relay_has_no_more_read_than_there_is_room_for() {
     };
     let mut market = Market::default();
     market.listed(Ok(Some((json!({ "plugins": (0..201).map(line).collect::<Vec<_>>() }).into_map(), None))), NOW);
+    let recorded = Json::read(include_str!("../../vectors/market_priority_v9.json")).unwrap();
+    let hashes = |key| recorded.get(key).unwrap().list().unwrap().iter().map(|it| hash(&it.int().unwrap().to_be_bytes())).collect::<Vec<_>>();
+    let pending = market.look_with(&device(Kept::default()), |_| true, |_, _| {});
+    assert_eq!(pending, hashes("asked"));
+    let first = super::market_device::market_workers(pending.len() as u32) as usize;
+    assert_eq!(&pending[..first], hashes("first").as_slice());
+    for item in recorded.get("team").unwrap().list().unwrap() {
+        let r = item.list().unwrap();
+        let rows = (0..201i64)
+            .map(|n| {
+                let version = if r[0].int() == Some(n) { 2i64 } else { 1 };
+                json!({"updatedAt":n,"approval":json!({"v":version})})
+            })
+            .collect::<Vec<_>>();
+        let catalog = Market::open(Some(&json!({"catalog":json!({"plugins":rows})})));
+        assert_eq!(Some(catalog.needs_team()), r[1].bool());
+    }
     let asked = market.look(&device(Kept::default()));
     assert_eq!((asked.len(), asked.contains(&hash(&0i64.to_be_bytes()))), (200, false));
 }

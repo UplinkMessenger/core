@@ -72,12 +72,7 @@ calls! {
             ["content-type", "etag", "x-relay-pass"].map(String::from).into()
         }
         pub fn page_http_accept(length: &str, most: i64) -> bool {
-            let value = length.trim();
-            let size = match value.strip_prefix("0x").or_else(|| value.strip_prefix("0X")) {
-                Some(hex) => u64::from_str_radix(hex, 16).ok().map(|n| n as i64),
-                None => value.parse::<i64>().ok(),
-            };
-            size.is_none_or(|n| n <= most)
+            crate::text::units::integer(length).is_none_or(|n| n <= most)
         }
 
         pub fn browser_name(ua: &str) -> String {
@@ -226,6 +221,14 @@ calls! {
 mod device_answers {
     use super::*;
     use serde_json::{Value, json};
+
+    #[test]
+    fn browser_reply_sizes() {
+        let cases: Value = serde_json::from_str(include_str!("../../vectors/web_decode_v9.json")).unwrap();
+        for r in cases["size"].as_array().unwrap() {
+            assert_eq!(page_http_accept(r[0].as_str().unwrap(), r[1].as_i64().unwrap()), r[2].as_bool().unwrap());
+        }
+    }
 
     #[test]
     fn a_tab_keeps_its_database_and_lock_protocol() {

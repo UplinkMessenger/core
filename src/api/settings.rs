@@ -7,6 +7,7 @@ names! {
     pub enum TestTimeUnit { Milliseconds, Seconds, Minutes }
     pub enum SyncNeed { Connection, Spaces, Ready, Wait }
 }
+const FEEDBACK_AFTER: i64 = 5;
 const SHOTS: i64 = 3;
 const SHOT_BYTES: i64 = 2400 * 1024;
 const SIDES: [i64; 5] = [2400, 1800, 1400, 1080, 800];
@@ -31,6 +32,7 @@ wire! {
         pub selected:u32,
     }
     pub struct FeedbackNudge {
+        pub after: i64,
         pub count: i64,
         pub due: bool,
         pub keep: bool,
@@ -65,8 +67,8 @@ calls! {
     now {
         pub fn feedback_nudge(kept: &str, done: bool, sent: bool) -> FeedbackNudge {
             let keep = sent && !done;
-            let count = units::trim(kept).parse::<i64>().unwrap_or(0).saturating_add(i64::from(keep));
-            FeedbackNudge { count, due: !done && count >= 5, keep, changed: keep && count == 5 }
+            let count = units::integer(kept).unwrap_or(0).wrapping_add(i64::from(keep));
+            FeedbackNudge { after: FEEDBACK_AFTER, count, due: !done && count >= FEEDBACK_AFTER, keep, changed: keep && count == FEEDBACK_AFTER }
         }
         pub fn feedback_page(username: Option<&str>, text: &str, sending: bool, picking: bool, shots: i64) -> FeedbackPage {
             let username = username.map(units::trim).map(|name| name.strip_prefix('@').unwrap_or(name)).filter(|n| !n.is_empty()).map(String::from);
@@ -166,6 +168,18 @@ mod tests {
         assert!(!page.send && !page.add);
         assert_eq!(page.username.as_deref(), Some("someone"));
         assert_eq!(feedback_shot("shot.jpg", "image/jpeg", 3_000_000).name, "shot.png");
+    }
+
+    #[test]
+    fn feedback_counts_accept_the_released_preference_format() {
+        let recorded = Json::read(include_str!("../../vectors/review_choices.json")).unwrap();
+        for case in recorded.get("choices").unwrap().list().unwrap() {
+            let [kept, _, count, due, changed] = case.list().unwrap() else { panic!() };
+            let nudge = feedback_nudge(kept.str().unwrap(), false, true);
+            assert_eq!(Some(nudge.count), count.int());
+            assert_eq!(Some(nudge.due), due.bool());
+            assert_eq!(Some(nudge.changed), changed.bool());
+        }
     }
 
     #[test]

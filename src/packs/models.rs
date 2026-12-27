@@ -13,12 +13,19 @@ use std::fmt::Write;
 
 names! {
     pub enum MarketRole { Open, Submitting, Reporting, Reviewing }
+    pub enum MarketBadRoute { Package, Submission, Plugin, Report, Developer, Host, Number }
     pub enum MarketModel {
         Info, Entry, Catalog, Note, Submission, Plugin, Mine, Review, Queue, Previous, Asked, Developer,
         Item, Report, SealedReport, Draft, DraftShot, Withdrawals
     }
 }
 wire! {
+    pub struct MarketStart {
+        pub role: MarketRole,
+        pub bad: Option<MarketBadRoute>,
+        pub proof: bool,
+        pub signature: String,
+    }
     pub struct MarketCounts {
         pub waiting: i64,
         pub reports: i64,
@@ -216,6 +223,30 @@ fn payload(op: MarketOp, fields: &Json) -> Json {
 
 calls! {
     now {
+        /// Check the route before prompting for identity or a wallet delegation.
+        /// As in the released app, a malformed name takes precedence over the hub.
+        pub fn market_start(op: MarketOp, hub: &str, id: &str, number: i64, reviewer: bool) -> MarketStart {
+            use MarketBadRoute as Bad;
+            use MarketOp::*;
+            let bad = if op.route(id, 0).is_none() {
+                Some(match op {
+                    Package | Shot => Bad::Package,
+                    List | Revoke => Bad::Plugin,
+                    Settle | SettlePerson => Bad::Report,
+                    Block => Bad::Developer,
+                    _ => Bad::Submission,
+                })
+            } else if market_place(hub).is_none() {
+                Some(Bad::Host)
+            } else if !market_number(number) {
+                Some(Bad::Number)
+            } else {
+                None
+            };
+            let role = market_role(op);
+            let proof = bad.is_none() && reviewer && role != MarketRole::Open;
+            MarketStart { role, bad, proof, signature: asks::SIGNATURE.into() }
+        }
         pub fn market_role(op: MarketOp) -> MarketRole {
             use MarketOp::*;
             match op {
@@ -291,6 +322,36 @@ mod tests {
         assert_eq!(reports.len(), 1);
         assert_eq!(reports[0].get_str("rid"), Some("kept"));
         assert_eq!(read(MarketOp::Revoked), reply);
+    }
+
+    #[test]
+    fn recorded_market_validation_and_failures() {
+        use super::super::shop::market_response;
+        let file = Json::read(include_str!("../../vectors/market_requests_v9.json")).unwrap();
+        let rows = |key| file.get(key).unwrap().list().unwrap();
+        for row in rows("routes") {
+            let row = row.list().unwrap();
+            let op = MarketOp::named(row[0].str().unwrap()).unwrap();
+            let plan = market_start(op, "wss://relay.test/hub", row[1].str().unwrap(), 0, true);
+            assert_eq!(plan.bad.is_some(), row[2].str() == Some("bad_request"));
+            assert_eq!(plan.proof, plan.bad.is_none() && !op.is_open());
+        }
+        assert_eq!(market_start(MarketOp::Review, "ws://relay.test", "bad", 0, true).bad, Some(MarketBadRoute::Submission));
+        assert_eq!(market_start(MarketOp::Queue, "ws://relay.test", "", 0, true).bad, Some(MarketBadRoute::Host));
+        for row in rows("replies") {
+            let row = row.list().unwrap();
+            let no = market_response(MarketOp::Queue, 429, row[0].str().unwrap().as_bytes().to_vec(), true).failure.unwrap();
+            assert_eq!(no.code, row[1].str().unwrap());
+            assert_eq!(i64::from(no.status), row[2].int().unwrap());
+            assert_eq!(no.relay, no.status == 429);
+            if no.relay {
+                assert_eq!(no.words, row[3].str().unwrap());
+            }
+            assert_eq!(Json::read(&no.issues).unwrap().list().unwrap().len() as i64, row[4].int().unwrap());
+        }
+        let bom = rows("bom");
+        let yes = market_response(MarketOp::Info, 200, bom[0].str().unwrap().as_bytes().to_vec(), false);
+        assert_eq!(Json::read(&yes.said.unwrap()).unwrap().get("market"), Some(&bom[1]));
     }
 
     #[test]

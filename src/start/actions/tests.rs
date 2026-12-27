@@ -135,3 +135,23 @@ fn launch_and_screen_priority() {
         assert_eq!(row[3], json!(shown));
     }
 }
+
+#[test]
+fn a_late_result_respects_the_releases_draft_boundary() {
+    let recorded: Value = serde_json::from_str(include_str!("../../../vectors/rooms_draft_v1.json")).unwrap();
+    for row in recorded.as_array().unwrap() {
+        let change = row[0].as_str().unwrap();
+        let before = PageDraftPlace { room: "one", actor: "me", thread: None };
+        let mut after = before.clone();
+        match change {
+            "room" => after.room = "two",
+            "actor" => after.actor = "next",
+            "thread" => after.thread = Some("root"),
+            _ => {}
+        }
+        let changed = page_draft_change(before, after);
+        assert_eq!(row[3], changed);
+        let current = if changed || change == "next" { 2 } else { 1 };
+        assert_eq!(row[4], page_floor_restore(row[1].as_bool().unwrap(), row[2].as_bool().unwrap(), 1, current));
+    }
+}

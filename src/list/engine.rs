@@ -162,6 +162,11 @@ wire! {
         pub key: String,
         pub unread: bool,
     }
+    /// Row positions on the live handles, even when two linked accounts use the same chat id.
+    pub struct ArchiveBatch {
+        pub parallel: Vec<u32>,
+        pub sequential: Vec<u32>,
+    }
     pub struct ListTotal {
         pub read: u32,
         pub failed: u32,
@@ -478,6 +483,13 @@ calls! {
         /// The chats to read in an archive that is not open. It has no spaces to read.
         pub fn list_archive_read(rows: Vec<ListMark>) -> Vec<String> {
             rows.into_iter().filter(|it| it.unread && !it.key.starts_with("s:")).map(|it| it.key).collect()
+        }
+        /// Start all network reads together, then mark phone threads one at a time.
+        pub fn list_archive_batch(phone: Vec<bool>, networks: Vec<i64>) -> ArchiveBatch {
+            ArchiveBatch {
+                parallel: networks.iter().enumerate().filter_map(|(i, n)| (*n > 0).then_some(i as u32)).collect(),
+                sequential: phone.iter().enumerate().filter_map(|(i, unread)| unread.then_some(i as u32)).collect(),
+            }
         }
         /// What was read, after the phone and the services have all answered.
         pub fn list_read_result(results: Vec<bool>) -> ListTotal {
@@ -799,6 +811,25 @@ mod tests {
         assert_eq!(chat_list(&d.core, true, 1).unwrap().total, 0);
         assert_eq!(chat_list(&d.core, true, 2).unwrap().put[0].person.as_ref().unwrap().unread, 1);
         assert_eq!(d.turn(|core| list_read_all(core, 2, "*archive")), ["n:linked:person"]);
+    }
+
+    #[test]
+    fn archive_reads_use_each_live_handle_and_count_partial_results() {
+        use crate::json::Json;
+        let samples = Json::read(include_str!("../../vectors/archive_read_v0166.json")).unwrap();
+        for sample in samples.list().unwrap() {
+            let [phone, networks, sequential, parallel, read, failed] = sample.list().unwrap() else { panic!() };
+            let batch = list_archive_batch(
+                phone.list().unwrap().iter().map(|v| v.bool().unwrap()).collect(),
+                networks.list().unwrap().iter().map(|v| v.int().unwrap()).collect(),
+            );
+            assert_eq!(Json::from(batch.sequential.iter().copied().map(i64::from).collect::<Vec<_>>()), *sequential);
+            assert_eq!(Json::from(batch.parallel.iter().copied().map(i64::from).collect::<Vec<_>>()), *parallel);
+            // The released Dart recording refuses thread 3 and the second chat on each account.
+            let phone = batch.sequential.iter().map(|i| *i != 2);
+            let total = list_read_result(phone.chain(batch.parallel.iter().map(|i| i % 2 == 0)).collect());
+            assert_eq!((i64::from(total.read), i64::from(total.failed)), (read.int().unwrap(), failed.int().unwrap()));
+        }
     }
 
     #[test]

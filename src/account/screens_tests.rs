@@ -316,3 +316,60 @@ fn a_browser_and_a_computer_offer_different_ways_out() {
     assert_eq!(advance(&mut d, EntryEvent::Confirmed).action, EntryAction::SignOut);
     assert_eq!(advance(&mut d, EntryEvent::Restart).page, EntryPage::Restart);
 }
+
+#[test]
+fn signup_profile_and_image_replay_the_released_sequence() {
+    use SignupImage::*;
+    let recorded = Json::read(include_str!("../../vectors/signup_import_v0166.json")).unwrap();
+    let [profiles, photos] = recorded.list().unwrap() else { panic!() };
+    for row in profiles.list().unwrap() {
+        let [replies, chosen, count, waits] = row.list().unwrap() else { panic!() };
+        let mut seen = vec![];
+        let mut delays = vec![];
+        let keep = loop {
+            let next = entry_profile_read(seen.clone());
+            let Some(delay) = next.wait else { break next.keep };
+            if delay > 0 {
+                delays.push(i64::from(delay));
+            }
+            seen.push(replies.list().unwrap()[seen.len()].bool());
+        };
+        assert_eq!(Json::from(delays), *waits);
+        assert_eq!(keep.map(i64::from), chosen.int());
+        assert_eq!(seen.len() as i64, count.int().unwrap());
+    }
+    for row in photos.list().unwrap() {
+        let [path, url, local, order, expected] = row.list().unwrap() else { panic!() };
+        let mut tried = None;
+        let mut size = None;
+        let mut steps = vec![];
+        let got = loop {
+            let next = entry_picture(path.str(), url.str(), tried, size);
+            tried = Some(next);
+            assert!(steps.len() <= 2);
+            match next {
+                Local => {
+                    steps.push("local");
+                    size = local.int();
+                }
+                Remote => {
+                    steps.push("remote");
+                    size = Some(2);
+                }
+                Decode => break size,
+                Omit => break None,
+            }
+        };
+        assert_eq!(Json::from(steps), *order);
+        assert_eq!(got, expected.int());
+    }
+}
+
+#[test]
+fn reminder_accepts_the_released_preference_format() {
+    let recorded = Json::read(include_str!("../../vectors/review_choices.json")).unwrap();
+    for case in recorded.get("choices").unwrap().list().unwrap() {
+        let [at, due, ..] = case.list().unwrap() else { panic!() };
+        assert_eq!(Some(entry_reminder(99, at.str().unwrap(), true, false)), due.bool());
+    }
+}

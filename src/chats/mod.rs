@@ -35,6 +35,13 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::ops::{Deref, DerefMut};
 
 wire! {
+    /// Handle and retry policy for one outgoing message. Never persisted or sent to a peer.
+    pub struct UsernameOffer {
+        pub thread: i64,
+        pub instance: u32,
+        pub tries: i64,
+        pub every_us: i64,
+    }
     /// A conversation as the list has it.
     pub struct ChatLine {
         pub id: i64,
@@ -246,14 +253,26 @@ calls! {
             chats.changed(t);
             id
         }
-        /// Something the person wrote that no way would take.
-        pub fn chat_not_sent(core: &mut Core, address: &str, body: &str) -> i64 {
+        /// Resolve the conversation before the first send, just like the original adapter.
+        pub fn chat_offer(core: &mut Core, address: &str, empty: bool, tries: Option<i64>, every_us: Option<i64>) -> Option<UsernameOffer> {
+            if empty { return None; }
+            let t = core.chats.thread(address, core.now);
+            let chat = &core.chats.all[t];
+            Some(UsernameOffer {
+                thread: chat.head.id, instance: chat.instance,
+                tries: tries.unwrap_or(1), every_us: every_us.unwrap_or(1_000_000),
+            })
+        }
+        /// A late send failure belongs only to the original conversation. Its numeric
+        /// id may already have been reused after deletion.
+        pub fn chat_not_sent(core: &mut Core, offer: UsernameOffer, body: &str) {
             let now = core.now;
             let chats = &mut *core.chats;
-            let t = chats.thread(address, now);
+            let Some(t) = chats.at(offer.thread) else { return };
+            if chats.all[t].instance != offer.instance { return; }
             let row = Row { id: chats.next_id(), ..Row::said(body, now, true, ChatState::Failed, None) };
             chats.append(t, row);
-            chats.changed(t).head.id
+            chats.changed(t);
         }
         /// What became of a message of the person's. That it was sent is news only of one on its way: another device
         /// that passes it back knows no more than that it went.
@@ -595,11 +614,20 @@ impl Desk {
 
 /// A conversation, with what of it is held at hand.
 struct Chat {
+    instance: u32,
     head: Head,
     last: Option<ChatRow>,
     rev: u32,
     /// Whether this turn changed its line.
     news: bool,
+}
+
+impl Chat {
+    fn new(head: Head) -> Self {
+        use std::sync::atomic::{AtomicU32, Ordering};
+        static NEXT: AtomicU32 = AtomicU32::new(1);
+        Self { instance: NEXT.fetch_add(1, Ordering::Relaxed), head, last: None, rev: 0, news: false }
+    }
 }
 
 #[cfg(not(target_family = "wasm"))]
@@ -854,7 +882,7 @@ impl Chats {
         let mut chats = Self { marks, base, open: -1, ..Self::default() };
         chats.next = shelf.note("next").unwrap_or(base + 1);
         chats.last_kept = shelf.note("last kept").unwrap_or(0);
-        chats.all = shelf.heads().into_iter().map(|head| Chat { head, last: None, rev: 0, news: false }).collect();
+        chats.all = shelf.heads().into_iter().map(Chat::new).collect();
         chats.shelf = shelf;
         for t in 0..chats.all.len() {
             chats.look_at_last(t);
@@ -891,7 +919,7 @@ impl Chats {
             id += 2;
         }
         let head = Head { id, address: address.into(), made: now, pinned: address == NOTES, ..Head::default() };
-        self.all.push(Chat { head, last: None, rev: 0, news: false });
+        self.all.push(Chat::new(head));
         let t = self.all.len() - 1;
         self.marked(t);
         self.set(t);
@@ -1343,7 +1371,7 @@ impl Chats {
                 for (n, row) in rows.into_iter().enumerate() {
                     self.shelf.put(&Placed { thread: head.id, place: n as i64 * STEP, row });
                 }
-                self.all.push(Chat { head, last: None, rev: 0, news: false });
+                self.all.push(Chat::new(head));
                 self.set(self.all.len() - 1);
             } else {
                 threads.insert(self.absorb(head, rows, now, &mut had));

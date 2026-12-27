@@ -5,12 +5,16 @@ use crate::files::{hex, unhex};
 use crate::json::Json;
 use crate::running::{Core, Engine};
 use crate::text::{base64, units::trim};
-use crate::{calls, json, wire};
+use crate::{calls, json, names, wire};
 use std::collections::{HashMap, HashSet};
 use zeroize::Zeroizing;
 
 const MARK: &str = "📱 ";
 const CAP: usize = 20;
+names! {
+    pub enum TextRoute { Sms, Post, Signal }
+}
+
 wire! {
     pub struct TextSignalInput<'a> {
         pub space: TextSpace<'a>,
@@ -64,14 +68,14 @@ wire! {
         pub body: &'a str,
         pub outgoing: bool,
     }
-    pub struct TextRecipients {
-        pub numbers: Vec<String>,
+    /// A phone sends to each recipient separately. A post or signal stays in the room.
+    pub struct TextStep {
+        pub route: TextRoute,
+        pub to: Vec<Vec<String>>,
         pub body: String,
     }
     pub struct TextActions {
-        pub texts: Vec<TextRecipients>,
-        pub posts: Vec<String>,
-        pub signals: Vec<String>,
+        pub steps: Vec<TextStep>,
     }
 }
 #[derive(Default)]
@@ -81,12 +85,21 @@ pub struct Texts {
     answered: HashMap<String, HashSet<String>>,
 }
 impl Engine for Texts {}
+impl TextStep {
+    fn sms(numbers: Vec<String>, body: String) -> Self {
+        Self { route: TextRoute::Sms, to: numbers.into_iter().map(|n| vec![n]).collect(), body }
+    }
+}
+
 impl TextActions {
     fn empty() -> Self {
-        Self { texts: vec![], posts: vec![], signals: vec![] }
+        Self { steps: vec![] }
     }
     fn tell(&mut self, n: &str, body: String) {
-        self.texts.push(TextRecipients { numbers: vec![n.to_owned()], body });
+        self.steps.push(TextStep::sms(vec![n.to_owned()], body));
+    }
+    fn post(&mut self, body: String) {
+        self.steps.push(TextStep { route: TextRoute::Post, to: vec![], body });
     }
 }
 fn people_key(seed: &str) -> String {
@@ -152,7 +165,7 @@ impl TextRoster {
         let role = if id.is_some() { ", as a member whose number is on Uplink" } else { "" };
         let mut actions = TextActions::empty();
         actions.tell(n,format!("You're in {}{circle} by text{role}: what people write there comes to you here, and what you text back goes to all of them. Text STOP to leave.",s.name));
-        actions.posts.push(format!("{MARK}{name} is in this space by text now."));
+        actions.post(format!("{MARK}{name} is in this space by text now."));
         Some(actions)
     }
     fn remove(&mut self, actions: &mut TextActions, s: &TextSpace, n: &str, tell: bool) {
@@ -164,7 +177,7 @@ impl TextRoster {
         if tell {
             actions.tell(n, format!("You've left {}. You won't get its messages by text any more.", s.name));
         }
-        actions.posts.push(format!("{MARK}{name} left this space."));
+        actions.post(format!("{MARK}{name} left this space."));
     }
 }
 fn number_key(mine: &[u8], theirs: &str) -> Option<Zeroizing<Vec<u8>>> {
@@ -301,7 +314,7 @@ calls! {
             let mut actions = TextActions::empty();
             let mut list = TextRoster::load(core, space.seed);
             list.remove(&mut actions, &space, number, tell);
-            if !actions.posts.is_empty() {
+            if !actions.steps.is_empty() {
                 list.keep(core, space.seed);
             }
             actions
@@ -338,7 +351,7 @@ calls! {
                     let display = if trim(name).is_empty() { username } else { trim(name) };
                     let message = answer(said.get_str("k")?, n, display)?.and("to", Some(from));
                     let mut actions = TextActions::empty();
-                    actions.signals.push(message.to_string());
+                    actions.steps.push(TextStep { route: TextRoute::Signal, to: vec![], body: message.to_string() });
                     Some(actions)
                 }
                 "sms#" if texter == space.me => {
@@ -359,7 +372,9 @@ calls! {
                 _ => None,
             }
         }
-        pub fn space_text_forward(core: &mut Core, space: TextSpace, fresh: Vec<TextLine>) -> Vec<TextRecipients> {
+        /// Start one independent phone send for each fresh line in order.
+        /// The recipients of each line are texted one after the other.
+        pub fn space_text_forward(core: &mut Core, space: TextSpace, fresh: Vec<TextLine>) -> Vec<TextStep> {
             if space.texter != Some(space.me) {
                 return vec![];
             }
@@ -369,7 +384,7 @@ calls! {
                 .filter(|m| outward(m) && core.now.saturating_sub(m.at) <= 600_000)
                 .filter_map(|m| {
                     let numbers: Vec<_> = list.people.iter().filter(|p| p.member.as_deref() != Some(m.author)).map(|p| p.number.clone()).collect();
-                    (!numbers.is_empty()).then(|| TextRecipients { numbers, body: text_for(m) })
+                    (!numbers.is_empty()).then(|| TextStep::sms(numbers, text_for(m)))
                 })
                 .collect()
         }
@@ -389,7 +404,7 @@ calls! {
                     list.remove(&mut actions, &space, number, true);
                     break;
                 }
-                actions.posts.push(space_text_in(&name, m.body));
+                actions.post(space_text_in(&name, m.body));
             }
             list.keep(core, space.seed);
             Some(actions)
@@ -435,6 +450,34 @@ mod tests {
         assert!(open(&new_key(), &said).is_none());
         assert!(tidy("+123").is_none());
     }
+    fn recorded(row: usize) -> Vec<serde_json::Value> {
+        serde_json::from_str(include_str!("../../vectors/rooms_text_v1.jsonl").lines().nth(row).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn forwarding_keeps_each_lines_recipients_separate() {
+        let mut core = Core::default();
+        let space = TextSpace { seed: "seed", name: "chat", circle: None, me: "me", texter: Some("me") };
+        for (name, number) in [("B", "1"), ("C", "2")] {
+            space_text_add(&mut core, space.clone(), name, number, None).unwrap();
+        }
+        let lines =
+            ["hi", "again"].map(|text| TextLine { author: "a", at: 1, name: "A", text, sticker: false, files: vec![], voice: false }).to_vec();
+        let jobs = space_text_forward(&mut core, space, lines);
+        assert_eq!(jobs.len(), 2);
+        let mut issued = vec![];
+        // Both sends start before the first phone result. A failed first
+        // recipient does not skip the second recipient on either line.
+        for recipient in 0..2 {
+            for job in &jobs {
+                assert_eq!(job.route, TextRoute::Sms);
+                assert_eq!(job.to.len(), 2);
+                issued.push(serde_json::json!(["sms", job.to[recipient], job.body]));
+            }
+        }
+        assert_eq!(issued, recorded(1));
+    }
+
     #[test]
     fn stop_ends_forwarding() {
         let mut core = Core::default();
@@ -443,7 +486,20 @@ mod tests {
         let got =
             ["before", " STOP ", "after"].into_iter().enumerate().map(|(i, body)| ReceivedText { at: i as i64 + 1, body, outgoing: false }).collect();
         let result = space_text_receive(&mut core, space.clone(), "1", got).unwrap();
-        assert_eq!(result.posts, ["📱 A: before", "📱 A left this space."]);
+        let rows: Vec<_> = result
+            .steps
+            .iter()
+            .map(|step| {
+                let route = match step.route {
+                    TextRoute::Post => "post",
+                    TextRoute::Sms => "sms",
+                    TextRoute::Signal => "signal",
+                };
+                assert!(step.to.len() <= 1);
+                serde_json::json!([route, step.to.first().cloned().unwrap_or_default(), step.body])
+            })
+            .collect();
+        assert_eq!(rows, recorded(0));
         assert!(space_text_add(&mut core, space, "A", "1", Some("a")).is_none());
     }
 }

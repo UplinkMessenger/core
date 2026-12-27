@@ -110,7 +110,8 @@ calls! {
 
         /// An install invite from the browser's fragment. A plus in it is literal.
         pub fn page_invite(fragment: &str) -> Option<String> {
-            if units::length(fragment)>1536 {return None;}
+            // Uri.decodeComponent requires ASCII source bytes; non-ASCII text comes from escapes.
+            if fragment.len() > 1536 || !fragment.is_ascii() { return None; }
             let mut parts=fragment.strip_prefix("invite=")?.split('%');
             let mut bytes=parts.next()?.as_bytes().to_vec();
             for part in parts {
@@ -119,6 +120,7 @@ calls! {
                 bytes.push(u8::from_str_radix(hex, 16).ok()?);
                 bytes.extend_from_slice(&part.as_bytes()[2..]);
             }
+            if bytes.starts_with(b"\xef\xbb\xbf") { bytes.drain(..3); }
             String::from_utf8(bytes).ok()
         }
 
@@ -266,6 +268,14 @@ mod tests {
         assert_eq!(open_request(request, gate).when, OpenWhen::HoldAdd);
         assert_eq!(page_invite("invite=a+b%23c").as_deref(), Some("a+b#c"));
         assert_eq!(page_invite("invite=xx%ff"), None);
+    }
+
+    #[test]
+    fn browser_invite_decoding() {
+        let cases: serde_json::Value = serde_json::from_str(include_str!("../vectors/web_decode_v9.json")).unwrap();
+        for r in cases["invite"].as_array().unwrap() {
+            assert_eq!(page_invite(r[0].as_str().unwrap()).as_deref(), r[1].as_str());
+        }
     }
 
     #[test]

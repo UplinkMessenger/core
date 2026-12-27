@@ -11,6 +11,7 @@ const LAST_STEP: u32 = 4;
 const MOST_WEIGHT: i64 = 10;
 
 names! {
+    pub enum HostingSave { Limits, Phrase, Circles, Start, Done, Failed }
     pub enum HostingPage { Quick, Wizard, Dashboard }
     pub enum HostingSummary { Setup, Off, Paused, State, Running }
     pub enum HostingHealth { Quiet, Connected, DiskLow, Capped }
@@ -224,6 +225,20 @@ calls! {
                 pass: !remote, default_disk: 20 * GB, wifi_only: phone || android,
             }
         }
+        /// Complete storage and any pass change before touching the selection.
+        /// Read the live on/off state after applying it to avoid starting a relay twice.
+        pub fn hosting_save(after: Option<HostingSave>, failed: bool, phrase: bool, on: bool) -> HostingSave {
+            use HostingSave::*;
+            match after {
+                None => Limits,
+                Some(Limits | Phrase) if failed => Failed,
+                Some(Limits) if phrase => Phrase,
+                Some(Limits | Phrase) => Circles,
+                Some(Circles) if !on => Start,
+                Some(Circles | Start | Done) => Done,
+                Some(Failed) => Failed,
+            }
+        }
         pub fn hosting_drive(drives: Vec<HostDrive>, path: &str, disk: i64, initial: bool, dashboard: bool) -> Option<HostingDriveChoice> {
             let index = drives.iter().position(|d| {
                 if dashboard && path.is_empty() { d.own } else { d.path == path || d.own && path.is_empty() }
@@ -394,6 +409,27 @@ mod tests {
         assert_eq!(disk_steps(500), vec![GB]);
         assert_eq!(disk_steps(8_000 * GB).last(), Some(&(8_000 * GB)));
         assert!(disk_steps(i64::MAX).len() <= 4097);
+    }
+
+    #[test]
+    fn recorded_host_setup_order() {
+        use HostingSave::*;
+        let cases: serde_json::Value = serde_json::from_str(include_str!("../../vectors/host_order_v9.json")).unwrap();
+        for r in cases.as_array().unwrap() {
+            let phrase = crate::net::display::route_phrase(r[1].as_str().unwrap()).is_some();
+            let mut after = None;
+            for step in r[4].as_array().unwrap() {
+                let failed = match after {
+                    Some(Limits) => r[0].as_bool().unwrap(),
+                    Some(Phrase) => r[2].as_bool().unwrap(),
+                    _ => false,
+                };
+                let action = hosting_save(after, failed, phrase, r[3].as_bool().unwrap());
+                after = Some(action);
+                assert_eq!(after, HostingSave::named(step.as_str().unwrap()));
+            }
+            assert!(matches!(after, Some(Done | Failed)));
+        }
     }
 
     #[test]

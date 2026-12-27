@@ -156,3 +156,35 @@ fn prepare_device_parameters() {
     let route = api_route("POST", "/api/networks.react", r#"{"network":"telegram","chat":"a","message":"b","emoji":"c"}"#, "", false);
     assert_eq!(Json::read(&route.params).unwrap().get("remove"), Some(&Json::Bool(false)));
 }
+
+#[test]
+fn released_list_limits_and_relay_envelopes() {
+    let file = Json::read(include_str!("../../vectors/api_limits_v9.json")).unwrap();
+    let values = ["one", "two", "three", "four"];
+    for row in file.get("lists").unwrap().list().unwrap() {
+        let row = row.list().unwrap();
+        let method = row[0].str().unwrap();
+        let limit = row[1].int().unwrap();
+        let page = device::api_window(method, values.len() as u32, limit);
+        if let Some(no) = page.refusal {
+            let actual = Json::read(&no.answer.unwrap()).unwrap();
+            assert_eq!(actual.get("error"), Some(&row[2]));
+        } else {
+            let items = Json::from(values[page.start as usize..page.end as usize].to_vec());
+            let actual = api_result(method, &json!({"limit":limit}).to_string(), &items.to_string());
+            assert_eq!(Json::read(&actual).as_ref(), Some(&row[2]));
+        }
+    }
+    let mut it = Device::new([]);
+    for row in file.get("relay").unwrap().list().unwrap() {
+        let row = row.list().unwrap();
+        let job = it.turn(|core| api_start(core, "POST", "/api", row[0].str().unwrap(), "", false, "relay"));
+        let actual = Json::read(&job.request.answer.unwrap()).unwrap();
+        if row[1].get_str("method") == Some("api.ping") {
+            assert_eq!(actual.get("result").unwrap().get("pong"), Some(&Json::Bool(true)));
+        } else {
+            assert_eq!(actual, row[1]);
+        }
+    }
+    assert_eq!(api_route("POST", "/api", "[]", "", false).answer, error(None, "bad_params", "The body should be a JSON object.").answer);
+}

@@ -371,7 +371,7 @@ fn searching_unopened_chats_reads_their_messages_without_subscribing_to_them() {
         deleted: vec!["2".into()],
         latest: None,
     };
-    let got = it.turn(|core| messages(core, search, "Ann", false, ""));
+    let got = it.turn(|core| messages(core, search, "Ann", false, "", "File"));
     assert_eq!(got.len(), 1);
     assert_eq!((got[0].text.as_str(), got[0].unread), ("first", true));
     assert!(it.lines.is_empty() && it.opened.is_empty());

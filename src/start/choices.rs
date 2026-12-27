@@ -45,12 +45,17 @@ calls! {
             !linked || (!adopted && named)
         }
         /// A locked keychain can require the person's permission again.
-        pub fn store_failed(problem: StoreProblem, page: bool, attempt: u32, tries: u32) -> StoreAction {
+        pub fn store_failed(problem: StoreProblem, page: bool, attempt: i64, tries: i64) -> StoreAction {
             match problem {
                 StoreProblem::Unavailable if attempt < tries => StoreAction::Retry,
                 StoreProblem::Lost if page => StoreAction::WipePage,
                 _ => StoreAction::Refuse,
             }
+        }
+        /// Delay in microseconds before the next load, or no further reads.
+        pub fn store_retry(problem: StoreProblem, attempt: i64, tries: Option<i64>, apart: Option<i64>) -> Option<i64> {
+            (store_failed(problem, false, attempt, tries.unwrap_or(3)) == StoreAction::Retry)
+                .then_some(apart.unwrap_or(400_000))
         }
         pub fn username_due(due: bool, named: bool) -> bool { due && !named }
 

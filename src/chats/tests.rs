@@ -1471,3 +1471,42 @@ fn long_history() {
         took("export", 1, &mut |core, _| assert!(chats_export(core).len() > 1_000_000));
     }
 }
+
+#[test]
+fn a_late_delivery_result_belongs_only_to_the_conversation_that_sent_it() {
+    use standalone::{DeliveryStep, username_delivery};
+    let samples: Vec<Value> = serde_json::from_str(include_str!("../../vectors/username_offer_v0166.json")).unwrap();
+    for sample in samples {
+        let [change, body, accepted, tries, returned, present, rows] = sample.as_array().unwrap().as_slice() else { panic!() };
+        seat().turn(|core| {
+            let address = "@bee";
+            let id = chat_with(core, address);
+            let offer = chat_offer(core, address, text(body).is_empty(), Some(2), None);
+            assert_eq!(offer.as_ref().is_some_and(|o| o.thread == id), returned.as_bool().unwrap());
+            let mut attempts = 0;
+            if let Some(offer) = offer {
+                assert_eq!(offer.every_us, 1_000_000);
+                if change != "keep" {
+                    chats_delete(core, vec![id]);
+                    if change == "replace" {
+                        assert_eq!(chat_with(core, address), id);
+                    }
+                }
+                loop {
+                    attempts += 1;
+                    match username_delivery(accepted.as_bool().unwrap(), attempts, offer.tries) {
+                        DeliveryStep::Retry => continue,
+                        DeliveryStep::Failed => chat_not_sent(core, offer, text(body)),
+                        DeliveryStep::Sent => {}
+                    }
+                    break;
+                }
+            }
+            assert_eq!(Some(attempts), tries.as_i64());
+            assert_eq!(Some(core.chats.at(id).is_some()), present.as_bool());
+            if let Some(n) = rows.as_u64() {
+                assert_eq!(chat_rows(core, id, 0).len() as u64, n);
+            }
+        });
+    }
+}

@@ -626,3 +626,21 @@ fn silence_only_the_cancelled_operation_and_ignore_repeated_vpn_balances() {
     assert!(!rules::profile_intro_seen("you", "me", true));
     assert!(!rules::profile_intro_seen("me", "me", false));
 }
+
+#[test]
+fn released_preview_fields_do_not_make_an_incomplete_proof_valid() {
+    let cases = crate::json::Json::read(include_str!("../../vectors/profile_preview_v0166.json")).unwrap();
+    for case in cases.list().unwrap() {
+        let [text, good, did, key_length, words, time, message] = case.list().unwrap() else { panic!() };
+        let got = rules::profile_check(text.str().unwrap());
+        assert_eq!(Some(got.problem.is_none()), good.bool());
+        assert!(got.problem.is_some());
+        assert_eq!(got.did, did.str().unwrap());
+        assert_eq!(got.key.map(|k| k.len() as i64), key_length.int());
+        assert_eq!(got.words, words.str().unwrap());
+        assert_eq!(got.at, time.int());
+        if let Some(line) = got.bad_line {
+            assert!(message.str().unwrap().contains(&line));
+        }
+    }
+}

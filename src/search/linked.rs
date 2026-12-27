@@ -17,6 +17,16 @@ wire! {
         pub read_to:i64,pub unread:bool,pub blocked:bool,pub service:bool,pub aside:bool,
     }
 
+    /// Only searchable metadata crosses from the store, never file contents.
+    pub struct PaletteStoredFile {
+        pub id: String,
+        pub at: i64,
+        pub by: String,
+        pub by_name: String,
+        pub name: String,
+        pub folder: Option<String>,
+        pub mime: String,
+    }
     pub struct PaletteFileRows {pub indices:Vec<u32>, pub folders:bool}
     pub struct PaletteAccess {
         pub linked: bool,
@@ -191,6 +201,17 @@ calls! {
             let indices=kinds.into_iter().enumerate().filter_map(|(i,k)|kind.is_none_or(|v|v==k).then_some(i as u32)).collect();
             PaletteFileRows{indices,folders:kind.is_none()}
         }
+        /// Stored files use the same stable keys and type rules as attachments from rooms.
+        pub fn palette_files(seed: &str, files: Vec<PaletteStoredFile>) -> Vec<SearchMessage> {
+            use crate::shared_files::Kind;
+            files.into_iter().map(|f| SearchMessage {
+                key: super::index::name_of_file(&f.id, seed),
+                at: f.at, who: f.by, name: f.by_name,
+                has_image: Kind::of(&f.name, &f.mime) == Kind::Image,
+                text: f.name, files: vec![format!("{} {}", f.folder.unwrap_or_default(), f.mime)],
+                unread: false, is_apart: false, is_file: true,
+            }).collect()
+        }
         pub fn palette_origins(rows:Vec<PaletteDestination>)->Vec<SearchPlace>{
             rows.into_iter().map(palette_destination).collect()
         }
@@ -241,7 +262,7 @@ calls! {
     }
     turn {
         /// Reads one batch from the same store as the chat, without adding its messages to any screen's feed.
-        pub fn search_linked(core: &mut Core, chats: Vec<SearchLinked>, locked: &str) {
+        pub fn search_linked(core: &mut Core, chats: Vec<SearchLinked>, locked: &str, file: &str) {
             for it in chats {
                 let Some(place) = core.search.places.get(&it.place) else { continue };
                 if place.network != it.network.id() {
@@ -249,7 +270,7 @@ calls! {
                 }
                 let (title, group) = (place.title.clone(), place.is_group);
                 let name = it.place.clone();
-                let found = messages(core, it, &title, group, locked);
+                let found = messages(core, it, &title, group, locked, file);
                 if sources::hand(&mut core.search, Source::Handed, &name, found) {
                     rules::is_other(core, &name);
                 }
@@ -264,7 +285,7 @@ fn author(m: &LinkedMessage, network: LinkedService, group: bool, chat: &str, ti
     sender(m.mine, group, chat, title, from, name)
 }
 
-pub(crate) fn messages(core: &mut Core, mut it: SearchLinked, title: &str, group: bool, locked: &str) -> Vec<SearchMessage> {
+pub(crate) fn messages(core: &mut Core, mut it: SearchLinked, title: &str, group: bool, locked: &str, file: &str) -> Vec<SearchMessage> {
     let most = most(it.deep);
     let count = most.saturating_add(it.deleted.len()).min(u32::MAX as usize);
     let history = linked_messages(core, it.network, &it.chat, count as u32);
@@ -281,10 +302,10 @@ pub(crate) fn messages(core: &mut Core, mut it: SearchLinked, title: &str, group
             } else {
                 &m.text
             };
-            if units::trim(text).is_empty() && m.media.is_empty() {
-                return None;
-            }
             let (who, name) = author(&m, it.network, group, &it.chat, title);
+            let has_image = m.media.iter().any(|a| matches!(a.kind, MediaKind::Photo | MediaKind::Sticker));
+            let files: Vec<_> = m.media.into_iter().map(|a| a.name.unwrap_or_default()).collect();
+            let text = display(text.into(), &files, file)?;
             let unread = !m.mine && it.unread > 0;
             if unread {
                 it.unread -= 1;
@@ -292,12 +313,12 @@ pub(crate) fn messages(core: &mut Core, mut it: SearchLinked, title: &str, group
             Some(SearchMessage {
                 key: m.id,
                 at: m.at,
-                text: text.into(),
+                text,
                 who,
                 name,
                 unread,
-                has_image: m.media.iter().any(|a| matches!(a.kind, MediaKind::Photo | MediaKind::Sticker)),
-                files: m.media.into_iter().map(|a| a.name.unwrap_or_default()).collect(),
+                has_image,
+                files,
                 is_apart: m.event || m.failed || m.sending,
                 is_file: false,
             })
@@ -310,6 +331,34 @@ pub(crate) fn messages(core: &mut Core, mut it: SearchLinked, title: &str, group
 mod history_tests {
     use super::*;
     use crate::json::Json;
+
+    #[test]
+    fn stored_files_and_media_only_labels_match_the_palette() {
+        let book = Json::read(include_str!("../../vectors/chat_search_files.json")).unwrap();
+        let rows = palette_files("site", vec![
+            PaletteStoredFile {
+                id: "08".into(), at: 42, by: "M".into(), by_name: "Maya".into(), name: "Plan.PNG".into(),
+                folder: Some("Today".into()), mime: "text/plain".into(),
+            },
+            PaletteStoredFile {
+                id: "03".into(), at: 4, by: "A".into(), by_name: "Ana".into(), name: "Notice.pdf".into(),
+                folder: None, mime: "application/pdf".into(),
+            },
+            PaletteStoredFile {
+                id: "05".into(), at: 8, by: "".into(), by_name: "".into(), name: "No ending".into(),
+                folder: None, mime: "image/png".into(),
+            },
+        ]);
+        let found = rows.into_iter().map(|m| {
+            crate::json!([m.key, m.text, m.at, m.who, m.name, m.files, m.has_image, m.unread, m.is_apart, m.is_file])
+        }).collect();
+        assert_eq!(Json::List(found), *book.get("files").unwrap());
+        for row in book.get("labels").unwrap().list().unwrap() {
+            let [body, names, label] = row.list().unwrap() else { panic!() };
+            let files: Vec<_> = names.list().unwrap().iter().map(|n| n.str().unwrap().into()).collect();
+            assert_eq!(display(body.str().unwrap().into(), &files, "File").as_deref(), label.str());
+        }
+    }
 
     #[test]
     fn palette_place_recordings() {

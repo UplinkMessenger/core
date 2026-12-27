@@ -92,6 +92,16 @@ wire! {
         pub repeated: bool,
         pub paid: bool,
     }
+    pub struct TipDraft {
+        pub picked: Option<i64>,
+        pub count: Option<i64>,
+        pub problem: Option<SpendProblem>,
+        pub received: Option<i64>,
+    }
+    pub struct TipAttempt {
+        pub count: i64,
+        pub id: String,
+    }
     pub struct TipClaim {
         pub id: String,
         pub by: String,
@@ -273,6 +283,21 @@ calls! {
                 _ if count > have => Some(SpendProblem::TooMuch),
                 _ => None,
             }
+        }
+        /// A typed amount replaces the preset, including when the new text is invalid.
+        pub fn tip_draft(hold: Option<Hold>, asked: bool, have: i64, picked: Option<i64>, typed: &str) -> TipDraft {
+            let picked = picked.filter(|_| units::trim(typed).is_empty());
+            let count = picked.or_else(|| units::integer(typed));
+            let problem = tip_problem(hold.clone(), asked, have, count.unwrap_or_default());
+            let received = hold.zip(count).filter(|_| problem.is_none()).map(|(h, n)| h.after_fee(n));
+            TipDraft { picked, count, problem, received }
+        }
+        /// Only an uncertain reply can leave a receipt to reuse. Changing the amount starts a new tip.
+        pub fn tip_attempt(prior: Option<TipAttempt>, count: i64) -> TipAttempt {
+            prior.filter(|old| old.count == count).unwrap_or_else(|| TipAttempt { count, id: tip_id() })
+        }
+        pub fn tip_refused(attempt: TipAttempt, reason: &str) -> Option<TipAttempt> {
+            (reason == "unreachable").then_some(attempt)
         }
         /// Each approved receipt counts once, for the author and message it names.
         pub fn tip_total(claims: Vec<TipClaim>, author: &str, me: &str) -> TipTotal {
@@ -470,6 +495,29 @@ mod tests {
         assert_eq!(period("0").no, Some(PassProblem::Days));
         assert_eq!(pass_draft(AccessPrice::Free, "", "", "").no, Some(PassProblem::Free));
         assert_eq!(pass_draft(AccessPrice::Once, "1", "", "two").no, Some(PassProblem::Post));
+    }
+
+    #[test]
+    fn recorded_tip_amounts_and_retries() {
+        let cases = Json::read(include_str!("../../vectors/tip_sheet_v9.json")).unwrap();
+        let hold = Hold { wallet: String::new(), fee: 500, days: 7, least_tip: 5, most_tip: 1000, least_price: 5, most_price: 1000 };
+        for row in cases.get("amounts").unwrap().list().unwrap() {
+            let r = row.list().unwrap();
+            let draft = tip_draft(Some(hold.clone()), true, r[2].int().unwrap(), r[0].int(), r[1].str().unwrap());
+            assert_eq!(draft.picked, r[3].int());
+            assert_eq!(draft.count, r[4].int());
+            assert_eq!(draft.problem, r[5].str().and_then(SpendProblem::named));
+            assert_eq!(draft.received, r[6].int());
+        }
+        for row in cases.get("retry").unwrap().list().unwrap() {
+            let r = row.list().unwrap();
+            let attempt = TipAttempt { count: r[0].int().unwrap(), id: "first".into() };
+            let kept = tip_refused(attempt, r[1].str().unwrap());
+            assert_eq!(kept.as_ref().map(|a| a.id.as_str()), r[3].str());
+            let next = tip_attempt(kept, r[2].int().unwrap());
+            assert_eq!(next.id == "first", r[4].str() == Some("first"));
+            assert_eq!(Some(next.count), r[2].int());
+        }
     }
 
     #[test]

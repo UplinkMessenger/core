@@ -240,6 +240,9 @@ wire! {
         pub locked: i64,
         /// What was earned and comes later.
         pub held: Vec<Earned>,
+        /// Derived from held entries for display. Neither value is part of the relay or saved record.
+        pub held_n: i64,
+        pub first_mint: Option<i64>,
     }
     pub struct Earned {
         pub count: i64,
@@ -260,16 +263,27 @@ wire! {
 impl OnChain {
     pub fn read(said: &Json) -> Option<Self> {
         let address = |key| said.get_str(key).filter(|it| is_address(it));
-        let held = said.get("held").and_then(Json::list).unwrap_or_default().iter();
+        let chain = said.get("chain")?.int()?;
+        let token = address("token")?.into();
+        let held: Vec<_> = said
+            .get("held")
+            .and_then(Json::list)
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|it| Some(Earned { count: it.get("n")?.int().filter(|n| *n > 0)?, until: it.get("until")?.int()? }))
+            .collect();
         Some(Self {
-            chain: said.get("chain")?.int()?,
-            token: address("token")?.into(),
+            chain,
+            token,
             wallet: address("wallet").map(str::to_lowercase),
             balance: count(said, "balance"),
             coming: count(said, "coming"),
             spending: count(said, "spending"),
             locked: count(said, "locked"),
-            held: held.filter_map(|it| Some(Earned { count: it.get("n")?.int().filter(|n| *n > 0)?, until: it.get("until")?.int()? })).collect(),
+            // Match the native Dart integer fold, including its signed 64-bit arithmetic.
+            held_n: held.iter().fold(0i64, |sum, it| sum.wrapping_add(it.count)),
+            first_mint: held.iter().map(|it| it.until).min(),
+            held,
         })
     }
     /// As it is kept for the next start.

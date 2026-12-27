@@ -5,7 +5,7 @@ use crate::files::hex;
 use crate::json::{Json, Map};
 use crate::relays::request::words_to_sign;
 use crate::running::{self, Core, Engine};
-use crate::text::base64;
+use crate::text::{base64, units};
 use crate::time::{DAY, MINUTE, day};
 use crate::{calls, json, names, wire};
 use zeroize::Zeroizing;
@@ -585,14 +585,15 @@ fn save(core: &mut Core, then: impl FnOnce(&mut Core) + Send + 'static) {
 
 fn decode(result: Option<VpnResponse>) -> Result<Json> {
     let r = result.ok_or_else(|| no("unreachable"))?;
-    let Some(reply) = std::str::from_utf8(&r.body).ok().and_then(Json::read).filter(|it| it.get("ok").and_then(Json::bool).is_some()) else {
+    let raw = r.body.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&r.body);
+    let Some(reply) = std::str::from_utf8(raw).ok().and_then(Json::read).filter(|it| it.get("ok").and_then(Json::bool).is_some()) else {
         return Err(no(if r.status >= 500 { "unreachable" } else { "not_here" }));
     };
     if r.status == 200 && reply.get("ok") == Some(&Json::Bool(true)) {
         return Ok(reply);
     }
     let mut why = no(reply.get_str("error").filter(|s| !s.is_empty()).unwrap_or("refused"));
-    why.message = reply.get_str("message").map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned);
+    why.message = reply.get_str("message").map(units::trim).filter(|s| !s.is_empty()).map(str::to_owned);
     Err(why)
 }
 
@@ -989,6 +990,21 @@ mod tests {
 
     fn node(code: &str, full: bool) -> Json {
         json!({"code":code,"city":"Here","server":base64::encode(&[7;32]),"endpoint":"example.test:1000","api":"https://example.test","full":full})
+    }
+
+    #[test]
+    fn recorded_authority_responses() {
+        let cases = Json::read(include_str!("../../vectors/vpn_responses_v9.json")).unwrap();
+        for row in cases.list().unwrap() {
+            let row = row.list().unwrap();
+            let status = row[0].int().unwrap() as u32;
+            let body = row[1].str().unwrap().as_bytes().to_vec();
+            let got = match decode(Some(VpnResponse { status, body })) {
+                Ok(data) => data,
+                Err(problem) => Json::List(vec![problem.code.into(), problem.message.into()]),
+            };
+            assert_eq!(got, row[2]);
+        }
     }
 
     #[test]

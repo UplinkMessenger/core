@@ -20,6 +20,10 @@ wire! {
         pub number: String,
         pub on_app: bool,
     }
+    pub struct InviteTextReport {
+        pub failed: Vec<u32>,
+        pub copies: Vec<String>,
+    }
     pub struct InviteSign {
         pub number: String,
         pub words: Vec<u8>,
@@ -142,7 +146,7 @@ fn tick(core: &mut Core) {
     let wake = pending.taking.wake();
     work(core);
     if let Some(at) = wake.filter(|at| *at > core.now) {
-        core.later(TIMER, at - core.now, tick);
+        core.later(TIMER, at.saturating_sub(core.now), tick);
     }
 }
 
@@ -193,12 +197,28 @@ calls! {
         pub fn invite_other(link: &str, mine: Option<&str>) -> Option<String> {
             crate::circles::links::split_relay(link).1.filter(|host| Some(host.as_str()) != mine)
         }
-        pub fn invite_receipts(replies: Vec<&str>) -> i64 {
-            replies.into_iter().filter_map(|text| {
-                let reply = Json::read(text)?;
-                let left = reply.get("left")?;
-                left.whole()
-            }).fold(0, i64::saturating_add)
+        /// Stop sending further batches on a malformed count. Missing counts mean zero.
+        pub fn invite_receipt(kept: i64, reply: &str) -> Option<i64> {
+            let reply = Json::read(reply)?;
+            let Some(left) = reply.get("left").filter(|it| !it.is_null()) else { return Some(kept) };
+            Some(kept.saturating_add(left.whole()?))
+        }
+        /// No group texts, even if multiple entries have the same number.
+        pub fn invite_texts(numbers: Vec<String>) -> Vec<Vec<String>> {
+            numbers.into_iter().map(|n| vec![n]).collect()
+        }
+        /// Missing results in a partial send count as failures. A caller leaving copies
+        /// directly has no SMS report and supplies only people it already reached.
+        pub fn invite_text_report(people: Vec<ToInvite>, sent: Option<Vec<bool>>) -> InviteTextReport {
+            let mut report = InviteTextReport { failed: vec![], copies: vec![] };
+            for (index, person) in people.into_iter().enumerate() {
+                if sent.as_ref().is_some_and(|all| all.get(index) != Some(&true)) {
+                    report.failed.push(index as u32);
+                } else if !person.on_app {
+                    report.copies.push(person.number);
+                }
+            }
+            report
         }
         pub fn invite_record(kind: &str, link: &str, name: &str, by: &str) -> String {
             json!({"v":1,"k":kind,"l":link,"n":name,"by":by}).to_string()
@@ -207,10 +227,9 @@ calls! {
         pub fn invite_sender(signer: Option<&str>, id: Option<&str>, state: Option<&str>, name: Option<&str>) -> Option<String> {
             (signer.is_some() && signer == id && state == Some(crate::people::friend::YES)).then(|| name.map(str::to_owned)).flatten()
         }
-        /// Of those the texts reached, the phone leaves copies only for those still off the app.
-        pub fn invite_plan(reached: Vec<ToInvite>, text: &str, own: Option<&str>, paired: bool) -> Option<InvitePlan> {
+        /// The phone sees the numbers as saved, before local-number resolution and de-duplication.
+        pub fn invite_plan(wanted: Vec<&str>, text: &str, own: Option<&str>, paired: bool) -> Option<InvitePlan> {
             let invite = read(text)?;
-            let wanted: Vec<_> = reached.iter().filter(|p| !p.on_app).map(|p| p.number.as_str()).collect();
             if paired && !wanted.is_empty() {
                 let phone = json!({"dir":"invite-leave","who":wanted,"invite":invite.to_json()}).to_string();
                 return Some(InvitePlan { phone: Some(phone), sign: vec![] });
@@ -327,20 +346,51 @@ mod tests {
     const NUMBER: &str = "+12125550123";
     const WORDS: &str = r#"{"v":1,"k":"space","l":"https://satellite.im/join/#a","n":"Friday","by":"Sam"}"#;
 
+    const RELEASE: &str = include_str!("../../../vectors/rooms_invite_v1.txt");
+
+    #[test]
+    fn release_text_batches_failures_versions_and_receipts() {
+        let people = ["111", "222", "111", "333"].map(|n| ToInvite { number: n.to_string(), on_app: n == "222" });
+        let texts = Json::from(invite_texts(people.iter().map(|p| p.number.clone()).collect()));
+        let mut lines = RELEASE.lines();
+        for mask in [0, 2, 5, 12, 15] {
+            let sent = (0..4).map(|i| mask & (1 << i) != 0).collect();
+            let delivery = invite_text_report(people.to_vec(), Some(sent));
+            let wanted = Json::from(delivery.copies);
+            assert_eq!(format!("{mask}|{texts}|{:?}|{wanted}", delivery.failed), lines.next().unwrap());
+        }
+        assert_eq!(invite_text_report(people.to_vec(), Some(vec![true])).failed, [1, 2, 3]);
+        let versions = ["1", "1.0", r#""1""#, "true", "1.1"].map(|v| read(&WORDS.replace("v\":1", &format!("v\":{v}"))).is_some());
+        assert_eq!(format!("{versions:?}"), lines.nth(1).unwrap());
+        let mut kept = 0;
+        let mut receipts = vec![];
+        for count in ["null", "2.1", "4", r#""1""#, "9"] {
+            let Some(total) = invite_receipt(kept, &format!(r#"{{"left":{count}}}"#)) else {
+                receipts.push("stop".to_owned());
+                break;
+            };
+            kept = total;
+            receipts.push(kept.to_string());
+        }
+        assert_eq!(format!("[{}]", receipts.join(", ")), lines.next().unwrap());
+    }
+
     #[test]
     fn copies_are_left_only_for_reached_people_off_the_app() {
         let to = |number: &str, on_app| ToInvite { number: number.into(), on_app };
         let people = vec![to("555-010-1234", false), to("+15550101234", false), to(NUMBER, true)];
-        let plan = invite_plan(people.clone(), WORDS, Some(NUMBER), false).unwrap();
+        let delivery = invite_text_report(people, None);
+        let wanted = delivery.copies.iter().map(String::as_str).collect::<Vec<_>>();
+        let plan = invite_plan(wanted.clone(), WORDS, Some(NUMBER), false).unwrap();
         assert_eq!(plan.sign.len(), 1);
         assert_eq!(plan.sign[0].number, "+15550101234");
         assert_eq!(plan.sign[0].words, super::super::invite_words("+15550101234", WORDS).unwrap());
-        let phone = invite_plan(people, WORDS, None, true).unwrap();
+        let phone = invite_plan(wanted, WORDS, None, true).unwrap();
         assert!(phone.sign.is_empty());
         let request = Json::read(&phone.phone.unwrap()).unwrap();
         assert_eq!(request.get("who").unwrap().list().unwrap().len(), 2);
         assert_eq!(request.get_str("dir"), Some("invite-leave"));
-        assert_eq!(invite_plan(vec![to("5550101234", false)], WORDS, Some("+447700900123"), false).unwrap().sign.len(), 0);
+        assert_eq!(invite_plan(vec!["5550101234"], WORDS, Some("+447700900123"), false).unwrap().sign.len(), 0);
     }
 
     #[test]
@@ -365,7 +415,7 @@ mod tests {
         invites_confirmed(&mut c, offer.ticket, vec!["b", "extra"]);
         let drop = c.invites.out.take().unwrap();
         let request = Json::read(&drop.ask.unwrap()).unwrap();
-        assert_eq!(request.get("ids").unwrap().to_string(), r#"["c","b"]"#);
+        assert_eq!(request.get("ids").unwrap().to_string(), RELEASE.lines().nth(5).unwrap());
         invites_check(&mut c, Some(NUMBER), true, false);
         assert!(invite_jobs(&c, false).is_none());
     }
@@ -384,6 +434,27 @@ mod tests {
         deadlines(&mut c);
         assert!(!invite_reply(&c, 3).unwrap().away);
         assert!(!c.is_later(ASKS));
+    }
+
+    #[test]
+    fn the_original_hour_stands_when_the_phone_clock_moves_back() {
+        let mut c = Core::default();
+        let asks = [
+            (5, NUMBER, true, false),
+            (4, NUMBER, true, false),
+            (3_600_004, NUMBER, true, false),
+            (3_600_005, NUMBER, false, false),
+            (3_600_005, NUMBER, true, false),
+            (3_600_005, "+15550101111", true, false),
+            (3_600_005, NUMBER, true, true),
+        ]
+        .map(|(now, verified, ready, paired)| {
+            c.now = now;
+            invites_check(&mut c, Some(verified), ready, paired);
+            c.invites.out.take().is_some()
+        });
+        assert_eq!(Json::from(asks.to_vec()).to_string(), include_str!("../../../vectors/rooms_check_v1.json").trim());
+        assert!(!c.is_later(TIMER));
     }
 
     #[test]

@@ -1,5 +1,5 @@
 use super::given::{reaction_given, reactions_offered};
-use super::going::{Asks, Chat, GiveBack, NoWay, SendStep, Sender, What, give_back, send_on, way};
+use super::going::{Asks, Chat, GiveBack, NoWay, SendStep, Sender, What, give_back, send_on, send_to_people, way};
 use super::later::{Away, Do, Later, PLANNED, PutAway, SNOOZED, ScheduledMessage, chat_of};
 use super::rows::{ChatKind, News, Reaction, Row, RowStatus, Rows, Said, Stage};
 use super::words::{self, Forms, Quote, ScreenEffect};
@@ -197,6 +197,24 @@ fn send(asks: Asks, chat: Chat, what: What, from: Sender, takes: bool) -> (Strin
         going = send_on(going, Some(took), true);
     }
     (tried.join(" "), going.why.map_or(Ok(()), Err))
+}
+
+#[test]
+fn retry_keeps_the_original_until_another_copy_went() {
+    let book = Json::read(include_str!("../../vectors/chat_retries.json")).unwrap();
+    for case in book.get("cases").unwrap().list().unwrap() {
+        let to = case.get("people").unwrap().list().unwrap().iter().map(text).collect();
+        let mms = case.get_str("kind") == Some("mms");
+        let refused = case.get("refusal").unwrap().bool().unwrap();
+        let mut plan = send_to_people(Asks::Again, to, false, true, mms, Sender::Own);
+        let mut tried = vec![];
+        while let Some(step) = plan.step {
+            tried.push(format!("{step:?}"));
+            let accepted = !(step == SendStep::Text && refused);
+            plan = send_on(plan, accepted.then_some(true), true);
+        }
+        assert_eq!(Json::from(tried), *case.get("steps").unwrap(), "{case:?}");
+    }
 }
 
 /// Every case of the four ways to send there were: the box of a chat, a message sent again (with a reaction and a correction),

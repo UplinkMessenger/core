@@ -104,7 +104,7 @@ calls! {
         }
         /// Authenticated HTTP, a call in Settings, or an opened relay request. The caller supplies the decoded path.
         pub fn api_route(verb: &str, path: &str, body: &str, registry: &str, agent: bool) -> ApiRoute {
-            route(verb, path, body, &registry_of(registry), agent)
+            route(verb, path, body, &registry_of(registry), agent, false)
         }
         /// The part of the host response that belongs on the wire.
         pub fn api_result(method: &str, params: &str, raw: &str) -> String {
@@ -116,10 +116,11 @@ calls! {
                 "app.info" => device::info(data),
                 "plugins.devInstall" => device::installed(&params,data),
                 "app.log" | "networks.chats" => {
-                    let limit = number("limit").unwrap_or(if method == "app.log" {100} else {50}).max(0) as usize;
+                    let limit = number("limit").unwrap_or(if method == "app.log" {100} else {50});
                     let items = data.list().unwrap_or_default();
-                    let values = if method == "app.log" { items.iter().rev().take(limit).cloned().collect() }
-                        else { items.iter().take(limit).cloned().collect() };
+                    let page = device::api_window(method,items.len() as u32,limit);
+                    let mut values = items[page.start as usize..page.end as usize].to_vec();
+                    if method == "app.log" { values.reverse(); }
                     Json::List(values)
                 }
                 "agent.spaces.poll" => poll(data, number("after").unwrap_or(0), params.get_str("afterId"), number("limit").unwrap_or(50)),
@@ -178,7 +179,7 @@ calls! {
         /// Begins a call. The host sees a job only where a method needs the device. Nothing about
         /// an open job is written to choices. Its method, parameters and client id stay bound together.
         pub fn api_start(core: &mut Core, verb: &str, path: &str, body: &str, registry: &str, agent: bool, via: &str) -> ApiStep {
-            let request = api_route(verb, path, body, registry, agent);
+            let request = route(verb, path, body, &registry_of(registry), agent, via == "relay");
             if request.answer.is_some() {
                 if verb == "POST" {
                     let why = request.answer.as_deref().and_then(Json::read)
@@ -266,7 +267,7 @@ fn reply(id: Option<Json>, result: Result<Json, (&str, &str)>) -> ApiRoute {
     ApiRoute { id: None, method: String::new(), params: String::new(), answer: Some(Json::Map(body).to_string()), status }
 }
 
-fn route(verb: &str, path: &str, body: &str, registry: &Json, agent: bool) -> ApiRoute {
+fn route(verb: &str, path: &str, body: &str, registry: &Json, agent: bool, relay: bool) -> ApiRoute {
     let name = match path {
         "/api" | "/api/" => None,
         _ => match path.strip_prefix("/api/") {
@@ -288,12 +289,21 @@ fn route(verb: &str, path: &str, body: &str, registry: &Json, agent: bool) -> Ap
     if verb != "POST" {
         return ApiRoute { status: 405, ..error(None, "bad_params", "GET to read the documentation, POST to call.") };
     }
-    let Some(input) = Json::read(if units::trim(body).is_empty() { "{}" } else { body }) else {
-        return error(None, "bad_params", "The body is not JSON.");
+    // The relay expects a JSON request object, including when the frame is
+    // empty. Only HTTP treats an empty body as a call without arguments.
+    let text = if relay {
+        body.strip_prefix('\u{feff}').unwrap_or(body)
+    } else if units::trim(body).is_empty() {
+        "{}"
+    } else {
+        body
     };
-    if input.map().is_none() {
-        return error(None, "bad_params", "The body should be a JSON object.");
-    }
+    let input = match Json::read(text) {
+        Some(input @ Json::Map(_)) => input,
+        _ if relay => return error(None, "bad_params", "The request is not JSON."),
+        None => return error(None, "bad_params", "The body is not JSON."),
+        Some(_) => return error(None, "bad_params", "The body should be a JSON object."),
+    };
     let (name, id, mut params) = match name {
         Some(name) => (name, None, input.clone().into_map()),
         None => {

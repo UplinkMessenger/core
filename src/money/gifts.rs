@@ -19,6 +19,7 @@ const MOST: usize = 400;
 const LIMIT: i64 = 100;
 
 names! {
+    pub enum GiftConsent { Blocked, Ask, Warn, Changed, Approved }
     pub enum GiftState { Unknown, Refused, Confirmed }
     pub enum GiftProblem { NoneHeld, NoAmount, TooMany, TooMuch }
 }
@@ -171,6 +172,20 @@ calls! {
                 }
             }
             text.into()
+        }
+        /// Check the values the person saw before presenting or accepting a confirmation.
+        /// The actual spend separately checks the live account and recipient again.
+        pub fn gift_consent(have: i64, current: GiftReview, shown: Option<GiftReview>) -> GiftConsent {
+            if gift_problem(have, current.count).is_some() {
+                return GiftConsent::Blocked;
+            }
+            match shown {
+                None if current.chain && current.wallet.is_none() => GiftConsent::Warn,
+                None => GiftConsent::Ask,
+                Some(it) if it.count != current.count => GiftConsent::Blocked,
+                Some(it) if it != current => GiftConsent::Changed,
+                Some(_) => GiftConsent::Approved,
+            }
         }
         pub fn gift_problem(have: i64, count: i64) -> Option<GiftProblem> {
             match () {
@@ -492,6 +507,31 @@ mod tests {
 
     fn offer() -> GiftReview {
         GiftReview { from: "me".into(), to: "friend".into(), wallet: None, own: None, chain: false, count: 7 }
+    }
+
+    #[test]
+    fn a_review_can_only_authorize_the_same_gift_and_chain() {
+        let recording = Json::read(include_str!("../../vectors/rooms_pay_v1.json")).unwrap();
+        for row in recording.get("gifts").unwrap().list().unwrap() {
+            let [chain, wallet, change, expected] = row.list().unwrap() else { panic!() };
+            let shown = GiftReview { chain: chain.bool().unwrap(), wallet: wallet.str().map(str::to_owned), own: Some("home".into()), ..offer() };
+            let mut current = shown.clone();
+            let mut have = 7;
+            let change = change.str().unwrap();
+            match change {
+                "review" | "none" => {}
+                "wallet" => current.wallet = Some("new".into()),
+                "chain" => current.chain = !current.chain,
+                "destination" => current.to = "other".into(),
+                "count" => current.count = 6,
+                "funds" => have = 6,
+                "owner" => current.own = Some("new".into()),
+                "from" => current.from = "other".into(),
+                _ => panic!(),
+            }
+            let result = gift_consent(have, current, (change != "review").then_some(shown));
+            assert_eq!(format!("{result:?}").to_lowercase(), expected.str().unwrap());
+        }
     }
 
     #[test]

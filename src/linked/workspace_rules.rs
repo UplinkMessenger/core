@@ -1,5 +1,6 @@
 //! The helper's workspace replies. The UI draws the rows and supplies localized errors.
 mod adapter;
+mod archive;
 mod helper;
 use super::Cookie;
 use super::directory::{DirectChoice, RosterContact};
@@ -60,6 +61,19 @@ wire! {
         pub threads: bool,
         pub voice: bool,
     }
+    pub struct ThreadArchiveRow {
+        pub id: String,
+        pub name: String,
+        pub locked: bool,
+        pub can_reopen: bool,
+    }
+    pub struct ThreadArchive {
+        pub request: u32,
+        pub loading: bool,
+        pub private: bool,
+        pub cursor: String,
+        pub rows: Vec<ThreadArchiveRow>,
+    }
     pub struct ThreadPage {
         pub fault: Option<ArchiveFault>,
         pub threads: Vec<String>,
@@ -87,6 +101,30 @@ wire! {
         pub member: Option<bool>,
         pub archived: bool,
     }
+}
+
+fn profile_clock(zone: &str, utc_minutes: i64) -> Option<String> {
+    let hours = match zone {
+        "America/Los_Angeles" => -8,
+        "America/Denver" | "America/Phoenix" => -7,
+        "America/Chicago" | "America/Mexico_City" => -6,
+        "America/New_York" | "America/Toronto" => -5,
+        "America/Sao_Paulo" => -3,
+        "Europe/London" | "Europe/Dublin" | "Europe/Lisbon" | "UTC" => 0,
+        "Europe/Paris" | "Europe/Berlin" | "Europe/Madrid" | "Europe/Rome" | "Europe/Amsterdam" | "Europe/Stockholm" | "Europe/Warsaw" => 1,
+        "Europe/Athens" | "Europe/Kiev" | "Europe/Kyiv" => 2,
+        "Europe/Istanbul" | "Europe/Moscow" => 3,
+        "Asia/Dubai" => 4,
+        "Asia/Kolkata" | "Asia/Calcutta" => 5,
+        "Asia/Singapore" | "Asia/Shanghai" | "Asia/Hong_Kong" => 8,
+        "Asia/Tokyo" | "Asia/Seoul" => 9,
+        "Australia/Sydney" => 11,
+        "Pacific/Auckland" => 13,
+        _ => return None,
+    };
+    let here = (utc_minutes.rem_euclid(1440) + hours * 60).rem_euclid(1440);
+    let city = zone.rsplit('/').next()?.replace('_', " ");
+    Some(format!("{:02}:{:02}, {city}", here / 60, here % 60))
 }
 
 calls! {
@@ -241,6 +279,27 @@ calls! {
                 })
                 .map(|c| c.id)
                 .collect()
+        }
+        /// Fixed offsets used by the workspace profile, including the release's city aliases.
+        pub fn workspace_profile_clock(zone: &str, utc_minutes: i64) -> Option<String> {
+            profile_clock(zone, utc_minutes)
+        }
+        /// A dialog must still belong to the original account after the child chat opens.
+        pub fn linked_thread_result(epoch: u32, active: u32, actor: &str, current: Option<&str>, member: Option<bool>) -> bool {
+            epoch == active && current == Some(actor) && member == Some(true)
+        }
+        /// A refresh can supersede a running load. Pagination must wait for the current cursor.
+        pub fn linked_archive_start(held: Option<ThreadArchive>, reset: bool, private: Option<bool>) -> Option<ThreadArchive> {
+            archive::start(held, reset, private)
+        }
+        /// No cursor means the query failed. Keep the last page and cursor for retry.
+        pub fn linked_archive_finish(held: ThreadArchive, request: u32, next: Option<&str>, rows: Vec<ThreadArchiveRow>) -> Option<ThreadArchive> {
+            archive::finish(held, request, next, rows)
+        }
+        pub fn linked_archive_reopened(held: ThreadArchive, id: &str) -> ThreadArchive {
+            let mut archive = held;
+            archive.rows.retain(|row| row.id != id);
+            archive
         }
         pub fn linked_archive_page(page: &str, team: &str, parent: &str, private: bool, cursor: &str) -> ThreadPage {
             let page = Json::read(page).unwrap_or(Json::Null);

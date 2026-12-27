@@ -1,7 +1,8 @@
 //! A paid circle's member screens. Plans are computed solely from the signed
 //! record and the facts already on the device. Only the host opens the approval sheet.
-use super::pages::MemberAccess;
+use super::pages::{AccessPrice, MemberAccess};
 use super::passes::PassOnChain;
+use super::wallet::coins_said;
 use crate::circles::pay::Terms;
 use crate::json::Json;
 use crate::text::units;
@@ -14,6 +15,12 @@ names! {
     pub enum PassInvite { Hidden, Waiting, Exempt, Unknown, Price }
 }
 wire! {
+    pub struct PassEditor {
+        pub access: AccessPrice,
+        pub price: String,
+        pub days: String,
+        pub post: String,
+    }
     pub struct PassLookup {
         pub until: bool,
         pub bills: bool,
@@ -129,6 +136,19 @@ fn buttons(pay: &Terms, s: &MemberAccess, here: bool, wallet: bool, verify: bool
 
 calls! {
     now {
+        /// New prices start at thirty days. A lifetime or post-only price
+        /// remembers that default if the owner switches to a recurring charge.
+        pub fn pass_editor(pay: Option<&str>) -> PassEditor {
+            let terms = pay.and_then(Json::read).and_then(|v| Terms::read(&v));
+            let (price, days, post) = terms.map(|p| (p.price, p.days, p.post_price)).unwrap_or_default();
+            let access = match (price, days) {
+                (0, _) => AccessPrice::Free,
+                (_, 0) => AccessPrice::Once,
+                _ => AccessPrice::Period,
+            };
+            let words = |n: u128| if n == 0 { String::new() } else { coins_said(&n.to_string(), 18) };
+            PassEditor { access, price: words(price), days: if days == 0 { "30".into() } else { days.to_string() }, post: words(post) }
+        }
         pub fn pass_lookup(pay: Option<&str>, exempt: bool, channel: bool, charged: bool, wallet: bool, here: bool) -> PassLookup {
             let terms = pay.and_then(Json::read).and_then(|v| Terms::read(&v));
             let until = !exempt && terms.as_ref().is_some_and(Terms::sells_access);
@@ -238,6 +258,53 @@ mod tests {
     fn terms() -> Terms {
         Terms { owner: "0xab".into(), tag: String::new(), chain: 0, contract: String::new(), price: 10, days: 30, post_price: 2, signature: None }
     }
+    #[test]
+    fn owner_editor_defaults_and_precise_prices() {
+        let recorded = Json::read(include_str!("../../vectors/rooms_editor_v1.json")).unwrap();
+        for row in recorded.list().unwrap() {
+            let [price, days, post, mode, expected_price, expected_days, expected_post] = row.list().unwrap() else { panic!() };
+            let text = price.str().map(|price| {
+                Terms {
+                    owner: format!("0x{}", "ab".repeat(20)),
+                    tag: format!("0x{}", "cd".repeat(32)),
+                    contract: crate::circles::pay::CONTRACT.into(),
+                    chain: 10143,
+                    price: price.parse().unwrap(),
+                    days: days.int().unwrap(),
+                    post_price: post.str().unwrap().parse().unwrap(),
+                    signature: None,
+                }
+                .write()
+                .to_string()
+            });
+            let edit = pass_editor(text.as_deref());
+            let access = match edit.access {
+                AccessPrice::Free => "free",
+                AccessPrice::Once => "once",
+                AccessPrice::Period => "period",
+            };
+            assert_eq!(mode.str(), Some(access));
+            assert_eq!(expected_price.str(), Some(edit.price.as_str()));
+            assert_eq!(expected_days.str(), Some(edit.days.as_str()));
+            assert_eq!(expected_post.str(), Some(edit.post.as_str()));
+        }
+    }
+
+    #[test]
+    fn the_selected_offer_determines_the_action_including_post_only_circles() {
+        let recording = Json::read(include_str!("../../vectors/rooms_pay_v1.json")).unwrap();
+        for row in recording.get("passes").unwrap().list().unwrap() {
+            let [reading, sells_access, action, _old_handler] = row.list().unwrap() else { panic!() };
+            let pay = Terms { price: if sells_access.bool().unwrap() { 10 } else { 0 }, ..terms() };
+            let plan = options(&pay, reading.bool().unwrap());
+            let unit = if plan.buy { pay.price } else { pay.post_price };
+            assert_eq!(action.str(), Some(if plan.buy { "buy" } else { "deposit" }));
+            for option in plan.offers {
+                assert_eq!(option.cost, (unit * u128::from(option.count)).to_string());
+            }
+        }
+    }
+
     #[test]
     fn recorded_pass_choices() {
         // Extracted from PaidCircleCard, CircleChatAccess and MemberPassPage before switching the app.

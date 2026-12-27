@@ -490,6 +490,8 @@ mod tests {
                 spending: 0,
                 locked: 0,
                 held: vec![],
+                held_n: 0,
+                first_mint: None,
             });
             // The recording uses a marker in place of the wire encoder. Use the real encoding in both snapshots.
             let marker = if chain.is_some() { wallet.str().unwrap_or("empty") } else { "" };

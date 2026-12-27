@@ -103,12 +103,7 @@ fn what_waits_is_taken_as_it_was() {
             }
         }
         dropped = dropped.or_else(|| asked(&mut it));
-        let sorted = |ask: &Json| {
-            let mut ids: Vec<_> = list(ask.get("ids").unwrap()).iter().map(|it| text(it).to_owned()).collect();
-            ids.sort();
-            (ask.get_text("dir"), ask.get_text("h"), ids)
-        };
-        assert_eq!(dropped.as_ref().map(sorted), rest.first().map(sorted));
+        assert_eq!(dropped.as_ref(), rest.first(), "relay order is part of the recorded request");
     }
 }
 

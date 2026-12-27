@@ -149,6 +149,10 @@ calls! {
             }
             ids
         }
+        /// Write the ordered list in the same format read by the account's `shop_saved` part.
+        pub fn shop_toggle_saved(raw: &str, piece: &str) -> String {
+            shop_saved_pieces(raw, Some(piece)).join(",")
+        }
         pub fn shop_order(total: i64, count: u32, balance: i64) -> ShopOrder {
             let left = balance.saturating_sub(total);
             ShopOrder { several: count > 1, left, missing: left.saturating_neg().max(0) }
@@ -844,6 +848,16 @@ mod fitting_tests {
             };
             assert_eq!(Some(label), values[4].str());
             assert_eq!(Some(action != ShopAction::Preview), values[3].bool());
+        }
+    }
+    #[test]
+    fn recorded_saved_piece_writes_match_the_account_key() {
+        let rows = Json::read(include_str!("../../vectors/shop_saved_v9.json")).unwrap();
+        for row in rows.list().unwrap() {
+            let r = row.list().unwrap();
+            let storage = crate::account::shared_parts::part_store("shop_saved", r[0].str().unwrap_or_default());
+            assert_eq!(storage.keys, [r[3].str().unwrap()]);
+            assert_eq!(shop_toggle_saved(r[1].str().unwrap(), r[2].str().unwrap()), r[4].str().unwrap());
         }
     }
     #[test]

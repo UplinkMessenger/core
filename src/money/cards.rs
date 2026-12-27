@@ -21,6 +21,8 @@ const REQUEST_MARK: &str = "Wallet request: ";
 
 /// The longest a note on a payment is.
 pub(super) const NOTE: usize = 80;
+/// Largest decimal width of a card amount, in the smallest units.
+pub(super) const CARD_DIGITS: usize = 41;
 /// The chains one address card may name, and the greatest number one of them has.
 const CHAINS: usize = 16;
 const CHAIN_MOST: i64 = 999_999_999;
@@ -149,7 +151,7 @@ impl Money {
             Some(token) => Some(token.str()?),
         };
         let asset = Asset::on(said.get("c")?.int()?, token)?;
-        let digits = said.get_str("v").filter(|it| it.len() <= 41 && !it.starts_with('0'))?;
+        let digits = said.get_str("v").filter(|it| it.len() <= CARD_DIGITS && !it.starts_with('0'))?;
         let value = Amount::read(digits)?;
         let to = said.get_str("to").filter(|it| read_wallet(it).as_deref() == Some(it))?;
         // The line a person reads must say the same coins on the same chain as the line for the app.
