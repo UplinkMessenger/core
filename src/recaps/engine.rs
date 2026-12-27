@@ -62,7 +62,7 @@ wire! {
 
 impl RecapConfig {
     fn choices(self) -> Choices {
-        Choices { summaries:self.summaries, maps:self.maps, shared:self.shared, rests:self.rests, language:(self.code,self.language) }
+        Choices { summaries: self.summaries, maps: self.maps, shared: self.shared, rests: self.rests, language: (self.code, self.language) }
     }
 }
 
@@ -70,10 +70,10 @@ struct Session {
     id: u32,
     owner: String,
     kept: Kept,
-    requests: BTreeMap<u32,(String,Why)>,
+    requests: BTreeMap<u32, (String, Why)>,
     reset: bool,
     changed: BTreeSet<String>,
-    progress: (Option<String>,usize,bool),
+    progress: (Option<String>, usize, bool),
     dirty: bool,
 }
 
@@ -90,63 +90,87 @@ impl Engine for Recaps {
     }
 }
 
-pub(super) fn current(core:&mut Core, id:u32) -> Option<&mut Kept> {
-    Some(&mut core.recaps.0.as_mut().filter(|it|it.id==id)?.kept)
+pub(super) fn current(core: &mut Core, id: u32) -> Option<&mut Kept> {
+    Some(&mut core.recaps.0.as_mut().filter(|it| it.id == id)?.kept)
 }
 
-fn time(core:&mut Core) {
-    let now=core.now;
-    if let Some(it)=&mut core.recaps.0 { it.kept.expire(now); it.kept.go_on(now); }
+fn time(core: &mut Core) {
+    let now = core.now;
+    if let Some(it) = &mut core.recaps.0 {
+        it.kept.expire(now);
+        it.kept.go_on(now);
+    }
     finish(core);
 }
 
-pub(super) fn finish(core:&mut Core) {
-    let Some(it)=&mut core.recaps.0 else {return};
-    let now=core.now;
-    let id=it.id;
-    let mut posts=Vec::new();
-    let mut made=Vec::new();
-    let mut jobs=Vec::new();
-    let mut stop=Vec::new();
+pub(super) fn finish(core: &mut Core) {
+    let Some(it) = &mut core.recaps.0 else { return };
+    let now = core.now;
+    let id = it.id;
+    let mut posts = Vec::new();
+    let mut made = Vec::new();
+    let mut jobs = Vec::new();
+    let mut stop = Vec::new();
     for action in it.kept.todo() {
         match action {
             Do::Keep(name, row) => {
-                #[cfg(not(target_family="wasm"))]
-                if let Some(file)=&core.database {
-                    super::database::keep(file,&it.owner,&name,row.as_ref());
+                #[cfg(not(target_family = "wasm"))]
+                if let Some(file) = &core.database {
+                    super::database::keep(file, &it.owner, &name, row.as_ref());
                 }
-                #[cfg(target_family="wasm")]
+                #[cfg(target_family = "wasm")]
                 let _ = row;
                 it.changed.insert(name);
             }
-            Do::Said(name) => {it.changed.insert(name);}
+            Do::Said(name) => {
+                it.changed.insert(name);
+            }
             Do::Send(body) => posts.push(body),
             Do::Stop(ticket) => stop.push(ticket),
-            Do::Ask{ticket,kind,text,told,language,pressed} => {
-                let name=it.kept.name(kind,&text);
-                jobs.push(RecapJob{session:id,ticket:ticket as i64,name,kind:kind.word().into(),text,instructions:told,language,pressed});
+            Do::Ask { ticket, kind, text, told, language, pressed } => {
+                let name = it.kept.name(kind, &text);
+                jobs.push(RecapJob {
+                    session: id,
+                    ticket: ticket as i64,
+                    name,
+                    kind: kind.word().into(),
+                    text,
+                    instructions: told,
+                    language,
+                    pressed,
+                });
             }
         }
     }
-    it.requests.retain(|number,(name,why)|{
-        if it.kept.waits(name) { return true; }
-        made.push((*number,it.kept.said(*why,name,now).map(str::to_owned)));
+    it.requests.retain(|number, (name, why)| {
+        if it.kept.waits(name) {
+            return true;
+        }
+        made.push((*number, it.kept.said(*why, name, now).map(str::to_owned)));
         false
     });
-    let (working,queued)=it.kept.local_progress(now);
-    let progress=(working.map(str::to_owned),queued,it.kept.waiting_for_cpu(now));
+    let (working, queued) = it.kept.local_progress(now);
+    let progress = (working.map(str::to_owned), queued, it.kept.waiting_for_cpu(now));
     it.dirty |= it.progress != progress;
-    it.progress=progress;
-    let next=it.kept.wake().into_iter().chain(it.kept.next_expiry()).min();
-    if let Some(at)=next {
-        core.later("recaps",at.saturating_sub(now).max(1),time);
+    it.progress = progress;
+    let next = it.kept.wake().into_iter().chain(it.kept.next_expiry()).min();
+    if let Some(at) = next {
+        core.later("recaps", at.saturating_sub(now).max(1), time);
     } else {
         core.not_later("recaps");
     }
-    for ticket in stop {crate::running::recap_stop(core,id,ticket as i64);}
-    for (number,answer) in made {crate::running::recap_result(core,id,number,answer.as_deref());}
-    for job in jobs {crate::running::recap_model(core,job);}
-    for post in posts {super::outside::send(core,id,post);}
+    for ticket in stop {
+        crate::running::recap_stop(core, id, ticket as i64);
+    }
+    for (number, answer) in made {
+        crate::running::recap_result(core, id, number, answer.as_deref());
+    }
+    for job in jobs {
+        crate::running::recap_model(core, job);
+    }
+    for post in posts {
+        super::outside::send(core, id, post);
+    }
 }
 
 calls! {

@@ -163,13 +163,7 @@ mod tests {
         let rows: Vec<(String, Option<String>, Option<String>)> =
             serde_json::from_str(include_str!("../../vectors/work_github_states_v1.json")).unwrap();
         for (state, label, tone) in rows {
-            let preview = WorkGitPreview {
-                title: "topic".into(),
-                summary: String::new(),
-                visibility: "Public".into(),
-                state,
-                facts: vec![],
-            };
+            let preview = WorkGitPreview { title: "topic".into(), summary: String::new(), visibility: "Public".into(), state, facts: vec![] };
             let card = work_git_details("team/repo", "pull", "17", preview);
             assert_eq!(card.status.map(|s| format!("{s:?}")), label);
             assert_eq!(card.tone, tone);

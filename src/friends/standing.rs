@@ -175,13 +175,16 @@ impl People {
         }
         let mut all = self.all.iter().collect::<Vec<_>>();
         all.sort_unstable_by_key(|(_, it)| it.position);
-        let records = all.into_iter().map(|(key, person)| super::FriendListing {
-            key: key.clone(),
-            state: super::friend_standing_name(person.record.stands),
-            id: person.record.id.clone().filter(|_| person.record.on),
-            installs: person.installs.clone(),
-            friend: person.record.on && person.record.stands == Stands::Yes,
-        }).collect();
+        let records = all
+            .into_iter()
+            .map(|(key, person)| super::FriendListing {
+                key: key.clone(),
+                state: super::friend_standing_name(person.record.stands),
+                id: person.record.id.clone().filter(|_| person.record.on),
+                installs: person.installs.clone(),
+                friend: person.record.on && person.record.stands == Stands::Yes,
+            })
+            .collect();
         Some(super::FriendsDirectory { offered, records })
     }
 
@@ -436,17 +439,19 @@ fn no_friend(core: &mut Core, from: &str, envelope: &Envelope) {
     tell(core, from, "end", false);
 }
 
-
 #[test]
 fn the_phone_list_keeps_first_position_and_the_install_owner_used_by_the_core() {
-    let row = |address: &str, on: bool, id: &str| FriendRecord {
-        address: address.into(), on, stands: Stands::Yes, id: Some(id.into()), others: vec![],
-    };
+    let row =
+        |address: &str, on: bool, id: &str| FriendRecord { address: address.into(), on, stands: Stands::Yes, id: Some(id.into()), others: vec![] };
     let mut people = People::default();
-    people.take(FriendRecords {
-        all: vec![row("@Zed", true, "old"), row("1234567890", true, "a"), row("@zed", true, "a"), row("@off", false, "b")],
-        listed: vec![], blocked: vec![],
-    }, true);
+    people.take(
+        FriendRecords {
+            all: vec![row("@Zed", true, "old"), row("1234567890", true, "a"), row("@zed", true, "a"), row("@off", false, "b")],
+            listed: vec![],
+            blocked: vec![],
+        },
+        true,
+    );
     let all = people.directory(true, true).unwrap().records;
     assert_eq!(all[0].key, "@zed");
     assert!(all[0].installs.is_empty());

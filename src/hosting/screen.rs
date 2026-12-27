@@ -1,6 +1,9 @@
 //! Choices, actions and measurements for a hosted relay, local or managed from another device.
 //! The face provides device capabilities and live readings, and supplies the words for each result.
-#![expect(clippy::too_many_arguments, reason = "hosting_dashboard and hosting_reach expose named live storage and route readings to the settings screen")]
+#![expect(
+    clippy::too_many_arguments,
+    reason = "hosting_dashboard and hosting_reach expose named live storage and route readings to the settings screen"
+)]
 use super::kept::HostDrive;
 use super::{GB, HostingLimits, budget, divide};
 use crate::{calls, names, wire};

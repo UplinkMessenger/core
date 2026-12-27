@@ -4,8 +4,11 @@
 //!
 //! Whoever runs this fetches, reads and moves the files: each [`HelperStep`] is done and then told of.
 mod device;
-use device::{HelperDevice, HelperProgram, HelperPaths, HelperPermissions, HelperLocal, HelperChoice, HelperFetchProgress, HelperKeys, HelperCleanup, HelperRuntime, HelperLife};
 use crate::{names, wire};
+use device::{
+    HelperChoice, HelperCleanup, HelperDevice, HelperFetchProgress, HelperKeys, HelperLife, HelperLocal, HelperPaths, HelperPermissions,
+    HelperProgram, HelperRuntime,
+};
 use std::collections::{BTreeMap, VecDeque};
 
 wire! {

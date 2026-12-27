@@ -194,14 +194,14 @@ mod order {
     use super::*;
     #[test]
     fn commit_is_last_and_rollback_skips_absent_stores() {
-        let mut rows=include_str!("../../vectors/desktop_review_v1.txt").lines();
-        for rooms in [false,true] {
-            let plan=desk_review_output(r#"{"prefs":{"acct_address":"me"}}"#,rooms,None,None,Some(br#"{"threads":[]}"#)).unwrap();
-            let names=plan.writes.iter().map(|op|op.service.clone().unwrap_or_else(||format!("{:?}",op.action))).collect::<Vec<_>>();
-            assert_eq!(names.join(","),rows.next().unwrap());
-            for missing in [vec![],vec!["Legacy","discord","Spaces"],vec!["Current","Spaces","Trim","instagram"]] {
-                let rolled=plan.rollback.iter().map(|&i|names[i as usize].as_str()).filter(|name|!missing.contains(name)).collect::<Vec<_>>();
-                assert_eq!(rolled.join(","),rows.next().unwrap());
+        let mut rows = include_str!("../../vectors/desktop_review_v1.txt").lines();
+        for rooms in [false, true] {
+            let plan = desk_review_output(r#"{"prefs":{"acct_address":"me"}}"#, rooms, None, None, Some(br#"{"threads":[]}"#)).unwrap();
+            let names = plan.writes.iter().map(|op| op.service.clone().unwrap_or_else(|| format!("{:?}", op.action))).collect::<Vec<_>>();
+            assert_eq!(names.join(","), rows.next().unwrap());
+            for missing in [vec![], vec!["Legacy", "discord", "Spaces"], vec!["Current", "Spaces", "Trim", "instagram"]] {
+                let rolled = plan.rollback.iter().map(|&i| names[i as usize].as_str()).filter(|name| !missing.contains(name)).collect::<Vec<_>>();
+                assert_eq!(rolled.join(","), rows.next().unwrap());
             }
         }
     }

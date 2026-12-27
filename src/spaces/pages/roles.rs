@@ -24,9 +24,13 @@ impl SpaceRoleData {
         let mut other = raw.map()?.clone();
         other.0.retain(|(k, _)| !matches!(k.as_str(), "id" | "n" | "p" | "r" | "c"));
         Some(Self {
-            id: role.id, name_json: role.name.to_string(), rank: role.rank, color: role.color,
-            permissions: PERMS.iter().filter(|(p,_)| role.perms.contains(p)).map(|(_,n)| n.to_string()).collect(),
-            extra: role.other_perms, rest: Json::Map(other).to_string(),
+            id: role.id,
+            name_json: role.name.to_string(),
+            rank: role.rank,
+            color: role.color,
+            permissions: PERMS.iter().filter(|(p, _)| role.perms.contains(p)).map(|(_, n)| n.to_string()).collect(),
+            extra: role.other_perms,
+            rest: Json::Map(other).to_string(),
         })
     }
 
@@ -34,9 +38,13 @@ impl SpaceRoleData {
         let mut other = Json::read(&self.rest).map(Json::into_map).unwrap_or_default();
         other.0.retain(|(_, value)| !value.is_null());
         Role {
-            id: self.id, name: Json::read(&self.name_json).unwrap_or_default(), rank: self.rank, color: self.color,
+            id: self.id,
+            name: Json::read(&self.name_json).unwrap_or_default(),
+            rank: self.rank,
+            color: self.color,
             perms: self.permissions.iter().filter_map(|n| Perm::named(n)).collect(),
-            other_perms: self.extra, other,
+            other_perms: self.extra,
+            other,
         }
     }
 }
@@ -45,13 +53,28 @@ impl SpaceRosterData {
     pub(super) fn read(raw: &Json) -> Option<Self> {
         let r = Roster::read(raw)?;
         // Keep source order on the screen. Only writing a roster sorts its maps and sets.
-        let entries = |key| raw.get(key).and_then(Json::map).into_iter().flat_map(|m| &m.0)
-            .map(|(id, v)| SpaceAssignment { id:id.clone(), value:crate::spaces::said(v) }).collect();
+        let entries = |key| {
+            raw.get(key)
+                .and_then(Json::map)
+                .into_iter()
+                .flat_map(|m| &m.0)
+                .map(|(id, v)| SpaceAssignment { id: id.clone(), value: crate::spaces::said(v) })
+                .collect()
+        };
         let names = |key| raw.get(key).and_then(Json::list).into_iter().flatten().map(crate::spaces::said).collect();
         let roles = raw.get("roles").and_then(Json::list).into_iter().flatten().filter_map(SpaceRoleData::read).collect();
         Some(Self {
-            owner:r.owner, version:r.version, roles, assigned:entries("a"), grants:entries("g"),
-            banned:names("b"), muted:names("m"), newcomer:r.newcomer, by:r.by, key:r.key, signature:r.signature,
+            owner: r.owner,
+            version: r.version,
+            roles,
+            assigned: entries("a"),
+            grants: entries("g"),
+            banned: names("b"),
+            muted: names("m"),
+            newcomer: r.newcomer,
+            by: r.by,
+            key: r.key,
+            signature: r.signature,
         })
     }
 

@@ -207,7 +207,13 @@ fn social_clients_start_with_the_credential_form_and_visible_setting() {
         assert_eq!(view["state"], "signedOut");
         assert_eq!(view["step"], "credentials");
         let boot = office_boot(OfficeBoot {
-            id, client: "", session: "saved", secret: None, visible: Some(true), folder: None, options: Some(r#"{"site":"loopback"}"#),
+            id,
+            client: "",
+            session: "saved",
+            secret: None,
+            visible: Some(true),
+            folder: None,
+            options: Some(r#"{"site":"loopback"}"#),
         });
         assert_eq!(read(&boot), json!({"provider":id,"session":"saved","visible":true,"site":"loopback"}));
     }

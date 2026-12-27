@@ -1,8 +1,8 @@
 //! The links and shared posts that can be drawn before the device has opened a connection.
 use super::{Address, Link, accounts, answers, cards, links, units};
-use crate::linked::LinkedCard;
 use crate::json::Json;
-use crate::{calls, wire, patterns};
+use crate::linked::LinkedCard;
+use crate::{calls, patterns, wire};
 
 patterns! {
     SENTRY_TOKEN = r"^(?:sntryu_[A-Za-z0-9_=+/-]{20,400}|[0-9a-f]{64})$";
@@ -41,8 +41,14 @@ wire! {
 impl Link<'_> {
     pub(super) fn give(&self) -> WorkAddress {
         WorkAddress {
-            service: self.service.into(), kind: self.kind.into(), id: self.id.clone(), url: self.url.into(),
-            place: self.place.clone(), part: self.part.clone(), unsure: self.unsure, key: self.key(),
+            service: self.service.into(),
+            kind: self.kind.into(),
+            id: self.id.clone(),
+            url: self.url.into(),
+            place: self.place.clone(),
+            part: self.part.clone(),
+            unsure: self.unsure,
+            key: self.key(),
         }
     }
 }
@@ -126,18 +132,17 @@ calls! {
     }
 }
 
-
 #[cfg(test)]
-mod host_tests{
+mod host_tests {
     use super::*;
     #[test]
-    fn supplied_address_or_same_subject(){
-        let url="https://github.com/rust-lang/rust/issues/1";
-        let key=work_link(url).unwrap().key;
+    fn supplied_address_or_same_subject() {
+        let url = "https://github.com/rust-lang/rust/issues/1";
+        let key = work_link(url).unwrap().key;
         assert!(work_github_text(&format!("See {url} today")));
         assert!(!work_github_text("See https://example.org/ today"));
-        assert!(work_attached(url,vec![],vec![&key]));
-        assert!(work_attached("image",vec!["image"],vec![]));
-        assert!(!work_attached("other",vec!["image"],vec![&key]));
+        assert!(work_attached(url, vec![], vec![&key]));
+        assert!(work_attached("image", vec!["image"], vec![]));
+        assert!(!work_attached("other", vec!["image"], vec![&key]));
     }
 }

@@ -481,7 +481,9 @@ mod tests {
                 "y" => vec![1],
                 _ => vec![],
             };
-            if row[1].as_bool().unwrap() { handles.push(3); }
+            if row[1].as_bool().unwrap() {
+                handles.push(3);
+            }
             handles.push(4);
             let mask = row[2].as_i64().unwrap();
             let index = board_peer(handles.iter().map(|&i| mask & (1 << i) != 0).collect());
@@ -493,7 +495,9 @@ mod tests {
             if let Some(key) = row[0].as_u64() {
                 let number = held.iter().position(|(k, _)| *k == key).map(|i| held.remove(i).1);
                 let plan = board_line(number, last, held.len() as u32);
-                if plan.evict { held.remove(0); }
+                if plan.evict {
+                    held.remove(0);
+                }
                 last = plan.last;
                 held.push((key, plan.number));
                 assert_eq!(plan.number, row[1]);
@@ -522,10 +526,15 @@ mod tests {
                     expected.remove(&id);
                 }
             }
-            let rows = book.list().unwrap().iter().map(|entry| {
-                let [id, value] = entry.list().unwrap() else { panic!() };
-                (crate::files::hex(&[id.int().unwrap() as u8; 16]), value.int().map(|v| [v as u8; 32]))
-            }).collect::<Vec<_>>();
+            let rows = book
+                .list()
+                .unwrap()
+                .iter()
+                .map(|entry| {
+                    let [id, value] = entry.list().unwrap() else { panic!() };
+                    (crate::files::hex(&[id.int().unwrap() as u8; 16]), value.int().map(|v| [v as u8; 32]))
+                })
+                .collect::<Vec<_>>();
             net_book(&mut core, rows.iter().map(|(who, key)| NetKey { who, key: key.as_ref().map(|k| k.as_slice()) }).collect());
             assert_eq!(core.net.board.keys, expected);
         }
@@ -606,8 +615,17 @@ mod tests {
         let recorded = before();
         let home = recorded.get_str("home").unwrap();
         let start = RelaySelection {
-            typed: "", current: home, default_hub: home, ask_first: true, asked: None, checked: None,
-            asks_pass: false, mine: false, decide: false, confirm: false, answer: None,
+            typed: "",
+            current: home,
+            default_hub: home,
+            ask_first: true,
+            asked: None,
+            checked: None,
+            asks_pass: false,
+            mine: false,
+            decide: false,
+            confirm: false,
+            answer: None,
         };
         for row in recorded.get("relays").unwrap().list().unwrap() {
             let [typed, problem, declined, asked] = row.list().unwrap() else { panic!() };
@@ -622,8 +640,15 @@ mod tests {
         }
         let decide = |mine, pass: &str| {
             network_relay_choice(RelaySelection {
-                typed: "relay.example", ask_first: false, checked: Some(true), asks_pass: true, mine, decide: true, confirm: true,
-                answer: Some(RelayDecision { yes: true, pass: Some(pass.to_owned()) }), ..start
+                typed: "relay.example",
+                ask_first: false,
+                checked: Some(true),
+                asks_pass: true,
+                mine,
+                decide: true,
+                confirm: true,
+                answer: Some(RelayDecision { yes: true, pass: Some(pass.to_owned()) }),
+                ..start
             })
         };
         assert_eq!(decide(false, " ").step, NeedsPass);
@@ -700,10 +725,15 @@ mod tests {
         let data = Json::read(include_str!("../../vectors/relay_handover_v1.json")).unwrap();
         for row in data.get("rank").unwrap().list().unwrap() {
             let [current, input, expected] = row.list().unwrap() else { panic!() };
-            let costs = input.list().unwrap().iter().map(|entry| {
-                let [i, c] = entry.list().unwrap() else { panic!() };
-                RelayCost { index: i.int().unwrap(), cost: c.int().unwrap() }
-            }).collect();
+            let costs = input
+                .list()
+                .unwrap()
+                .iter()
+                .map(|entry| {
+                    let [i, c] = entry.list().unwrap() else { panic!() };
+                    RelayCost { index: i.int().unwrap(), cost: c.int().unwrap() }
+                })
+                .collect();
             assert_eq!(Json::from(relay_finalists(current.int().unwrap(), costs)), *expected);
         }
         for row in data.get("timing").unwrap().list().unwrap() {
@@ -741,7 +771,6 @@ mod tests {
         assert_eq!(relay_sampling(1, true).count, 4);
         assert!(relay_sampling(2, false).refine);
     }
-
 }
 
 #[cfg(test)]

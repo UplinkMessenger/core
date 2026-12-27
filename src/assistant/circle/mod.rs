@@ -11,9 +11,9 @@ use crate::time::{HOUR, MINUTE};
 use crate::{calls, json, patterns, wire};
 use std::collections::HashSet;
 
-const FRESH:i64=5*MINUTE;
-const PER_HOUR:usize=15;
-const HISTORY:usize=60000;
+const FRESH: i64 = 5 * MINUTE;
+const PER_HOUR: usize = 15;
+const HISTORY: usize = 60000;
 
 patterns! {
     CLAUDE=r"(?i)(^|[^\w@.])@claude\b";
@@ -164,8 +164,8 @@ fn plan(who: Assistant, q: &CirclePrompt, p: CircleFixPolicy, raw: Option<&str>)
 }
 
 /// Whether a local program reported that its sign-in failed.
-fn circle_sign_in_failed(said:&str)->bool {
-    ["Not logged in","authentication_error","OAuth access token","Invalid API key","API Error: 401"].iter().any(|word|said.contains(word))
+fn circle_sign_in_failed(said: &str) -> bool {
+    ["Not logged in", "authentication_error", "OAuth access token", "Invalid API key", "API Error: 401"].iter().any(|word| said.contains(word))
 }
 
 calls! {

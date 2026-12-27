@@ -3,13 +3,13 @@
 mod history;
 mod lines;
 
-use crate::{calls, names, wire};
-use history::{History, Heard};
 use crate::crypto::sha256;
 use crate::files::hex;
 use crate::json::{Json, Map};
 use crate::text::{is_gap, units};
 use crate::time::SECOND;
+use crate::{calls, names, wire};
+use history::{Heard, History};
 use std::collections::{HashMap, VecDeque};
 
 fn paragraphs<'a>(messages: impl Iterator<Item = &'a str>) -> String {
@@ -139,14 +139,19 @@ impl Note {
     fn outbox(&self) -> NoteOutbox {
         NoteOutbox {
             waiting: self.waiting.iter().map(|(id, body)| NoteWaiting { number: *id as i64, body: body.to_string() }).collect(),
-            next: self.next as i64, sending: self.sending.map(|n| n as i64), failed: self.failed,
+            next: self.next as i64,
+            sending: self.sending.map(|n| n as i64),
+            failed: self.failed,
         }
     }
 
     fn resume(boxed: NoteOutbox) -> Self {
         Self {
             waiting: boxed.waiting.into_iter().filter_map(|item| Some((item.number as u64, Json::read(&item.body)?))).collect(),
-            next: boxed.next as u64, sending: boxed.sending.map(|n| n as u64), failed: boxed.failed, ..Self::default()
+            next: boxed.next as u64,
+            sending: boxed.sending.map(|n| n as u64),
+            failed: boxed.failed,
+            ..Self::default()
         }
     }
 }
@@ -167,7 +172,9 @@ fn request(requests: NoteRequests, head: Option<&str>, device: &str, went: Optio
         } else {
             state.asked = None;
             state.failed = state.failed.saturating_add(1);
-            if state.failed <= 24 { after = Some(ASK); }
+            if state.failed <= 24 {
+                after = Some(ASK);
+            }
         }
     } else {
         if !device.is_empty() {
@@ -175,7 +182,9 @@ fn request(requests: NoteRequests, head: Option<&str>, device: &str, went: Optio
             if state.greeted.iter().any(|g| g.device == device && g.head.as_deref() == head) {
                 return NoteRequest { requests: state, send, after };
             }
-            if state.greeted.len() >= 64 { state.greeted.remove(0); }
+            if state.greeted.len() >= 64 {
+                state.greeted.remove(0);
+            }
             state.greeted.push(NoteGreeting { device: device.into(), head: head.map(str::to_owned), at: now });
             state.waiting = true;
         }
@@ -329,7 +338,9 @@ impl Document {
         Self {
             history: History::read(&history),
             note: Note { folded: state.folded, history, ..Note::resume(state.outbox) },
-            typed: editor.draft, requests: state.requests, due: state.due,
+            typed: editor.draft,
+            requests: state.requests,
+            due: state.due,
             answered: state.answered.into_iter().map(|row| (row.id, row.at)).collect(),
             work: NoteActions::default(),
         }
@@ -338,8 +349,13 @@ impl Document {
     fn state(self) -> NoteSession {
         let editor = NoteEditor { empty: self.empty(), draft: self.typed };
         let saved = NoteSaved {
-            history: self.history.kept().to_string(), text: self.history.text().into(), head: self.history.head,
-            folded: self.note.folded, outbox: self.note.outbox(), requests: self.requests, due: self.due,
+            history: self.history.kept().to_string(),
+            text: self.history.text().into(),
+            head: self.history.head,
+            folded: self.note.folded,
+            outbox: self.note.outbox(),
+            requests: self.requests,
+            due: self.due,
             answered: self.answered.into_iter().map(|(id, at)| NoteAnswered { id, at }).collect(),
         };
         NoteSession { saved, editor }
@@ -418,7 +434,9 @@ impl Document {
         let Some(body) = Json::read(input) else { return };
         if self.typed.is_some() {
             // A malformed message must not commit half-typed work.
-            if History::read(&self.history.kept()).hear(&body).is_none() { return; }
+            if History::read(&self.history.kept()).hear(&body).is_none() {
+                return;
+            }
             self.flush(now);
         }
         let before = self.history.head.clone();
@@ -439,7 +457,9 @@ impl Document {
                 self.queue(body);
             }
         }
-        if let Some(body) = change.answer && let Some(id) = body.get_str("i") {
+        if let Some(body) = change.answer
+            && let Some(id) = body.get_str("i")
+        {
             let handover = body.get("n").and_then(Json::bool) == Some(true);
             let key = if handover { format!("n{id}") } else { id.into() };
             self.answered.retain(|_, at| now.saturating_sub(*at) < GAP);
@@ -448,7 +468,9 @@ impl Document {
                 self.work.post(NotePostKind::Answer, body.to_string(), None);
             }
         }
-        if change.ask { self.ask("", None, now); }
+        if change.ask {
+            self.ask("", None, now);
+        }
     }
 
     fn queue(&mut self, body: Json) {
@@ -468,12 +490,16 @@ impl Document {
         match post.kind {
             NotePostKind::Ask => self.ask("", Some(went), now),
             NotePostKind::Immediate if !went => {
-                if let Some(body) = Json::read(&post.body) { self.queue(body); }
+                if let Some(body) = Json::read(&post.body) {
+                    self.queue(body);
+                }
             }
             NotePostKind::Queued => {
                 let Some(number) = post.number else { return };
                 self.note.sent(number as u64, went, now);
-                if went { self.keep(); }
+                if went {
+                    self.keep();
+                }
                 if let Some(at) = self.note.later {
                     self.work.alarm(NoteClock::Tell, Some(at.saturating_sub(now)));
                 } else {

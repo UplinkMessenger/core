@@ -7,24 +7,24 @@ pub(crate) mod blend;
 mod blends;
 mod change;
 pub(crate) mod choices;
-pub(crate) mod forms;
-pub(crate) mod offers;
 mod doing;
 mod engine;
 #[cfg(test)]
 pub mod engine_tests;
+pub(crate) mod forms;
 mod inboxes;
 mod invites;
 mod kept;
 pub mod keys;
 #[allow(dead_code)] // until the spaces ask it
 pub(crate) mod links;
+pub(crate) mod offers;
 mod outside;
 mod owner;
-#[cfg(test)]
-mod pass_two;
 pub(crate) mod pages;
 mod paired;
+#[cfg(test)]
+mod pass_two;
 pub mod pay;
 mod people;
 pub(crate) mod presentation;
@@ -36,8 +36,8 @@ mod rights;
 mod room;
 pub(crate) mod settings;
 pub(crate) mod sharing;
-pub(crate) mod space_views;
 mod shown;
+pub(crate) mod space_views;
 #[cfg(test)]
 mod tests;
 pub mod turns;
@@ -52,6 +52,6 @@ pub use rights::CircleRight;
 pub(crate) use rights::{EVERYONE, Exception, MOST_ROLES, Rights, Role};
 pub use room::was_words;
 pub use shown::CircleDid;
-pub use turns::{CALLS, CircleLeftAt, CircleStands, circle_ask_key, circle_word_in, circle_word_tidy, circles_begin, circles_stand};
 #[cfg(test)]
 pub use turns::circles_sign_in;
+pub use turns::{CALLS, CircleLeftAt, CircleStands, circle_ask_key, circle_word_in, circle_word_tidy, circles_begin, circles_stand};

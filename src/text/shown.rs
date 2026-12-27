@@ -212,19 +212,19 @@ mod tests {
 
     #[test]
     fn the_first_answer_or_the_shortest_wait_replays() {
-        let data=crate::json::Json::read(include_str!("../../vectors/plugin_dispatch_v1.json")).unwrap();
+        let data = crate::json::Json::read(include_str!("../../vectors/plugin_dispatch_v1.json")).unwrap();
         for row in data.get("timings").unwrap().list().unwrap() {
-            let [codes,want]=row.list().unwrap() else {panic!()};
-            let [at,delay,held]=want.list().unwrap() else {panic!()};
-            let mut retry=None;
-            for (i,value) in codes.list().unwrap().iter().enumerate() {
-                let code=value.int().unwrap();
-                let next=shown_rule(code!=0,code>0,(!matches!(code,-1|0)).then_some(code.abs()),retry);
-                retry=next.again;
-                if next.use_answer || i==2 {
-                    assert_eq!(i as i64,at.int().unwrap());
-                    assert_eq!(retry,delay.int());
-                    assert_eq!(i64::from(next.use_answer),held.int().unwrap());
+            let [codes, want] = row.list().unwrap() else { panic!() };
+            let [at, delay, held] = want.list().unwrap() else { panic!() };
+            let mut retry = None;
+            for (i, value) in codes.list().unwrap().iter().enumerate() {
+                let code = value.int().unwrap();
+                let next = shown_rule(code != 0, code > 0, (!matches!(code, -1 | 0)).then_some(code.abs()), retry);
+                retry = next.again;
+                if next.use_answer || i == 2 {
+                    assert_eq!(i as i64, at.int().unwrap());
+                    assert_eq!(retry, delay.int());
+                    assert_eq!(i64::from(next.use_answer), held.int().unwrap());
                     break;
                 }
             }

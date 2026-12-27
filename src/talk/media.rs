@@ -1,8 +1,8 @@
 //! A recording's words and the clock of the lossless side channel.
 use super::changer::{self, ChangerConfig, ChangerFailure, ChangerForm, ChangerOption, ChangerPage, ChangerSaved, ChangerStart, ChangerState};
-use crate::{calls, json, names, wire};
 use crate::json::Json;
 use crate::text::units;
+use crate::{calls, json, names, wire};
 use std::fmt::Write;
 
 const CLIP: i64 = 1024 * 1024;
@@ -43,19 +43,16 @@ wire! {
 }
 
 fn spoken(line: &Json) -> Option<SpokenLine> {
-    Some(SpokenLine {
-        who: line.get_text("who")?, text: line.get_text("text")?,
-        start: line.get("start")?.int()?, end: line.get("end")?.int()?,
-    })
+    Some(SpokenLine { who: line.get_text("who")?, text: line.get_text("text")?, start: line.get("start")?.int()?, end: line.get("end")?.int()? })
 }
 
-fn clock(ms:i64) -> String {
-    let (s,m)=(ms/1000,ms/60_000);
-    if m>=60 {format!("{}:{:02}:{:02}",m/60,m%60,s%60)} else {format!("{m}:{:02}",s%60)}
+fn clock(ms: i64) -> String {
+    let (s, m) = (ms / 1000, ms / 60_000);
+    if m >= 60 { format!("{}:{:02}:{:02}", m / 60, m % 60, s % 60) } else { format!("{m}:{:02}", s % 60) }
 }
 
-fn subtitle(ms:i64) -> String {
-    format!("{:02}:{:02}:{:02},{:03}",ms/3_600_000,ms/60_000%60,ms/1000%60,ms%1000)
+fn subtitle(ms: i64) -> String {
+    format!("{:02}:{:02}:{:02},{:03}", ms / 3_600_000, ms / 60_000 % 60, ms / 1000 % 60, ms % 1000)
 }
 
 pub(super) const DRIFT_MOST: i64 = 48_000 / 12;

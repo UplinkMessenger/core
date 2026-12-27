@@ -2,7 +2,7 @@
 //! are host-owned. A failed startup still permits the next reconnection.
 use crate::json::{Json, Map};
 use crate::linked::word;
-use crate::open_text::{OpenFrom, OpenPlace, open_text, join_address};
+use crate::open_text::{OpenFrom, OpenPlace, join_address, open_text};
 use crate::pair::desktop::{PairPeer, pair_peer};
 use crate::{calls, json, names, wire};
 use std::collections::BTreeMap;
@@ -177,19 +177,21 @@ fn external(place: OpenPlace, url: &str, ready: bool) -> DeskExternal {
     let raw = || crate::text::units::trim(url).to_owned();
     let (action, link, event) = match place {
         OpenPlace::Ignore => (Ignore, String::new(), None),
-        OpenPlace::Relay => (if ready {Relay} else {Ignore},raw(),Some("relay_link")),
-        OpenPlace::Add => (if ready {Add} else {HoldAdd},if ready {raw()} else {url.into()},Some("add_link")),
-        _ => (if ready {Circle} else {HoldCircle},join_address(url),Some("circle_link")),
+        OpenPlace::Relay => (if ready { Relay } else { Ignore }, raw(), Some("relay_link")),
+        OpenPlace::Add => (if ready { Add } else { HoldAdd }, if ready { raw() } else { url.into() }, Some("add_link")),
+        _ => (if ready { Circle } else { HoldCircle }, join_address(url), Some("circle_link")),
     };
-    DeskExternal{action,link,event:event.map(str::to_owned)}
+    DeskExternal { action, link, event: event.map(str::to_owned) }
 }
 
-fn connections(first:bool) -> Vec<DeskConnect> {
+fn connections(first: bool) -> Vec<DeskConnect> {
     use DeskConnect::*;
     // The inbox connects alongside the plugin scan. Preferences and identity
     // precede queued launch links, and only a first sync blocks the splash.
-    let mut steps=vec![Inbox,HumanCheck,WatchInbox,Updates,Plugins,Analytics,Links,PluginSync,Gateway,SignIns,Pull];
-    if first {steps.push(Initial);}
+    let mut steps = vec![Inbox, HumanCheck, WatchInbox, Updates, Plugins, Analytics, Links, PluginSync, Gateway, SignIns, Pull];
+    if first {
+        steps.push(Initial);
+    }
     steps
 }
 
@@ -525,17 +527,20 @@ mod sessions {
     use super::*;
     #[test]
     fn desktop_barriers_and_cache_profile_switches_match_the_device() {
-        let mut rows=include_str!("../../vectors/desktop_sessions_v1.txt").lines();
-        let machine=desk_machine("macos",true);
-        assert_eq!(machine.boot.iter().map(|s|format!("{s:?}")).collect::<Vec<_>>().join(","),rows.next().unwrap());
-        for first in [false,true] {
-            assert_eq!(connections(first).iter().map(|s|format!("{s:?}")).collect::<Vec<_>>().join(","),rows.next().unwrap());
+        let mut rows = include_str!("../../vectors/desktop_sessions_v1.txt").lines();
+        let machine = desk_machine("macos", true);
+        assert_eq!(machine.boot.iter().map(|s| format!("{s:?}")).collect::<Vec<_>>().join(","), rows.next().unwrap());
+        for first in [false, true] {
+            assert_eq!(connections(first).iter().map(|s| format!("{s:?}")).collect::<Vec<_>>().join(","), rows.next().unwrap());
         }
-        for profile in [None,Some("kept")] {
-            for current in [None,Some("old"),Some("custom")] {
-                for previous in [None,Some("old")] {
-                    let result=desk_cache_base(profile,current,previous);
-                    assert_eq!(format!("{}|{}",result.base.as_deref().unwrap_or("null"),result.previous.as_deref().unwrap_or("null")),rows.next().unwrap());
+        for profile in [None, Some("kept")] {
+            for current in [None, Some("old"), Some("custom")] {
+                for previous in [None, Some("old")] {
+                    let result = desk_cache_base(profile, current, previous);
+                    assert_eq!(
+                        format!("{}|{}", result.base.as_deref().unwrap_or("null"), result.previous.as_deref().unwrap_or("null")),
+                        rows.next().unwrap()
+                    );
                 }
             }
         }
@@ -547,25 +552,25 @@ mod routing {
     use super::*;
     #[test]
     fn profile_probes_and_held_links_follow_the_host_recording() {
-        let mut rows=include_str!("../../vectors/desktop_review_v1.txt").lines().skip(8);
-        for state in ["root","state"] {
-            let plan=desk_profile_probe("root",state,"/",32);
-            assert_eq!(format!("{}1",plan.prefix),"root/.uplink-profile-probe-32-1");
-            assert_eq!(plan.checks.iter().map(|s|format!("{s:?}")).collect::<Vec<_>>().join(","),rows.next().unwrap());
+        let mut rows = include_str!("../../vectors/desktop_review_v1.txt").lines().skip(8);
+        for state in ["root", "state"] {
+            let plan = desk_profile_probe("root", state, "/", 32);
+            assert_eq!(format!("{}1", plan.prefix), "root/.uplink-profile-probe-32-1");
+            assert_eq!(plan.checks.iter().map(|s| format!("{s:?}")).collect::<Vec<_>>().join(","), rows.next().unwrap());
         }
         use OpenPlace::*;
-        for ready in [false,true] {
-            for place in [Ignore,Relay,Add,CircleInvite,Incomplete] {
-                let plan=external(place," x ",ready);
-                assert_eq!(format!("{}|{:?}",plan.event.as_deref().unwrap_or("-"),plan.action),rows.next().unwrap());
+        for ready in [false, true] {
+            for place in [Ignore, Relay, Add, CircleInvite, Incomplete] {
+                let plan = external(place, " x ", ready);
+                assert_eq!(format!("{}|{:?}", plan.event.as_deref().unwrap_or("-"), plan.action), rows.next().unwrap());
             }
         }
         assert!(rows.next().is_none());
-        assert_eq!(desk_external("ghostmsg://pair/abc",true).action,DeskExternalAction::Ignore);
-        let add="https://satellite.im/add/july?ref=K7PQ2MXR";
-        assert_eq!(desk_external(add,false).action,DeskExternalAction::HoldAdd);
-        assert_eq!(external(Add," x ",false).link," x ");
-        assert_eq!(external(Add," x ",true).link,"x");
+        assert_eq!(desk_external("ghostmsg://pair/abc", true).action, DeskExternalAction::Ignore);
+        let add = "https://satellite.im/add/july?ref=K7PQ2MXR";
+        assert_eq!(desk_external(add, false).action, DeskExternalAction::HoldAdd);
+        assert_eq!(external(Add, " x ", false).link, " x ");
+        assert_eq!(external(Add, " x ", true).link, "x");
     }
 }
 
@@ -575,36 +580,47 @@ mod startup {
 
     #[test]
     fn sync_and_update_timeouts_match_the_desktop() {
-        let mut rows=include_str!("../../vectors/desktop_startup_v1.txt").lines();
-        for (pending,current,done) in [("","",false),("sync","sync",false),("history","history",false),("history","sync",false),("history","history",true)] {
-            let p=desk_sync_wait(pending,current,done,None);
-            assert_eq!(format!("{}|{}|{}|{}|{}",p.begin,p.ready,p.messages,p.clear,p.limit),rows.next().unwrap());
+        let mut rows = include_str!("../../vectors/desktop_startup_v1.txt").lines();
+        for (pending, current, done) in
+            [("", "", false), ("sync", "sync", false), ("history", "history", false), ("history", "sync", false), ("history", "history", true)]
+        {
+            let p = desk_sync_wait(pending, current, done, None);
+            assert_eq!(format!("{}|{}|{}|{}|{}", p.begin, p.ready, p.messages, p.clear, p.limit), rows.next().unwrap());
         }
-        for (phase,time,password) in [("checking",0,false),("downloading",8_100_000,false),("downloading",600_000_000,false),
-            ("ready",100,true),("ready",100,false),("restarting",200,false),("failed",200,false)] {
-            let clock=desk_update_clock(None,None,None);
-            let look=clock.look;
-            let p=desk_update_wait(clock,phase,time,password);
-            assert_eq!(format!("{}|{}|{}|{}",look,p.more.unwrap_or_default(),p.install,p.restart.unwrap_or_default()),rows.next().unwrap());
+        for (phase, time, password) in [
+            ("checking", 0, false),
+            ("downloading", 8_100_000, false),
+            ("downloading", 600_000_000, false),
+            ("ready", 100, true),
+            ("ready", 100, false),
+            ("restarting", 200, false),
+            ("failed", 200, false),
+        ] {
+            let clock = desk_update_clock(None, None, None);
+            let look = clock.look;
+            let p = desk_update_wait(clock, phase, time, password);
+            assert_eq!(format!("{}|{}|{}|{}", look, p.more.unwrap_or_default(), p.install, p.restart.unwrap_or_default()), rows.next().unwrap());
         }
-        let short=desk_update_clock(Some(1000),Some(333),Some(15));
-        assert_eq!(short.look,333);
-        assert_eq!(desk_update_wait(short,"downloading",332,false).more,Some(1));
-        assert_eq!(desk_sync_wait("history","next",false,Some(73)).limit,73);
+        let short = desk_update_clock(Some(1000), Some(333), Some(15));
+        assert_eq!(short.look, 333);
+        assert_eq!(desk_update_wait(short, "downloading", 332, false).more, Some(1));
+        assert_eq!(desk_sync_wait("history", "next", false, Some(73)).limit, 73);
     }
 
     #[test]
     fn pairing_keeps_the_selected_mode_across_blank_addresses() {
-        let mut rows=include_str!("../../vectors/desktop_startup_v1.txt").lines().skip(12);
-        for (mode,text) in [(None,"initial"),(Some("relay"),"   "),(Some(""),"  \u{feff}host:777 "),(Some("local"),"changed ")] {
-            let p=desk_pair_choice(mode,text);
-            assert_eq!(format!("{text}|{}|{}|{}|{}",p.mode,p.relay,p.via,p.probe_ms.unwrap_or_default()),rows.next().unwrap());
+        let mut rows = include_str!("../../vectors/desktop_startup_v1.txt").lines().skip(12);
+        for (mode, text) in [(None, "initial"), (Some("relay"), "   "), (Some(""), "  \u{feff}host:777 "), (Some("local"), "changed ")] {
+            let p = desk_pair_choice(mode, text);
+            assert_eq!(format!("{text}|{}|{}|{}|{}", p.mode, p.relay, p.via, p.probe_ms.unwrap_or_default()), rows.next().unwrap());
         }
-        for (paired,own,prior) in [(true,true,None),(true,false,None),(false,true,None),(true,true,Some(true)),(true,true,Some(false))] {
-            let p=desk_account_offer(paired,own,prior);
-            assert_eq!(format!("{}|{}|{}",p.read,p.key,p.value),rows.next().unwrap());
+        for (paired, own, prior) in
+            [(true, true, None), (true, false, None), (false, true, None), (true, true, Some(true)), (true, true, Some(false))]
+        {
+            let p = desk_account_offer(paired, own, prior);
+            assert_eq!(format!("{}|{}|{}", p.read, p.key, p.value), rows.next().unwrap());
         }
-        assert_eq!(rows.next(),None);
+        assert_eq!(rows.next(), None);
     }
 }
 
@@ -613,24 +629,24 @@ mod controls {
     use super::*;
     #[test]
     fn manual_peers_refresh_and_update_actions_follow_settings() {
-        let mut rows=include_str!("../../vectors/desktop_controls_v1.txt").lines();
-        for (typed,previous) in [(" kept ","kept"),("","kept"),("  ",""),("bad",""),(" a:1 ",""),("[::1]:90","")] {
-            let edit=desk_peer_edit(typed,previous);
-            let mut result=format!("{:?}",edit.action);
-            if edit.action==DeskPeerAction::Save {
-                let target=edit.peer.map_or_else(||"-".into(),|peer|format!("{}:{}",peer.host,peer.port));
-                result=format!("{result}|{}|{target}",edit.text);
+        let mut rows = include_str!("../../vectors/desktop_controls_v1.txt").lines();
+        for (typed, previous) in [(" kept ", "kept"), ("", "kept"), ("  ", ""), ("bad", ""), (" a:1 ", ""), ("[::1]:90", "")] {
+            let edit = desk_peer_edit(typed, previous);
+            let mut result = format!("{:?}", edit.action);
+            if edit.action == DeskPeerAction::Save {
+                let target = edit.peer.map_or_else(|| "-".into(), |peer| format!("{}:{}", peer.host, peer.port));
+                result = format!("{result}|{}|{target}", edit.text);
             }
-            assert_eq!(result,rows.next().unwrap());
+            assert_eq!(result, rows.next().unwrap());
         }
-        for force in [false,true] {
-            for elapsed in [-10,0,2_999_999,3_000_000,5_000_000] {
-                let result=desk_count_at(10,10+elapsed,force).map_or_else(||"skip".into(),|t|t.to_string());
-                assert_eq!(result,rows.next().unwrap());
+        for force in [false, true] {
+            for elapsed in [-10, 0, 2_999_999, 3_000_000, 5_000_000] {
+                let result = desk_count_at(10, 10 + elapsed, force).map_or_else(|| "skip".into(), |t| t.to_string());
+                assert_eq!(result, rows.next().unwrap());
             }
         }
-        for phase in ["idle","checking","ready","downloading","restarting","manual","failed"] {
-            assert_eq!(format!("{:?}",desk_update_button(phase)),rows.next().unwrap());
+        for phase in ["idle", "checking", "ready", "downloading", "restarting", "manual", "failed"] {
+            assert_eq!(format!("{:?}", desk_update_button(phase)), rows.next().unwrap());
         }
         assert!(rows.next().is_none());
     }

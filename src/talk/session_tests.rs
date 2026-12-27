@@ -882,10 +882,14 @@ fn description_precedes_candidates_in_their_original_order() {
     assert!(it.todo().is_empty());
     it.described(1, "offer");
     it.local_candidate(1, json!({"candidate":"three"}));
-    let sent: Vec<_> = it.todo().into_iter().filter_map(|one| match one {
-        Do::Say(m) => m.get("c").and_then(|c| c.get_text("candidate")).or_else(|| m.get_text("t")),
-        _ => None,
-    }).collect();
+    let sent: Vec<_> = it
+        .todo()
+        .into_iter()
+        .filter_map(|one| match one {
+            Do::Say(m) => m.get("c").and_then(|c| c.get_text("candidate")).or_else(|| m.get_text("t")),
+            _ => None,
+        })
+        .collect();
     assert_eq!(sent, ["offer", "one", "two", "three"]);
 }
 
@@ -904,9 +908,13 @@ fn replacing_a_line_discards_its_early_candidates() {
     it.local_candidate(2, json!({"candidate":"new line"}));
     assert!(it.todo().is_empty());
     it.described(2, "here");
-    let emitted: Vec<_> = it.todo().into_iter().filter_map(|one| match one {
-        Do::Say(m) => m.get("c").and_then(|c| c.get_text("candidate")),
-        _ => None,
-    }).collect();
+    let emitted: Vec<_> = it
+        .todo()
+        .into_iter()
+        .filter_map(|one| match one {
+            Do::Say(m) => m.get("c").and_then(|c| c.get_text("candidate")),
+            _ => None,
+        })
+        .collect();
     assert_eq!(emitted, ["new line"]);
 }

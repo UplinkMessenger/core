@@ -174,8 +174,8 @@ wire! {
     }
 }
 
-fn known(raw:&str) -> Vec<String> {
-    raw.split([',', '\n']).filter_map(|word|translation_tag(word, true)).collect()
+fn known(raw: &str) -> Vec<String> {
+    raw.split([',', '\n']).filter_map(|word| translation_tag(word, true)).collect()
 }
 
 calls! {
@@ -278,7 +278,6 @@ calls! {
     }
 }
 
-
 #[cfg(test)]
 mod picker_tests {
     use super::*;
@@ -301,12 +300,12 @@ mod picker_tests {
 
     #[test]
     fn language_picker_matches_the_phone() {
-        let data=Json::read(include_str!("../../vectors/plugin_dispatch_v1.json")).unwrap();
+        let data = Json::read(include_str!("../../vectors/plugin_dispatch_v1.json")).unwrap();
         for row in data.get("langs").unwrap().list().unwrap() {
-            let [query,want]=row.list().unwrap() else {panic!()};
-            assert_eq!(Json::from(translation_find(query.str().unwrap())),*want);
+            let [query, want] = row.list().unwrap() else { panic!() };
+            assert_eq!(Json::from(translation_find(query.str().unwrap())), *want);
         }
-        assert_eq!(translation_knows(" es,FR,Spanish\nnot a language","de",true),"es\nfr\nde");
-        assert_eq!(translation_knows("es,fr,es","es",false),"fr");
+        assert_eq!(translation_knows(" es,FR,Spanish\nnot a language", "de", true), "es\nfr\nde");
+        assert_eq!(translation_knows("es,fr,es", "es", false), "fr");
     }
 }

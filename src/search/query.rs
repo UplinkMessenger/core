@@ -26,7 +26,8 @@ use SearchField::*;
 
 impl Field {
     /// What is typed before a value of each.
-    pub(super) const TYPED: [(Self, &str); 7] = [(From, "from"), (Place, "in"), (Tag, "tag"), (Has, "has"), (When, "when"), (Network, "on"), (Status, "is")];
+    pub(super) const TYPED: [(Self, &str); 7] =
+        [(From, "from"), (Place, "in"), (Tag, "tag"), (Has, "has"), (When, "when"), (Network, "on"), (Status, "is")];
 }
 
 /// What one of a few is kept as.

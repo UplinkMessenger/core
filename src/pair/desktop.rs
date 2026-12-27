@@ -370,8 +370,12 @@ mod tests {
     #[test]
     fn phone_availability_and_relay_timing() {
         let route = |phase: Option<&str>, how: &str| PairPhoneRoute {
-            id: "a".into(), name: "Maya".into(), how: how.into(), relay: "wss://example.org".into(),
-            phase: phase.map(str::to_owned), started: 0,
+            id: "a".into(),
+            name: "Maya".into(),
+            how: how.into(),
+            relay: "wss://example.org".into(),
+            phase: phase.map(str::to_owned),
+            started: 0,
         };
         let plan = pair_phone_service(vec![route(None, "local"), route(Some("code"), "relay")], OFFER_LIFE);
         assert!(plan.wanted && plan.local);

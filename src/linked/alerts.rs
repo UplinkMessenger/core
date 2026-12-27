@@ -1,7 +1,7 @@
 //! Which new message of another app is worth an alert, on any of the networks. The list of a network's chats is looked at
 //! each time it changes: a chat in which more waits than before is news, and one that was read has its alert taken away.
-use crate::list::people::Links;
 use super::shown::*;
+use crate::list::people::Links;
 use std::collections::HashMap;
 
 /// What stands between a chat's name and its message in an alert's name, and before the thread the message is in.

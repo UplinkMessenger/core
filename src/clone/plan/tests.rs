@@ -25,9 +25,8 @@ fn the_highest_roles_fit_first_and_empty_categories_keep_their_order() {
     let roles = (0..MOST_ROLES + 5)
         .map(|i| json!({"id": i.to_string(), "position": i as i64, "name": format!("Role {i}"), "managed": i == 1}))
         .collect::<Vec<_>>();
-    let channels = (0..MOST_GROUPINGS + 2)
-        .map(|i| json!({"id": i.to_string(), "type": "category", "name": format!("Group {i}")}))
-        .collect::<Vec<_>>();
+    let channels =
+        (0..MOST_GROUPINGS + 2).map(|i| json!({"id": i.to_string(), "type": "category", "name": format!("Group {i}")})).collect::<Vec<_>>();
     let plan = Plan::make(&json!({"roles": roles, "channels": channels}), None, true);
     let extra = Json::from(plan.extra);
     assert_eq!(list(&extra, "ro").len(), MOST_ROLES);
@@ -43,10 +42,12 @@ fn the_highest_roles_fit_first_and_empty_categories_keep_their_order() {
 fn only_the_longest_prefix_of_the_page_is_kept() {
     let heading = |i: usize| format!("{} {i}", "🌵".repeat(35));
     let channels = (0..335)
-        .map(|i| json!({
-            "id": format!("c{i}"), "type": "text", "name": heading(i), "position": i as i64, "topic": "🌿",
-            "overwrites": vec![json!({"id": "g", "allow": "2048"})],
-        }))
+        .map(|i| {
+            json!({
+                "id": format!("c{i}"), "type": "text", "name": heading(i), "position": i as i64, "topic": "🌿",
+                "overwrites": vec![json!({"id": "g", "allow": "2048"})],
+            })
+        })
         .collect::<Vec<_>>();
     let mut plan = Plan::make(&json!({"id": "g", "name": "Club", "channels": channels}), None, true);
     let count = plan.spaces.len();

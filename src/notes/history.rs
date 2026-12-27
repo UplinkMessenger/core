@@ -17,15 +17,16 @@ impl Version {
         let id = body.get_str("i")?.to_owned();
         let parents = body.get("p")?.list()?.iter().map(|v| v.str().map(str::to_owned)).collect::<Option<Vec<_>>>()?;
         let depth = body.get("g")?.int()?;
-        if depth < 0 || parents.contains(&id) { return None; }
+        if depth < 0 || parents.contains(&id) {
+            return None;
+        }
         let at = body.get("at")?.int()?;
         let text = body.maybe_str("t")?;
         Some(Self { id, parents, depth, at, text })
     }
 
     fn kept(&self, words: bool) -> Json {
-        json!({"i": self.id.as_str(), "p": self.parents.clone(), "g": self.depth, "at": self.at})
-            .and("t", self.text.as_deref().filter(|_| words))
+        json!({"i": self.id.as_str(), "p": self.parents.clone(), "g": self.depth, "at": self.at}).and("t", self.text.as_deref().filter(|_| words))
     }
 
     fn order(&self, other: &Self) -> std::cmp::Ordering {
@@ -71,7 +72,9 @@ impl History {
 
     fn put(&mut self, v: Version) {
         if let Some(i) = self.index.get(&v.id) {
-            if self.versions[*i].text.is_none() { self.versions[*i] = v; }
+            if self.versions[*i].text.is_none() {
+                self.versions[*i] = v;
+            }
         } else {
             self.index.insert(v.id.clone(), self.versions.len());
             self.versions.push(v);
@@ -79,35 +82,47 @@ impl History {
     }
 
     fn known(&mut self, mut v: Version) {
-        if self.index.contains_key(&v.id) { return; }
+        if self.index.contains_key(&v.id) {
+            return;
+        }
         v.text = None;
         self.put(v);
     }
 
     pub fn trim(&mut self) {
-        if self.versions.len() <= 24 { return; }
+        if self.versions.len() <= 24 {
+            return;
+        }
         let mut order: Vec<_> = (0..self.versions.len()).collect();
         order.sort_by(|&i, &j| self.versions[j].order(&self.versions[i]));
         let mut words = 0;
         for (place, i) in order.into_iter().enumerate() {
             let version = &mut self.versions[i];
-            if Some(&version.id) == self.head.as_ref() { continue; }
+            if Some(&version.id) == self.head.as_ref() {
+                continue;
+            }
             if place >= 600 {
                 self.index.remove(&version.id);
             } else if version.text.is_some() {
                 words += 1;
-                if words > 24 { version.text = None; }
+                if words > 24 {
+                    version.text = None;
+                }
             }
         }
         self.versions.retain(|v| self.index.contains_key(&v.id));
-        for (i, v) in self.versions.iter().enumerate() { self.index.insert(v.id.clone(), i); }
+        for (i, v) in self.versions.iter().enumerate() {
+            self.index.insert(v.id.clone(), i);
+        }
     }
 
     fn ancestors(&self, id: &str) -> HashSet<String> {
         let mut known = HashSet::new();
         let mut stack = vec![id];
         while let Some(next) = stack.pop() {
-            if known.insert(next.to_owned()) && let Some(version) = self.get(next) {
+            if known.insert(next.to_owned())
+                && let Some(version) = self.get(next)
+            {
                 stack.extend(version.parents.iter().map(String::as_str));
             }
         }
@@ -119,29 +134,38 @@ impl History {
         let mut seen = HashSet::new();
         let mut stack = vec![v.id.as_str()];
         while let Some(next) = stack.pop() {
-            if seen.insert(next) && let Some(version) = self.get(next) {
-                if version.id != v.id { behind.push(version); }
+            if seen.insert(next)
+                && let Some(version) = self.get(next)
+            {
+                if version.id != v.id {
+                    behind.push(version);
+                }
                 stack.extend(version.parents.iter().map(String::as_str));
             }
         }
         behind.sort_by_key(|v| std::cmp::Reverse(v.depth));
         let known = behind.into_iter().take(600).map(|v| v.kept(false)).collect::<Vec<_>>();
         json!({"k": "w", "i": v.id.as_str(), "p": v.parents.clone(), "g": v.depth, "at": v.at,
-            "t": v.text.as_deref().unwrap_or_default(), "h": known}).and("n", hand_over.then_some(true))
+            "t": v.text.as_deref().unwrap_or_default(), "h": known})
+        .and("n", hand_over.then_some(true))
     }
 
     fn message(&self, v: &Version) -> Json {
         let changes = if let Some(first) = v.parents.first() {
             let Some(base) = self.get(first).and_then(|p| p.text.as_deref()) else { return self.whole(v, false) };
             lines::changes(base, v.text.as_deref().unwrap_or_default())
-        } else { Vec::new() };
+        } else {
+            Vec::new()
+        };
         let edits = changes.into_iter().map(|(at, drop, put)| json!([at as i64, drop as i64, put])).collect::<Vec<_>>();
         json!({"k": "v", "i": v.id.as_str(), "p": v.parents.clone(), "g": v.depth, "at": v.at, "d": edits})
             .and("t", v.text.as_deref().filter(|_| v.parents.is_empty()))
     }
 
     pub fn write(&mut self, text: &str, at: i64, id: &str) -> Option<Json> {
-        if self.text() == text { return None; }
+        if self.text() == text {
+            return None;
+        }
         let depth = self.head.as_deref().and_then(|h| self.get(h)).map_or(0, |v| v.depth.saturating_add(1));
         let v = Version { id: id.into(), parents: self.head.iter().cloned().collect(), depth, at, text: Some(text.into()) };
         let message = self.message(&v);
@@ -156,7 +180,8 @@ impl History {
         let mut v = match body.get_str("k")? {
             "q" => {
                 if let Some(mine) = self.head.as_deref().and_then(|id| self.get(id))
-                    && body.get_str("h") != Some(mine.id.as_str()) {
+                    && body.get_str("h") != Some(mine.id.as_str())
+                {
                     result.answer = Some(self.whole(mine, false));
                 }
                 return Some(result);
@@ -164,7 +189,9 @@ impl History {
             "w" => {
                 let v = Version::read(body)?;
                 v.text.as_ref()?;
-                for old in body.get("h")?.list()?.iter().filter_map(Version::read) { self.known(old); }
+                for old in body.get("h")?.list()?.iter().filter_map(Version::read) {
+                    self.known(old);
+                }
                 v
             }
             "v" => {
@@ -172,10 +199,14 @@ impl History {
                 let changes: Vec<lines::Change> = serde_json::from_str(&body.get("d")?.to_string()).ok()?;
                 let mut end = 0;
                 for (at, drop, _) in &changes {
-                    if *at < end { return None; }
+                    if *at < end {
+                        return None;
+                    }
                     end = at.checked_add(*drop)?;
                 }
-                if v.parents.is_empty() { v.text.as_ref()?; }
+                if v.parents.is_empty() {
+                    v.text.as_ref()?;
+                }
                 if let Some(had) = self.get(&v.id).filter(|old| old.text.is_some()) {
                     v = had.clone();
                 } else if let Some(parent) = v.parents.first() {
@@ -190,13 +221,17 @@ impl History {
             }
             _ => return None,
         };
-        if let Some(had) = self.get(&v.id).filter(|old| old.text.is_some()) { v = had.clone(); }
+        if let Some(had) = self.get(&v.id).filter(|old| old.text.is_some()) {
+            v = had.clone();
+        }
         self.put(v.clone());
         let Some(mine) = self.head.as_deref().and_then(|id| self.get(id)) else {
             self.head = Some(v.id);
             return Some(result);
         };
-        if mine.id == v.id { return Some(result); }
+        if mine.id == v.id {
+            return Some(result);
+        }
         let a = self.ancestors(&mine.id);
         if a.contains(&v.id) {
             result.answer = Some(self.whole(mine, false));
@@ -228,10 +263,10 @@ impl History {
             parents.sort_by(|x, y| units::order(x, y));
             let hash = sha256(format!("{}\0{text}", parents.join("+")).as_bytes());
             let id = format!("+{}", &hex(&hash)[..24]);
-            let merge = Version {
-                id, parents, text: Some(text), depth: mine.depth.max(v.depth).saturating_add(1), at: mine.at.max(v.at),
-            };
-            if self.get(&merge.id).is_none_or(|v| v.text.is_none()) { result.tell = Some(self.message(&merge)); }
+            let merge = Version { id, parents, text: Some(text), depth: mine.depth.max(v.depth).saturating_add(1), at: mine.at.max(v.at) };
+            if self.get(&merge.id).is_none_or(|v| v.text.is_none()) {
+                result.tell = Some(self.message(&merge));
+            }
             self.head = Some(merge.id.clone());
             self.put(merge);
         }

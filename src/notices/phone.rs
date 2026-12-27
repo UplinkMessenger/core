@@ -1,10 +1,10 @@
 //! Decisions a phone also needs when no page of the app is running.
 use super::NoticeLine;
 use crate::json::Json;
+use crate::strangers::{hushes_text, sign_in_code};
 use crate::texts::adapter::{SmsMember, sms_google_group};
 use crate::texts::local::android_space;
 use crate::texts::page::sms_phone_label;
-use crate::strangers::{hushes_text, sign_in_code};
 use crate::time::MINUTE;
 use crate::{calls, names, wire};
 

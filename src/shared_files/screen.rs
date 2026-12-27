@@ -1,9 +1,9 @@
 //! The files that a page shows, what can be done with them, and the choices that last across folder passes.
 use super::drop::{Arrived, Pin};
 use super::kinds::{self, Kind};
+use super::list::{self, List, Look, Rules, Sort};
 use super::model::FileLogEntry;
 use super::send::UploadState;
-use super::list::{self, List, Look, Rules, Sort};
 use super::sync::{self, Folder, Report, Said};
 use crate::crypto::sha256;
 use crate::files::hex;
@@ -21,9 +21,9 @@ pub(crate) mod cache;
 mod ui;
 use ui::*;
 #[cfg(test)]
-mod ui_tests;
-#[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod ui_tests;
 
 #[derive(Default)]
 pub(super) struct Screen {
@@ -292,7 +292,7 @@ fn browser_sort(view: &str, sort: &str) -> Sort {
 fn page(list: &List, rules: &Rules, me: &str, own: bool, look: FilesLook) -> FilesPage {
     let view = browser_view(&look.view);
     let here = std::iter::successors(look.folder.as_deref(), |p| list::parent(p)).find(|p| list.folders.contains(*p));
-    let sort = browser_sort(view,&look.sort);
+    let sort = browser_sort(view, &look.sort);
     let kind = look.kind.and_then(|n| Kind::ALL.get(n as usize).copied());
     let deep = view == "activity" || (here.is_none() && (own || view == "grid"));
     let (files, folders) = list.look(&Look { folder: here, kind, words: &look.words, deep, sort });

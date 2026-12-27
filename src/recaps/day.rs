@@ -1,9 +1,9 @@
 //! The last day, a card for each chat that something was said in, or that has something missed however old. Reading a card
 //! leaves its chat unread, and nothing is fetched for one.
 use super::asked::{self, Kind};
-use crate::{calls, wire};
 use crate::text::units;
 use crate::time::{DAY, MINUTE};
+use crate::{calls, wire};
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 

@@ -142,18 +142,22 @@ wire! {
 
 impl Captions {
     fn restore(book: CaptionBook) -> Self {
-        let mut state=Self{next:book.next as u64,..Default::default()};
+        let mut state = Self { next: book.next as u64, ..Default::default() };
         for it in book.lines {
-            let line=Line{id:it.id as u64, from:it.who,words:it.words,at:it.at_us,shown:it.shown};
-            if it.done { state.finished.push_back(line); } else { state.speaking.push(line); }
+            let line = Line { id: it.id as u64, from: it.who, words: it.words, at: it.at_us, shown: it.shown };
+            if it.done {
+                state.finished.push_back(line);
+            } else {
+                state.speaking.push(line);
+            }
         }
         state
     }
 
-    fn book(self, request:Option<u64>) -> CaptionBook {
-        let row=|it:Line,done| CaptionWords{id:it.id as i64,who:it.from,words:it.words,at_us:it.at,shown:it.shown,done};
-        let lines=self.finished.into_iter().map(|it|row(it,true)).chain(self.speaking.into_iter().map(|it|row(it,false))).collect();
-        CaptionBook{next:self.next as i64,lines,translate:request.map(|it|it as i64)}
+    fn book(self, request: Option<u64>) -> CaptionBook {
+        let row = |it: Line, done| CaptionWords { id: it.id as i64, who: it.from, words: it.words, at_us: it.at, shown: it.shown, done };
+        let lines = self.finished.into_iter().map(|it| row(it, true)).chain(self.speaking.into_iter().map(|it| row(it, false))).collect();
+        CaptionBook { next: self.next as i64, lines, translate: request.map(|it| it as i64) }
     }
 }
 

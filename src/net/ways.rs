@@ -671,9 +671,16 @@ mod tests {
         for row in cases["targets"].as_array().unwrap() {
             let host = row[0].as_str().unwrap();
             let exits = |way| Exits {
-                way, relay: "home.test", hop: "hop.test", destinations: vec!["first.test","other.test"], open: true, vpn: false,
-                onions: vec![OnionName { host: "first.test".into(), address:"secret.onion".into() },
-                    OnionName { host: "third.test".into(), address:"hidden.onion".into() }],
+                way,
+                relay: "home.test",
+                hop: "hop.test",
+                destinations: vec!["first.test", "other.test"],
+                open: true,
+                vpn: false,
+                onions: vec![
+                    OnionName { host: "first.test".into(), address: "secret.onion".into() },
+                    OnionName { host: "third.test".into(), address: "hidden.onion".into() },
+                ],
             };
             assert_eq!(tunnel_dial(exits(TunnelWay::Hop), host, "https", 0, 10).carries, row[1]);
             assert_eq!(tunnel_dial(exits(TunnelWay::Tor), host, "https", 0, 10).host, row[2].as_str().unwrap_or(host));
@@ -686,8 +693,15 @@ mod tests {
         for row in cases["dial"].as_array().unwrap() {
             let host = row[0].as_str().unwrap();
             let way = tunnel_choices(row[1].as_str().unwrap(), "", "", "").way;
-            let exits =
-                Exits { way, relay: "a.test", hop: "b.test:8443", destinations: vec!["c.test"], onions: vec![], open: true, vpn: row[2].as_bool().unwrap() };
+            let exits = Exits {
+                way,
+                relay: "a.test",
+                hop: "b.test:8443",
+                destinations: vec!["c.test"],
+                onions: vec![],
+                open: true,
+                vpn: row[2].as_bool().unwrap(),
+            };
             let dial = tunnel_dial(exits, host, "wss", 0, 10_000);
             assert_eq!(dial.port, 443);
             assert_eq!(tunnel_local(&host.to_lowercase()), row[3]);
@@ -701,7 +715,15 @@ mod tests {
     }
     #[test]
     fn opening_a_tunnel_keeps_its_destinations() {
-        let exits = |way, open| Exits { way, relay: "relay.test", hop: "hop.test", destinations: vec![], onions: vec![OnionName { host: "relay.test".into(), address: "secret.onion".into() }], open, vpn: true };
+        let exits = |way, open| Exits {
+            way,
+            relay: "relay.test",
+            hop: "hop.test",
+            destinations: vec![],
+            onions: vec![OnionName { host: "relay.test".into(), address: "secret.onion".into() }],
+            open,
+            vpn: true,
+        };
         assert_eq!(tunnel_dial(exits(TunnelWay::Tor, false), "relay.test", "wss", 0, 0).way, WayOut::TorClosed);
         assert_eq!(tunnel_dial(exits(TunnelWay::Hop, false), "relay.test", "wss", 0, 0).way, WayOut::HopClosed);
         assert_eq!(tunnel_dial(exits(TunnelWay::Hop, true), "relay.test", "ws", 0, 0).way, WayOut::TlsOnly);

@@ -129,7 +129,10 @@ fn new_events_arrive_while_the_first_batch_is_away() {
             if urgent {
                 kept = stored(&q);
             }
-            if !q.sending && q.events.len() >= BATCH && let Some(start) = q.flush(true) {
+            if !q.sending
+                && q.events.len() >= BATCH
+                && let Some(start) = q.flush(true)
+            {
                 pending = Some(start);
             }
         }
@@ -160,7 +163,8 @@ fn kept_and_sent_as_the_same_bytes() {
     let device = json!({
         "platform": "linux", "mode": "own", "app_version": "", "$app_version": "",
         "$os": "Linux", "$device_type": "Desktop", "language": "en", "utc_offset": 0.0
-    }).into_map();
+    })
+    .into_map();
     let at = Capture { pending: &[], now: 0, timestamp: AT, owner: OWNER, id: "00000000-0000-7000-8000-000000000002", device: &device };
     let mut q = Queue::default();
     q.capture(true, "call_joined", json!({"kind": "group"}), at, || "00000000-0000-7000-8000-000000000001".into());
@@ -169,17 +173,22 @@ fn kept_and_sent_as_the_same_bytes() {
 }
 
 fn summary(events: &[Json]) -> Json {
-    Json::List(events.iter().map(|e| {
-        let props = e.get("properties").unwrap();
-        let session = props.get_str("$session_id").unwrap().parse::<i64>().unwrap();
-        let mut row = json!({"event": e.get_str("event").unwrap(), "session": session, "schema": number(props, "schema_version")}).into_map();
-        for (key, field) in [("$set_once", "first"), ("granted", "granted"), ("contacts", "contacts")] {
-            if let Some(v) = props.get(key) {
-                row.set(field, v.clone());
-            }
-        }
-        Json::Map(row)
-    }).collect())
+    Json::List(
+        events
+            .iter()
+            .map(|e| {
+                let props = e.get("properties").unwrap();
+                let session = props.get_str("$session_id").unwrap().parse::<i64>().unwrap();
+                let mut row = json!({"event": e.get_str("event").unwrap(), "session": session, "schema": number(props, "schema_version")}).into_map();
+                for (key, field) in [("$set_once", "first"), ("granted", "granted"), ("contacts", "contacts")] {
+                    if let Some(v) = props.get(key) {
+                        row.set(field, v.clone());
+                    }
+                }
+                Json::Map(row)
+            })
+            .collect(),
+    )
 }
 
 #[test]
@@ -230,7 +239,8 @@ fn timed_steps() {
                 if q.capture(on && flag(case, "opened"), name, props, at, || {
                     session += 1;
                     (session - 1).to_string()
-                }) && q.events.last().is_some_and(important) {
+                }) && q.events.last().is_some_and(important)
+                {
                     kept = summary(&q.events);
                 }
             }
@@ -313,8 +323,8 @@ fn a_revoked_upload_cannot_settle_a_new_generation() {
     let body = event(13, "ordinary").to_string();
     for case in cases.list().unwrap() {
         let [sent, current, busy, empty, allowed] = case.list().unwrap() else { panic!() };
-        let clock = UsageClock { sending: busy.bool().unwrap(), generation: if current.bool().unwrap() {9} else {10}, ..usage_begin() };
-        let flight = sent.bool().unwrap().then(|| UsageFlight {generation: 9, turns: 1, items: vec![body.clone()]});
+        let clock = UsageClock { sending: busy.bool().unwrap(), generation: if current.bool().unwrap() { 9 } else { 10 }, ..usage_begin() };
+        let flight = sent.bool().unwrap().then(|| UsageFlight { generation: 9, turns: 1, items: vec![body.clone()] });
         let waiting = if empty.bool().unwrap() { vec![] } else { vec![body.as_str()] };
         for status in [200, 413, 503] {
             let result = usage_send(clock.clone(), waiting.clone(), flight.clone(), status, 42, true);

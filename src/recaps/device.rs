@@ -178,23 +178,28 @@ mod tests {
             let receiving = current && i & 4 != 0;
             let kind = (i & 8 != 0).then(|| if i & 64 != 0 { "chatMap" } else { "tldr" }.to_string());
             let received = i & 16 != 0;
-            let expected = if i & 32 == 0 { "other" } else if i & 64 != 0 { "chatMap" } else { "tldr" };
-            let visible = |remote| recap_visible(RecapRead {
-                current, model: i & 1 != 0, receiving, remote, received, kind:kind.clone(), expected:expected.into(),
-            });
+            let expected = if i & 32 == 0 {
+                "other"
+            } else if i & 64 != 0 {
+                "chatMap"
+            } else {
+                "tldr"
+            };
+            let visible = |remote| {
+                recap_visible(RecapRead { current, model: i & 1 != 0, receiving, remote, received, kind: kind.clone(), expected: expected.into() })
+            };
             let any = receiving && received && kind.is_some();
             let map = any && kind.as_deref() == Some("chatMap");
-            assert_eq!(format!("{} {} {any} {map}",visible(true),visible(false)),rows.next().unwrap());
+            assert_eq!(format!("{} {} {any} {map}", visible(true), visible(false)), rows.next().unwrap());
         }
         for n in 0..64 {
-            let plan = recap_waiters((0..6).map(|bit|n & (1<<bit) != 0).collect());
+            let plan = recap_waiters((0..6).map(|bit| n & (1 << bit) != 0).collect());
             let stale = plan.cancelled.iter().map(u32::to_string).collect::<Vec<_>>().join(",");
-            let chosen = plan.selected.map_or_else(||"-".into(),|n|n.to_string());
-            assert_eq!(format!("{stale}|{chosen}"),rows.next().unwrap());
+            let chosen = plan.selected.map_or_else(|| "-".into(), |n| n.to_string());
+            assert_eq!(format!("{stale}|{chosen}"), rows.next().unwrap());
         }
         assert!(rows.next().is_none());
     }
-
 
     #[test]
     fn weight_file_recordings() {
@@ -213,7 +218,7 @@ mod tests {
             for summaries in [false, true] {
                 let choice = recap_choice_file(folder, summaries);
                 let file = recap_weight_file(folder, "m");
-                assert_eq!(format!("{}|{}|{file}|{}",choice.path,choice.temp,recap_part(&file)),rows.next().unwrap());
+                assert_eq!(format!("{}|{}|{file}|{}", choice.path, choice.temp, recap_part(&file)), rows.next().unwrap());
             }
         }
         assert!(rows.next().is_none());
@@ -223,9 +228,8 @@ mod tests {
             assert_eq!(scan.len(), models.len());
             for (row, model) in scan.into_iter().zip(models) {
                 assert_eq!(row.model, model.name);
-                assert_eq!(row.file, format!("d/{}",model.file));
+                assert_eq!(row.file, format!("d/{}", model.file));
             }
         }
     }
-
 }

@@ -12,7 +12,7 @@ names! {
     pub enum WeekAnswer { Prior, Desktop, Cached, Generate, Empty }
 }
 
-pub(super) const KEYS:u32=512;
+pub(super) const KEYS: u32 = 512;
 wire! {
     pub struct RecapPhoneInput {
         pub weekly: bool,

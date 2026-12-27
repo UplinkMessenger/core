@@ -167,11 +167,7 @@ impl Handles {
             keep: if whole { vec![] } else { self.keep_joined.clone().unwrap_or_else(|| all_rows(self.joined.len() - self.arrivals)) },
             mark_seen: self.seen,
         });
-        (watch.is_some() || joined.is_some()).then(|| HandleRows {
-            watch,
-            joined,
-            unseen: self.joined.iter().filter(|j| !j.seen).count() as u32,
-        })
+        (watch.is_some() || joined.is_some()).then(|| HandleRows { watch, joined, unseen: self.joined.iter().filter(|j| !j.seen).count() as u32 })
     }
     pub fn settle(&mut self) {
         self.whole = false;

@@ -45,9 +45,21 @@ type Answer = Result<WorkPlan, Trouble>;
 
 fn done() -> WorkPlan {
     WorkPlan {
-        cursor: None, requests: vec![], error: None, identity: None, page: None, board: None,
-        issue: None, deployment: None, build: None, update: None, linear: None, design: None,
-        at: None, started: None, made: None,
+        cursor: None,
+        requests: vec![],
+        error: None,
+        identity: None,
+        page: None,
+        board: None,
+        issue: None,
+        deployment: None,
+        build: None,
+        update: None,
+        linear: None,
+        design: None,
+        at: None,
+        started: None,
+        made: None,
     }
 }
 
@@ -65,11 +77,7 @@ fn get(path: impl Into<String>) -> WorkFetch {
 }
 
 fn graph(query: &str, variables: Json) -> WorkFetch {
-    WorkFetch {
-        method: "POST".into(),
-        body: Some(json!({"query": query, "variables": variables}).to_string()),
-        ..get("/graphql")
-    }
+    WorkFetch { method: "POST".into(), body: Some(json!({"query": query, "variables": variables}).to_string()), ..get("/graphql") }
 }
 
 fn field<'a>(row: &'a Json, key: &str) -> &'a Json {
@@ -85,7 +93,10 @@ fn time(row: &Json, key: &str) -> Option<WorkMoment> {
     if let Some(text) = value.text().map(|s| s.into_owned()) {
         return Some(WorkMoment { text, millis: None });
     }
-    value.whole().filter(|n| value.real().is_some_and(|v| v > 0.0) && *n <= 8_640_000_000_000_000).map(|n| WorkMoment { text: String::new(), millis: Some(n) })
+    value
+        .whole()
+        .filter(|n| value.real().is_some_and(|v| v > 0.0) && *n <= 8_640_000_000_000_000)
+        .map(|n| WorkMoment { text: String::new(), millis: Some(n) })
 }
 
 fn reply(received: &[WorkReceived], i: usize) -> Result<Json, Trouble> {
@@ -201,9 +212,7 @@ fn notion(target: &WorkTarget, link: &Link<'_>, state: &WorkCursor, received: &[
             let id = board_source(&db)?;
             let columns = object(received, 0)?;
             let body = json!({"page_size": 60, "sorts": json!([json!({"timestamp":"last_edited_time","direction":"descending"})])});
-            let query = WorkFetch {
-                method: "POST".into(), body: Some(body.to_string()), ..get(format!("/v1/data_sources/{id}/query"))
-            };
+            let query = WorkFetch { method: "POST".into(), body: Some(body.to_string()), ..get(format!("/v1/data_sources/{id}/query")) };
             Ok(next("rows", i, state.saved.clone(), columns.to_string(), vec![query]))
         }
         "rows" => {
@@ -220,9 +229,7 @@ fn notion(target: &WorkTarget, link: &Link<'_>, state: &WorkCursor, received: &[
             if services::work_source(&id_source) {
                 requests.push(source(&id_source));
             }
-            requests.push(WorkFetch {
-                query: Some(json!({"page_size":"12"}).to_string()), ..get(format!("/v1/blocks/{id}/children"))
-            });
+            requests.push(WorkFetch { query: Some(json!({"page_size":"12"}).to_string()), ..get(format!("/v1/blocks/{id}/children")) });
             Ok(next("details", i, row.to_string(), String::new(), requests))
         }
         "details" => {
@@ -263,7 +270,11 @@ fn vercel(target: &WorkTarget, link: &Link<'_>, state: &WorkCursor, received: &[
             let row = object(received, 0)?;
             let card = services::work_deploy(&row.to_string(), team);
             Ok(WorkPlan {
-                deployment: Some(card), at: time(&row, "ready"), started: time(&row, "buildingAt"), made: time(&row, "createdAt"), ..done()
+                deployment: Some(card),
+                at: time(&row, "ready"),
+                started: time(&row, "buildingAt"),
+                made: time(&row, "createdAt"),
+                ..done()
             })
         }
         _ => Err(Trouble::Odd),
@@ -271,10 +282,7 @@ fn vercel(target: &WorkTarget, link: &Link<'_>, state: &WorkCursor, received: &[
 }
 
 fn issue_request(link: &Link<'_>, host: &str) -> WorkFetch {
-    WorkFetch {
-        host: Some(services::sentry_host(host).into()),
-        ..get(format!("/api/0/organizations/{}/issues/{}/", link.place, link.id))
-    }
+    WorkFetch { host: Some(services::sentry_host(host).into()), ..get(format!("/api/0/organizations/{}/issues/{}/", link.place, link.id)) }
 }
 
 fn sentry(target: &WorkTarget, link: &Link<'_>, state: &WorkCursor, received: &[WorkReceived]) -> Answer {
@@ -322,8 +330,10 @@ fn expo(link: &Link<'_>, state: &WorkCursor, received: &[WorkReceived]) -> Answe
         let all = result.list().unwrap_or_default();
         let row = all.first().ok_or(Trouble::Hidden)?;
         let update = WorkUpdate {
-            message: word(row, "message", 300), app: word(field(row, "app"), "name", 60),
-            branch: word(field(row, "branch"), "name", 60), actor: word(field(row, "actor"), "displayName", 60),
+            message: word(row, "message", 300),
+            app: word(field(row, "app"), "name", 60),
+            branch: word(field(row, "branch"), "name", 60),
+            actor: word(field(row, "actor"), "displayName", 60),
             runtime: word(row, "runtimeVersion", 30),
             platforms: services::work_platforms(all.iter().filter_map(|v| v.get_text("platform")).collect()),
         };
@@ -331,9 +341,7 @@ fn expo(link: &Link<'_>, state: &WorkCursor, received: &[WorkReceived]) -> Answe
     }
     let row = field(result, "byId");
     let build = services::work_expo_card(link.kind, &row.to_string()).ok_or(Trouble::Hidden)?;
-    Ok(WorkPlan {
-        build: Some(build), at: time(row, "completedAt"), started: time(row, "workerStartedAt"), made: time(row, "createdAt"), ..done()
-    })
+    Ok(WorkPlan { build: Some(build), at: time(row, "completedAt"), started: time(row, "workerStartedAt"), made: time(row, "createdAt"), ..done() })
 }
 
 const ISSUE: &str = "query ($id: String!) { issue(id: $id) {
@@ -368,25 +376,35 @@ fn linear(target: &WorkTarget, link: &Link<'_>, state: &WorkCursor, received: &[
     let who = field(row, if project { "lead" } else { "assignee" });
     let team = field(row, "team");
     let n = if project || field(row, "priority").is_null() { 0 } else { field(row, "priority").whole().ok_or(Trouble::Odd)? };
-    let progress = if !project || field(row, "progress").is_null() { None } else {
+    let progress = if !project || field(row, "progress").is_null() {
+        None
+    } else {
         Some(field(row, "progress").real().filter(|v| v.is_finite()).ok_or(Trouble::Odd)?)
     };
     let owner = (!who.members().is_empty()).then(|| word(who, "displayName", 60));
     let owner_id = identifier(who);
     let linear = WorkLinear {
         title: word(row, if project { "name" } else { "title" }, 200),
-        url: api::work_url(row.get_str("url").unwrap_or_default()), description: word(row, "description", 280),
-        identifier: word(row, "identifier", 300), due: word(row, if project { "targetDate" } else { "dueDate" }, 300),
+        url: api::work_url(row.get_str("url").unwrap_or_default()),
+        description: word(row, "description", 280),
+        identifier: word(row, "identifier", 300),
+        due: word(row, if project { "targetDate" } else { "dueDate" }, 300),
         status: (!status.members().is_empty()).then(|| WorkChoice {
             id: if project { String::new() } else { identifier(status) },
-            name: word(status, "name", 60), tone: services::work_linear_tone(kind), colour: String::new(),
+            name: word(status, "name", 60),
+            tone: services::work_linear_tone(kind),
+            colour: String::new(),
         }),
         states: services::work_linear_states(&field(field(team, "states"), "nodes").to_string()),
         priority: services::work_priorities().into_iter().find(|p| p.id == n.to_string()),
         assign: !project && (owner.is_none() || owner_id != target.who),
         needs: !project && services::work_linear_needs(kind, owner.is_some(), n),
-        owner, owner_id, team: word(team, "name", 60), project: word(field(row, "project"), "name", 60),
-        progress: progress.map(|p| p.clamp(0.0, 1.0)), percent: progress.map(|p| (p * 100.0).round() as i64),
+        owner,
+        owner_id,
+        team: word(team, "name", 60),
+        project: word(field(row, "project"), "name", 60),
+        progress: progress.map(|p| p.clamp(0.0, 1.0)),
+        percent: progress.map(|p| (p * 100.0).round() as i64),
     };
     Ok(WorkPlan { linear: Some(linear), at: time(row, "updatedAt"), ..done() })
 }
@@ -435,9 +453,10 @@ fn edit(target: &WorkTarget, link: &Link<'_>, state: &WorkCursor, received: &[Wo
     }
     match (link.service, target.operation.as_str()) {
         ("notion", "change") => Ok(patch(personal::work_notion_change(action, &target.value, &target.label).ok_or(ReadOnly)?)),
-        ("notion", "act") if action == "comment" => Ok(single("saved", WorkFetch {
-            method: "POST".into(), body: Some(personal::work_notion_comment(id, &target.words)), ..get("/v1/comments")
-        })),
+        ("notion", "act") if action == "comment" => Ok(single(
+            "saved",
+            WorkFetch { method: "POST".into(), body: Some(personal::work_notion_comment(id, &target.words)), ..get("/v1/comments") },
+        )),
         ("notion", "act") => Ok(single("assign", page())),
         ("linear", "act") if action != "assign" => {
             let variables = json!({"input":json!({"issueId":id,"body":target.words.as_str()})});
@@ -458,9 +477,10 @@ fn edit(target: &WorkTarget, link: &Link<'_>, state: &WorkCursor, received: &[Wo
         ("vercel", "act") => {
             let change = services::work_redeploy(action, &target.label).ok_or(ReadOnly)?;
             let query = json!({}).and("teamId", change.team);
-            Ok(single("saved", WorkFetch {
-                method: "POST".into(), query: Some(query.to_string()), body: Some(change.body), ..get("/v13/deployments")
-            }))
+            Ok(single(
+                "saved",
+                WorkFetch { method: "POST".into(), query: Some(query.to_string()), body: Some(change.body), ..get("/v13/deployments") },
+            ))
         }
         _ => Err(ReadOnly),
     }
@@ -490,8 +510,7 @@ fn advance(target: &WorkTarget, state: &WorkCursor, received: &[WorkReceived]) -
 }
 
 pub(super) fn plan(target: WorkTarget, cursor: Option<WorkCursor>, received: &[WorkReceived]) -> WorkPlan {
-    advance(&target, &cursor.unwrap_or_else(|| first(0)), received)
-        .unwrap_or_else(|error| WorkPlan { error: Some(error.name().into()), ..done() })
+    advance(&target, &cursor.unwrap_or_else(|| first(0)), received).unwrap_or_else(|error| WorkPlan { error: Some(error.name().into()), ..done() })
 }
 
 #[cfg(test)]
@@ -500,8 +519,14 @@ mod tests {
 
     #[test]
     fn timestamps_that_fit_device_dates() {
-        for (value, millis) in [("-1", None), ("0", None), ("0.5", Some(0)), ("3.5", Some(3)),
-            ("8640000000000000", Some(8_640_000_000_000_000)), ("8640000000000001", None)] {
+        for (value, millis) in [
+            ("-1", None),
+            ("0", None),
+            ("0.5", Some(0)),
+            ("3.5", Some(3)),
+            ("8640000000000000", Some(8_640_000_000_000_000)),
+            ("8640000000000001", None),
+        ] {
             let input = Json::read(&format!(r#"{{"time":{value}}}"#)).unwrap();
             assert_eq!(time(&input, "time").and_then(|v| v.millis), millis);
         }
@@ -509,9 +534,15 @@ mod tests {
 
     fn target(service: &str, url: &str) -> WorkTarget {
         WorkTarget {
-            service: service.into(), url: url.into(), operation: "read".into(), who: "me".into(),
+            service: service.into(),
+            url: url.into(),
+            operation: "read".into(),
+            who: "me".into(),
             places: r#"{"other":"team_12345678","harbor":"team_abcdefgh12"}"#.into(),
-            key: String::new(), value: String::new(), label: String::new(), words: String::new(),
+            key: String::new(),
+            value: String::new(),
+            label: String::new(),
+            words: String::new(),
         }
     }
 

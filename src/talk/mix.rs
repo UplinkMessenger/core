@@ -92,13 +92,15 @@ fn drift(samples: &[i16], more: bool) -> Vec<i16> {
     }
     let samples = &samples[..frames * 2];
     let span = if more { 1 } else { 2 };
-    let before = (0..frames - span).min_by_key(|&i| {
-        let step = |channel: usize| {
-            let at = 2 * i + channel;
-            u32::from(samples[at].abs_diff(samples[at + 2 * span]))
-        };
-        step(0) + step(1)
-    }).unwrap();
+    let before = (0..frames - span)
+        .min_by_key(|&i| {
+            let step = |channel: usize| {
+                let at = 2 * i + channel;
+                u32::from(samples[at].abs_diff(samples[at + 2 * span]))
+            };
+            step(0) + step(1)
+        })
+        .unwrap();
     let split = 2 * (before + 1);
     let mut out = Vec::with_capacity(samples.len() + 2);
     out.extend_from_slice(&samples[..split]);
@@ -197,23 +199,36 @@ wire! {
 
 impl Mix {
     fn restore(state: RecordingControls) -> Self {
-        let mut mix=Self{revision:state.revision as u64,..Default::default()};
+        let mut mix = Self { revision: state.revision as u64, ..Default::default() };
         for voice in state.voices {
-            if voice.muted { mix.muted.insert(voice.key.clone()); }
-            if voice.solo { mix.solo.insert(voice.key.clone()); }
-            if voice.fader!=1.0 { mix.faders.insert(voice.key.clone(),voice.fader); }
-            mix.points.insert(voice.key,voice.points);
+            if voice.muted {
+                mix.muted.insert(voice.key.clone());
+            }
+            if voice.solo {
+                mix.solo.insert(voice.key.clone());
+            }
+            if voice.fader != 1.0 {
+                mix.faders.insert(voice.key.clone(), voice.fader);
+            }
+            mix.points.insert(voice.key, voice.points);
         }
         mix
     }
 
     fn controls(mut self) -> RecordingControls {
-        let keys:BTreeSet<String>=self.faders.keys().chain(&self.muted).chain(&self.solo).chain(self.points.keys()).cloned().collect();
-        let voices=keys.into_iter().map(|key|RecordingVoice {
-            fader:self.fader(&key), muted:self.muted.contains(&key), solo:self.solo.contains(&key),
-            gain:self.gain(&key), points:self.points.remove(&key).unwrap_or_default(), key,
-        }).collect();
-        RecordingControls{voices,revision:self.revision as i64}
+        let keys: BTreeSet<String> = self.faders.keys().chain(&self.muted).chain(&self.solo).chain(self.points.keys()).cloned().collect();
+        let voices = keys
+            .into_iter()
+            .map(|key| RecordingVoice {
+                fader: self.fader(&key),
+                muted: self.muted.contains(&key),
+                solo: self.solo.contains(&key),
+                gain: self.gain(&key),
+                points: self.points.remove(&key).unwrap_or_default(),
+                key,
+            })
+            .collect();
+        RecordingControls { voices, revision: self.revision as i64 }
     }
 }
 
@@ -399,7 +414,9 @@ fn recording_recovery_order() {
             }
             plan = recording_cache(false, true, pcm + 44, pcm, pcm);
         }
-        if !plan.keep { events.push(".wav".into()); }
+        if !plan.keep {
+            events.push(".wav".into());
+        }
         events.extend(plan.discard);
         assert_eq!(row[5], json!(events));
     }

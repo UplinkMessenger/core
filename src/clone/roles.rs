@@ -49,9 +49,8 @@ fn rights(bits: u64, role: bool) -> Rights {
     result
 }
 
-pub(super) const COLORS: [i64; 12] = [
-    0x0a6fe0, 0x9a45c9, 0xc8643f, 0x2a9d4b, 0xc27c00, 0x4f5bd5, 0xd9600d, 0x0a86a8, 0xd6336c, 0x1f9e8f, 0xb5279f, 0x4a5a70,
-];
+pub(super) const COLORS: [i64; 12] =
+    [0x0a6fe0, 0x9a45c9, 0xc8643f, 0x2a9d4b, 0xc27c00, 0x4f5bd5, 0xd9600d, 0x0a86a8, 0xd6336c, 0x1f9e8f, 0xb5279f, 0x4a5a70];
 
 /// Redmean distance in units of 1/512. A tie keeps the first hue in the circle palette.
 pub(super) fn hue(color: i64) -> &'static str {

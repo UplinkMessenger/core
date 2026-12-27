@@ -112,10 +112,10 @@ mod tests {
         let text = "🎨   a\n".repeat(850);
         let batches = recap_week_inputs(vec![message(&text), message("Picture")], vec!["Picture", "Image"]);
         assert_eq!(batches, recap_week(vec![message(&text), message("Picture")], vec![false, true]));
-        let mut cursor=0;
+        let mut cursor = 0;
         for piece in &batches {
-            assert_eq!(piece.offset, if piece.letters==0 {0} else {cursor});
-            cursor+=piece.letters;
+            assert_eq!(piece.offset, if piece.letters == 0 { 0 } else { cursor });
+            cursor += piece.letters;
         }
         let (last, pieces) = batches.split_last().unwrap();
         assert!(pieces.len() > 1);

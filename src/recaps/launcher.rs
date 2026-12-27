@@ -1,7 +1,7 @@
 //! The device gives the local rows it may show. Only the sheet is sent to the launcher.
 use super::day::{Card, Chat, File, Line, Of};
-use super::widgets::{self, Around};
 use super::layout::Layout;
+use super::widgets::{self, Around};
 use crate::json::{Json, Map};
 use crate::{calls, wire};
 
@@ -127,26 +127,56 @@ wire! {
 impl From<RecapEvent> for Line {
     fn from(it: RecapEvent) -> Self {
         Self {
-            id:it.id, at:it.at, mine:it.mine, who:it.who, text:it.text, bare:it.bare, tagged:it.tagged,
-            reply_to:it.reply, thread:it.thread, space:it.room.map(|room|(room,it.space)),
-            files:it.files.into_iter().map(|it|File{kind:it.kind,name:it.name,drawn:it.drawn}).collect(),
+            id: it.id,
+            at: it.at,
+            mine: it.mine,
+            who: it.who,
+            text: it.text,
+            bare: it.bare,
+            tagged: it.tagged,
+            reply_to: it.reply,
+            thread: it.thread,
+            space: it.room.map(|room| (room, it.space)),
+            files: it.files.into_iter().map(|it| File { kind: it.kind, name: it.name, drawn: it.drawn }).collect(),
         }
     }
 }
 
 impl From<RecapCard> for Card {
     fn from(it: RecapCard) -> Self {
-        let of=match it.kind.as_str() {"dm"=>Of::Dm,"circle"=>Of::Circle,_=>Of::Chat};
-        let row=(!it.snippet.is_empty()).then(|| Line{at:it.at,text:it.snippet,..Line::default()});
-        let chat=Chat {
-            source:it.source,network:it.network,of,title:it.title,place:it.place,known:it.known,pinned:it.pinned,
-            photo:it.photo,at:it.at,row,unread:it.unread as usize,mentions:usize::from(it.mentioned),
+        let of = match it.kind.as_str() {
+            "dm" => Of::Dm,
+            "circle" => Of::Circle,
+            _ => Of::Chat,
         };
-        let lines: Vec<Line>=it.lines.into_iter().map(Line::from).collect();
-        let mention=lines.iter().rev().find(|it|it.tagged).cloned();
+        let row = (!it.snippet.is_empty()).then(|| Line { at: it.at, text: it.snippet, ..Line::default() });
+        let chat = Chat {
+            source: it.source,
+            network: it.network,
+            of,
+            title: it.title,
+            place: it.place,
+            known: it.known,
+            pinned: it.pinned,
+            photo: it.photo,
+            at: it.at,
+            row,
+            unread: it.unread as usize,
+            mentions: usize::from(it.mentioned),
+        };
+        let lines: Vec<Line> = it.lines.into_iter().map(Line::from).collect();
+        let mention = lines.iter().rev().find(|it| it.tagged).cloned();
         Self {
-            chat, thread:None,lines,count:it.count as usize,unread:it.unread as usize,mentioned:it.mentioned,
-            mention,last:it.at,opens:it.opens,newest:None,
+            chat,
+            thread: None,
+            lines,
+            count: it.count as usize,
+            unread: it.unread as usize,
+            mentioned: it.mentioned,
+            mention,
+            last: it.at,
+            opens: it.opens,
+            newest: None,
         }
     }
 }

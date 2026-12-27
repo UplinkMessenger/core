@@ -11,8 +11,14 @@ wire! {
 
 fn page(url: &str, site: &str, hosts: &[&str], done: Option<&str>, kept: &[&str]) -> LoginPage {
     LoginPage {
-        url: url.into(), site: site.into(), hosts: hosts.iter().map(|s| (*s).to_owned()).collect(),
-        done: done.map(str::to_owned), kept: kept.iter().map(|s| (*s).to_owned()).collect(), from: None, teams: false, detour: None,
+        url: url.into(),
+        site: site.into(),
+        hosts: hosts.iter().map(|s| (*s).to_owned()).collect(),
+        done: done.map(str::to_owned),
+        kept: kept.iter().map(|s| (*s).to_owned()).collect(),
+        from: None,
+        teams: false,
+        detour: None,
     }
 }
 

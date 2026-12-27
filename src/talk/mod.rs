@@ -5,24 +5,24 @@
 //! how it asks for [`sound`] and the [`music`] played to it; [`ringing`] what there is to answer; and [`elsewhere`] a call
 //! on another of the account's devices.
 pub mod captions;
-pub mod controls;
-pub mod preview;
 mod changer;
-pub mod media;
-pub mod lossless;
-pub mod playout;
-pub mod receiver;
-pub mod screen;
-pub mod playback;
-pub mod panel;
-pub mod floor;
-pub mod studio;
-pub mod library;
-pub mod mix;
+pub mod controls;
 pub mod devices;
 mod elsewhere;
 #[cfg(test)]
 mod engine_tests;
+pub mod floor;
+pub mod library;
+pub mod lossless;
+pub mod media;
+pub mod mix;
+pub mod panel;
+pub mod playback;
+pub mod playout;
+pub mod preview;
+pub mod receiver;
+pub mod screen;
+pub mod studio;
 pub use elsewhere::Command;
 mod music;
 mod names;

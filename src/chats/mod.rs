@@ -1190,9 +1190,10 @@ impl Chats {
             }
             let is_cut = row.body.ends_with(CUT);
             let candidates = nearby[usize::from(row.out)].with_words(&mut self.shelf, thread, &row);
-            let same = candidates.iter().filter(|had| !taken.contains(&had.id) && (mid.is_none() || !had.named)).filter(|had| {
-                same_moment(had.at, row.at, row.out, |time| times.contains(&time) || self.is_written(thread, time))
-            });
+            let same = candidates
+                .iter()
+                .filter(|had| !taken.contains(&had.id) && (mid.is_none() || !had.named))
+                .filter(|had| same_moment(had.at, row.at, row.out, |time| times.contains(&time) || self.is_written(thread, time)));
             if let Some(had) = same.min_by_key(|had| ((had.at - row.at).abs(), had.place)) {
                 taken.insert(had.id);
                 if mid.is_some() && !is_cut {

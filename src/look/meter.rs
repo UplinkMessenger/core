@@ -87,7 +87,9 @@ fn fields(r: MeterReport, last: Option<i64>) -> Json {
     .and("work_count_totalMs_maxMs_empty", Some(work(r.work)))
 }
 
-fn meter_limit(benchmark:bool)->u32{if benchmark{120}else{60}}
+fn meter_limit(benchmark: bool) -> u32 {
+    if benchmark { 120 } else { 60 }
+}
 
 calls! {
     now {

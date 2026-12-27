@@ -1,7 +1,7 @@
 //! What each work service says about the signed-in person and the state of the linked item.
 use super::{Address, api};
-use crate::{calls, json, patterns, wire};
 use crate::json::{Json, Map};
+use crate::{calls, json, patterns, wire};
 use std::collections::HashSet;
 
 wire! {
@@ -44,15 +44,27 @@ patterns! {
     SOURCE = r"^[0-9a-fA-F-]{32,36}$";
 }
 
-fn get<'a>(r: &'a Json, k: &str) -> &'a Json { r.get(k).unwrap_or(&Json::Null) }
-fn list<'a>(r: &'a Json, k: &str) -> &'a [Json] { get(r, k).list().unwrap_or_default() }
-fn word(r: &Json, k: &str, n: u32) -> String { api::work_words(r.get_str(k).unwrap_or_default(), n) }
-fn fallback(a: String, b: &str) -> String { if a.is_empty() { b.into() } else { a } }
+fn get<'a>(r: &'a Json, k: &str) -> &'a Json {
+    r.get(k).unwrap_or(&Json::Null)
+}
+fn list<'a>(r: &'a Json, k: &str) -> &'a [Json] {
+    get(r, k).list().unwrap_or_default()
+}
+fn word(r: &Json, k: &str, n: u32) -> String {
+    api::work_words(r.get_str(k).unwrap_or_default(), n)
+}
+fn fallback(a: String, b: &str) -> String {
+    if a.is_empty() { b.into() } else { a }
+}
 
 pub(super) fn who(service: &str, me: &Json, extra: &Json) -> Option<WorkIdentity> {
     let mut out = WorkIdentity {
-        id: word(me, "id", 300), name: String::new(), more: 0, who: word(me, "name", 60),
-        who_id: word(me, "id", 300), places: String::new(),
+        id: word(me, "id", 300),
+        name: String::new(),
+        more: 0,
+        who: word(me, "name", 60),
+        who_id: word(me, "id", 300),
+        places: String::new(),
     };
     let mut places = Map::default();
     let mut names = vec![];
@@ -63,31 +75,45 @@ pub(super) fn who(service: &str, me: &Json, extra: &Json) -> Option<WorkIdentity
         }
         "sentry" => {
             let orgs = extra.list()?.iter().filter(|o| o.get_str("slug").is_some()).collect::<Vec<_>>();
-            if out.id.is_empty() { out.id = orgs.first()?.get_text("slug")?; }
+            if out.id.is_empty() {
+                out.id = orgs.first()?.get_text("slug")?;
+            }
             for (i, org) in orgs.iter().enumerate() {
                 let slug = org.get_str("slug")?;
                 names.push(fallback(word(org, "name", 40), slug));
                 if i < 60 {
-                    let region = get(org, "links").get_str("regionUrl").and_then(|u| Address::read(u, false))
-                        .map(|a| a.host).filter(|h| REGION.is_in(h)).unwrap_or_else(|| "sentry.io".into());
+                    let region = get(org, "links")
+                        .get_str("regionUrl")
+                        .and_then(|u| Address::read(u, false))
+                        .map(|a| a.host)
+                        .filter(|h| REGION.is_in(h))
+                        .unwrap_or_else(|| "sentry.io".into());
                     places.set(&slug.to_lowercase(), region);
                 }
             }
-            if names.is_empty() { return None; }
+            if names.is_empty() {
+                return None;
+            }
         }
         "expo" => {
             out.who = word(me, "displayName", 60);
             for account in list(me, "accounts") {
                 let name = word(account, "name", 60);
-                if name.is_empty() { continue; }
+                if name.is_empty() {
+                    continue;
+                }
                 places.set(&name.to_lowercase(), "");
-                if name.to_lowercase() != out.who.to_lowercase() { names.push(name); }
+                if name.to_lowercase() != out.who.to_lowercase() {
+                    names.push(name);
+                }
             }
             out.name = fallback(out.who.clone(), "Expo");
         }
         "linear" => {
             let place = word(extra, "urlKey", 300).to_lowercase();
-            if out.id.is_empty() || place.is_empty() { return None; }
+            if out.id.is_empty() || place.is_empty() {
+                return None;
+            }
             out.id = format!("{}/{}", extra.get_str("id").unwrap_or("null"), out.id);
             out.name = fallback(word(extra, "name", 60), &place);
             places.set(&place, "");
@@ -97,7 +123,9 @@ pub(super) fn who(service: &str, me: &Json, extra: &Json) -> Option<WorkIdentity
             let owner = get(get(bot, "owner"), "user");
             out.who_id = word(owner, "id", 300);
             let user = fallback(out.who_id.clone(), &out.id);
-            if user.is_empty() { return None; }
+            if user.is_empty() {
+                return None;
+            }
             out.id = format!("{}/{user}", word(bot, "workspace_id", 300));
             let space = word(bot, "workspace_name", 60);
             if !space.is_empty() {
@@ -108,23 +136,35 @@ pub(super) fn who(service: &str, me: &Json, extra: &Json) -> Option<WorkIdentity
             out.who = fallback(word(owner, "name", 60), if out.who_id.is_empty() { &out.who } else { "" });
         }
         "vercel" => {
-            if get(me, "id").is_null() { out.who_id = word(me, "uid", 300); }
+            if get(me, "id").is_null() {
+                out.who_id = word(me, "uid", 300);
+            }
             out.id = out.who_id.clone();
             let name = word(me, "username", 60);
-            if !name.is_empty() { places.set(&name.to_lowercase(), ""); }
+            if !name.is_empty() {
+                places.set(&name.to_lowercase(), "");
+            }
             out.who = fallback(out.who, &name);
             out.name = fallback(out.who.clone(), "Vercel");
             for team in extra.list()? {
                 let Some(id) = team.get_str("id").filter(|id| TEAM.is_in(id)) else { continue };
-                if out.id.is_empty() { out.id = id.into(); }
+                if out.id.is_empty() {
+                    out.id = id.into();
+                }
                 let name = word(team, "name", 40);
-                if !name.is_empty() { names.push(name); }
-                if let Some(slug) = team.get_str("slug") { places.set(&slug.to_lowercase(), id); }
+                if !name.is_empty() {
+                    names.push(name);
+                }
+                if let Some(slug) = team.get_str("slug") {
+                    places.set(&slug.to_lowercase(), id);
+                }
             }
         }
         _ => return None,
     }
-    if out.id.is_empty() { return None; }
+    if out.id.is_empty() {
+        return None;
+    }
     if let Some(first) = names.first() {
         out.name = first.clone();
         out.more = names.len() as u32 - 1;
@@ -137,17 +177,24 @@ pub(super) fn sentry_host(name: &str) -> &str {
     if REGION.is_in(name) { name } else { "sentry.io" }
 }
 
-fn version(row:&Json)->String {
-    let v=word(row,"appVersion",30);
-    let n=word(row,"appBuildVersion",30);
-    if v.is_empty(){n}else if n.is_empty(){v}else{format!("{v} ({n})")}
+fn version(row: &Json) -> String {
+    let v = word(row, "appVersion", 30);
+    let n = word(row, "appBuildVersion", 30);
+    if v.is_empty() {
+        n
+    } else if n.is_empty() {
+        v
+    } else {
+        format!("{v} ({n})")
+    }
 }
 
 fn deployment_state(row: &Json) -> &str {
     match row.get("readyState") {
         None | Some(Json::Null) => row.get_str("status"),
         Some(state) => state.str(),
-    }.unwrap_or_default()
+    }
+    .unwrap_or_default()
 }
 
 fn build(kind: &str, row: &Json) -> WorkBuild {
@@ -174,8 +221,14 @@ fn build(kind: &str, row: &Json) -> WorkBuild {
     let redeploy = vercel && matches!(state, "ERROR" | "CANCELED") && row.get_str("id").is_some_and(|s| DEPLOY.is_in(s));
     let visit = vercel && state == "READY" && SITE.is_in(&word(row, "url", 300));
     WorkBuild {
-        name: name.into(), tone: tone.into(), needs: tone == "bad", moving: tone == "going" || name == "Queued",
-        waiting: name == "Queued", install, redeploy, visit,
+        name: name.into(),
+        tone: tone.into(),
+        needs: tone == "bad",
+        moving: tone == "going" || name == "Queued",
+        waiting: name == "Queued",
+        install,
+        redeploy,
+        visit,
     }
 }
 
@@ -185,7 +238,8 @@ fn issue(row: &Json, who: &str) -> WorkIssue {
         Some("resolved") => ("Resolved", "good"),
         Some("ignored" | "muted") => ("Archived", "quiet"),
         _ => match row.get_str("substatus") {
-            Some("regressed") => ("Came back", "bad"), Some("escalating") => ("Getting worse", "bad"),
+            Some("regressed") => ("Came back", "bad"),
+            Some("escalating") => ("Getting worse", "bad"),
             status => (if status == Some("new") { "New" } else { "Unresolved" }, if loud { "bad" } else { "attention" }),
         },
     };
@@ -199,14 +253,19 @@ fn issue(row: &Json, who: &str) -> WorkIssue {
 
 fn linear_tone(kind: &str) -> &'static str {
     match kind {
-        "started" => "going", "completed" => "good", "triage" | "paused" => "attention", _ => "quiet",
+        "started" => "going",
+        "completed" => "good",
+        "triage" | "paused" => "attention",
+        _ => "quiet",
     }
 }
 
 fn choice(row: &Json, tone: &str, n: u32) -> WorkChoice {
     WorkChoice {
-        id: row.get_text("id").unwrap_or_default(), name: word(row, "name", n),
-        colour: row.get_text("color").unwrap_or_default(), tone: tone.into(),
+        id: row.get_text("id").unwrap_or_default(),
+        name: word(row, "name", n),
+        colour: row.get_text("color").unwrap_or_default(),
+        tone: tone.into(),
     }
 }
 
@@ -214,23 +273,34 @@ pub(super) fn options(column: &Json, field: &str) -> Vec<WorkChoice> {
     let Some(kind @ ("status" | "select")) = column.get_str("type") else { return vec![] };
     let inner = get(column, kind);
     let groups = list(inner, "groups");
-    list(inner, "options").iter().take(40).filter_map(|row| {
-        let mut value = choice(row, "", 80);
-        if value.name.is_empty() { return None; }
-        value.tone = if super::cards::field(field, "priority") {
-            super::cards::importance(&value.name).into()
-        } else if let Some(i) = groups.iter().position(|g| list(g, "option_ids").contains(get(row, "id"))) {
-            (if i == 0 { "quiet" } else if i + 1 == groups.len() { "good" } else { "going" }).into()
-        } else {
-            super::notion::work_notion_colour(&value.colour)
-        };
-        Some(value)
-    }).collect()
+    list(inner, "options")
+        .iter()
+        .take(40)
+        .filter_map(|row| {
+            let mut value = choice(row, "", 80);
+            if value.name.is_empty() {
+                return None;
+            }
+            value.tone = if super::cards::field(field, "priority") {
+                super::cards::importance(&value.name).into()
+            } else if let Some(i) = groups.iter().position(|g| list(g, "option_ids").contains(get(row, "id"))) {
+                (if i == 0 {
+                    "quiet"
+                } else if i + 1 == groups.len() {
+                    "good"
+                } else {
+                    "going"
+                })
+                .into()
+            } else {
+                super::notion::work_notion_colour(&value.colour)
+            };
+            Some(value)
+        })
+        .collect()
 }
 
-const RANKS: [(&str, &str); 5] = [
-    ("No priority", "quiet"), ("Urgent", "bad"), ("High", "attention"), ("Medium", "quiet"), ("Low", "quiet"),
-];
+const RANKS: [(&str, &str); 5] = [("No priority", "quiet"), ("Urgent", "bad"), ("High", "attention"), ("Medium", "quiet"), ("Low", "quiet")];
 
 fn git(meta: &Json, what: &str) -> String {
     ["github", "gitlab", "bitbucket", "git"].iter().map(|from| word(meta, &format!("{from}{what}"), 160)).find(|s| !s.is_empty()).unwrap_or_default()
@@ -401,7 +471,11 @@ mod tests {
             assert_eq!(Some(card.status.moving), row[8].bool());
             assert_eq!(card.queue, (state == "IN_QUEUE").then_some(7));
         }
-        let issue = work_issue_card(r#"{"title":"Oops","count":"22","userCount":2,"firstRelease":{"version":"v2"},"assignedTo":{"id":"2","name":"R"},"project":{"name":"Sample"},"status":"unresolved"}"#,"","4509");
+        let issue = work_issue_card(
+            r#"{"title":"Oops","count":"22","userCount":2,"firstRelease":{"version":"v2"},"assignedTo":{"id":"2","name":"R"},"project":{"name":"Sample"},"status":"unresolved"}"#,
+            "",
+            "4509",
+        );
         assert_eq!(Some(issue.title.as_str()), cards[3][1].str());
         assert_eq!(Some(issue.project.as_str()), cards[3][2].str());
         assert_eq!(issue.owner.as_deref(), cards[3][5].str());
@@ -462,7 +536,9 @@ mod tests {
 
     #[test]
     fn a_notion_status_group_comes_before_its_own_colour() {
-        let column = Json::read(r#"{"type":"status","status":{"groups":[{},{"option_ids":["a"]},{}],"options":[{"name":"Doing","id":"a","color":"pink"}]}}"#).unwrap();
+        let column =
+            Json::read(r#"{"type":"status","status":{"groups":[{},{"option_ids":["a"]},{}],"options":[{"name":"Doing","id":"a","color":"pink"}]}}"#)
+                .unwrap();
         assert_eq!(options(&column, "Status")[0].tone, "going");
     }
 }

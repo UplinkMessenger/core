@@ -22,11 +22,11 @@ pub mod rows;
 #[cfg(test)]
 mod rule_tests;
 pub mod screen;
+pub(crate) mod sheets;
 pub mod stickers;
 #[cfg(test)]
 mod tests;
 pub(crate) mod thread;
-pub(crate) mod sheets;
 pub mod typing;
 pub mod words;
 

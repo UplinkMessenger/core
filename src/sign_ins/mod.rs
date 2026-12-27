@@ -10,15 +10,15 @@
 //! services and draws the screens.
 #[allow(dead_code)] // until the app asks it
 pub mod checks;
+pub mod connections;
+pub mod discord;
 #[allow(dead_code)] // until the app asks it
 pub mod exchanges;
 pub mod help;
-pub mod screens;
-pub mod connections;
-pub mod discord;
-pub mod page;
 pub mod kept;
+pub mod page;
 pub mod rules;
+pub mod screens;
 pub mod switches;
 #[cfg(test)]
 mod tests;

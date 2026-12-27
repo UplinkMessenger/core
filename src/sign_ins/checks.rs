@@ -6,8 +6,8 @@
 use super::{MINUTE, SECOND, whole};
 use crate::json::Json;
 use crate::text::units;
-use std::mem::take;
 use serde::{Deserialize, Serialize};
+use std::mem::take;
 
 /// How often a network is asked while the app can be seen, and while it can't. One that is down is asked at every look.
 const EVERY: [i64; 2] = [5 * MINUTE, 15 * MINUTE];
@@ -205,7 +205,9 @@ impl Checks {
             }
         }
         self.looked = if ids.is_empty() { None } else { self.looked.or(Some(now)) };
-        if changed { self.out.push(Do::Changed); }
+        if changed {
+            self.out.push(Do::Changed);
+        }
     }
     pub(super) fn ids(&self) -> impl Iterator<Item = &str> {
         self.links.iter().map(|link| link.id.as_str())
@@ -219,13 +221,20 @@ impl Checks {
     pub(super) fn forget(&mut self, id: &str) {
         let had = self.links.len();
         self.links.retain(|l| l.id != id);
-        if self.links.is_empty() { self.looked = None; }
-        if had != self.links.len() { self.out.push(Do::Changed); }
+        if self.links.is_empty() {
+            self.looked = None;
+        }
+        if had != self.links.len() {
+            self.out.push(Do::Changed);
+        }
     }
 
     /// Looks at every network, asks those that are due and begins afresh those that have been down too long.
     pub fn look(&mut self, now: i64) {
-        if self.links.is_empty() { self.looked = None; return; }
+        if self.links.is_empty() {
+            self.looked = None;
+            return;
+        }
         let gap = now - self.looked.replace(now).unwrap_or(now);
         let slept = gap > LOOK[usize::from(self.away || self.was_away)] + SLEPT;
         self.was_away = self.away;
@@ -537,10 +546,10 @@ fn recorded_helper_lifecycle() {
 #[test]
 fn connection_checks_skip_disabled_networks_and_probe_unanswered_pings() {
     // connection_check_test.dart:81, 104, 124, 159 and 167
-    assert_eq!(connection_probe(false,true,true,None).standing, Stands::Connecting as u32);
-    assert_eq!(connection_probe(true,true,true,Some(2)).standing, Stands::Nowhere as u32);
-    assert!(!connection_probe(false,false,true,None).eligible);
-    assert_eq!(connection_online(true,false,None), None);
-    assert_eq!(connection_online(true,true,None), Some(true));
-    assert_eq!(connection_online(false,false,Some(vec!["utun0"])), Some(false));
+    assert_eq!(connection_probe(false, true, true, None).standing, Stands::Connecting as u32);
+    assert_eq!(connection_probe(true, true, true, Some(2)).standing, Stands::Nowhere as u32);
+    assert!(!connection_probe(false, false, true, None).eligible);
+    assert_eq!(connection_online(true, false, None), None);
+    assert_eq!(connection_online(true, true, None), Some(true));
+    assert_eq!(connection_online(false, false, Some(vec!["utun0"])), Some(false));
 }

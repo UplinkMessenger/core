@@ -1,6 +1,6 @@
 //! The recording desk's levels and the combined waveform. PCM itself stays in recording.rs.
 use crate::recording::GainPoint;
-use crate::{calls,wire};
+use crate::{calls, wire};
 
 const FLOOR: f64 = -54.0;
 const UNITY: f64 = 0.75;
@@ -34,35 +34,44 @@ wire! {
     }
 }
 
-fn db(gain:f64) -> f64 {20.0*gain.log10()}
-
-fn level(place:f64) -> f64 {
-    if place<=0.01 {return 0.0;}
-    let value=if place>=UNITY {(place-UNITY)/(1.0-UNITY)*db(2.0)} else {LOW*(1.0-place/UNITY)};
-    10.0_f64.powf(value/20.0)
+fn db(gain: f64) -> f64 {
+    20.0 * gain.log10()
 }
 
-fn position(gain:f64) -> f64 {
-    if gain<=0.0 {return 0.0;}
-    let value=db(gain);
-    if value>=0.0 {(UNITY+value/db(2.0)*(1.0-UNITY)).clamp(0.0,1.0)}
-    else {(UNITY*(1.0-value/LOW)).clamp(0.01,UNITY)}
+fn level(place: f64) -> f64 {
+    if place <= 0.01 {
+        return 0.0;
+    }
+    let value = if place >= UNITY { (place - UNITY) / (1.0 - UNITY) * db(2.0) } else { LOW * (1.0 - place / UNITY) };
+    10.0_f64.powf(value / 20.0)
 }
 
-fn waveform(rows:Vec<DeskSamples>, start:i64, step:i64) -> Vec<f64> {
-    let mut out=vec![0.0;rows.iter().map(|it|it.levels.len()).max().unwrap_or_default()];
+fn position(gain: f64) -> f64 {
+    if gain <= 0.0 {
+        return 0.0;
+    }
+    let value = db(gain);
+    if value >= 0.0 { (UNITY + value / db(2.0) * (1.0 - UNITY)).clamp(0.0, 1.0) } else { (UNITY * (1.0 - value / LOW)).clamp(0.01, UNITY) }
+}
+
+fn waveform(rows: Vec<DeskSamples>, start: i64, step: i64) -> Vec<f64> {
+    let mut out = vec![0.0; rows.iter().map(|it| it.levels.len()).max().unwrap_or_default()];
     for row in rows {
-        let mut points=row.points.iter().peekable();
-        let mut gain=row.fixed.unwrap_or(1.0);
-        for (i,(sum,value)) in out.iter_mut().zip(row.levels).enumerate() {
-            let at=start.saturating_add((i as i64).saturating_mul(step));
+        let mut points = row.points.iter().peekable();
+        let mut gain = row.fixed.unwrap_or(1.0);
+        for (i, (sum, value)) in out.iter_mut().zip(row.levels).enumerate() {
+            let at = start.saturating_add((i as i64).saturating_mul(step));
             if row.fixed.is_none() {
-                while points.peek().is_some_and(|p|p.sample<=at) {gain=points.next().unwrap().gain;}
+                while points.peek().is_some_and(|p| p.sample <= at) {
+                    gain = points.next().unwrap().gain;
+                }
             }
-            *sum+=value*gain;
+            *sum += value * gain;
         }
     }
-    for level in &mut out {*level=level.min(1.0);}
+    for level in &mut out {
+        *level = level.min(1.0);
+    }
     out
 }
 
@@ -110,8 +119,8 @@ mod tests {
 
     #[test]
     fn fader_and_waveform_use_the_same_unity_gain() {
-        assert_eq!(position(level(UNITY)),UNITY);
-        let track=DeskSamples{levels:vec![0.5,0.5],points:vec![GainPoint{sample:10,gain:0.0}],fixed:None};
-        assert_eq!(waveform(vec![track],0,10),[0.5,0.0]);
+        assert_eq!(position(level(UNITY)), UNITY);
+        let track = DeskSamples { levels: vec![0.5, 0.5], points: vec![GainPoint { sample: 10, gain: 0.0 }], fixed: None };
+        assert_eq!(waveform(vec![track], 0, 10), [0.5, 0.0]);
     }
 }

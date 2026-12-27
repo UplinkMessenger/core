@@ -104,17 +104,27 @@ impl<'a> Layout<'a> {
     fn preview(&self, server: &Json) -> Json {
         let mut report = plan::Report::default();
         let roles = roles::Roles::read(server, &mut report);
-        let spaces = self.spaces.iter().map(|c| {
-            let threads = self.threads_of(c.id).iter().map(|t| crate::json!({
-                "id": t.id, "archived": t.row.get("archived") == Some(&Json::Bool(true)),
-            })).collect::<Vec<_>>();
-            crate::json!({
-                "id": c.id, "name": text(c.row, "name"),
-                "voice": c.kind() == Some(SpaceKind::Voice), "picked": c.picked(),
-                "visible": c.row.get("visible") != Some(&Json::Bool(false)),
-                "private": c.row.get("private") == Some(&Json::Bool(true)), "threads": threads,
+        let spaces = self
+            .spaces
+            .iter()
+            .map(|c| {
+                let threads = self
+                    .threads_of(c.id)
+                    .iter()
+                    .map(|t| {
+                        crate::json!({
+                            "id": t.id, "archived": t.row.get("archived") == Some(&Json::Bool(true)),
+                        })
+                    })
+                    .collect::<Vec<_>>();
+                crate::json!({
+                    "id": c.id, "name": text(c.row, "name"),
+                    "voice": c.kind() == Some(SpaceKind::Voice), "picked": c.picked(),
+                    "visible": c.row.get("visible") != Some(&Json::Bool(false)),
+                    "private": c.row.get("private") == Some(&Json::Bool(true)), "threads": threads,
+                })
             })
-        }).collect::<Vec<_>>();
+            .collect::<Vec<_>>();
         crate::json!({"name": text(server, "name"), "roles": roles.all.len() as i64, "channels": spaces})
     }
 

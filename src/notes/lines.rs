@@ -14,7 +14,9 @@ fn pairs(a: &[&str], b: &[&str]) -> Vec<(usize, usize)> {
             for j in 0..=depth {
                 let mut x = if let Some(last) = trace.last() {
                     if j == 0 || j < depth && last[j - 1] < last[j] { last[j] } else { last[j - 1] + 1 }
-                } else { start };
+                } else {
+                    start
+                };
                 let mut y = x + depth - 2 * j;
                 while x < n && y < m && a[x] == b[y] {
                     x += 1;
@@ -24,7 +26,9 @@ fn pairs(a: &[&str], b: &[&str]) -> Vec<(usize, usize)> {
                 if x >= n && y >= m {
                     let mut j = j;
                     for (d, last) in trace.iter().enumerate().rev() {
-                        if j != 0 && (j > d || last[j - 1] >= last[j]) { j -= 1; }
+                        if j != 0 && (j > d || last[j - 1] >= last[j]) {
+                            j -= 1;
+                        }
                         let px = last[j];
                         let py = px + d - 2 * j;
                         while x > px && y > py {
@@ -80,9 +84,11 @@ pub(super) fn shared(a: &str, b: &str) -> String {
 /// Disjoint edits survive. At an insertion or without an ancestor, keep both sides' distinct lines.
 pub(super) fn merge(base: &str, newer: &str, older: &str, both: bool) -> String {
     let lines: Vec<_> = base.split('\n').collect();
-    let mut edits: Vec<_> = [newer, older].into_iter().enumerate().flat_map(|(side, text)| {
-        changes(base, text).into_iter().map(move |(i, n, put)| (i, i + n, put, side))
-    }).collect();
+    let mut edits: Vec<_> = [newer, older]
+        .into_iter()
+        .enumerate()
+        .flat_map(|(side, text)| changes(base, text).into_iter().map(move |(i, n, put)| (i, i + n, put, side)))
+        .collect();
     edits.sort_by_key(|e| (e.0, e.1));
     let mut out = Vec::new();
     let (mut copied, mut i) = (0, 0);

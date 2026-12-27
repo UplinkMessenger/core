@@ -756,7 +756,6 @@ fn person(link: u32, on: &Link, id: &str) -> Option<LinkPerson> {
     Some(LinkPerson { link, id: id.into(), here, away, busy, seen, crossed, waiting, refused })
 }
 
-
 #[test]
 fn only_a_change_in_presence_notifies_the_phone() {
     use crate::json;
@@ -768,9 +767,15 @@ fn only_a_change_in_presence_notifies_the_phone() {
         let [id, here, away, busy, seen, crossed, waiting, refused] = input.list().unwrap() else { panic!() };
         let id = id.str().unwrap().to_owned();
         let row = LinkPerson {
-            link: 1, id: id.clone(), here: here.bool().unwrap(), away: away.bool().unwrap(),
-            busy: busy.bool().unwrap(), seen: seen.int().unwrap(), crossed: crossed.bool().unwrap(),
-            waiting: waiting.bool().unwrap(), refused: refused.str().map(|_| NotSent::Busy),
+            link: 1,
+            id: id.clone(),
+            here: here.bool().unwrap(),
+            away: away.bool().unwrap(),
+            busy: busy.bool().unwrap(),
+            seen: seen.int().unwrap(),
+            crossed: crossed.bool().unwrap(),
+            waiting: waiting.bool().unwrap(),
+            refused: refused.str().map(|_| NotSent::Busy),
         };
         let was = visible.get(&id).copied().unwrap_or_default();
         if let Some(next) = change(was, &row) {
@@ -779,7 +784,16 @@ fn only_a_change_in_presence_notifies_the_phone() {
         }
         let selected = |f: fn(&Visible) -> bool| visible.iter().filter(|(_, state)| f(state)).map(|(id, _)| id.clone()).collect::<Vec<_>>();
         let seen = visible.get(&id).map(|it| it.3).filter(|&at| at > 0);
-        let actual = json!([count, selected(|it| it.0), selected(|it| it.1), selected(|it| it.2), seen, row.crossed, row.waiting, row.refused.map(|_| "busy")]);
+        let actual = json!([
+            count,
+            selected(|it| it.0),
+            selected(|it| it.1),
+            selected(|it| it.2),
+            seen,
+            row.crossed,
+            row.waiting,
+            row.refused.map(|_| "busy")
+        ]);
         assert_eq!(actual, *expected);
     }
     assert_eq!(link_latest(300, 500, false, true), 300);

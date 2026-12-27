@@ -30,7 +30,9 @@ fn item<'a>(card: &'a LinkedCard, said: &str, at: Option<i64>) -> Option<Item<'a
     let mut edits = 0;
     lines.retain(|line| {
         let plain = clean(line);
-        if units::length(&plain) <= 40 && let Some(found) = EDITS.first(&plain) {
+        if units::length(&plain) <= 40
+            && let Some(found) = EDITS.first(&plain)
+        {
             edits = plain[found].split_ascii_whitespace().next().and_then(|n| n.parse().ok()).unwrap_or(0);
             return false;
         }
@@ -87,8 +89,19 @@ fn item<'a>(card: &'a LinkedCard, said: &str, at: Option<i64>) -> Option<Item<'a
     let words = lines.into_iter().map(clean).filter(|s| !s.is_empty() && s != &title && !s.eq_ignore_ascii_case(&open)).collect::<Vec<_>>().join(" ");
     let picture = card.images.first().filter(|_| link.service == "figma").map(|img| img.url.as_str());
     Some(Item {
-        place: place(card, said, &link), link, title, words: short(&words, 280, true), owner, edits, fields, state,
-        translated, ownable: assignable || loud, needs, picture, at: card.at.or(at),
+        place: place(card, said, &link),
+        link,
+        title,
+        words: short(&words, 280, true),
+        owner,
+        edits,
+        fields,
+        state,
+        translated,
+        ownable: assignable || loud,
+        needs,
+        picture,
+        at: card.at.or(at),
     })
 }
 
@@ -96,11 +109,20 @@ pub(in crate::work) fn show(card: &LinkedCard, said: &str, at: Option<i64>) -> O
     use crate::work::api::{WorkDetail, WorkPost};
     let it = item(card, said, at)?;
     Some(WorkPost {
-        link: it.link.give(), title: it.title, place: it.place, words: it.words, owner: it.owner,
-        edits: it.edits as u32, ownable: it.ownable, needs: it.needs, translated: it.translated,
-        state: it.state.as_ref().map(|(name, _)| name.clone()), tone: it.state.map(|(_, tone)| tone.into()),
+        link: it.link.give(),
+        title: it.title,
+        place: it.place,
+        words: it.words,
+        owner: it.owner,
+        edits: it.edits as u32,
+        ownable: it.ownable,
+        needs: it.needs,
+        translated: it.translated,
+        state: it.state.as_ref().map(|(name, _)| name.clone()),
+        tone: it.state.map(|(_, tone)| tone.into()),
         fields: it.fields.into_iter().map(|f| WorkDetail { name: f.name, value: f.value, tone: f.tone.map(str::to_owned) }).collect(),
-        picture: it.picture.map(str::to_owned), at: it.at,
+        picture: it.picture.map(str::to_owned),
+        at: it.at,
     })
 }
 
@@ -113,12 +135,30 @@ mod tests {
 
     fn read(r: &Json) -> LinkedCard {
         let get = |key| r.get_str(key).unwrap_or_default().to_owned();
-        let fields = r.get("fields").and_then(Json::list).unwrap_or_default().iter().map(|f| LinkedField {
-            title: f.get_str("title").unwrap_or_default().into(), value: f.get_str("value").unwrap_or_default().into(), short: false,
-        }).collect();
+        let fields = r
+            .get("fields")
+            .and_then(Json::list)
+            .unwrap_or_default()
+            .iter()
+            .map(|f| LinkedField {
+                title: f.get_str("title").unwrap_or_default().into(),
+                value: f.get_str("value").unwrap_or_default().into(),
+                short: false,
+            })
+            .collect();
         LinkedCard {
-            title: get("title"), pretext: get("pretext"), footer: get("footer"), text: get("text"), author: get("author"), fields,
-            link: r.get_text("link"), source: r.get_text("source"), images: vec![], buttons: vec![], color: None, at: None,
+            title: get("title"),
+            pretext: get("pretext"),
+            footer: get("footer"),
+            text: get("text"),
+            author: get("author"),
+            fields,
+            link: r.get_text("link"),
+            source: r.get_text("source"),
+            images: vec![],
+            buttons: vec![],
+            color: None,
+            at: None,
         }
     }
 
@@ -136,8 +176,17 @@ mod tests {
                     assert_eq!(it.fields[1].value, "High");
                     assert_eq!(it.fields[1].tone, Some("attention"));
                 }
-                json!([it.link.key(), it.title, it.place, it.words, it.state.map(|s| s.1), it.owner,
-                    it.ownable, it.needs, it.fields.into_iter().map(|f| f.name).collect::<Vec<_>>()])
+                json!([
+                    it.link.key(),
+                    it.title,
+                    it.place,
+                    it.words,
+                    it.state.map(|s| s.1),
+                    it.owner,
+                    it.ownable,
+                    it.needs,
+                    it.fields.into_iter().map(|f| f.name).collect::<Vec<_>>()
+                ])
             });
             assert_eq!(Json::from(got), row[1], "card {i}");
         }

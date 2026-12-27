@@ -686,13 +686,23 @@ mod tests {
         for row in updates().get("profiles").unwrap().list().unwrap() {
             let [u, n, index, count, p, at, changed] = row.list().unwrap() else { panic!() };
             let picture = p.str().unwrap();
-            let pictures = (old.as_ref().and_then(|it| it.pictures.as_ref()).map(|it| it.picture.as_str()) != Some(picture))
-                .then(|| MyPictures { picture: picture.into(), sharp: String::new(), banner: String::new() });
+            let pictures = (old.as_ref().and_then(|it| it.pictures.as_ref()).map(|it| it.picture.as_str()) != Some(picture)).then(|| MyPictures {
+                picture: picture.into(),
+                sharp: String::new(),
+                banner: String::new(),
+            });
             let next = MyProfile {
-                username: u.str().unwrap().into(), name: n.str().unwrap().into(), bio: String::new(), status: String::new(),
-                links: "{}".into(), cosmetics: "{}".into(), own: "[]".into(), pictures,
+                username: u.str().unwrap().into(),
+                name: n.str().unwrap().into(),
+                bio: String::new(),
+                status: String::new(),
+                links: "{}".into(),
+                cosmetics: "{}".into(),
+                own: "[]".into(),
+                pictures,
                 parts: vec![ProfilePart { part: "words".into(), at: at.int().unwrap() }],
-                device: index.int().unwrap() as u32, devices: count.int().unwrap() as u32,
+                device: index.int().unwrap() as u32,
+                devices: count.int().unwrap() as u32,
             };
             assert_eq!(Some(crate::people::profile_changed(&mut old, next)), changed.bool());
             assert_eq!(old.as_ref().unwrap().pictures.as_ref().unwrap().picture, picture);
@@ -709,11 +719,16 @@ mod tests {
             let action = match event.str().unwrap() {
                 "start" => Begin,
                 "finish" => Finish,
-                update => { latest = update.to_owned(); Changed }
+                update => {
+                    latest = update.to_owned();
+                    Changed
+                }
             };
             let step = buddy_save_step(state, action);
             assert_eq!(Some(step.schedule), queued.bool());
-            if action == Begin && state == BuddySaveState::Waiting { saved.push(latest.clone()); }
+            if action == Begin && state == BuddySaveState::Waiting {
+                saved.push(latest.clone());
+            }
             state = step.state;
             if action == Finish && state == BuddySaveState::Waiting {
                 state = buddy_save_step(state, Begin).state;
@@ -739,7 +754,8 @@ mod tests {
             let [open, current, matched, available, peer] = row.list().unwrap() else { panic!() };
             let visible = buddy_intros_open(open.bool().unwrap(), "maya", current.str().unwrap());
             assert_eq!(Some(visible), available.bool());
-            let intro = json!({"id":"q","at":1_i64,"role":"mutual","q":"hello?","friend":"c","name":"cee","username":"bob","match":matched.str().unwrap()});
+            let intro =
+                json!({"id":"q","at":1_i64,"role":"mutual","q":"hello?","friend":"c","name":"cee","username":"bob","match":matched.str().unwrap()});
             let items = if visible { vec![introduction(&intro).unwrap()] } else { vec![] };
             assert_eq!(buddy_waiting(2, items.clone()), if visible { 3 } else { 2 });
             let standing = vec![Kept { name: "bob".into(), value: "a".into() }];
@@ -756,11 +772,11 @@ mod tests {
             let request = buddy_phone_read(&ask.to_string());
             let first = log.list().unwrap().first();
             match request.command {
-                List => assert_eq!(first, Some(&json!(["stamp",request.stamp.clone()]))),
-                Lookup => assert_eq!(first, Some(&json!(["lookup",request.username.as_str()]))),
-                Block => assert_eq!(first, Some(&json!(["block",request.id.as_str(),request.username.as_str(),request.key.as_str()]))),
-                Add => assert_eq!(first, Some(&json!(["add",request.username.as_str(),request.prefix.clone()]))),
-                Activity => assert_eq!(first, Some(&json!(["ga",Json::read(&request.activity)]))),
+                List => assert_eq!(first, Some(&json!(["stamp", request.stamp.clone()]))),
+                Lookup => assert_eq!(first, Some(&json!(["lookup", request.username.as_str()]))),
+                Block => assert_eq!(first, Some(&json!(["block", request.id.as_str(), request.username.as_str(), request.key.as_str()]))),
+                Add => assert_eq!(first, Some(&json!(["add", request.username.as_str(), request.prefix.clone()]))),
+                Activity => assert_eq!(first, Some(&json!(["ga", Json::read(&request.activity)]))),
                 Unknown => assert!(first.is_none()),
                 _ => assert_eq!(first.and_then(Json::str), ask.get_str("op")),
             }
@@ -922,9 +938,14 @@ mod tests {
                 assert_eq!(mark, *mark_input);
             }
             let owner = BuddyOwner {
-                address: signed.then(|| "a@test".into()), account_name: "sam".into(), mine: keys.then(|| vec![254, 1]),
-                lists: if keys { "list".into() } else { String::new() }, username: "sam".into(), name: "Sam".into(),
-                bio: "💡".into(), id: id.map(Into::into),
+                address: signed.then(|| "a@test".into()),
+                account_name: "sam".into(),
+                mine: keys.then(|| vec![254, 1]),
+                lists: if keys { "list".into() } else { String::new() },
+                username: "sam".into(),
+                name: "Sam".into(),
+                bio: "💡".into(),
+                id: id.map(Into::into),
             };
             // The capture holds the exact undated input. The existing pairing stamp has its own replay suite.
             let have = ask.have.as_deref().map(|s| if s == "fixed" { stamp.as_str() } else { s });
@@ -935,5 +956,4 @@ mod tests {
             assert_eq!(reply, expected.to_string());
         }
     }
-
 }

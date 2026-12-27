@@ -6,6 +6,7 @@
 //!
 //! An envelope is sealed once and tried by one route after another, until the one it is for has answered. What nobody
 //! answered is held for some minutes: a device of theirs that couldn't open it asks for it again.
+use super::adapter::NetworkNotice;
 use super::{Net, NetDevice, kinds, links, own};
 use crate::files::hex;
 use crate::packets::envelope::Envelope;
@@ -18,7 +19,6 @@ use crate::running::{Core, keep_secret, net_logged, route_reaches, route_send};
 use crate::time::MINUTE;
 use crate::{calls, friends, names, wire};
 use std::collections::HashMap;
-use super::adapter::NetworkNotice;
 
 wire! {
     /// A way to other devices.

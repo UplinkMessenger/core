@@ -65,7 +65,9 @@ wire! {
 }
 
 impl CallBox {
-    fn area(&self) -> f64 { self.width * self.height }
+    fn area(&self) -> f64 {
+        self.width * self.height
+    }
 
     fn shape(&self, widest: f64, tallest: f64) -> Self {
         if self.width > self.height * widest {
@@ -82,7 +84,9 @@ impl CallBox {
     }
 
     fn picture(&self, ratio: f64, least: &Self) -> Option<Self> {
-        if !ratio.is_finite() || ratio <= 0.0 || self.width <= 0.0 || self.height <= 0.0 { return None; }
+        if !ratio.is_finite() || ratio <= 0.0 || self.width <= 0.0 || self.height <= 0.0 {
+            return None;
+        }
         let size = self.shape(ratio, ratio);
         size.fits(least).then_some(size)
     }
@@ -93,7 +97,9 @@ impl CallBox {
     }
 
     fn grid(&self, n: u32, gap: f64, least: &Self, widest: f64, tallest: f64) -> CallGrid {
-        if n == 0 || self.width < least.width || self.height < least.height { return CallGrid::empty(n); }
+        if n == 0 || self.width < least.width || self.height < least.height {
+            return CallGrid::empty(n);
+        }
         let cols = fit(self.width, least.width, gap);
         let rows = fit(self.height, least.height, gap);
         let capacity = cols.saturating_mul(rows);
@@ -103,16 +109,22 @@ impl CallBox {
                 for across in 1..=cols.min(n) {
                     let down = n.div_ceil(across);
                     let cell = self.divided(across, down, gap);
-                    if cell.width < least.width || cell.height < least.height { continue; }
+                    if cell.width < least.width || cell.height < least.height {
+                        continue;
+                    }
                     let tile = cell.shape(wide, tall);
                     if tile.fits(least) && best.as_ref().is_none_or(|it| tile.area() > it.tile.area() * 1.0001) {
                         best = Some(CallGrid { cols: across, rows: down, tile, shown: n, more: 0, face: 0.0 });
                     }
                 }
-                if let Some(it) = best { return it; }
+                if let Some(it) = best {
+                    return it;
+                }
             }
         }
-        if capacity < 2 { return CallGrid::empty(n); }
+        if capacity < 2 {
+            return CallGrid::empty(n);
+        }
         let cell = self.divided(cols, rows, gap);
         let tile = cell.shape(widest, tallest);
         let shown = (capacity - 1).min(n);
@@ -125,7 +137,9 @@ fn fit(space: f64, least: f64, gap: f64) -> u32 {
 }
 
 impl CallGrid {
-    fn empty(more: u32) -> Self { Self { cols: 0, rows: 0, tile: EMPTY, shown: 0, more, face: 0.0 } }
+    fn empty(more: u32) -> Self {
+        Self { cols: 0, rows: 0, tile: EMPTY, shown: 0, more, face: 0.0 }
+    }
 
     fn filled(&self, shapes: &[f64], least: &CallBox) -> f64 {
         let other = (self.shown as usize).saturating_sub(shapes.len()) as f64 * self.tile.area();
@@ -136,20 +150,22 @@ impl CallGrid {
 fn ratios(shapes: &[f64]) -> Option<CallRatios> {
     let mut known = shapes.iter().copied().filter(|x| x.is_finite() && *x > 0.0).map(|x| x.clamp(9.0 / 16.0, 16.0 / 9.0));
     let first = known.next()?;
-    Some(known.fold(CallRatios { widest: first, tallest: first }, |r,x| CallRatios {
-        widest: r.widest.max(x), tallest: r.tallest.min(x),
-    }))
+    Some(known.fold(CallRatios { widest: first, tallest: first }, |r, x| CallRatios { widest: r.widest.max(x), tallest: r.tallest.min(x) }))
 }
 
 /// Keep half a tile in view at the edge so the strip looks scrollable.
 fn peek(extent: f64, least: f64, gap: f64) -> f64 {
     let whole = fit(extent, least, gap);
     let next = extent - f64::from(whole) * (least + gap);
-    if (least * 0.3..=least * 0.8).contains(&next) { return least; }
+    if (least * 0.3..=least * 0.8).contains(&next) {
+        return least;
+    }
     for k in (1..=whole).rev() {
         let k = f64::from(k);
         let size = (extent - k * gap) / (k + 0.5);
-        if size >= least { return size; }
+        if size >= least {
+            return size;
+        }
     }
     least
 }
@@ -177,8 +193,11 @@ fn stage(room: CallBox, others: u32, gap: f64, aspect: f64, widest: f64) -> Call
     }
     let strip = f64::from(lanes) * side_width + f64::from(lanes - 1) * gap;
     let side = CallStageLayout {
-        side: true, large: CallBox { width: w - strip - gap, height: h }, strip: CallBox { width: strip, height: h },
-        tile: CallBox { width: side_width, height: side_width / ASPECT }, lanes,
+        side: true,
+        large: CallBox { width: w - strip - gap, height: h },
+        strip: CallBox { width: strip, height: h },
+        tile: CallBox { width: side_width, height: side_width / ASPECT },
+        lanes,
     };
     let mut height = (h * 0.2).clamp(MINIMUM.height, 104.0);
     let fits_across = ((w + gap) / f64::from(many) - gap) / ASPECT;
@@ -186,8 +205,11 @@ fn stage(room: CallBox, others: u32, gap: f64, aspect: f64, widest: f64) -> Call
         height = if fits_across >= MINIMUM.height { fits_across } else { peek(w, MINIMUM.width, gap) / ASPECT };
     }
     let under = CallStageLayout {
-        side: false, large: CallBox { width: w, height: h - height - gap }, strip: CallBox { width: w, height },
-        tile: CallBox { width: height * ASPECT, height }, lanes: 1,
+        side: false,
+        large: CallBox { width: w, height: h - height - gap },
+        strip: CallBox { width: w, height },
+        tile: CallBox { width: height * ASPECT, height },
+        lanes: 1,
     };
     let held = |box_: &CallBox| {
         let width = box_.width.min(box_.height * aspect).max(0.0);
@@ -201,7 +223,9 @@ fn seats<'a>(mut slots: Vec<Option<&'a str>>, order: impl Iterator<Item = &'a st
     let had: HashSet<_> = slots.iter().flatten().copied().collect();
     let mut fresh = order.filter(|id| !had.contains(id));
     for slot in &mut slots {
-        if slot.is_none() { *slot = fresh.next(); }
+        if slot.is_none() {
+            *slot = fresh.next();
+        }
     }
     slots.into_iter().flatten().chain(fresh).map(str::to_owned).collect()
 }
@@ -327,12 +351,12 @@ mod tests {
     fn a_counter_reserves_the_last_cell() {
         let room = CallBox { width: 184.0, height: 66.0 };
         let grid = room.grid(3, 8.0, &MINIMUM, ASPECT, TALL);
-        assert_eq!((grid.shown,grid.more), (1,2));
+        assert_eq!((grid.shown, grid.more), (1, 2));
         assert_eq!(grid.tile, MINIMUM);
     }
 
     #[test]
     fn a_newcomer_takes_the_empty_seat() {
-        assert_eq!(seats(vec![None,Some("b")], ["b","c"].into_iter()), ["c","b"]);
+        assert_eq!(seats(vec![None, Some("b")], ["b", "c"].into_iter()), ["c", "b"]);
     }
 }

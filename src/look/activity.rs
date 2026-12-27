@@ -182,14 +182,8 @@ mod tests {
         let up = activity_connection("up", true, false, None, 1);
         assert!(up.change.is_none());
         let lost = activity_connection("connecting", true, up.up, up.lost, 2);
-        assert_eq!(
-            activity_connection("up", true, lost.up, lost.lost, 3002).after,
-            Some(3)
-        );
-        assert_eq!(
-            activity_name("settings", Some("  Mute  &  Hold!"), true),
-            "settings/mute-hold"
-        );
+        assert_eq!(activity_connection("up", true, lost.up, lost.lost, 3002).after, Some(3));
+        assert_eq!(activity_name("settings", Some("  Mute  &  Hold!"), true), "settings/mute-hold");
     }
 }
 
@@ -199,26 +193,38 @@ mod layer_recording {
     use crate::json::Json;
     #[test]
     fn visible_page_sheet_and_event_order() {
-        let input=Json::read(include_str!("../../vectors/activity_layers_v1.json")).unwrap();
-        let mut layers=Vec::new();
-        let mut current=String::new();
-        for row in input.list().unwrap(){
-            let [label,screen,sheet,events,pages]=row.list().unwrap() else{panic!()};
-            let mut words=label.str().unwrap().split_whitespace();
-            let view=activity_surface(layers,words.next().unwrap(),words.next().unwrap(),words.next(),&current);
-            let mut sent=Vec::new();
-            if let Some(next)=view.screen{current=next;sent.push(("screen",current.as_str()));}
-            if let Some(name)=view.list.as_deref(){sent.push(("listShown",name));}
-            if let Some(name)=view.opened.as_deref(){sent.push(("sheetOpened",name));}
-            assert_eq!(screen.str(),Some(current.as_str()));
-            assert_eq!(sheet.str(),view.sheet.as_deref());
-            let expected=events.list().unwrap().iter().map(|e|{
-                let [key,val]=e.list().unwrap() else{panic!()};
-                (key.str().unwrap(),val.str().unwrap())
-            }).collect::<Vec<_>>();
-            assert_eq!(sent,expected);
-            assert_eq!(view.pages.iter().map(|p|p.as_deref()).collect::<Vec<_>>(),pages.list().unwrap().iter().map(Json::str).collect::<Vec<_>>());
-            layers=view.layers;
+        let input = Json::read(include_str!("../../vectors/activity_layers_v1.json")).unwrap();
+        let mut layers = Vec::new();
+        let mut current = String::new();
+        for row in input.list().unwrap() {
+            let [label, screen, sheet, events, pages] = row.list().unwrap() else { panic!() };
+            let mut words = label.str().unwrap().split_whitespace();
+            let view = activity_surface(layers, words.next().unwrap(), words.next().unwrap(), words.next(), &current);
+            let mut sent = Vec::new();
+            if let Some(next) = view.screen {
+                current = next;
+                sent.push(("screen", current.as_str()));
+            }
+            if let Some(name) = view.list.as_deref() {
+                sent.push(("listShown", name));
+            }
+            if let Some(name) = view.opened.as_deref() {
+                sent.push(("sheetOpened", name));
+            }
+            assert_eq!(screen.str(), Some(current.as_str()));
+            assert_eq!(sheet.str(), view.sheet.as_deref());
+            let expected = events
+                .list()
+                .unwrap()
+                .iter()
+                .map(|e| {
+                    let [key, val] = e.list().unwrap() else { panic!() };
+                    (key.str().unwrap(), val.str().unwrap())
+                })
+                .collect::<Vec<_>>();
+            assert_eq!(sent, expected);
+            assert_eq!(view.pages.iter().map(|p| p.as_deref()).collect::<Vec<_>>(), pages.list().unwrap().iter().map(Json::str).collect::<Vec<_>>());
+            layers = view.layers;
         }
     }
 }

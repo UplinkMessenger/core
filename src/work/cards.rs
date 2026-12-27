@@ -39,7 +39,9 @@ pub(super) fn subject(card: &LinkedCard) -> Option<Link<'_>> {
     let mut seen = HashSet::new();
     let mut links = Vec::new();
     for url in [card.link.as_deref(), card.source.as_deref()].into_iter().flatten() {
-        if let Some(l) = Link::parse(url) && seen.insert(l.key()) {
+        if let Some(l) = Link::parse(url)
+            && seen.insert(l.key())
+        {
             if !l.whole() {
                 return Some(l);
             }
@@ -77,7 +79,9 @@ fn clean(words: &str) -> String {
     for found in URL.all(&text) {
         let before = &text[at..found.start];
         at = found.end;
-        if let Some(name) = before.strip_suffix('(') && text[at..].starts_with(')') {
+        if let Some(name) = before.strip_suffix('(')
+            && text[at..].starts_with(')')
+        {
             plain.push_str(name.trim_end_matches(is_gap));
             at += 1;
         } else {
@@ -135,16 +139,16 @@ fn title(card: &LinkedCard, link: &Link<'_>, lines: &mut Vec<&str>) -> Option<St
                 }
             }
         }
-        if name.is_empty() && let Some(i) = lines.iter().position(|l| !clean(l).is_empty()) {
+        if name.is_empty()
+            && let Some(i) = lines.iter().position(|l| !clean(l).is_empty())
+        {
             name = clean(lines.remove(i));
         }
     }
     if name.is_empty() {
         name = clean(&card.pretext);
     }
-    if link.service == "linear" && link.kind == "issue"
-        && name.get(..link.id.len()).is_some_and(|s| s.eq_ignore_ascii_case(&link.id))
-    {
+    if link.service == "linear" && link.kind == "issue" && name.get(..link.id.len()).is_some_and(|s| s.eq_ignore_ascii_case(&link.id)) {
         let tail = &name[link.id.len()..];
         let rest = tail.trim_start_matches(|c| is_gap(c) || matches!(c, ':' | '·' | '–' | '-'));
         if rest.len() != tail.len() {
@@ -172,7 +176,9 @@ fn place(card: &LinkedCard, said: &str, link: &Link<'_>) -> String {
             String::new()
         }
         "github" => link.id.split('/').skip(2).take(2).collect::<Vec<_>>().join("/"),
-        "sentry" => PROJECT.first(&card.footer).and_then(|m| card.footer[m].rsplit_once('-')).map(|(p, _)| p.to_ascii_lowercase()).unwrap_or_default(),
+        "sentry" => {
+            PROJECT.first(&card.footer).and_then(|m| card.footer[m].rsplit_once('-')).map(|(p, _)| p.to_ascii_lowercase()).unwrap_or_default()
+        }
         "vercel" | "expo" => link.part.clone(),
         "linear" if link.kind == "issue" => link.id.clone(),
         _ => String::new(),
@@ -181,13 +187,22 @@ fn place(card: &LinkedCard, said: &str, link: &Link<'_>) -> String {
 
 pub(super) fn field(name: &str, what: &str) -> bool {
     match what {
-        "priority" => PRIORITY.is_in(name), "stage" => STAGE.is_in(units::trim(name)), "owner" => OWNER.is_in(name),
-        "rank" => URGENT.is_in(name) || HIGH.is_in(name) || LOW.is_in(name), _ => false,
+        "priority" => PRIORITY.is_in(name),
+        "stage" => STAGE.is_in(units::trim(name)),
+        "owner" => OWNER.is_in(name),
+        "rank" => URGENT.is_in(name) || HIGH.is_in(name) || LOW.is_in(name),
+        _ => false,
     }
 }
 
 pub(super) fn importance(value: &str) -> &'static str {
-    if URGENT.is_in(value) { "bad" } else if HIGH.is_in(value) { "attention" } else { "quiet" }
+    if URGENT.is_in(value) {
+        "bad"
+    } else if HIGH.is_in(value) {
+        "attention"
+    } else {
+        "quiet"
+    }
 }
 
 pub(super) fn stage(words: &str) -> &'static str {
@@ -208,8 +223,13 @@ pub(super) fn stage(words: &str) -> &'static str {
 
 fn went(words: &str) -> Option<(&'static str, &'static str)> {
     for (pattern, name, tone) in [
-        (&FAILED, "Failed", "bad"), (&CANCELED, "Canceled", "quiet"), (&RESOLVED, "Resolved", "good"),
-        (&MERGED, "Merged", "good"), (&BUILDING, "Building", "going"), (&QUEUED, "Queued", "quiet"), (&READY, "Ready", "good"),
+        (&FAILED, "Failed", "bad"),
+        (&CANCELED, "Canceled", "quiet"),
+        (&RESOLVED, "Resolved", "good"),
+        (&MERGED, "Merged", "good"),
+        (&BUILDING, "Building", "going"),
+        (&QUEUED, "Queued", "quiet"),
+        (&READY, "Ready", "good"),
     ] {
         if pattern.is_in(words) {
             return Some((name, tone));

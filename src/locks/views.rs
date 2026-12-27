@@ -22,11 +22,7 @@ wire! {
 
 fn peers(ids: Vec<&str>, verified: impl Iterator<Item = bool>) -> Vec<String> {
     let mut seen = HashSet::new();
-    ids.into_iter()
-        .zip(verified)
-        .filter(|&(id, ok)| seen.insert(id) && ok)
-        .map(|(id, _)| id.to_owned())
-        .collect()
+    ids.into_iter().zip(verified).filter(|&(id, ok)| seen.insert(id) && ok).map(|(id, _)| id.to_owned()).collect()
 }
 
 calls! {

@@ -115,7 +115,7 @@ fn only_the_reviewed_draft_may_run() {
 
 #[test]
 fn a_restored_pause_follows_only_the_copy_it_names() {
-    use crate::running::{Kept, _know};
+    use crate::running::{_know, Kept};
     let (mut device, bytes, approval) = setup();
     let load = |device: &mut Device, paused: &str| {
         let choice = Kept { name: "plugins_paused".into(), value: paused.into() };

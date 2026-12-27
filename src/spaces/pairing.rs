@@ -54,7 +54,9 @@ fn desk_row(c: &Channel) -> Json {
 }
 
 fn invite(message: Json, c: &Channel) -> Json {
-    message.and("s", Some(c.seed.as_str())).and("n", Some(c.name.as_str()))
+    message
+        .and("s", Some(c.seed.as_str()))
+        .and("n", Some(c.name.as_str()))
         .and("o", (!c.owner.is_empty()).then_some(c.owner.as_str()))
         .and("k", (c.kind != SpaceKind::Voice).then(|| c.kind.word()))
 }
@@ -216,10 +218,18 @@ mod tests {
         let reply = tape.get("list").unwrap();
         let rows = items(reply, "channels").unwrap();
         let channels = rows.iter().map(|row| Channel::read_whole(row).unwrap()).collect::<Vec<_>>();
-        let answer = |stamp| space_pair_answer(SpacePairList {
-            have:stamp, channels:channels.clone(), circles:r#"{"circles":[],"circles_gone":[]}"#, gone:Vec::new(),
-            name:"", username:None, hub:"", home:"",
-        });
+        let answer = |stamp| {
+            space_pair_answer(SpacePairList {
+                have: stamp,
+                channels: channels.clone(),
+                circles: r#"{"circles":[],"circles_gone":[]}"#,
+                gone: Vec::new(),
+                name: "",
+                username: None,
+                hub: "",
+                home: "",
+            })
+        };
         assert_eq!(space_pair_ack(false), r#"{"ok":false,"gone":true}"#);
         assert_eq!(space_pair_ack(true), r#"{"ok":true}"#);
         assert_eq!(Json::read(&answer(None)).unwrap(), *reply);
@@ -235,13 +245,18 @@ mod tests {
             let mut packets = vec![Json::read(&space_pair_list(clock.clone(), now)).unwrap()];
             let before = clock.stamp.clone();
             let full = second == 0 || second == 3600;
-            let receipt = space_pair_received(clock, before.as_deref(), now, 0, if full {r#"{"stamp":"one"}"#} else {r#"{"same":1}"#});
+            let receipt = space_pair_received(clock, before.as_deref(), now, 0, if full { r#"{"stamp":"one"}"# } else { r#"{"same":1}"# });
             clock = receipt.clock;
             if receipt.take {
                 let changes = space_pair_changes(
                     &json!({"channels": vec![rows[1].clone(), rows[0].clone(), rows[2].clone()], "name":"House"}).to_string(),
-                    vec![channels[3].clone()], vec![channels[0].seed.clone()], previous, None, false,
-                ).unwrap();
+                    vec![channels[3].clone()],
+                    vec![channels[0].seed.clone()],
+                    previous,
+                    None,
+                    false,
+                )
+                .unwrap();
                 previous = changes.channels;
                 packets.extend(changes.send.iter().map(|s| Json::read(s).unwrap()));
             }

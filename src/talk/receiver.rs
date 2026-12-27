@@ -157,8 +157,8 @@ calls! {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use super::MusicReceiverEvent::*;
+    use super::*;
     use crate::json::Json;
 
     fn tape() -> Json {
@@ -205,9 +205,7 @@ mod tests {
         }
         for row in tape.get("outputChange").unwrap().list().unwrap() {
             let r = row.list().unwrap();
-            let state = MusicReceiver {
-                requested: r[1].int().map(|n| n as u32), bar: r[2].str().map(str::to_owned), tries: 4, ..music_receiver()
-            };
+            let state = MusicReceiver { requested: r[1].int().map(|n| n as u32), bar: r[2].str().map(str::to_owned), tries: 4, ..music_receiver() };
             let offer = change(state, Offer, None, r[0].bool().unwrap());
             assert_eq!(Some(offer.recheck), r[5].bool());
             let applied = change(offer.receiver, Apply, None, false);

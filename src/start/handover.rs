@@ -178,30 +178,39 @@ mod sessions {
     use super::*;
     #[test]
     fn disconnected_and_concurrent_turns_and_clock_boundaries() {
-        let mut rows=include_str!("../../vectors/desktop_sessions_v1.txt").lines().skip(15);
-        for busy in [false,true] {
-            for offline in [false,true] {
-                for adopted in [false,true] {
-                    for synced in [None,Some(500000000),Some(200000000),Some(200000001)] {
-                        let prior=Some(DeskExchange{busy,settled:true,stamp:Some("m".into()),synced});
-                        let got=desk_meet(DeskMeeting{prior,online:!offline,changed:true,supported:true,adopted,asked:false,now:500000000,same:true});
-                        let state=got.state;
-                        assert_eq!(format!("{:?}|{}|{}",got.step,state.busy,state.stamp.as_deref().unwrap_or("null")),rows.next().unwrap());
+        let mut rows = include_str!("../../vectors/desktop_sessions_v1.txt").lines().skip(15);
+        for busy in [false, true] {
+            for offline in [false, true] {
+                for adopted in [false, true] {
+                    for synced in [None, Some(500000000), Some(200000000), Some(200000001)] {
+                        let prior = Some(DeskExchange { busy, settled: true, stamp: Some("m".into()), synced });
+                        let got = desk_meet(DeskMeeting {
+                            prior,
+                            online: !offline,
+                            changed: true,
+                            supported: true,
+                            adopted,
+                            asked: false,
+                            now: 500000000,
+                            same: true,
+                        });
+                        let state = got.state;
+                        assert_eq!(format!("{:?}|{}|{}", got.step, state.busy, state.stamp.as_deref().unwrap_or("null")), rows.next().unwrap());
                     }
                 }
             }
         }
         assert!(rows.next().is_none());
         use DeskExchangeEvent::*;
-        let active=DeskExchange{busy:true,settled:true,stamp:Some("before".into()),synced:Some(3)};
-        let clear=desk_exchange(active,Flush,None,6,None);
+        let active = DeskExchange { busy: true, settled: true, stamp: Some("before".into()), synced: Some(3) };
+        let clear = desk_exchange(active, Flush, None, 6, None);
         assert!(clear.stamp.is_none() && clear.busy && !clear.settled);
-        let joined=desk_exchange(clear,Joined,Some("new"),7,Some(true));
-        let failed=desk_exchange(joined.clone(),Finish,None,8,None);
-        assert_eq!(failed.synced,Some(3));
-        let done=desk_exchange(joined,Synced,None,9,None);
-        assert_eq!(done.synced,Some(9));
-        assert_eq!(done.stamp.as_deref(),Some("new"));
+        let joined = desk_exchange(clear, Joined, Some("new"), 7, Some(true));
+        let failed = desk_exchange(joined.clone(), Finish, None, 8, None);
+        assert_eq!(failed.synced, Some(3));
+        let done = desk_exchange(joined, Synced, None, 9, None);
+        assert_eq!(done.synced, Some(9));
+        assert_eq!(done.stamp.as_deref(), Some("new"));
         assert!(!done.busy && done.settled);
     }
 }
@@ -286,11 +295,15 @@ mod opening {
                 assert_eq!(rows.next(), Some("failed"));
                 continue;
             };
-            let trace = plan.steps.iter().map(|step| match step {
-                DeskHandoverAction::Sync => format!("{}={}", plan.sync.name, plan.sync.value),
-                DeskHandoverAction::Done => "done".into(),
-                _ => format!("{step:?}"),
-            }).collect::<Vec<_>>();
+            let trace = plan
+                .steps
+                .iter()
+                .map(|step| match step {
+                    DeskHandoverAction::Sync => format!("{}={}", plan.sync.name, plan.sync.value),
+                    DeskHandoverAction::Done => "done".into(),
+                    _ => format!("{step:?}"),
+                })
+                .collect::<Vec<_>>();
             assert_eq!(trace.join("|"), rows.next().unwrap());
         }
         assert!(rows.next().is_none());

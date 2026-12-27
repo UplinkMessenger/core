@@ -362,8 +362,23 @@ mod tests {
         assert_eq!(&json!([t.handover, t.away, t.look, t.addresses, t.door, t.dial, t.hop, t.recheck, t.write]), data.get("timings").unwrap());
         let d = hosting_defaults();
         let all = json!([
-            d.port, d.connections, d.held, d.history, d.wire_most, d.wire_each, d.signs, d.new_signs, d.homes_own, d.homes_others,
-            d.door_most, d.door_each, d.door_through, d.via_queue, d.links, d.peers, d.addresses
+            d.port,
+            d.connections,
+            d.held,
+            d.history,
+            d.wire_most,
+            d.wire_each,
+            d.signs,
+            d.new_signs,
+            d.homes_own,
+            d.homes_others,
+            d.door_most,
+            d.door_each,
+            d.door_through,
+            d.via_queue,
+            d.links,
+            d.peers,
+            d.addresses
         ]);
         assert_eq!(&all, data.get("limits").unwrap());
         for r in rows(&data, "boot") {

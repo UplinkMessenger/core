@@ -5,13 +5,13 @@
 //! their own ([`rules`]).
 mod ask;
 pub mod controls;
-pub mod preview;
 #[cfg(not(target_family = "wasm"))]
 mod database;
 mod emoji;
 mod index;
 pub mod linked;
 pub(crate) mod people;
+pub mod preview;
 mod query;
 mod rows;
 mod rules;

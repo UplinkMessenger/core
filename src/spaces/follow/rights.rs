@@ -11,7 +11,14 @@ wire! {
     }
 }
 
-pub(super) fn candidates(named: Vec<String>, plugins: Vec<String>, moved: Vec<SpaceAlias>, owner: String, admins: Vec<String>, removed: Vec<String>) -> SpaceCandidates {
+pub(super) fn candidates(
+    named: Vec<String>,
+    plugins: Vec<String>,
+    moved: Vec<SpaceAlias>,
+    owner: String,
+    admins: Vec<String>,
+    removed: Vec<String>,
+) -> SpaceCandidates {
     let mut seen = BTreeSet::new();
     let mut named: Vec<_> = named.into_iter().chain(plugins).filter(|id| seen.insert(id.clone())).collect();
     // Expand once, even if a person's former name is itself somebody's current name.
@@ -28,7 +35,11 @@ pub(super) fn rights(open: bool, post: Vec<SpaceDecision>, run: Vec<SpaceDecisio
     let mut admins = Vec::new();
     let mut moderators = Vec::new();
     for p in run {
-        if p.yes { admins.push(p.id); } else { moderators.push(p.id); }
+        if p.yes {
+            admins.push(p.id);
+        } else {
+            moderators.push(p.id);
+        }
     }
     SpacePostRights { open, but, removed, admins, moderators }
 }
@@ -38,12 +49,17 @@ mod tests {
     use super::*;
     #[test]
     fn aliases_are_one_step_only() {
-        let list = candidates(vec!["a".into()],vec!["a".into(),"b".into()],
-            vec![SpaceAlias{was:"c".into(), now:"a".into()},SpaceAlias{was:"d".into(),now:"c".into()}],
-            "x".into(),vec!["m".into(),"x".into()],vec!["m".into()]);
-        assert_eq!(list.named, ["a","b","c"]);
+        let list = candidates(
+            vec!["a".into()],
+            vec!["a".into(), "b".into()],
+            vec![SpaceAlias { was: "c".into(), now: "a".into() }, SpaceAlias { was: "d".into(), now: "c".into() }],
+            "x".into(),
+            vec!["m".into(), "x".into()],
+            vec!["m".into()],
+        );
+        assert_eq!(list.named, ["a", "b", "c"]);
         assert_eq!(list.granted, ["x"]);
-        let result = rights(true, vec![SpaceDecision{id:"a".into(),yes:false}], vec![SpaceDecision{id:"x".into(),yes:true}], vec![]);
+        let result = rights(true, vec![SpaceDecision { id: "a".into(), yes: false }], vec![SpaceDecision { id: "x".into(), yes: true }], vec![]);
         assert_eq!(result.but, ["a"]);
         assert_eq!(result.admins, ["x"]);
     }

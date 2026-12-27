@@ -48,11 +48,8 @@ pub(super) fn page_with_limit<'a>(
     led: Option<&str>,
     most: Option<usize>,
 ) -> Vec<(usize, Story<'a>)> {
-    let mut told: Vec<_> = cards
-        .iter()
-        .enumerate()
-        .filter_map(|(i, card)| story(card, sentence(i, card)).map(|it| (weight(&it, now), i, it)))
-        .collect();
+    let mut told: Vec<_> =
+        cards.iter().enumerate().filter_map(|(i, card)| story(card, sentence(i, card)).map(|it| (weight(&it, now), i, it))).collect();
     told.sort_by(|(a, _, one), (b, _, two)| b.total_cmp(a).then(two.card.last.cmp(&one.card.last)));
     let mut page: Vec<_> = told.into_iter().take(most.unwrap_or(MOST)).map(|(_, i, it)| (i, it)).collect();
     if let Some(at) = led.and_then(|key| page.iter().take(KEPT).position(|(_, it)| it.card.key() == key)) {
@@ -173,7 +170,9 @@ pub fn sentences(text: &str) -> Vec<String> {
 /// When something is planned for that a message names one day and one hour of, by the clock where it is read: "tomorrow at 7
 /// pm" is the day after the message, whenever it is read. `here` is how far local time is ahead of the world's at a time.
 pub fn plan(text: &str, sent: i64, here: &dyn Fn(i64) -> i64) -> Option<i64> {
-    if !(0..=LATEST).contains(&sent) { return None; }
+    if !(0..=LATEST).contains(&sent) {
+        return None;
+    }
     let offset = here(sent);
     let at = wall_time(text, sent, offset)?;
     // The clocks may be changed until then, and an hour may be left out.
@@ -202,7 +201,9 @@ pub(super) fn wall_time(text: &str, sent: i64, offset: i64) -> Option<i64> {
         _ => return None,
     };
     let local = sent.checked_add(offset)?;
-    if !(-DAY..=LATEST + DAY).contains(&local) { return None; }
+    if !(-DAY..=LATEST + DAY).contains(&local) {
+        return None;
+    }
     let today = local.div_euclid(DAY);
     // The world's first day was a Thursday.
     let weekday = (today + 3).rem_euclid(7);

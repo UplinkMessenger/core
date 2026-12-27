@@ -439,9 +439,9 @@ mod tests {
     fn only_an_unknown_person_found_here_can_have_a_price() {
         assert!(friend_query("may@").is_none());
         assert_eq!(friend_query(" @Maya@relay.example ").unwrap().name, "maya@relay.example");
-        let pick = |found, known, store| friend_request_choice(FriendRequestOptions {
-            found, known, queued: true, id: Some("id"), price: 500, spends: true, store, holds: true,
-        });
+        let pick = |found, known, store| {
+            friend_request_choice(FriendRequestOptions { found, known, queued: true, id: Some("id"), price: 500, spends: true, store, holds: true })
+        };
         assert_eq!(pick("elsewhere", None, false).price, 0);
         assert_eq!(pick("someone", None, true).price, 0);
         assert_eq!(pick("someone", Some(ASKED), false).action, "queued");

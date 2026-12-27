@@ -26,7 +26,7 @@ impl Read {
 }
 
 /// Ranges of missing answers are in order. They can meet within a long message.
-pub(super) fn covered(count: usize, missing: impl Iterator<Item = (usize,usize)>) -> usize {
+pub(super) fn covered(count: usize, missing: impl Iterator<Item = (usize, usize)>) -> usize {
     let (mut open, mut last) = (0usize, None);
     for (start, end) in missing {
         open = open.saturating_add(end.saturating_sub(start) + usize::from(last != Some(start)));

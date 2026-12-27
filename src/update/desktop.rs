@@ -93,14 +93,8 @@ wire! {
 fn transition(report: DeskReport) -> DeskTransition {
     use DeskSignal::*;
     use UpdateAction as A;
-    let mut step = DeskTransition {
-        action: A::Wait,
-        phase: None,
-        problem: None,
-        selection: DeskSelection::Keep,
-        prune: false,
-        reset_progress: false,
-    };
+    let mut step =
+        DeskTransition { action: A::Wait, phase: None, problem: None, selection: DeskSelection::Keep, prune: false, reset_progress: false };
     let state = report.state;
     step.action = match report.signal {
         Check => update_check(state),
@@ -411,13 +405,21 @@ mod tests {
             let r = row.list().unwrap();
             let text = |i: usize| r[i].str().unwrap().to_owned();
             let config = update_desktop_config(DeskEnvironment {
-                build: text(0), setting: text(1), scheme: r[2].bool().unwrap(), host: text(3),
-                windows: r[4].bool().unwrap(), linux: r[5].bool().unwrap(), runtime: text(6), restart: text(7),
-                windows_feed: "windows".into(), linux_feed: "linux".into(), mac_feed: "mac".into(),
+                build: text(0),
+                setting: text(1),
+                scheme: r[2].bool().unwrap(),
+                host: text(3),
+                windows: r[4].bool().unwrap(),
+                linux: r[5].bool().unwrap(),
+                runtime: text(6),
+                restart: text(7),
+                windows_feed: "windows".into(),
+                linux_feed: "linux".into(),
+                mac_feed: "mac".into(),
             });
-            assert_eq!(config.as_ref().map(|c|c.feed.as_str()), r[8].str());
-            assert_eq!(config.as_ref().and_then(|c|c.own.as_deref()), r[9].str());
-            assert_eq!(config.map(|c|c.restart), r[10].bool());
+            assert_eq!(config.as_ref().map(|c| c.feed.as_str()), r[8].str());
+            assert_eq!(config.as_ref().and_then(|c| c.own.as_deref()), r[9].str());
+            assert_eq!(config.map(|c| c.restart), r[10].bool());
         }
     }
 
@@ -441,9 +443,17 @@ mod tests {
                 11..=12 => assert_eq!(update_linux_dir(input, "/tmp/home", 2).as_deref(), r[3].str()),
                 _ => {
                     let choice = update_desktop_config(DeskEnvironment {
-                        build: String::new(), setting: input.into(), scheme: input.starts_with("http"), host: "example.test".into(),
-                        windows: false, linux: false, runtime: String::new(), restart: "now".into(),
-                        windows_feed: String::new(), linux_feed: String::new(), mac_feed: r[1].str().unwrap_or_default().into(),
+                        build: String::new(),
+                        setting: input.into(),
+                        scheme: input.starts_with("http"),
+                        host: "example.test".into(),
+                        windows: false,
+                        linux: false,
+                        runtime: String::new(),
+                        restart: "now".into(),
+                        windows_feed: String::new(),
+                        linux_feed: String::new(),
+                        mac_feed: r[1].str().unwrap_or_default().into(),
                     });
                     assert_eq!(choice.as_ref().map(|c| c.feed.as_str()), r[1].str());
                     assert_eq!(choice.map(|c| c.restart), r[2].bool());
@@ -470,51 +480,51 @@ mod transfers {
     use super::*;
     #[test]
     fn map_boundaries_partial_assembly_and_fallback_match_the_device() {
-        let mut rows=include_str!("../../vectors/desktop_download_v1.txt").lines();
-        for status in [200,206,401] {
-            for declared in [0,8,4<<20,(4<<20)+1] {
-                for length in [0,7,8,9,4<<20,(4<<20)+1] {
-                    for finished in [false,true] {
-                        assert_eq!(format!("{:?}",desk_map_read(status,declared,length,finished)),rows.next().unwrap());
+        let mut rows = include_str!("../../vectors/desktop_download_v1.txt").lines();
+        for status in [200, 206, 401] {
+            for declared in [0, 8, 4 << 20, (4 << 20) + 1] {
+                for length in [0, 7, 8, 9, 4 << 20, (4 << 20) + 1] {
+                    for finished in [false, true] {
+                        assert_eq!(format!("{:?}", desk_map_read(status, declared, length, finished)), rows.next().unwrap());
                     }
                 }
             }
         }
-        for ranges in [0,3] {
-            for failure in [None,Some("oops")] {
-                for size in [None,Some(99),Some(100)] {
-                    for digest in [None,Some("ab"),Some("AB"),Some("wrong")] {
-                        let out=desk_assembled(DeskAssembly{expected:"AB",bytes:100,reused:66,ranges,size,digest,failure});
-                        let result=if out.hash {"hash"} else {out.reason.as_deref().unwrap_or_default()};
-                        assert_eq!(format!("{result}|{}|{}",out.retry_without_ranges,out.downloaded),rows.next().unwrap());
+        for ranges in [0, 3] {
+            for failure in [None, Some("oops")] {
+                for size in [None, Some(99), Some(100)] {
+                    for digest in [None, Some("ab"), Some("AB"), Some("wrong")] {
+                        let out = desk_assembled(DeskAssembly { expected: "AB", bytes: 100, reused: 66, ranges, size, digest, failure });
+                        let result = if out.hash { "hash" } else { out.reason.as_deref().unwrap_or_default() };
+                        assert_eq!(format!("{result}|{}|{}", out.retry_without_ranges, out.downloaded), rows.next().unwrap());
                     }
                 }
             }
         }
-        for incremental in [false,true] {
-            for ranges in [0,3] {
-                for rejected in [false,true] {
-                    assert_eq!(format!("{:?}",desk_range_start(incremental,ranges,rejected)),rows.next().unwrap());
+        for incremental in [false, true] {
+            for ranges in [0, 3] {
+                for rejected in [false, true] {
+                    assert_eq!(format!("{:?}", desk_range_start(incremental, ranges, rejected)), rows.next().unwrap());
                 }
             }
         }
-        for index in [0,1] {
-            for attempt in [0,1] {
-                for offset in [2,7,8] {
-                    let request=desk_range_call(index,attempt,offset,7);
-                    let got=request.map_or_else(||"-".into(),|r|format!("{}|{}",r.probe,r.header));
-                    assert_eq!(got,rows.next().unwrap());
+        for index in [0, 1] {
+            for attempt in [0, 1] {
+                for offset in [2, 7, 8] {
+                    let request = desk_range_call(index, attempt, offset, 7);
+                    let got = request.map_or_else(|| "-".into(), |r| format!("{}|{}", r.probe, r.header));
+                    assert_eq!(got, rows.next().unwrap());
                 }
             }
         }
-        let http=crate::look::host::desk_http();
-        let options=desk_chunk_settings(1,"AB",None,None).unwrap();
-        assert_eq!(format!("{}|{}|{}|{}",options.gap,options.least,http.request,http.read),rows.next().unwrap());
-        assert_eq!(options.expected,"ab");
-        assert!(desk_chunk_settings(0,"ab",None,None).is_none());
+        let http = crate::look::host::desk_http();
+        let options = desk_chunk_settings(1, "AB", None, None).unwrap();
+        assert_eq!(format!("{}|{}|{}|{}", options.gap, options.least, http.request, http.read), rows.next().unwrap());
+        assert_eq!(options.expected, "ab");
+        assert!(desk_chunk_settings(0, "ab", None, None).is_none());
         assert!(rows.next().is_none());
-        let digest=crate::files::hex(&crate::crypto::sha256(b"map"));
-        assert!(desk_map_digest(b"map",&digest));
-        assert!(!desk_map_digest(b"map!",&digest));
+        let digest = crate::files::hex(&crate::crypto::sha256(b"map"));
+        assert!(desk_map_digest(b"map", &digest));
+        assert!(!desk_map_digest(b"map!", &digest));
     }
 }

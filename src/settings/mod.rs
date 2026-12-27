@@ -10,7 +10,7 @@ pub mod standalone;
 #[cfg(test)]
 mod tests;
 
-use self::choices::{ChoiceRule, SettingsLookChange, SettingsDisplay};
+use self::choices::{ChoiceRule, SettingsDisplay, SettingsLookChange};
 use crate::running::{Core, Engine, Kept};
 use crate::{calls, wire};
 use std::collections::BTreeMap;

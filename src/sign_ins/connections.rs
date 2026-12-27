@@ -1,6 +1,6 @@
 //! Which services Connect and Settings offer, and how to summarize their state.
-use crate::{calls, names, wire};
 use super::MINUTE;
+use crate::{calls, names, wire};
 
 names! {
     pub enum LoginStatus { Soon, Download, Ready, Signing, Passcode, SignedOut, Setup, Unavailable }
@@ -34,8 +34,12 @@ wire! {
 
 impl LoginNetwork {
     fn summary(&self) -> LoginStatus {
-        if self.soon { return LoginStatus::Soon; }
-        if self.fetching { return LoginStatus::Download; }
+        if self.soon {
+            return LoginStatus::Soon;
+        }
+        if self.fetching {
+            return LoginStatus::Download;
+        }
         match self.state.as_str() {
             "ready" => LoginStatus::Ready,
             "signingIn" => LoginStatus::Signing,
@@ -156,21 +160,33 @@ mod tests {
         assert!(!login_workspace_picker(false, true));
         assert!(login_workspace_picker(true, true));
         let choices = login_workspace_rows(rows());
-        assert_eq!(choices.into_iter().map(|r| (r.synced, r.hidden)).collect::<Vec<_>>(),
-            [(false, false), (true, false), (false, false), (true, true)]);
+        assert_eq!(
+            choices.into_iter().map(|r| (r.synced, r.hidden)).collect::<Vec<_>>(),
+            [(false, false), (true, false), (false, false), (true, true)]
+        );
     }
 
     fn network(state: &str) -> LoginNetwork {
         LoginNetwork {
-            official: false, soon: false, enabled: false, state: state.into(), can_ping: true,
-            wanting: false, fetching: false, finish: false, troubled: false, error: false,
+            official: false,
+            soon: false,
+            enabled: false,
+            state: state.into(),
+            can_ping: true,
+            wanting: false,
+            fetching: false,
+            finish: false,
+            troubled: false,
+            error: false,
         }
     }
 
     #[test]
     fn a_pending_official_network_precedes_plugins() {
         let groups = login_groups(vec![
-            LoginNetwork { official: true, ..network("signingIn") }, network("signingIn"), network("ready"),
+            LoginNetwork { official: true, ..network("signingIn") },
+            network("signingIn"),
+            network("ready"),
             LoginNetwork { soon: true, ..network("ready") },
         ]);
         assert_eq!(groups.connected, vec![0, 2]);

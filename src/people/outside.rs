@@ -225,7 +225,9 @@ pub fn who_is(core: &mut Core, name: &str, host: &str, dial: bool, then: impl Fn
     }
     let names = || link(core).and_then(|it| relay_names(it.here()));
     let Some(at) = Some(host.to_owned()).filter(|it| !it.is_empty()).or_else(names) else {
-        if me::active(core) { return me::outside::lookup(core, name, then); }
+        if me::active(core) {
+            return me::outside::lookup(core, name, then);
+        }
         return whois_here(core, name, |core, said| {
             let who = |WhoHere { who, trouble }| WhoIs { who, home: String::new(), here: true, talks: true, ..WhoIs::no(trouble) };
             then(core, said.map(who));

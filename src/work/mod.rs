@@ -52,9 +52,9 @@ impl<'a> Link<'a> {
         let mut seen = HashSet::new();
         // A URL takes the rest of its word, including any other scheme in the query.
         while let Some(at) = text.find("://") {
-            let scheme = ["https", "http"].into_iter().find(|scheme| {
-                at.checked_sub(scheme.len()).and_then(|start| text.get(start..at)).is_some_and(|s| s.eq_ignore_ascii_case(scheme))
-            });
+            let scheme = ["https", "http"]
+                .into_iter()
+                .find(|scheme| at.checked_sub(scheme.len()).and_then(|start| text.get(start..at)).is_some_and(|s| s.eq_ignore_ascii_case(scheme)));
             let Some(scheme) = scheme else {
                 text = &text[at + 3..];
                 continue;

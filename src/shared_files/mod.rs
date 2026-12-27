@@ -3,7 +3,6 @@
 //! two devices nearby hand each other.
 #![allow(dead_code)] // until the app asks it
 pub(crate) mod book;
-pub(crate) mod screen;
 mod client;
 pub(crate) mod deals;
 pub(crate) mod device;
@@ -21,6 +20,7 @@ pub(crate) mod model;
 pub(crate) mod nearby;
 pub(crate) mod platform;
 pub(crate) mod receive;
+pub(crate) mod screen;
 pub(crate) mod send;
 pub(crate) mod store;
 pub(crate) mod stream;

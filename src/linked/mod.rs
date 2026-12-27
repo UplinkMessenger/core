@@ -11,7 +11,6 @@ mod cookies;
 #[cfg(not(target_family = "wasm"))]
 mod database;
 pub(crate) mod directory;
-pub(crate) mod workspace_rules;
 mod doing;
 mod heard;
 #[cfg(test)]
@@ -33,8 +32,9 @@ pub mod start;
 #[cfg(test)]
 mod tests;
 pub(crate) mod threads;
-mod workspaces;
 pub(crate) mod workspace;
+pub(crate) mod workspace_rules;
+mod workspaces;
 
 use crate::json::Json;
 #[cfg(test)]
@@ -43,8 +43,8 @@ pub(crate) use crate::json::{put, said};
 pub use account::{Account, Ask};
 pub use accounts::{CALLS, Linked, asks, linked_closed, linked_keep_old_form, linked_messages, with_helper};
 pub use check::CALLS as CHECK;
-pub use cookies::{CALLS as COOKIES, Cookie};
 pub(crate) use cookies::cookies_in;
+pub use cookies::{CALLS as COOKIES, Cookie};
 #[cfg(not(target_family = "wasm"))]
 pub use database::TABLES;
 

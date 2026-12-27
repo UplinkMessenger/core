@@ -424,25 +424,25 @@ fn only_pending_opted_in_answers_resume_after_reopening() {
     let mut writer = device(true);
     let key = writer.name(Kind::Day, "Ana: Hi");
     let private = writer.name(Kind::Day, "Ana: Private");
-    writer.choose(Choices { shared:false, ..choices() },NOW);
+    writer.choose(Choices { shared: false, ..choices() }, NOW);
     writer.save(&private, Kind::Day, "Private", NOW);
-    writer.choose(choices(),NOW);
+    writer.choose(choices(), NOW);
     writer.save(&key, Kind::Day, "Ready", NOW);
     let persisted = || writer.said.clone().into_iter().collect();
-    let mut resumed=Kept::new(true,"account",choices(),persisted());
-    resumed.resume_posts(NOW+1);
-    resumed.flush(NOW+1);
-    let batch=sent(&mut resumed);
-    assert_eq!(batch.len(),1);
-    let rows=batch[0].get("rows").unwrap().list().unwrap();
-    assert_eq!(rows.len(),1);
-    assert_eq!(rows[0].list().unwrap()[1].str(),Some(key.as_str()));
-    let mut off=Kept::new(true,"account",Choices{shared:false,..choices()},persisted());
-    off.resume_posts(NOW+1);
-    off.choose(choices(),NOW+2);
-    off.flush(NOW+2);
+    let mut resumed = Kept::new(true, "account", choices(), persisted());
+    resumed.resume_posts(NOW + 1);
+    resumed.flush(NOW + 1);
+    let batch = sent(&mut resumed);
+    assert_eq!(batch.len(), 1);
+    let rows = batch[0].get("rows").unwrap().list().unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].list().unwrap()[1].str(), Some(key.as_str()));
+    let mut off = Kept::new(true, "account", Choices { shared: false, ..choices() }, persisted());
+    off.resume_posts(NOW + 1);
+    off.choose(choices(), NOW + 2);
+    off.flush(NOW + 2);
     assert!(sent(&mut off).is_empty());
-    assert_eq!(off.said[&key].sent,None);
+    assert_eq!(off.said[&key].sent, None);
 }
 
 #[test]
@@ -450,20 +450,20 @@ fn previous_desktop_outbox_keeps_order_and_original_dates_until_expiry() {
     let cases = Json::read(include_str!("../../vectors/recap_outbox_0166.json")).unwrap();
     for case in cases.list().unwrap() {
         let mut it = device(true);
-        it.choose(Choices {maps: case.get("maps").unwrap().bool().unwrap(), ..choices()}, NOW);
+        it.choose(Choices { maps: case.get("maps").unwrap().bool().unwrap(), ..choices() }, NOW);
         let old = it.take_over(case.get_str("before").unwrap(), NOW);
         assert_eq!(Json::read(&old).unwrap().get("sent"), case.get("sent"));
-        assert_eq!(super::local::recap_mailbox("account",true,true,true).outbox.as_deref(),case.get_str("key"));
+        assert_eq!(super::local::recap_mailbox("account", true, true, true).outbox.as_deref(), case.get_str("key"));
         it.flush(NOW);
         assert_eq!(sent(&mut it)[0].get("rows"), case.get("first"));
         it.sent(false, NOW);
-        it.flush(NOW+3000);
+        it.flush(NOW + 3000);
         assert_eq!(sent(&mut it)[0].get("rows"), case.get("later"));
-        it.sent(true, NOW+3000);
+        it.sent(true, NOW + 3000);
         let mut restored = device(true);
-        restored.take_over(&old, NOW+5000);
-        restored.save(&"ab".repeat(32), Kind::Day, "Shared before", NOW+5000);
-        restored.flush(NOW+5000);
+        restored.take_over(&old, NOW + 5000);
+        restored.save(&"ab".repeat(32), Kind::Day, "Shared before", NOW + 5000);
+        restored.flush(NOW + 5000);
         assert!(sent(&mut restored).is_empty());
     }
 }
@@ -473,21 +473,21 @@ fn a_pending_offer_is_rechecked_after_a_choice_or_answer_changes() {
     let mut it = device(true);
     let key = "12".repeat(32);
     it.save(&key, Kind::Section, "An answer", NOW);
-    it.choose(Choices {maps:false,..choices()}, NOW+1);
-    it.flush(NOW+2);
+    it.choose(Choices { maps: false, ..choices() }, NOW + 1);
+    it.flush(NOW + 2);
     assert!(sent(&mut it).is_empty());
-    it.choose(choices(), NOW+3);
-    it.save(&key, Kind::Section, "Old", NOW+4);
-    it.flush(NOW+4);
-    assert_eq!(sent(&mut it).len(),1);
-    it.save(&key, Kind::Section, "Replacement", NOW+4);
-    it.sent(true,NOW+5);
-    it.flush(NOW+5);
-    let batch=sent(&mut it);
-    assert_eq!(batch[0].get("rows").unwrap().list().unwrap()[0].list().unwrap()[2].str(),Some("Replacement"));
-    it.sent(false,NOW+6);
-    it.save(&key, Kind::Section, &"x".repeat(601), NOW+7);
-    it.flush(NOW+8);
+    it.choose(choices(), NOW + 3);
+    it.save(&key, Kind::Section, "Old", NOW + 4);
+    it.flush(NOW + 4);
+    assert_eq!(sent(&mut it).len(), 1);
+    it.save(&key, Kind::Section, "Replacement", NOW + 4);
+    it.sent(true, NOW + 5);
+    it.flush(NOW + 5);
+    let batch = sent(&mut it);
+    assert_eq!(batch[0].get("rows").unwrap().list().unwrap()[0].list().unwrap()[2].str(), Some("Replacement"));
+    it.sent(false, NOW + 6);
+    it.save(&key, Kind::Section, &"x".repeat(601), NOW + 7);
+    it.flush(NOW + 8);
     assert!(sent(&mut it).is_empty());
 }
 
@@ -495,15 +495,15 @@ fn a_pending_offer_is_rechecked_after_a_choice_or_answer_changes() {
 fn an_open_inbox_expires_without_another_packet() {
     let mut phone = device(false);
     let name = "12".repeat(32);
-    phone.take_over(&json!({"rows":vec![json!(["tldr",name.as_str(),"Old","system", NOW])]}).to_string(),NOW);
+    phone.take_over(&json!({"rows":vec![json!(["tldr",name.as_str(),"Old","system", NOW])]}).to_string(), NOW);
     let deadline = NOW + 7 * DAY;
-    assert_eq!(phone.next_expiry(),Some(deadline));
+    assert_eq!(phone.next_expiry(), Some(deadline));
     phone.expire(deadline - 1);
-    assert_eq!(phone.said(Why::Day,&name,deadline-1),Some("Old"));
+    assert_eq!(phone.said(Why::Day, &name, deadline - 1), Some("Old"));
     phone.todo();
     phone.expire(deadline);
-    assert_eq!(phone.todo(),[Do::Keep(name,None)]);
-    assert_eq!(phone.next_expiry(),None);
+    assert_eq!(phone.todo(), [Do::Keep(name, None)]);
+    assert_eq!(phone.next_expiry(), None);
 }
 
 #[test]
@@ -525,14 +525,8 @@ fn benchmark_trials_in_the_background_keep_the_rest_between_runs() {
             model: "system".into(),
             front: false,
         };
-        let task = |id, why: &str| RecapTask {
-            session: 1,
-            id,
-            kind: "message".into(),
-            text: format!("request {id}"),
-            why: why.into(),
-            refresh: true,
-        };
+        let task =
+            |id, why: &str| RecapTask { session: 1, id, kind: "message".into(), text: format!("request {id}"), why: why.into(), refresh: true };
         let running = |phone: &Device| recap_rows(&phone.core, true).unwrap().working.is_some();
         phone.turn(|core| recap_open(core, 1, "", true, config, ""));
         phone.turn(|core| recap_want(core, task(1, "trial"))).unwrap();

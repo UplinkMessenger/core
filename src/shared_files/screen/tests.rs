@@ -26,7 +26,7 @@ fn orphans_first_then_oldest_skipping_busy_and_unrecognized_paths() {
     let id = "12".repeat(16);
     let names = [id.clone(), format!("{id}.chunks"), format!("{id}.stream"), format!("../{id}"), format!("{id}.new")];
     let slots = files_cache_slots(names.iter().map(String::as_str).collect(), false);
-    assert_eq!(slots, vec![FileCacheSlot {id: id.clone(),stream:false},FileCacheSlot {id,stream:true}]);
+    assert_eq!(slots, vec![FileCacheSlot { id: id.clone(), stream: false }, FileCacheSlot { id, stream: true }]);
     let entry = |id: &str, stream, parts, modified, busy| FilesCacheEntry { id: id.repeat(32), stream, parts, modified, busy };
     let entries = vec![
         entry("b", false, 1, 20, false),

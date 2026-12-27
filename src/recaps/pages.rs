@@ -1,8 +1,8 @@
 //! Chat maps and dashboard requests. Indices point into the original rows held by the screen.
+use super::ahead;
 use super::layout::{Layout, Options};
 use super::sections::{self, Mark, Section};
 use super::topics::{Ref, Topics};
-use super::ahead;
 use crate::json::Json;
 use crate::{calls, wire};
 
@@ -248,15 +248,15 @@ fn edit_layout(layout: &str, action: &str, key: &str, x: i64, y: i64, minimum: i
 fn plans_resolve_in_the_device_calendar_across_both_clock_changes() {
     let cases = Json::read(include_str!("../../vectors/host_policy_0166.json")).unwrap();
     for row in cases.get("times").unwrap().list().unwrap() {
-        let [text,sent,offset,expected,hour,resolved,actual] = row.list().unwrap() else {panic!()};
+        let [text, sent, offset, expected, hour, resolved, actual] = row.list().unwrap() else { panic!() };
         let sent = sent.int().unwrap();
-        let wall = recap_wall_time(text.str().unwrap(),sent,offset.int().unwrap());
+        let wall = recap_wall_time(text.str().unwrap(), sent, offset.int().unwrap());
         let at = wall.and_then(|w| {
             let asked = w.div_euclid(3_600_000).rem_euclid(24);
-            assert_eq!(hour.int(),Some(asked));
+            assert_eq!(hour.int(), Some(asked));
             let resolved = resolved.int().unwrap();
-            recap_plan_valid(sent,resolved,asked as u32,actual.int().unwrap() as u32).then_some(resolved)
+            recap_plan_valid(sent, resolved, asked as u32, actual.int().unwrap() as u32).then_some(resolved)
         });
-        assert_eq!(at,expected.int(),"{row}");
+        assert_eq!(at, expected.int(), "{row}");
     }
 }

@@ -199,12 +199,15 @@ fn map_info(raw: &[u8], bytes: Option<i64>, sha256: Option<&str>) -> Option<Upda
         return None;
     }
     let mut offset = 0;
-    let chunks = raw[HEADER..].chunks_exact(super::ENTRY).map(|entry| {
-        let length = super::word(entry) as u32;
-        let part = UpdatePiece { offset, length };
-        offset += i64::from(length);
-        part
-    }).collect();
+    let chunks = raw[HEADER..]
+        .chunks_exact(super::ENTRY)
+        .map(|entry| {
+            let length = super::word(entry) as u32;
+            let part = UpdatePiece { offset, length };
+            offset += i64::from(length);
+            part
+        })
+        .collect();
     Some(UpdateMapInfo { file_size: size, file_sha256: digest, chunks })
 }
 

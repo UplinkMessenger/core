@@ -112,18 +112,20 @@ wire! {
 }
 
 fn insert<T: PartialEq>(items: &mut Vec<T>, item: T) {
-    if !items.contains(&item) { items.push(item); }
+    if !items.contains(&item) {
+        items.push(item);
+    }
 }
 
 fn ranked(items: Vec<TopicSuggestion>) -> Vec<TopicSuggestion> {
-    let mut hits = items.into_iter().map(|it| Hit {
-        it: it.source, changes: it.before.zip(it.flag), score: it.score as usize,
-    }).collect();
+    let mut hits = items.into_iter().map(|it| Hit { it: it.source, changes: it.before.zip(it.flag), score: it.score as usize }).collect();
     best(&mut hits);
-    hits.into_iter().map(|it| {
-        let (before, flag) = it.changes.unzip();
-        TopicSuggestion { source: it.it, before, flag, score: it.score as u32 }
-    }).collect()
+    hits.into_iter()
+        .map(|it| {
+            let (before, flag) = it.changes.unzip();
+            TopicSuggestion { source: it.it, before, flag, score: it.score as u32 }
+        })
+        .collect()
 }
 
 fn profiles(topics: Vec<TopicDetails>, examples: &[TopicExample]) -> Suggestions {
@@ -143,7 +145,9 @@ impl TopicState {
     fn same(&self, group: &TopicStamps) -> bool {
         let Some(old) = self.group(&group.provider) else { return false };
         let Some(chats) = &group.chats else { return false };
-        if old.read.len() != chats.len() { return false; }
+        if old.read.len() != chats.len() {
+            return false;
+        }
         let now: HashMap<_, _> = chats.iter().map(|it| (&it.chat, it.stamp)).collect();
         let asked = self.requested.iter().find(|it| it.provider == group.provider).and_then(|it| it.chats.as_ref());
         old.read.iter().all(|it| it.stamp.is_some() && now.get(&it.chat) == it.stamp.as_ref())
@@ -190,7 +194,7 @@ wire! {
     pub struct TopicScanEnd {pub state:TopicState,pub again:bool}
 }
 
-fn pending(state:&TopicState)->bool{
+fn pending(state: &TopicState) -> bool {
     !(state.dirty.is_empty() && state.heard.is_empty() && state.threads.is_empty())
 }
 
@@ -452,14 +456,15 @@ mod tests {
     #[test]
     fn a_matched_row_is_cached_even_when_the_live_gate_denies_it() {
         let first = source("text", "1", 10);
-        let topics = vec![TopicDetails {
-            name: "Friday show".into(), refs: vec![first.clone()], suggest: true, change: None, dismissed: vec![],
-        }];
+        let topics = vec![TopicDetails { name: "Friday show".into(), refs: vec![first.clone()], suggest: true, change: None, dismissed: vec![] }];
         let rows = vec![TopicExample { source: first, words: "Friday show at 7 PM east gate".into() }];
-        let fits = topic_scan_words(topics.clone(), rows, "net", "show", vec![
-            TopicWords { at: 20, words: "Other news" },
-            TopicWords { at: 40, words: "Friday show at 8 PM north gate" },
-        ]);
+        let fits = topic_scan_words(
+            topics.clone(),
+            rows,
+            "net",
+            "show",
+            vec![TopicWords { at: 20, words: "Other news" }, TopicWords { at: 40, words: "Friday show at 8 PM north gate" }],
+        );
         assert_eq!(fits.len(), 1);
         assert_eq!(fits[0].position, 1);
         assert_eq!(fits[0].matches[0].flag, Some(Changed::TimeAndPlace));
@@ -503,24 +508,26 @@ mod device_examples {
     #[test]
     fn released_topic_source_order() {
         let tape: serde_json::Value = serde_json::from_str(include_str!("../../../vectors/topic_sources_0166.json")).unwrap();
-        let inputs = ["merged", "b", "a", "b", "call"].into_iter()
-            .map(|id| TopicNetwork { id: id.into(), composite: id == "merged" }).collect();
+        let inputs = ["merged", "b", "a", "b", "call"].into_iter().map(|id| TopicNetwork { id: id.into(), composite: id == "merged" }).collect();
         for (i, networks) in [vec![], inputs].into_iter().enumerate() {
             let p = topic_scan_sources(networks);
-            assert_eq!(tape[i], serde_json::json!({
-                "linked": p.linked, "groups": p.groups, "order": p.order, "voice": p.voice, "people": p.people,
-            }));
+            assert_eq!(
+                tape[i],
+                serde_json::json!({
+                    "linked": p.linked, "groups": p.groups, "order": p.order, "voice": p.voice, "people": p.people,
+                })
+            );
         }
     }
 
     #[test]
     fn released_local_page_windows() {
-        use TopicWindowKind::{Messages, Texts, ChatMap};
+        use TopicWindowKind::{ChatMap, Messages, Texts};
         let tape: serde_json::Value = serde_json::from_str(include_str!("../../../vectors/topic_windows_0166.json")).unwrap();
         for (i, n) in [0, 3, 99, 101, 400, 401].into_iter().enumerate() {
             for (j, kind) in [Messages, Texts, ChatMap].into_iter().enumerate() {
                 let rows = topic_scan_window(kind, n);
-                assert_eq!(tape[i][j], serde_json::json!([rows.len(),rows.first(),rows.last()]));
+                assert_eq!(tape[i][j], serde_json::json!([rows.len(), rows.first(), rows.last()]));
             }
         }
     }

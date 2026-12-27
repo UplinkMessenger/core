@@ -1,5 +1,8 @@
 //! The durable format of a followed quote and the live facts needed before it can be named.
-#![expect(clippy::too_many_arguments, reason = "topic_linked_message and topic_space_visible receive named values from separate network and space adapters")]
+#![expect(
+    clippy::too_many_arguments,
+    reason = "topic_linked_message and topic_space_visible receive named values from separate network and space adapters"
+)]
 use super::topics::{Place, Ref, Said, Topic, Topics, may_be_in};
 use crate::json::Json;
 use crate::{calls, names, wire};
@@ -65,25 +68,24 @@ wire! {
 impl From<Topic> for TopicDetails {
     fn from(it: Topic) -> Self {
         Self {
-            name: it.name, refs: it.refs, change: it.change.map(|(earlier, later)| TopicCorrection { earlier, later }),
-            suggest: it.suggests, dismissed: it.dismissed,
+            name: it.name,
+            refs: it.refs,
+            change: it.change.map(|(earlier, later)| TopicCorrection { earlier, later }),
+            suggest: it.suggests,
+            dismissed: it.dismissed,
         }
     }
 }
 
 impl From<TopicDetails> for Topic {
     fn from(it: TopicDetails) -> Self {
-        Self {
-            name: it.name, refs: it.refs, change: it.change.map(|c| (c.earlier, c.later)),
-            suggests: it.suggest, dismissed: it.dismissed,
-        }
+        Self { name: it.name, refs: it.refs, change: it.change.map(|c| (c.earlier, c.later)), suggests: it.suggest, dismissed: it.dismissed }
     }
 }
 
 impl TopicMessage<'_> {
     fn said(&self) -> Said<'_> {
-        Said { chat: self.chat, id: self.message, at: self.at, from: self.sender, mine: self.mine,
-            words: self.words, edited: self.edited.into() }
+        Said { chat: self.chat, id: self.message, at: self.at, from: self.sender, mine: self.mine, words: self.words, edited: self.edited.into() }
     }
 }
 
@@ -257,20 +259,27 @@ mod destination_examples {
         use serde_json::{Value, json};
         let tape: Value = serde_json::from_str(include_str!("../../vectors/quote_lookup_0166.json")).unwrap();
         let refs = [
-            ("text", "+12", "a"), ("text", " 0x1a ", "b"), ("call", "3", "x"), ("text", "+12", "a"),
-            ("text", "+12", "c"), ("text", "-8", "d"), ("text", "one", "x"), ("space", "3", "x"),
-            ("inbox", "4", "q"), ("inbox", "4", "r"),
+            ("text", "+12", "a"),
+            ("text", " 0x1a ", "b"),
+            ("call", "3", "x"),
+            ("text", "+12", "a"),
+            ("text", "+12", "c"),
+            ("text", "-8", "d"),
+            ("text", "one", "x"),
+            ("space", "3", "x"),
+            ("inbox", "4", "q"),
+            ("inbox", "4", "r"),
         ];
-        let lookups = topic_lookups(refs.into_iter().map(|(service,chat,m)| {
-            topic_read_ref(&json!([service,"scope",chat,m,42,"rev"]).to_string()).unwrap()
-        }).collect());
-        let texts = lookups.texts.iter().map(|t| json!([t.chat,t.id,t.messages])).collect::<Vec<_>>();
+        let lookups = topic_lookups(
+            refs.into_iter().map(|(service, chat, m)| topic_read_ref(&json!([service, "scope", chat, m, 42, "rev"]).to_string()).unwrap()).collect(),
+        );
+        let texts = lookups.texts.iter().map(|t| json!([t.chat, t.id, t.messages])).collect::<Vec<_>>();
         assert_eq!(tape["texts"], json!(texts));
         assert_eq!(lookups.chats.len(), 1);
         assert_eq!(lookups.chats[0].network, "inbox");
         assert_eq!(lookups.kinds.len(), refs.len());
         assert_eq!(tape["matches"], json!(topic_moments(1800, vec![0, 200, 500, 1000, 1300], 2)));
-        assert_eq!(tape["keys"], json!(topic_text_rows(vec!["a", "c"], vec!["b","a","z","c","a"])));
+        assert_eq!(tape["keys"], json!(topic_text_rows(vec!["a", "c"], vec!["b", "a", "z", "c", "a"])));
         let ids = [None, Some("other"), Some("quote")];
         for (i, id) in ids.into_iter().enumerate() {
             assert_eq!(tape["refs"][i], topic_match_source("quote", vec![id]).is_some());

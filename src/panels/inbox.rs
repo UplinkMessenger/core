@@ -1,7 +1,7 @@
 //! Snapshot rules for a linked conversation. The host retains the actual
 //! account, conversation and file handles and rechecks them after each await.
-use crate::{calls, names, open_chat::rows::Stage, text::units, wire};
 use super::PanelSender;
+use crate::{calls, names, open_chat::rows::Stage, text::units, wire};
 use std::collections::HashSet;
 
 names! {
@@ -103,7 +103,16 @@ fn line(row: InboxLineInput) -> InboxLine {
     } else {
         row.id
     };
-    InboxLine { stage, author, profile, refresh, photos, media, sticker, facts: !row.mine && !row.event && stage == Stage::Sent && row.shown && words }
+    InboxLine {
+        stage,
+        author,
+        profile,
+        refresh,
+        photos,
+        media,
+        sticker,
+        facts: !row.mine && !row.event && stage == Stage::Sent && row.shown && words,
+    }
 }
 
 calls! {
@@ -191,12 +200,28 @@ mod tests {
             let bit = |n: u32| mask & (1_u64 << n) != 0;
             let files = [0, 1, 9, 10, 11][i % 5];
             let create = inbox_can_create(InboxImageInput {
-                sending: bit(0), editing: bit(1), recording: bit(2), files, upload: bit(3), emoji: bit(4),
-                assistant: bit(5), thread: bit(6), thread_files: bit(7), replying: bit(8), workspace: bit(9), writable: bit(10),
+                sending: bit(0),
+                editing: bit(1),
+                recording: bit(2),
+                files,
+                upload: bit(3),
+                emoji: bit(4),
+                assistant: bit(5),
+                thread: bit(6),
+                thread_files: bit(7),
+                replying: bit(8),
+                workspace: bit(9),
+                writable: bit(10),
             });
             let quote = inbox_quote_image(InboxQuoteInput {
-                reaction: bit(11), replying: bit(8), files, thread: bit(6), reply: bit(12), workspace: bit(13),
-                threads: bit(14), reply_is_thread: bit(15),
+                reaction: bit(11),
+                replying: bit(8),
+                files,
+                thread: bit(6),
+                reply: bit(12),
+                workspace: bit(13),
+                threads: bit(14),
+                reply_is_thread: bit(15),
             });
             let bits = i64::from(create) + 2 * i64::from(quote) + 4 * i64::from(inbox_attachment_room(files));
             assert_eq!(sample.int(), Some(bits), "sample {i}");
@@ -222,12 +247,15 @@ mod tests {
     }
     #[test]
     fn incoming_and_mixed_media_keep_source_order() {
-        let senders = inbox_senders([("a", false), ("", true), ("b", false), ("me", true)]
-            .into_iter().map(|(id, mine)| PanelSender { id: id.into(), mine }).collect());
+        let senders = inbox_senders(
+            [("a", false), ("", true), ("b", false), ("me", true)].into_iter().map(|(id, mine)| PanelSender { id: id.into(), mine }).collect(),
+        );
         assert_eq!(senders.incoming, [0, 2]);
         assert_eq!(senders.author, "me");
-        let media = ["video", "photo", "file", "photo", "photo", "audio"].into_iter()
-            .map(|kind| InboxLineMedia { kind: kind.into(), local: false, thumbnail: false, requested: false }).collect();
+        let media = ["video", "photo", "file", "photo", "photo", "audio"]
+            .into_iter()
+            .map(|kind| InboxLineMedia { kind: kind.into(), local: false, thumbnail: false, requested: false })
+            .collect();
         let line = inbox_line(InboxLineInput { media, ..input() });
         assert_eq!(line.photos, [1, 3, 4]);
         assert_eq!(line.media, [0, 1, 2, 5]);

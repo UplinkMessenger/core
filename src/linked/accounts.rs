@@ -921,9 +921,7 @@ impl Running {
             && let Ok(entries) = std::fs::read_dir(dir)
         {
             for entry in entries.flatten() {
-                if entry.file_name().to_str().is_some_and(crate::helpers::store::history_copy)
-                    && entry.file_type().is_ok_and(|kind| kind.is_file())
-                {
+                if entry.file_name().to_str().is_some_and(crate::helpers::store::history_copy) && entry.file_type().is_ok_and(|kind| kind.is_file()) {
                     let _ = std::fs::remove_file(entry.path());
                 }
             }

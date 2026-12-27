@@ -1,9 +1,9 @@
 //! Work requested by a chat-map reader takes precedence over preparation in the
 //! background. Results stay only as long as one of those two windows still wants them.
 use super::{asked, sections};
-use crate::{calls, wire};
-use crate::time::MINUTE;
 use crate::json::{Json, Map};
+use crate::time::MINUTE;
+use crate::{calls, wire};
 use crate::{crypto::sha256, files::hex};
 
 const CHATS: usize = 96;
@@ -115,23 +115,35 @@ impl ChatMapPanel {
         }
         self.background.clear();
         for line in &mut self.lines {
-            if !background { line.visible = false; }
+            if !background {
+                line.visible = false;
+            }
             line.warm = false;
         }
         let mut lookup = vec![];
         for row in rows.into_iter().rev() {
-            if background && !row.worth { continue; }
+            if background && !row.worth {
+                continue;
+            }
             let index = self.lines.iter().position(|it| it.lines == row.lines).unwrap_or_else(|| {
-                self.lines.push(ChatMapLine {
-                    lines: row.lines, visible: false, warm: false, answered: false, name: None, after: None,
-                });
+                self.lines.push(ChatMapLine { lines: row.lines, visible: false, warm: false, answered: false, name: None, after: None });
                 self.lines.len() - 1
             });
             let line = &mut self.lines[index];
-            if background { line.warm = true; } else { line.visible = true; }
-            if !row.worth || line.answered { continue; }
-            if !lookup.contains(&line.lines) { lookup.push(line.lines.clone()); }
-            if !line.needs(now) { continue; }
+            if background {
+                line.warm = true;
+            } else {
+                line.visible = true;
+            }
+            if !row.worth || line.answered {
+                continue;
+            }
+            if !lookup.contains(&line.lines) {
+                lookup.push(line.lines.clone());
+            }
+            if !line.needs(now) {
+                continue;
+            }
             if background && !line.visible {
                 self.background.push(index as u32);
             } else if !background && local {
@@ -152,7 +164,9 @@ impl ChatMapPanel {
         }
         self.active = self.lines.iter().any(|line| line.visible);
         let schedule = if background { !self.background.is_empty() } else { !self.waiting.is_empty() };
-        if !background { lookup.reverse(); }
+        if !background {
+            lookup.reverse();
+        }
         ChatMapChoice { panel: self, lookup, schedule }
     }
 }

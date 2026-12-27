@@ -275,8 +275,12 @@ mod tests {
         let mut current = false;
         let mut shares = vec![];
         for (on, locked, started, ended) in [
-            (false, false, true, false), (true, true, true, false), (true, false, false, false),
-            (true, false, true, true), (true, false, true, false), (false, false, true, false),
+            (false, false, true, false),
+            (true, true, true, false),
+            (true, false, false, false),
+            (true, false, true, true),
+            (true, false, true, false),
+            (false, false, true, false),
         ] {
             let plan = call_share_plan(on, current, true, false, locked);
             let mut attempts = vec![];
@@ -294,8 +298,15 @@ mod tests {
 #[test]
 fn recorded_whisper_presses_and_routes() {
     let mut finger = WhisperFinger {
-        held: None, serial: 2, closing: false, joined: true, interrupted: false,
-        blocked: false, free: false, target: false, own: false,
+        held: None,
+        serial: 2,
+        closing: false,
+        joined: true,
+        interrupted: false,
+        blocked: false,
+        free: false,
+        target: false,
+        own: false,
     };
     let press = whisper_finger(finger.clone(), WhisperAction::Press, 0);
     assert_eq!(press.held, Some(3));
@@ -315,17 +326,18 @@ fn recorded_whisper_presses_and_routes() {
 #[test]
 fn room_order_policy_and_repair_checks() {
     let info = CallRoomUpdate {
-        put_out: false, closed: false, replaced: false,
+        put_out: false,
+        closed: false,
+        replaced: false,
         members: Some(vec!["y".into(), "x".into(), "y".into()]),
-        came: Some("z".into()), went: None,
+        came: Some("z".into()),
+        went: None,
     };
     let room = call_room_update(info, vec!["old".into()]).unwrap();
     assert_eq!(room.known, ["y", "x"]);
     assert_eq!(room.there, ["y", "x", "y"]);
     assert!(room.tell);
-    let reads = vec![CallPermission {
-        id: "sam".into(), refuse: Some(true), listen: Some(true), direct: None, volume: Some(0.0),
-    }];
+    let reads = vec![CallPermission { id: "sam".into(), refuse: Some(true), listen: Some(true), direct: None, volume: Some(0.0) }];
     let rights = call_policy(None, "me", true, reads.clone(), false, true).unwrap();
     assert_eq!(rights.listening, ["me", "sam"]);
     assert_eq!(rights.direct, ["sam"]);

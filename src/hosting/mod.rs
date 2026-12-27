@@ -277,9 +277,10 @@ mod tests {
         let data = Json::read(include_str!("../../vectors/host_lifecycle_v1.json")).unwrap();
         for row in data.get("setup").unwrap().list().unwrap() {
             let r = row.list().unwrap();
-            let drives = r[3].bool().unwrap().then(|| {
-                r[4].int().map(|free| HostCapacity { own: true, free, total: r[5].int().unwrap() }).into_iter().collect()
-            });
+            let drives = r[3]
+                .bool()
+                .unwrap()
+                .then(|| r[4].int().map(|free| HostCapacity { own: true, free, total: r[5].int().unwrap() }).into_iter().collect());
             let plan = hosting_prepare(HostSetup {
                 configured: r[0].bool().unwrap(),
                 elsewhere: r[1].bool().unwrap(),

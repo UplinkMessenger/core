@@ -1,13 +1,13 @@
 //! One device opening its records, then its connections. The same beginning is replayed after a failed turn.
+pub mod actions;
 pub mod audio;
 pub mod browser;
-pub mod window;
-pub mod actions;
 mod choices;
 mod handover;
 pub mod host;
 #[cfg(test)]
 mod tests;
+pub mod window;
 
 use crate::calls::Refusal;
 use crate::friends::outside::Routes;

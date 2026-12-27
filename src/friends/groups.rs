@@ -8,7 +8,6 @@
 //! name it first had, so that nothing is kept twice. Of a change to the group what goes is the group as it is then.
 use super::outside::{GroupMember, GroupRecord, NetSent, envelope, is_true, number, says, says_some, to_friend, to_friend_now};
 use super::{resend_after, texts};
-use crate::{calls, wire};
 use crate::chats::ChatState;
 use crate::crypto::random;
 use crate::files::{hex, is_hex};
@@ -21,6 +20,7 @@ use crate::running::{
 };
 use crate::text::units;
 use crate::time::DAY;
+use crate::{calls, wire};
 use std::collections::{BTreeMap, HashSet, VecDeque};
 
 wire! {
@@ -720,7 +720,6 @@ fn differences(before: &GroupRecord, now: &GroupRecord, who: &str) -> Vec<String
     lines
 }
 
-
 #[test]
 fn phone_records_keep_the_listed_address_apart_from_its_stand_in() {
     let old = Json::read(include_str!("../../vectors/groups_display_v1.json")).unwrap();
@@ -728,10 +727,14 @@ fn phone_records_keep_the_listed_address_apart_from_its_stand_in() {
         let [input, expected] = row.list().unwrap() else { panic!() };
         let g = phone_group_shown(&input.to_string()).unwrap();
         let admin = phone_group_admin(g.gone, g.members.iter().find(|it| it.me).map(|it| it.admin));
-        let members = g.members.into_iter().map(|m| {
-            let stand = phone_group_stand_in(&m.shown);
-            json!([m.id, m.key, m.address, m.shown, m.name, m.photo, m.me, m.admin, stand])
-        }).collect::<Vec<_>>();
+        let members = g
+            .members
+            .into_iter()
+            .map(|m| {
+                let stand = phone_group_stand_in(&m.shown);
+                json!([m.id, m.key, m.address, m.shown, m.name, m.photo, m.me, m.admin, stand])
+            })
+            .collect::<Vec<_>>();
         assert_eq!(json!([g.id, g.name, g.v, g.thread, g.gone, admin, members]), *expected);
     }
 }

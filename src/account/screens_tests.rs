@@ -43,16 +43,8 @@ fn a_backup_and_its_reminder() {
 
 #[test]
 fn desk_setup_waits_for_a_named_account_and_an_unobstructed_window() {
-    let due = EntrySetupState {
-        kept: "due",
-        computer: true,
-        browser: false,
-        named: true,
-        ended: false,
-        locked: false,
-        in_call: false,
-        current: true,
-    };
+    let due =
+        EntrySetupState { kept: "due", computer: true, browser: false, named: true, ended: false, locked: false, in_call: false, current: true };
     assert_eq!(entry_setup(EntrySetupState { kept: "", ..due }), "due");
     assert_eq!(entry_setup(EntrySetupState { kept: "", browser: true, ..due }), "");
     assert_eq!(entry_setup(EntrySetupState { named: false, ..due }), "");
@@ -83,17 +75,13 @@ fn welcome_preserves_names_and_only_greets_the_account_just_made() {
         match text(0) {
             "password" => {
                 let browser = !flag(1);
-                let attempt = entry_signup(WelcomeInput {
-                    typed: "maya", password_units: 10, referral: "", browser, store: false,
-                });
+                let attempt = entry_signup(WelcomeInput { typed: "maya", password_units: 10, referral: "", browser, store: false });
                 assert_eq!(entry_ask_password(browser), flag(2));
                 assert_eq!(attempt.password, text(3) == "password");
             }
             "name" => assert_eq!(entry_claimed_name(text(2), text(1)).as_deref(), row[3].str()),
             "callsign" => {
-                let state = WelcomeCallsign {
-                    made: flag(1), ended: flag(2), signed_in: flag(3), username: row[4].str(), claimed: text(5),
-                };
+                let state = WelcomeCallsign { made: flag(1), ended: flag(2), signed_in: flag(3), username: row[4].str(), claimed: text(5) };
                 assert_eq!(entry_callsign(state), flag(6));
             }
             "referral" => {

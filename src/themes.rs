@@ -1,7 +1,7 @@
 //! A custom look is four opaque RGB colours, a name in UTF-8 and an optional face.
-use crate::{calls, wire};
 use crate::patterns;
 use crate::text::{base64, units};
+use crate::{calls, wire};
 
 patterns! { CODE = r"GT[12][A-Za-z0-9_-]{18,80}"; }
 

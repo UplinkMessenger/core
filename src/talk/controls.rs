@@ -1,12 +1,12 @@
 //! Control traffic beside a call's music. The host holds platform handles, which are asynchronous.
-use super::{AudioSignal, AudioSignalKind};
 use super::music::{NoAdd, Queued, Song, State, Trouble, room_for, song_in};
-use std::hash::{DefaultHasher, Hash, Hasher};
+use super::{AudioSignal, AudioSignalKind};
 use crate::crypto::random;
 use crate::files::hex;
 use crate::json::Json;
 use crate::text::units;
 use crate::{calls, json, names, wire};
+use std::hash::{DefaultHasher, Hash, Hasher};
 
 const SECOND: i64 = 1_000_000; // microseconds, like DateTime.difference
 const WINDOW: i64 = 10 * SECOND;
@@ -109,15 +109,26 @@ impl AudioSignal {
 impl MusicControl {
     fn empty() -> Self {
         Self {
-            task: MusicTask::Ignore, add_song: None, ask_times: None, replace: false, state: None,
-            mark: None, description: None, candidate: None, relay: false, lossless: false,
-            slow: false, why: None,
+            task: MusicTask::Ignore,
+            add_song: None,
+            ask_times: None,
+            replace: false,
+            state: None,
+            mark: None,
+            description: None,
+            candidate: None,
+            relay: false,
+            lossless: false,
+            slow: false,
+            why: None,
         }
     }
     fn allow(&mut self, mut times: Vec<i64>, now: i64) -> bool {
         times.retain(|at| now.saturating_sub(*at) < WINDOW);
         let yes = times.len() < ASKS;
-        if yes { times.push(now); }
+        if yes {
+            times.push(now);
+        }
         self.ask_times = Some(times);
         yes
     }
@@ -136,7 +147,9 @@ fn clear(word: &str) -> &str {
 }
 
 pub(super) fn music_bar(enabled: bool, output: &str, headphones: bool, rate: i64) -> Option<String> {
-    if !enabled { return Some("off".into()); }
+    if !enabled {
+        return Some("off".into());
+    }
     match output {
         "none" => Some("sink".into()),
         "callHeadset" | "speakers" => Some(output.into()),
@@ -467,9 +480,9 @@ mod tests {
     #[test]
     fn packets_from_the_audio_devices() {
         use AudioSignalKind::*;
-        let send = |kind, screen, value: &str, relay| AudioSignal {
-            kind, screen, to: "sam".into(), mark: "42".into(), value: value.into(), relay,
-        }.packet().map(|p| p.to_string());
+        let send = |kind, screen, value: &str, relay| {
+            AudioSignal { kind, screen, to: "sam".into(), mark: "42".into(), value: value.into(), relay }.packet().map(|p| p.to_string())
+        };
         for (kind, screen, value, relay, expected) in [
             (Hello, false, "", false, r#"{"t":"mu","k":"hi"}"#),
             (Stop, false, "", false, r#"{"t":"mu","k":"stop"}"#),
@@ -477,8 +490,13 @@ mod tests {
             (Offer, false, "a", false, r#"{"t":"mu","k":"offer","to":"sam","l":"42","sdp":"a"}"#),
             (Offer, true, "a", true, r#"{"t":"ss","k":"offer","to":"sam","l":"42","sdp":"a","r":1}"#),
             (Answer, true, "b", false, r#"{"t":"ss","k":"ans","to":"sam","l":"42","sdp":"b"}"#),
-            (Candidate, true, r#"{"candidate":"c","sdpMid":null}"#, false,
-                r#"{"t":"ss","k":"ice","to":"sam","l":"42","c":{"candidate":"c","sdpMid":null}}"#),
+            (
+                Candidate,
+                true,
+                r#"{"candidate":"c","sdpMid":null}"#,
+                false,
+                r#"{"t":"ss","k":"ice","to":"sam","l":"42","c":{"candidate":"c","sdpMid":null}}"#,
+            ),
         ] {
             assert_eq!(send(kind, screen, value, relay).as_deref(), Some(expected));
         }
@@ -492,7 +510,9 @@ mod tests {
         assert_eq!(
             rows("refused"),
             [(false, true, true), (true, false, false), (true, true, false)]
-                .into_iter().map(|(s, i, r)| Json::from(music_refusal(s, i, r))).collect::<Vec<_>>(),
+                .into_iter()
+                .map(|(s, i, r)| Json::from(music_refusal(s, i, r)))
+                .collect::<Vec<_>>(),
         );
         for row in rows("volume") {
             let v = row.list().unwrap();
@@ -503,12 +523,24 @@ mod tests {
             let v = row.list().unwrap();
             let mut count = 0;
             for _ in 0..14 {
-                let answer = music_control(r#"{"k":"hi"}"#, MusicSender {
-                    me: "anna".into(), from: "sam".into(), dj: Some("anna".into()), mine: true, since: Some(0), speaker: true,
-                    now: v[0].int().unwrap()*1000, mark: None, times,
-                });
+                let answer = music_control(
+                    r#"{"k":"hi"}"#,
+                    MusicSender {
+                        me: "anna".into(),
+                        from: "sam".into(),
+                        dj: Some("anna".into()),
+                        mine: true,
+                        since: Some(0),
+                        speaker: true,
+                        now: v[0].int().unwrap() * 1000,
+                        mark: None,
+                        times,
+                    },
+                );
                 times = answer.ask_times.unwrap();
-                if answer.task == MusicTask::Tell { count += 1; }
+                if answer.task == MusicTask::Tell {
+                    count += 1;
+                }
             }
             assert_eq!(count, v[1].int().unwrap());
         }
@@ -521,25 +553,41 @@ mod tests {
             if let Some(plan) = music_link_plan(&packet.to_string(), previous, now, true, 1, true, true) {
                 previous = Some(now);
                 let mut line = String::from("offer sam");
-                if plan.relay { line.push_str(" by the relay"); }
-                if plan.channel { line.push_str(" with a channel"); }
+                if plan.relay {
+                    line.push_str(" by the relay");
+                }
+                if plan.channel {
+                    line.push_str(" with a channel");
+                }
                 lines.push(line);
             }
             assert_eq!(Json::from(lines), v[3]);
         }
         let mut check = MusicCheck { silent: 0, trouble: String::new() };
         for (i, word) in rows("silence").iter().enumerate() {
-            check = music_check(check.silent, &check.trouble, true, true, if i < 11 {0.0} else {0.0005});
+            check = music_check(check.silent, &check.trouble, true, true, if i < 11 { 0.0 } else { 0.0005 });
             assert_eq!(word.str(), Some(check.trouble.as_str()));
         }
     }
 
     #[test]
     fn recipient_mark_and_limits() {
-        let hear = |packet| music_control(packet, MusicSender {
-            me: "anna".into(), from: "sam".into(), dj: Some("sam".into()), mine: false, since: Some(0), speaker: true,
-            now: 10, mark: Some("link".into()), times: vec![],
-        });
+        let hear = |packet| {
+            music_control(
+                packet,
+                MusicSender {
+                    me: "anna".into(),
+                    from: "sam".into(),
+                    dj: Some("sam".into()),
+                    mine: false,
+                    since: Some(0),
+                    speaker: true,
+                    now: 10,
+                    mark: Some("link".into()),
+                    times: vec![],
+                },
+            )
+        };
         assert_eq!(hear(r#"{"k":"offer","to":"other","l":"link","sdp":"a"}"#).task, MusicTask::Ignore);
         assert_eq!(hear(r#"{"k":"ice","to":"anna","l":"old","c":{"candidate":"a"}}"#).task, MusicTask::Ignore);
         let c = hear(r#"{"k":"ice","to":"anna","l":"link","c":{"candidate":"a","sdpMLineIndex":8}}"#);
@@ -550,10 +598,23 @@ mod tests {
             assert_eq!(ask.wait, wait);
             assert_eq!(Json::read(&ask.packet).unwrap().get("ll"), None);
         }
-        let as_dj = |from: &str, now| music_control(r#"{"k":"state"}"#, MusicSender {
-            me: "b".into(), from: from.into(), dj: Some("b".into()), mine: true, since: Some(0), speaker: true,
-            now, mark: None, times: vec![],
-        }).task;
+        let as_dj = |from: &str, now| {
+            music_control(
+                r#"{"k":"state"}"#,
+                MusicSender {
+                    me: "b".into(),
+                    from: from.into(),
+                    dj: Some("b".into()),
+                    mine: true,
+                    since: Some(0),
+                    speaker: true,
+                    now,
+                    mark: None,
+                    times: vec![],
+                },
+            )
+            .task
+        };
         assert_eq!(as_dj("a", WINDOW - 1), MusicTask::Stop);
         assert_eq!(as_dj("a", WINDOW), MusicTask::Ignore);
         assert_eq!(as_dj("c", WINDOW - 1), MusicTask::Ignore);
@@ -566,9 +627,7 @@ mod tests {
 #[cfg(test)]
 #[test]
 fn queue_permissions_before_and_after_lookup() {
-    let mut access = MusicAccess {
-        here: true, on: true, dj: Some("dj".into()), speaker: false, grant: true,
-    };
+    let mut access = MusicAccess { here: true, on: true, dj: Some("dj".into()), speaker: false, grant: true };
     let pasted = "spotify:track:0123456789012345678901";
     assert_eq!(music_pick(access.clone(), pasted, vec![], "me").no, Some(MusicDenial::Role));
     access.grant = false;
@@ -597,9 +656,7 @@ fn recorded_share_retries_and_candidates() {
     assert_eq!(wants.take, ["a", "b", "c", "d"]);
     assert_eq!(wants.drop_links, ["e"]);
     assert_eq!(wants.gain, 0.2);
-    let input = ShareSender {
-        me: "sam".into(), member: true, source: true, link: Some("l".into()), ear: Some("e".into()),
-    };
+    let input = ShareSender { me: "sam".into(), member: true, source: true, link: Some("l".into()), ear: Some("e".into()) };
     let ice = r#"{"k":"ice","to":"sam","l":"e","c":{"candidate":"test","sdpMid":5,"sdpMLineIndex":8}}"#;
     let action = share_control(ice, input.clone()).unwrap();
     assert_eq!(action.task, ShareTask::Ear);
@@ -614,8 +671,12 @@ fn application_and_selected_transport() {
     assert_eq!(music_program(programs.to_vec()), Some(1));
     assert_eq!(music_program(vec!["Spotify.exe.lnk", "SpotifyAB.SpotifyMusic_!Spotify"]), None);
     let stat = |id: &str, kind: &str, pair: Option<&str>, local: Option<&str>, remote: Option<&str>, route: Option<&str>| MusicStat {
-        id: id.into(), kind: kind.into(), pair: pair.map(Into::into), local: local.map(Into::into),
-        remote: remote.map(Into::into), route: route.map(Into::into),
+        id: id.into(),
+        kind: kind.into(),
+        pair: pair.map(Into::into),
+        local: local.map(Into::into),
+        remote: remote.map(Into::into),
+        route: route.map(Into::into),
     };
     let mut reports = vec![
         stat("t", "transport", Some("p"), None, None, None),

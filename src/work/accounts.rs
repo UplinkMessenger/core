@@ -114,7 +114,13 @@ impl Accounts {
         }
         order.sort_by_key(|&i| {
             let a = &self.list[i];
-            if a.knows(&link.place) { 0 } else if opened == Some(&a.key) { 1 } else { 2 }
+            if a.knows(&link.place) {
+                0
+            } else if opened == Some(&a.key) {
+                1
+            } else {
+                2
+            }
         });
         Ok(order)
     }
@@ -169,17 +175,15 @@ wire! {
 
 /// Keep the initial account order for this one request even if another
 /// read updates the preferred account for this place in the meantime.
-fn attempt(order:Vec<u32>, error:Option<&str>, expired:Option<String>)->WorkAttempt {
-    let mut remaining=order.into_iter();
-    let index=remaining.next();
-    WorkAttempt{index,remaining:remaining.collect(),expired,error:error.filter(|_|index.is_none()).map(str::to_owned)}
+fn attempt(order: Vec<u32>, error: Option<&str>, expired: Option<String>) -> WorkAttempt {
+    let mut remaining = order.into_iter();
+    let index = remaining.next();
+    WorkAttempt { index, remaining: remaining.collect(), expired, error: error.filter(|_| index.is_none()).map(str::to_owned) }
 }
 
 impl Accounts {
     fn show(&self) -> WorkVault {
-        WorkVault {
-            version: self.version as i64, kept: self.saved().as_str().to_owned(), expired: self.expired.iter().cloned().collect(),
-        }
+        WorkVault { version: self.version as i64, kept: self.saved().as_str().to_owned(), expired: self.expired.iter().cloned().collect() }
     }
 
     fn change(&mut self, key: &str, add: Option<&str>) -> Option<()> {
@@ -187,7 +191,9 @@ impl Accounts {
             None => self.disconnected(key),
             Some(data) => {
                 let account = Account::read(&Json::read(data)?)?;
-                if account.key != key { return None; }
+                if account.key != key {
+                    return None;
+                }
                 self.connected(account);
             }
         }

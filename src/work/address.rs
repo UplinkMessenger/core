@@ -60,7 +60,9 @@ impl<'a> Address<'a> {
             let part = decode(part, false)?;
             match part.as_ref() {
                 "." => continue,
-                ".." => { path.pop(); }
+                ".." => {
+                    path.pop();
+                }
                 _ => path.push(part),
             }
         }

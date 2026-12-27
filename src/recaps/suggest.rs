@@ -2,9 +2,9 @@
 //! the device and by no model.
 use super::topics::{Ref, Topics, may_be_in};
 pub mod watch;
-use crate::{names, patterns};
 use crate::text::letters::is_word;
 use crate::text::{is_gap, small, units};
+use crate::{names, patterns};
 use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
 

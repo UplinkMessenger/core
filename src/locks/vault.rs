@@ -355,9 +355,7 @@ impl Vault {
     /// Only the outstanding request can fail this wait. A send callback may
     /// arrive after a reply and a subsequent refresh for the same friend.
     pub fn unsent(&mut self, to: &str, request: &str) {
-        if self.shown.as_ref().is_some_and(|it| {
-            it.friend == to && it.asked.as_ref().is_some_and(|(number, _, _)| number == request)
-        }) {
+        if self.shown.as_ref().is_some_and(|it| it.friend == to && it.asked.as_ref().is_some_and(|(number, _, _)| number == request)) {
             self.shut(Why::NoAnswer);
         }
     }

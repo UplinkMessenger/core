@@ -247,12 +247,7 @@ impl Message {
     /// Everything in it that a person reads, each on a line of its own: what the automod judges and what a moderator's
     /// approval of it covers. The SDK reads the same in this order.
     pub fn automod_text(&self) -> String {
-        review(
-            self.text.clone(),
-            self.poll.iter().flat_map(|it| it.options.clone()),
-            self.files.iter().map(|it| it.name.clone()),
-            &self.cards,
-        )
+        review(self.text.clone(), self.poll.iter().flat_map(|it| it.options.clone()), self.files.iter().map(|it| it.name.clone()), &self.cards)
     }
 
     /// The message with its files' small pictures let go of, the biggest first, until it goes in one packet. That is done

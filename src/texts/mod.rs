@@ -5,8 +5,8 @@ pub mod keys;
 pub mod local;
 pub mod mms;
 pub mod page;
-pub mod people;
 pub mod pdu;
+pub mod people;
 pub mod phone;
 pub mod replies;
 #[cfg(test)]

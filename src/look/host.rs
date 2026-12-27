@@ -298,7 +298,6 @@ mod tests {
         assert!(desk_profile_blank(" \u{feff} "));
         assert_eq!(desk_block(i64::MAX, Some(2), i64::MAX, 0), DeskBlock::Over);
     }
-
 }
 
 #[cfg(test)]
@@ -307,57 +306,64 @@ mod dispatch {
 
     #[test]
     fn own_account_methods_notice_clocks_and_vault_paths_match_the_host() {
-        let mut rows=include_str!("../../vectors/desktop_host_v2.txt").lines();
-        for keys in [false,true] {
+        let mut rows = include_str!("../../vectors/desktop_host_v2.txt").lines();
+        for keys in [false, true] {
             for _ in 0..17 {
-                let (method,expected)=rows.next().unwrap().split_once('=').unwrap();
-                assert_eq!(format!("{:?}",desk_own_method(method,keys)),expected);
+                let (method, expected) = rows.next().unwrap().split_once('=').unwrap();
+                assert_eq!(format!("{:?}", desk_own_method(method, keys)), expected);
             }
             for method in crate::pair::client::desk_own_identity().calls {
-                assert_ne!(desk_own_method(&method,keys),DeskOwnMethod::Pass);
+                assert_ne!(desk_own_method(&method, keys), DeskOwnMethod::Pass);
             }
         }
-        for existing in [false,true] {
-            for data in [r#"{"scalar":"a"}"#,r#"{"scalar":"a","chats":{}}"#] {
-                let plan=desk_adoption(data,existing).unwrap();
-                assert_eq!(plan.writes.iter().map(|s|format!("{s:?}")).collect::<Vec<_>>().join(","),rows.next().unwrap());
+        for existing in [false, true] {
+            for data in [r#"{"scalar":"a"}"#, r#"{"scalar":"a","chats":{}}"#] {
+                let plan = desk_adoption(data, existing).unwrap();
+                assert_eq!(plan.writes.iter().map(|s| format!("{s:?}")).collect::<Vec<_>>().join(","), rows.next().unwrap());
             }
         }
-        for code in [None,Some("unknown"),Some("keychain_unavailable")] {
-            for strict in [false,true] {
-                assert_eq!(format!("{:?}",desk_key_error(code,strict)),rows.next().unwrap());
+        for code in [None, Some("unknown"), Some("keychain_unavailable")] {
+            for strict in [false, true] {
+                assert_eq!(format!("{:?}", desk_key_error(code, strict)), rows.next().unwrap());
             }
         }
-        for media in [false,true] {
-            for ogg in [-1,24] {
-                for halt in [false,true] {
-                    let ops=crate::pair::voice::desk_voice_controls(media,ogg,halt);
-                    assert_eq!(ops.iter().map(|s|format!("{s:?}")).collect::<Vec<_>>().join(","),rows.next().unwrap());
+        for media in [false, true] {
+            for ogg in [-1, 24] {
+                for halt in [false, true] {
+                    let ops = crate::pair::voice::desk_voice_controls(media, ogg, halt);
+                    assert_eq!(ops.iter().map(|s| format!("{s:?}")).collect::<Vec<_>>().join(","), rows.next().unwrap());
                 }
             }
         }
-        let mut prior=None;
-        for (now,mention,preview,score) in [(5,false,true,true),(7,true,true,false),(1007,false,false,false),
-            (2005,false,false,true),(2006,true,true,false),(2007,true,true,false),(4005,false,true,false)] {
-            let next=desk_chime(prior,now,mention,preview,score);
-            let time=|t:Option<i64>|t.map_or_else(||"null".into(),|v|v.to_string());
-            assert_eq!(format!("{:?}|{}|{}",next.play,time(next.message),time(next.activity)),rows.next().unwrap());
-            prior=Some(next);
+        let mut prior = None;
+        for (now, mention, preview, score) in [
+            (5, false, true, true),
+            (7, true, true, false),
+            (1007, false, false, false),
+            (2005, false, false, true),
+            (2006, true, true, false),
+            (2007, true, true, false),
+            (4005, false, true, false),
+        ] {
+            let next = desk_chime(prior, now, mention, preview, score);
+            let time = |t: Option<i64>| t.map_or_else(|| "null".into(), |v| v.to_string());
+            assert_eq!(format!("{:?}|{}|{}", next.play, time(next.message), time(next.activity)), rows.next().unwrap());
+            prior = Some(next);
         }
-        let notice=desk_notice_body(vec!["one","**two**",""],true,"hidden");
-        assert_eq!(notice.body,"one\ntwo\nhidden");
-        assert_eq!(notice.latest,"hidden");
-        assert_eq!(desk_notice_body(vec!["sensitive"],false,"hidden").body,"hidden");
-        for local in [None,Some(""),Some("X:")] {
-            for roaming in [None,Some("Y:")] {
-                for account in ["a/b","ä📘",""] {
-                    let path=desk_vault_file(account,local,roaming,"tmp");
-                    assert_eq!(format!("{}|{}|{}",path.directory,path.path,path.temp),rows.next().unwrap());
+        let notice = desk_notice_body(vec!["one", "**two**", ""], true, "hidden");
+        assert_eq!(notice.body, "one\ntwo\nhidden");
+        assert_eq!(notice.latest, "hidden");
+        assert_eq!(desk_notice_body(vec!["sensitive"], false, "hidden").body, "hidden");
+        for local in [None, Some(""), Some("X:")] {
+            for roaming in [None, Some("Y:")] {
+                for account in ["a/b", "ä📘", ""] {
+                    let path = desk_vault_file(account, local, roaming, "tmp");
+                    assert_eq!(format!("{}|{}|{}", path.directory, path.path, path.temp), rows.next().unwrap());
                 }
             }
         }
-        let d=desk_vault_defaults();
-        assert_eq!(format!("{}|{}|{}|{}|{}",d.seconds,String::from_utf8(d.entropy).unwrap(),d.schema,d.attribute,d.probe),rows.next().unwrap());
+        let d = desk_vault_defaults();
+        assert_eq!(format!("{}|{}|{}|{}|{}", d.seconds, String::from_utf8(d.entropy).unwrap(), d.schema, d.attribute, d.probe), rows.next().unwrap());
         assert!(rows.next().is_none());
     }
 }

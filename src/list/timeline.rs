@@ -171,8 +171,7 @@ mod tests {
         assert_eq!(rail_fetch(9, true).wait, Some(100));
         assert!(rail_fetch(10, true).stop);
         assert_eq!(rail_fetch(8, false).tries, 0);
-        let fold =
-            rail_folds(vec![2, 3, 4], vec![false, true, false], vec![RailFoldRange { oldest: 2, newest: 0, held: Some(vec![4, 2]) }],vec![4]);
+        let fold = rail_folds(vec![2, 3, 4], vec![false, true, false], vec![RailFoldRange { oldest: 2, newest: 0, held: Some(vec![4, 2]) }], vec![4]);
         assert!(fold[0].retained);
         assert_eq!(fold[0].spoken, [2, 0]);
         assert_eq!(rail_unread(true, false, vec![false; 150]), 100);

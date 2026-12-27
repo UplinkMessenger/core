@@ -33,21 +33,23 @@ mod linked;
 mod list;
 mod locks;
 mod look;
-#[path = "settings/shortcuts.rs"]
-mod shortcuts;
 mod me;
 mod money;
 mod net;
 mod notes;
 mod notices;
-mod open_chat;
 mod office;
+mod open_chat;
 mod open_text;
 mod packets;
 mod packs;
-mod panels;
 mod pair;
+mod panels;
+#[path = "settings/shortcuts.rs"]
+mod shortcuts;
 pub use packs::command as plugin_command;
+#[path = "clone/page.rs"]
+mod copy_page;
 mod people;
 mod pictures;
 mod private_files;
@@ -56,10 +58,10 @@ mod recaps;
 mod recording;
 mod relays;
 mod running;
+mod screen_choices;
 pub mod search;
 mod settings;
 mod shared_files;
-mod screen_choices;
 mod sign_ins;
 mod signed;
 mod spaces;
@@ -67,17 +69,15 @@ mod start;
 mod strangers;
 mod talk;
 mod text;
-mod themes;
 mod texts;
+mod themes;
 mod time;
 pub mod update;
 mod work;
-#[path = "work/page.rs"]
-mod work_page;
-#[path = "clone/page.rs"]
-mod copy_page;
 #[path = "sign_ins/work_page.rs"]
 mod work_login;
+#[path = "work/page.rs"]
+mod work_page;
 
 /// Every part's calls. A new part is added here, and nowhere else.
 static PARTS: &[&[&[calls::Call]]] = &[

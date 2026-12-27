@@ -1006,9 +1006,7 @@ fn a_start_without_a_database_or_one_that_fails_cannot_mark_an_import() {
     });
 
     let text = left(9);
-    let start = |device: &mut Device| {
-        device.turn(|core| chats_begin(core, Some(&file), Some(&old), 0, Some(&text), None, false)).unwrap()
-    };
+    let start = |device: &mut Device| device.turn(|core| chats_begin(core, Some(&file), Some(&old), 0, Some(&text), None, false)).unwrap();
     OLD_FORM.set(OldForm::Not);
     let failed = start(&mut device);
     OLD_FORM.set(OldForm::Fits);

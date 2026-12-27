@@ -355,11 +355,7 @@ impl Installed {
 
     pub(super) fn review_problem(&self, id: &str, sha256: &str) -> Option<&'static str> {
         let key = (id.into(), sha256.into());
-        if self.revoked.contains(&key) {
-            Some("revoked")
-        } else {
-            self.pending.contains_key(&key).then_some("untrusted_key")
-        }
+        if self.revoked.contains(&key) { Some("revoked") } else { self.pending.contains_key(&key).then_some("untrusted_key") }
     }
     /// Why a copy may not be used, in the reviewer's words.
     pub fn revocation(&self, id: &str, sha256: &str) -> Option<&Revocation> {
@@ -668,7 +664,8 @@ impl Installed {
                 if one.problem != Some("revoked") || self.is_revoked(&one.id, &one.sha256) {
                     continue;
                 }
-                let issue = one.file_problem
+                let issue = one
+                    .file_problem
                     .or_else(|| (!one.approval.as_ref().is_some_and(|it| it.is_by(&self.trusted))).then_some("untrusted_key"))
                     .or_else(|| self.room(one.pack.as_ref()?, "").err());
                 self.store[at].problem = issue;

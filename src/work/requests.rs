@@ -2,10 +2,10 @@
 //! live on the device. A grant passes directly to the oldest waiting handle.
 mod flow;
 
-use flow::{WorkCursor, WorkPlan, WorkReceived, WorkTarget};
 use crate::text::units;
 use crate::time::{MINUTE, SECOND};
 use crate::{calls, wire};
+use flow::{WorkCursor, WorkPlan, WorkReceived, WorkTarget};
 
 const JSON_TYPE: &str = "application/json";
 

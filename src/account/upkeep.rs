@@ -322,7 +322,10 @@ mod tests {
         let mut here = ProfileHost { browser: false, push: true, custom: false, store: true };
         assert_eq!(account_profile_effects(AccountProfileTask::Stop, here.clone()), [ReleasePush, Shutdown, FinishCircles]);
         assert_eq!(account_profile_effects(AccountProfileTask::Wipe, here.clone()), [WipeFiles, LeaveNetworks, EraseFolders]);
-        assert_eq!(account_profile_effects(AccountProfileTask::Forget, here.clone()), [StopCircles, Removal, First, ForgetFriends, Last, SaveFriends]);
+        assert_eq!(
+            account_profile_effects(AccountProfileTask::Forget, here.clone()),
+            [StopCircles, Removal, First, ForgetFriends, Last, SaveFriends]
+        );
         assert_eq!(account_profile_effects(AccountProfileTask::Apply, here.clone()), [Prepare, First, StopCircles, Last, SaveFriends]);
         assert_eq!(account_profile_effects(AccountProfileTask::Take, here.clone()), [JoinFriends, JoinCircles, CatchUp]);
         here.browser = true;

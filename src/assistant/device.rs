@@ -390,11 +390,11 @@ mod tests {
         assert!(!assistant_pinned("0"));
         assert!(assistant_set_pin(Claude, "codex", true, true).is_none());
         assert!(assistant_set_pin(Claude, "claude", false, true).unwrap().retire);
-        assert!(!assistant_can_attach(Local,true,Some(true)));
-        let all = super::super::host::assistant_view("focus","all");
+        assert!(!assistant_can_attach(Local, true, Some(true)));
+        let all = super::super::host::assistant_view("focus", "all");
         assert!(all.visible.contains(&None));
         assert!(!all.visible.contains(&Some(TaskView::Archived)));
-        let work = super::super::host::assistant_view("focus","working");
+        let work = super::super::host::assistant_view("focus", "working");
         assert_eq!(work.visible, [Some(TaskView::Working)]);
     }
     #[test]

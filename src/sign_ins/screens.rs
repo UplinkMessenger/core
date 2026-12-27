@@ -1,6 +1,6 @@
 //! Decisions a sign-in window makes. The host owns text controllers, navigation and opening other apps.
-use crate::{calls, names, wire};
 use crate::text::units;
+use crate::{calls, names, wire};
 
 names! {
     pub enum LoginWay { Code, Page, Browser }
@@ -257,9 +257,19 @@ mod tests {
     #[test]
     fn input_and_pairing() {
         let mut fields = LoginFields {
-            busy: false, complete: false, got: true, pasted: true, synced: true,
-            ready: false, workspaces: false, agreed: true, method: LoginWay::Page,
-            alone: false, from_computer: true, computer: false, extension_available: true,
+            busy: false,
+            complete: false,
+            got: true,
+            pasted: true,
+            synced: true,
+            ready: false,
+            workspaces: false,
+            agreed: true,
+            method: LoginWay::Page,
+            alone: false,
+            from_computer: true,
+            computer: false,
+            extension_available: true,
         };
         let incomplete = login_form(fields.clone());
         assert!(!incomplete.finish && !incomplete.paste && !incomplete.use_synced);

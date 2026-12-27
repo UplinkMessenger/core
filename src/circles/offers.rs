@@ -81,11 +81,14 @@ pub(super) fn circle_offer_shares(limits: HostingLimits, chosen: Vec<&str>, room
     let saved: BTreeMap<_, _> = limits.shares.into_iter().map(|s| (s.room, s.weight)).collect();
     let keys = chosen.into_iter().chain(limits.public.then_some("public")).collect::<Vec<_>>();
     let weights = keys.iter().map(|key| saved.get(*key).copied().unwrap_or(1)).collect();
-    let shares = keys.into_iter().zip(hosting_budget(limits.disk, weights).shares).collect::<BTreeMap<_,_>>();
-    rooms.into_iter().map(|room| {
-        let disk = shares.get(room.as_str()).copied();
-        CircleHostShare {room, disk: disk.unwrap_or_default(), chosen: disk.is_some()}
-    }).collect()
+    let shares = keys.into_iter().zip(hosting_budget(limits.disk, weights).shares).collect::<BTreeMap<_, _>>();
+    rooms
+        .into_iter()
+        .map(|room| {
+            let disk = shares.get(room.as_str()).copied();
+            CircleHostShare { room, disk: disk.unwrap_or_default(), chosen: disk.is_some() }
+        })
+        .collect()
 }
 
 calls! {

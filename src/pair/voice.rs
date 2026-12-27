@@ -351,55 +351,72 @@ mod recorder {
 
     #[test]
     fn linux_tool_fallback_and_clip_choice_follow_the_old_recordings() {
-        use DeskRecorderResult::*;
         use DeskRecorderAction::*;
-        let mut rows=include_str!("../../vectors/desktop_recorder_v1.txt").lines();
-        for list in ["","x","ss","ese","sse","xse","eex","xsxx"] {
-            let mut plan=desk_recorder(list.len() as u32,0,Begin,345);
-            let mut trace=vec![];
+        use DeskRecorderResult::*;
+        let mut rows = include_str!("../../vectors/desktop_recorder_v1.txt").lines();
+        for list in ["", "x", "ss", "ese", "sse", "xse", "eex", "xsxx"] {
+            let mut plan = desk_recorder(list.len() as u32, 0, Begin, 345);
+            let mut trace = vec![];
             loop {
-                let i=plan.index;
+                let i = plan.index;
                 match plan.action {
-                    Start=>trace.push(format!("start{i}")),
-                    Keep=>{trace.push(format!("using{i}"));break;}
-                    Missing=>{trace.push("missing".into());break;}
-                    Failed=>{trace.push("failed".into());break;}
+                    Start => trace.push(format!("start{i}")),
+                    Keep => {
+                        trace.push(format!("using{i}"));
+                        break;
+                    }
+                    Missing => {
+                        trace.push("missing".into());
+                        break;
+                    }
+                    Failed => {
+                        trace.push("failed".into());
+                        break;
+                    }
                 }
-                let outcome=match list.as_bytes()[i as usize] {b'x'=>SpawnFailed,b'e'=>Exited,_=>Running};
-                plan=desk_recorder(list.len() as u32,i,outcome,345);
-                if plan.discard {trace.push(format!("remove{i}"))}
+                let outcome = match list.as_bytes()[i as usize] {
+                    b'x' => SpawnFailed,
+                    b'e' => Exited,
+                    _ => Running,
+                };
+                plan = desk_recorder(list.len() as u32, i, outcome, 345);
+                if plan.discard {
+                    trace.push(format!("remove{i}"))
+                }
             }
-            assert_eq!(trace.join(","),rows.next().unwrap());
+            assert_eq!(trace.join(","), rows.next().unwrap());
         }
-        for status in [0,1,-1] {
-            for bytes in [None,Some(0),Some(1)] {
-                let format=desk_clip_source(status,bytes);
-                assert_eq!(format!("{format:?}").to_uppercase(),rows.next().unwrap());
+        for status in [0, 1, -1] {
+            for bytes in [None, Some(0), Some(1)] {
+                let format = desk_clip_source(status, bytes);
+                assert_eq!(format!("{format:?}").to_uppercase(), rows.next().unwrap());
             }
         }
-        for ok in [false,true] {
-            for denied in [false,true] {
-                for own in [None,Some(-1),Some(45),Some(99)] {
-                    let start=desk_mic_start(ok,denied,60,own);
-                    let result=match start.seconds {
-                        Some(n)=>format!("seconds={n}"),None if start.denied=>"denied".into(),None=>"error".into()
+        for ok in [false, true] {
+            for denied in [false, true] {
+                for own in [None, Some(-1), Some(45), Some(99)] {
+                    let start = desk_mic_start(ok, denied, 60, own);
+                    let result = match start.seconds {
+                        Some(n) => format!("seconds={n}"),
+                        None if start.denied => "denied".into(),
+                        None => "error".into(),
                     };
-                    assert_eq!(result,rows.next().unwrap());
+                    assert_eq!(result, rows.next().unwrap());
                 }
             }
         }
-        for preview in [false,true] {
-            for repeat in [false,true] {
-                let plan=desk_sound_plan("root","bell",0.75,preview,repeat);
-                assert_eq!(plan.bundled,"root/data/flutter_assets/assets/sounds/bell.wav");
-                assert_eq!(format!("{} {} {:.1}",plan.manage,plan.repeat,plan.volume),rows.next().unwrap());
+        for preview in [false, true] {
+            for repeat in [false, true] {
+                let plan = desk_sound_plan("root", "bell", 0.75, preview, repeat);
+                assert_eq!(plan.bundled, "root/data/flutter_assets/assets/sounds/bell.wav");
+                assert_eq!(format!("{} {} {:.1}", plan.manage, plan.repeat, plan.volume), rows.next().unwrap());
             }
         }
-        let config=desk_voice_config();
-        let first=desk_recorder(2,0,Begin,345);
-        assert!(desk_encoding("r",None).is_none());
-        let encode=desk_encoding("r",Some("ffmpeg")).unwrap();
-        assert_eq!(format!("{}|{}|{}|{}|{}",config.settle,config.interrupt,first.name,encode.input,encode.output),rows.next().unwrap());
+        let config = desk_voice_config();
+        let first = desk_recorder(2, 0, Begin, 345);
+        assert!(desk_encoding("r", None).is_none());
+        let encode = desk_encoding("r", Some("ffmpeg")).unwrap();
+        assert_eq!(format!("{}|{}|{}|{}|{}", config.settle, config.interrupt, first.name, encode.input, encode.output), rows.next().unwrap());
         assert!(rows.next().is_none());
     }
 }

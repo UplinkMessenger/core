@@ -1,7 +1,10 @@
 //! The network's choices, which routes to start, and what the device keeps of their use.
 use super::{
+    NetDevice,
     board::{self, RouteUsed},
-    NetDevice, direct, links, own::OwnHow, visits,
+    direct, links,
+    own::OwnHow,
+    visits,
 };
 use crate::crypto::{derive, random, seal};
 use crate::files::{hex, is_hex};
@@ -446,7 +449,9 @@ fn flag(name: &str, on: bool) -> Kept {
 fn membership(held: &mut Vec<String>, id: &str, yes: bool) -> bool {
     match (yes, held.iter().position(|s| s == id)) {
         (true, None) => held.push(id.into()),
-        (false, Some(index)) => { held.remove(index); }
+        (false, Some(index)) => {
+            held.remove(index);
+        }
         _ => return false,
     }
     true
@@ -643,11 +648,11 @@ fn places(core: &mut Core) {
         }
         core.net.start.asking = 0;
         let Some(list) = list else { return };
-        let grants = list.circles.into_iter().flat_map(|circle| {
-            circle.relays.into_iter().map(move |r| MapRelayGrant {
-                name: r.name, addr: r.address, circle: circle.name.clone(),
-            })
-        }).collect();
+        let grants = list
+            .circles
+            .into_iter()
+            .flat_map(|circle| circle.relays.into_iter().map(move |r| MapRelayGrant { name: r.name, addr: r.address, circle: circle.name.clone() }))
+            .collect();
         let grants = circle_map_grants(grants);
         let seen: BTreeSet<_> = grants.iter().map(|g| g.name.clone()).collect();
         for mut grant in grants {
@@ -764,13 +769,12 @@ mod tests {
         let recorded = Json::read(include_str!("../../vectors/net_startup_v1.json")).unwrap();
         for row in recorded.get("startup").unwrap().list().unwrap() {
             let [wanted, now, lan, enabled, made, contacts, off] = row.list().unwrap() else { panic!() };
-            let hardware = NetworkHardware {
-                direct_default: now.bool().unwrap(), direct: true, lan: lan.bool().unwrap(), tunnel: false, vpn: false,
-            };
+            let hardware = NetworkHardware { direct_default: now.bool().unwrap(), direct: true, lan: lan.bool().unwrap(), tunnel: false, vpn: false };
             let choices = network_choices(
-                vec![Kept { name: "net_off".into(), value: "sms".into() }, Kept {
-                    name: LAN.into(), value: if enabled.bool().unwrap() { "on" } else { "off" }.into(),
-                }],
+                vec![
+                    Kept { name: "net_off".into(), value: "sms".into() },
+                    Kept { name: LAN.into(), value: if enabled.bool().unwrap() { "on" } else { "off" }.into() },
+                ],
                 "home",
                 hardware,
             );
@@ -813,9 +817,11 @@ mod tests {
         }
         for step in group("account") {
             let [count, locked, pq, keys] = step.list().unwrap() else { panic!() };
-            let devices = [("d", 10, false), ("e", 12, true), ("d", 18, false)].into_iter()
+            let devices = [("d", 10, false), ("e", 12, true), ("d", 18, false)]
+                .into_iter()
                 .take(count.int().unwrap() as usize)
-                .map(|(device, made, wants_pq)| NetDevice { device: device.into(), made, wants_pq }).collect();
+                .map(|(device, made, wants_pq)| NetDevice { device: device.into(), made, wants_pq })
+                .collect();
             let snapshot = network_siblings(devices, locked.bool().unwrap());
             assert_eq!(Some(snapshot.pq), pq.bool());
             let seen = snapshot.keys.map(|all| Map(all.into_iter().map(|d| (d.device, d.made.into())).collect()));
@@ -836,10 +842,19 @@ mod tests {
     fn only_the_relay_with_no_peers() {
         let mut core = Core::default();
         let wants = network_want(vec![], "test", true).unwrap();
-        let plan = network_plan(&mut core, NetworkPlanInput {
-            on: false, hosting: false, direct: true, wants, routes: vec!["hub".into(), "p2p".into()],
-            disabled: vec![], peers: vec![], watch: vec![],
-        });
+        let plan = network_plan(
+            &mut core,
+            NetworkPlanInput {
+                on: false,
+                hosting: false,
+                direct: true,
+                wants,
+                routes: vec!["hub".into(), "p2p".into()],
+                disabled: vec![],
+                peers: vec![],
+                watch: vec![],
+            },
+        );
         assert_eq!(plan.active, [true, false]);
         let kept = vec![Kept { name: "net_off".into(), value: "p2p,sms,lan".into() }, Kept { name: "net_direct".into(), value: "on".into() }];
         let hardware = |tunnel| NetworkHardware { direct_default: true, direct: true, lan: false, tunnel, vpn: false };
@@ -853,24 +868,26 @@ mod tests {
         for (i, relay) in [None, Some("remote"), Some("local")].into_iter().enumerate() {
             for (j, hop) in [None, Some("other"), Some("requested")].into_iter().enumerate() {
                 let path = network_hosted_path(relay, Some("local"), hop == Some("requested"));
-                assert_eq!(recorded["path"][3*i+j], format!("{path:?}").to_lowercase());
+                assert_eq!(recorded["path"][3 * i + j], format!("{path:?}").to_lowercase());
             }
         }
         for (i, n) in [0, 31, 32, 33].into_iter().enumerate() {
             for (j, node) in ["", "known"].into_iter().enumerate() {
-                assert_eq!(recorded["read"][2*i+j], network_check_node(&"a".repeat(n), node));
+                assert_eq!(recorded["read"][2 * i + j], network_check_node(&"a".repeat(n), node));
             }
         }
         let visitor = network_pass_text("foreign", "given");
         for i in 0..4 {
             let answer = network_pass_source(&visitor, if i & 1 != 0 { "foreign" } else { "another" }, i & 2 != 0);
-            if answer.local { assert!(answer.given.is_none()); }
+            if answer.local {
+                assert!(answer.given.is_none());
+            }
             let pass = if answer.local { Some("here") } else { answer.given.as_deref() };
             assert_eq!(recorded["pass"][i], serde_json::json!(pass));
         }
         for (i, place) in ["", "usb", "away"].into_iter().enumerate() {
-            assert_eq!(recorded["radio"][2*i], network_radio_enable(place, false));
-            assert_eq!(recorded["radio"][2*i+1], network_radio_enable(place, true));
+            assert_eq!(recorded["radio"][2 * i], network_radio_enable(place, false));
+            assert_eq!(recorded["radio"][2 * i + 1], network_radio_enable(place, true));
         }
     }
     #[test]

@@ -3,18 +3,18 @@ use crate::talk::Channel;
 use crate::{calls, names, wire};
 use std::collections::BTreeSet;
 mod lease;
-use lease::*;
 use super::list::SpaceTime;
+use lease::*;
 mod rights;
 use rights::*;
 mod keys;
-use keys::*;
 use super::room::RoomKey;
+use keys::*;
 mod watch;
 use watch::*;
 mod floor;
-use floor::*;
 use crate::talk::floor::{FloorGroup, FloorGuest, FloorPlace, FloorPoint};
+use floor::*;
 
 names! {
     pub enum SpaceDelivery { Ignore, Remote, Friend, Group }
@@ -206,21 +206,39 @@ mod tests {
     fn join_order_and_membership() {
         let answers = ["no_relay", "no_voice", "no_voice"];
         for (i, kind) in [SpaceKind::Open, SpaceKind::Text, SpaceKind::Files].into_iter().enumerate() {
-            let channel = Channel { kind, group: None, ..Channel::of_group("id","old") };
-            let join = space_join(SpaceJoinRequest { channel, room:"room", active:None, joining:None, available:true,
-                via:None, connected:i > 0, allowed:true, out:false });
+            let channel = Channel { kind, group: None, ..Channel::of_group("id", "old") };
+            let join = space_join(SpaceJoinRequest {
+                channel,
+                room: "room",
+                active: None,
+                joining: None,
+                available: true,
+                via: None,
+                connected: i > 0,
+                allowed: true,
+                out: false,
+            });
             assert_eq!(join.refused.as_deref(), Some(answers[i]));
         }
         let channel = Channel::of_group("discord:room", "Discord");
-        let request = SpaceJoinRequest { channel, room:"room", active:None, joining:None, available:true,
-            via:None, connected:true, allowed:true, out:false };
+        let request = SpaceJoinRequest {
+            channel,
+            room: "room",
+            active: None,
+            joining: None,
+            available: true,
+            via: None,
+            connected: true,
+            allowed: true,
+            out: false,
+        };
         assert_eq!(space_join(request.clone()).refused.as_deref(), Some("discord_route"));
-        assert!(space_join(SpaceJoinRequest { joining:Some("room"), available:false, connected:false, allowed:false, ..request }).duplicate);
+        assert!(space_join(SpaceJoinRequest { joining: Some("room"), available: false, connected: false, allowed: false, ..request }).duplicate);
         assert_eq!(space_delivery(Some("ring"), true, true, false), SpaceDelivery::Ignore);
         assert_eq!(space_delivery(Some("ring"), true, true, true), SpaceDelivery::Group);
         assert_eq!(space_delivery(Some("rcs"), false, false, false), SpaceDelivery::Remote);
         let hearing = space_hearing(vec!["a".into(), "b".into()], vec!["a".into()], vec!["b".into()], true, false, true, false);
-        assert_eq!(hearing.muted, vec!["a","b"]);
+        assert_eq!(hearing.muted, vec!["a", "b"]);
         assert!(hearing.no_video && !hearing.quiet);
     }
 

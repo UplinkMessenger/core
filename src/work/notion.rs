@@ -31,13 +31,15 @@ fn read(row: &Json, url: &str, board: bool) -> WorkNotionRow {
     let title = if board {
         plain(row, "title")
     } else {
-        properties(row).iter().filter(|(_, v)| v.get_str("type") == Some("title"))
-            .map(|(_, p)| plain(p, "title")).find(|s| !s.is_empty()).unwrap_or_default()
+        properties(row)
+            .iter()
+            .filter(|(_, v)| v.get_str("type") == Some("title"))
+            .map(|(_, p)| plain(p, "title"))
+            .find(|s| !s.is_empty())
+            .unwrap_or_default()
     };
     let icon = row.get("icon").filter(|p| p.get_str("type") == Some("emoji")).and_then(|p| p.get_text("emoji"));
-    WorkNotionRow {
-        icon, url: row.get_str("url").unwrap_or(url).to_owned(), title: if title.is_empty() { "Untitled".into() } else { title },
-    }
+    WorkNotionRow { icon, url: row.get_str("url").unwrap_or(url).to_owned(), title: if title.is_empty() { "Untitled".into() } else { title } }
 }
 
 fn fact(name: &str, prop: &Json) -> Option<WorkNotionFact> {
@@ -52,13 +54,20 @@ fn fact(name: &str, prop: &Json) -> Option<WorkNotionFact> {
         "people" | "multi_select" => {
             let n = if kind == "people" { 3 } else { 4 };
             let names = field.list()?.iter().filter_map(|item| item.get_str("name")).take(n).collect::<Vec<_>>();
-            if names.is_empty() { return None; }
+            if names.is_empty() {
+                return None;
+            }
             names.join(", ")
         }
         "date" => {
             let start = units::start(field.get_str("start")?, 10);
-            if let Some(end) = field.get_str("end") { format!("{start} to {}", units::start(end, 10)) }
-            else if start.is_empty() { return None; } else { start }
+            if let Some(end) = field.get_str("end") {
+                format!("{start} to {}", units::start(end, 10))
+            } else if start.is_empty() {
+                return None;
+            } else {
+                start
+            }
         }
         "checkbox" if field == &Json::Bool(true) => "Yes".into(),
         "number" if field.real().is_some() => field.to_string(),
@@ -75,8 +84,12 @@ fn page(row: &Json, url: &str, blocks: &Json) -> WorkNotionCard {
     for block in list(blocks, "results") {
         let Some(part) = block.get_str("type").and_then(|kind| block.get(kind)) else { continue };
         let line = plain(part, "rich_text");
-        if line.is_empty() { continue; }
-        if !excerpt.is_empty() { excerpt.push(' '); }
+        if line.is_empty() {
+            continue;
+        }
+        if !excerpt.is_empty() {
+            excerpt.push(' ');
+        }
         excerpt.push_str(&line);
         if units::length(&excerpt) > 280 {
             excerpt = format!("{}…", units::start(&excerpt, 277).trim_end_matches(crate::text::is_gap));
@@ -98,9 +111,14 @@ fn board(db: &Json, url: &str, result: &Json) -> WorkNotionCard {
         let name = value.and_then(|v| v.get(v.get_str("type")?)?.get_str("name"));
         let page = read(row, url, false);
         if let Some(name) = name {
-            if let Some(group) = groups.iter_mut().find(|g| g.name == name) { group.rows.push(page); }
-            else { groups.push(WorkNotionColumn { name: name.into(), colour: None, rows: vec![page] }); }
-        } else { loose.push(page); }
+            if let Some(group) = groups.iter_mut().find(|g| g.name == name) {
+                group.rows.push(page);
+            } else {
+                groups.push(WorkNotionColumn { name: name.into(), colour: None, rows: vec![page] });
+            }
+        } else {
+            loose.push(page);
+        }
     }
     let mut columns = vec![];
     if let Some((_, options)) = column {
@@ -118,14 +136,22 @@ fn board(db: &Json, url: &str, result: &Json) -> WorkNotionCard {
         columns.push(WorkNotionColumn { name, colour: None, rows: loose });
     }
     WorkNotionCard {
-        page: read(db, url, true), facts: vec![], excerpt: String::new(), columns: Some(columns), by: column.map(|(name, _)| name.clone()),
+        page: read(db, url, true),
+        facts: vec![],
+        excerpt: String::new(),
+        columns: Some(columns),
+        by: column.map(|(name, _)| name.clone()),
         more: result.get("has_more") == Some(&Json::Bool(true)),
     }
 }
 
-pub(super) fn work_priority(value: &str) -> String { cards::importance(value).into() }
+pub(super) fn work_priority(value: &str) -> String {
+    cards::importance(value).into()
+}
 
-pub(super) fn work_field_is(name: &str, what: &str) -> bool { cards::field(name, what) }
+pub(super) fn work_field_is(name: &str, what: &str) -> bool {
+    cards::field(name, what)
+}
 
 calls! {
     now {

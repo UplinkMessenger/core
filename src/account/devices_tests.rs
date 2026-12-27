@@ -271,7 +271,6 @@ fn answers_nobody_honest_gives_do_no_harm() {
     }
 }
 
-
 #[test]
 fn an_earlier_device_number_survives_the_relay_round_trip() {
     use super::roster::{RosterHere, RosterState, roster_check};

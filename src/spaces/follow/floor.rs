@@ -23,20 +23,26 @@ wire! {
     pub struct SpaceVisitors { pub arrived: bool, pub left: Vec<String> }
     pub struct SpaceFloorNews { pub place: Option<FloorPlace>, pub groups: Option<String> }
 }
-fn zero() -> FloorPoint { FloorPoint { x: 0.0, y: 0.0 } }
+fn zero() -> FloorPoint {
+    FloorPoint { x: 0.0, y: 0.0 }
+}
 
 pub(super) fn arrive(angle: f64, range: f64) -> SpaceMotion {
     let a = angle * std::f64::consts::TAU;
     let d = 40.0 + range * 110.0;
     let center = FloorPoint::center();
     let at = FloorPoint { x: center.x + a.cos() * d, y: center.y + a.sin() * d };
-    SpaceMotion {
-        me: FloorPlace { at, facing: 0.0, walking: false },
-        way: zero(), target: None, stepped: None, said: None, tick_ms: None,
-    }
+    SpaceMotion { me: FloorPlace { at, facing: 0.0, walking: false }, way: zero(), target: None, stepped: None, said: None, tick_ms: None }
 }
 
-pub(super) fn move_on(mut motion: SpaceMotion, event: SpaceStep, point: Option<FloorPoint>, seconds: Option<f64>, now: i64, joined: bool) -> SpaceMotionPlan {
+pub(super) fn move_on(
+    mut motion: SpaceMotion,
+    event: SpaceStep,
+    point: Option<FloorPoint>,
+    seconds: Option<f64>,
+    now: i64,
+    joined: bool,
+) -> SpaceMotionPlan {
     let mut settle = false;
     let mut send = event == SpaceStep::Beat;
     let mut notify = false;
@@ -44,7 +50,9 @@ pub(super) fn move_on(mut motion: SpaceMotion, event: SpaceStep, point: Option<F
         SpaceStep::Head => {
             let p = point.unwrap_or_else(zero);
             let len = (p.x * p.x + p.y * p.y).sqrt();
-            motion.way = if len == 0.0 { zero() } else {
+            motion.way = if len == 0.0 {
+                zero()
+            } else {
                 motion.target = None;
                 FloorPoint { x: p.x / len, y: p.y / len }
             };
@@ -59,7 +67,9 @@ pub(super) fn move_on(mut motion: SpaceMotion, event: SpaceStep, point: Option<F
             motion.stepped = Some(now);
             if dt > 0.0 {
                 motion.me = floor_walk(motion.me.at, motion.me.facing, motion.way.clone(), motion.target.clone(), dt);
-                if !motion.me.walking { motion.target = None; }
+                if !motion.me.walking {
+                    motion.target = None;
+                }
                 settle = true;
                 send = motion.said.is_none_or(|at| now.saturating_sub(at) >= 100_000);
                 notify = true;
@@ -81,7 +91,8 @@ pub(super) fn move_on(mut motion: SpaceMotion, event: SpaceStep, point: Option<F
         let p = &motion.me;
         json!({"t":"os", "x":p.at.x.round() as i64,"y":p.at.y.round() as i64,
                "d":(p.facing * 180.0 / std::f64::consts::PI).round() as i64})
-            .and("w", p.walking.then_some(1_i64)).to_string()
+        .and("w", p.walking.then_some(1_i64))
+        .to_string()
     });
     SpaceMotionPlan { motion, packet, settle, notify }
 }
@@ -89,7 +100,9 @@ pub(super) fn move_on(mut motion: SpaceMotion, event: SpaceStep, point: Option<F
 pub(super) fn edit(action: SpaceGroupEdit, old: Option<FloorGroup>, count: u32, at: FloorPoint, name: &str, now: i64) -> Option<FloorGroup> {
     let words = || Some(floor_name(name)).filter(|n| !n.is_empty());
     if action == SpaceGroupEdit::Add {
-        if !floor_can_add_group(count) { return None; }
+        if !floor_can_add_group(count) {
+            return None;
+        }
         let name = words()?;
         let bytes = crate::crypto::random::<6>();
         let hue = HUES[usize::from(u16::from_be_bytes([bytes[0], bytes[1]])) % HUES.len()].into();
@@ -108,7 +121,8 @@ pub(super) fn edit(action: SpaceGroupEdit, old: Option<FloorGroup>, count: u32, 
 
 pub(super) fn group(g: &FloorGroup) -> Json {
     json!({"i":g.id.as_str(),"n":g.name.as_str(),"x":g.at.x.round() as i64,
-           "y":g.at.y.round() as i64,"h":g.hue.as_str(),"at":g.changed}).and("gone", g.gone.then_some(1_i64))
+           "y":g.at.y.round() as i64,"h":g.hue.as_str(),"at":g.changed})
+    .and("gone", g.gone.then_some(1_i64))
 }
 
 pub(super) fn groups(items: Vec<FloorGroup>, packet: bool) -> String {
@@ -138,15 +152,17 @@ pub(super) fn visitors(known: Vec<String>, present: Vec<String>) -> SpaceVisitor
 pub(super) fn mix(groups: Vec<FloorGroup>, guests: Vec<FloorGuest>, previous: Vec<SpaceFloorLevel>) -> SpaceFloorMix {
     let room = floor_room(groups, guests);
     let counts = room.groups.iter().map(|g| room.guests.iter().filter(|p| p.group.as_ref() == Some(&g.id)).count() as u32).collect();
-    let mut old: BTreeMap<_,_> = previous.iter().map(|p| (p.id.as_str(),p.gain)).collect();
+    let mut old: BTreeMap<_, _> = previous.iter().map(|p| (p.id.as_str(), p.gain)).collect();
     let mut levels = Vec::new();
     let mut apply = Vec::new();
     for guest in room.guests.iter().skip(1) {
         let g = guest.gain;
         let had = old.remove(guest.id.as_str());
-        let same = had.filter(|v| *v == g || (g != 0.0 && g != 1.0 && (*v-g).abs() < 0.01));
+        let same = had.filter(|v| *v == g || (g != 0.0 && g != 1.0 && (*v - g).abs() < 0.01));
         let level = SpaceFloorLevel { id: guest.id.clone(), gain: same.unwrap_or(g) };
-        if same.is_none() { apply.push(level.clone()); }
+        if same.is_none() {
+            apply.push(level.clone());
+        }
         levels.push(level);
     }
     for prior in &previous {
@@ -163,7 +179,7 @@ mod tests {
 
     #[test]
     fn walking_ticks_throttle_and_release() {
-        let a = move_on(arrive(0.0,0.0), SpaceStep::Head, Some(FloorPoint{x:3.0,y:0.0}), None, 0, true);
+        let a = move_on(arrive(0.0, 0.0), SpaceStep::Head, Some(FloorPoint { x: 3.0, y: 0.0 }), None, 0, true);
         let b = move_on(a.motion, SpaceStep::Tick, None, None, 5, true);
         assert!(!b.settle);
         let c = move_on(b.motion, SpaceStep::Tick, None, None, 500005, true);
@@ -177,13 +193,13 @@ mod tests {
 
     #[test]
     fn simultaneous_removal_and_hearing_reset() {
-        let mut g = edit(SpaceGroupEdit::Add, None, 0, arrive(0.0,0.0).me.at, " Chess ", 10).unwrap();
+        let mut g = edit(SpaceGroupEdit::Add, None, 0, arrive(0.0, 0.0).me.at, " Chess ", 10).unwrap();
         g.id = "c".into();
         g.hue = "purple".into();
         let deleted = edit(SpaceGroupEdit::Remove, Some(g), 1, zero(), "", 5).unwrap();
         let book = Json::read(include_str!("../../../vectors/space_adapters_v1.json")).unwrap();
         assert_eq!(Json::read(&groups(vec![deleted], true)).as_ref(), book.get("floor").unwrap().get("deleted"));
-        let out = mix(vec![], vec![], vec![SpaceFloorLevel { id:"a".into(), gain:0.4 }]);
+        let out = mix(vec![], vec![], vec![SpaceFloorLevel { id: "a".into(), gain: 0.4 }]);
         assert_eq!(out.apply[0].gain, 1.0);
         assert!(out.levels.is_empty());
     }
@@ -193,12 +209,12 @@ mod tests {
         let tape = Json::read(include_str!("../../../vectors/space_adapters_v1.json")).unwrap();
         let floor = tape.get("floor").unwrap();
         let packet = floor.get("place").unwrap().to_string();
-        let first = heard(&packet,None).unwrap().place;
+        let first = heard(&packet, None).unwrap().place;
         assert!(first.is_some());
-        assert!(heard(&packet,first).is_none());
-        let raw = heard(&floor.get("deleted").unwrap().to_string(),None).unwrap().groups.unwrap();
-        let groups = floor_groups(vec![],&raw,false,11).unwrap();
+        assert!(heard(&packet, first).is_none());
+        let raw = heard(&floor.get("deleted").unwrap().to_string(), None).unwrap().groups.unwrap();
+        let groups = floor_groups(vec![], &raw, false, 11).unwrap();
         assert!(groups[0].gone);
-        assert!(floor_groups(groups,&raw,false,12).is_none());
+        assert!(floor_groups(groups, &raw, false, 12).is_none());
     }
 }

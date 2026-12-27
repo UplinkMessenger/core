@@ -292,7 +292,9 @@ fn embed_worth_showing(title: Option<&str>, image: Option<&str>) -> bool {
 }
 
 #[cfg(test)]
-fn embed_page(html: &str, service: Option<&str>) -> EmbedData { page(html, service.unwrap_or("")) }
+fn embed_page(html: &str, service: Option<&str>) -> EmbedData {
+    page(html, service.unwrap_or(""))
+}
 
 calls! {
     now {

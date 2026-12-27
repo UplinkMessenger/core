@@ -399,9 +399,9 @@ mod tests {
             let yes = |i: usize| row[i].bool().unwrap();
             match row[0].str().unwrap() {
                 "secret" => {
-                    let action = standalone_command(StandaloneRequest {
-                        closed: yes(1), secret: !row[2].str().unwrap().is_empty(), ..request("secretKeep")
-                    }).action;
+                    let action =
+                        standalone_command(StandaloneRequest { closed: yes(1), secret: !row[2].str().unwrap().is_empty(), ..request("secretKeep") })
+                            .action;
                     let expected = match row[3].str() {
                         Some("keep") => KeepSecret,
                         Some("delete") => DeleteSecret,
@@ -424,8 +424,11 @@ mod tests {
                         Status => {
                             let status = standalone_status();
                             for (key, actual) in [
-                                ("isDefault", status.is_default), ("contacts", status.contacts),
-                                ("notifications", status.notifications), ("sms", status.sms), ("phone", status.phone),
+                                ("isDefault", status.is_default),
+                                ("contacts", status.contacts),
+                                ("notifications", status.notifications),
+                                ("sms", status.sms),
+                                ("phone", status.phone),
                             ] {
                                 assert_eq!(result.get(key).unwrap().bool(), Some(actual));
                             }
@@ -437,8 +440,7 @@ mod tests {
                     let pending = StandalonePending { closed: yes(1), queued: yes(2), due: yes(3), ..standalone_idle() };
                     let event = if yes(4) { StandaloneEvent::Block } else { StandaloneEvent::Choice };
                     let step = standalone_step(pending, event, false);
-                    assert_eq!((step.next.queued, step.next.due, yes(4) && step.accept, step.defer),
-                               (yes(5), yes(6), yes(7), yes(8)));
+                    assert_eq!((step.next.queued, step.next.due, yes(4) && step.accept, step.defer), (yes(5), yes(6), yes(7), yes(8)));
                     assert_eq!(step.queue, !yes(2) && yes(5));
                 }
                 _ => {}

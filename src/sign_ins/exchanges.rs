@@ -11,8 +11,8 @@ use crate::files::hex;
 use crate::json;
 use crate::json::Json;
 use crate::text::units;
-use std::mem::take;
 use serde::{Deserialize, Serialize};
+use std::mem::take;
 
 /// A name for this run of the app, or for one linking, that nobody else has.
 fn new_name() -> String {
@@ -133,7 +133,9 @@ impl Approval {
     }
     /// The app may see a newer switch record while the person is signing in.
     pub(super) fn context(&mut self, me: Option<&str>, telegram: Telegram, was_in: bool) {
-        if let Some(name) = me { self.me = name.into(); }
+        if let Some(name) = me {
+            self.me = name.into();
+        }
         self.telegram = telegram;
         self.was_in = was_in;
         self.in_on = if was_in { telegram.on } else { None };

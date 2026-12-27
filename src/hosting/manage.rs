@@ -408,10 +408,7 @@ mod tests {
         let data = Json::read(include_str!("../../vectors/host_management_v1.json")).unwrap();
         assert_eq!(&json!([TIMES.wait, TIMES.connect, TIMES.idle]), data.get("durations").unwrap());
         let rules = hosting_manage_rules();
-        assert_eq!(
-            &json!([rules.direction, rules.request, i64::from(rules.draws), i64::from(rules.symbols)]),
-            data.get("routing").unwrap()
-        );
+        assert_eq!(&json!([rules.direction, rules.request, i64::from(rules.draws), i64::from(rules.symbols)]), data.get("routing").unwrap());
         assert_eq!(hosting_new_code((0..12).collect()).as_deref(), data.get_str("code"));
         for row in data.get("lease").unwrap().list().unwrap() {
             let r = row.list().unwrap();

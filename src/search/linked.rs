@@ -335,23 +335,42 @@ mod history_tests {
     #[test]
     fn stored_files_and_media_only_labels_match_the_palette() {
         let book = Json::read(include_str!("../../vectors/chat_search_files.json")).unwrap();
-        let rows = palette_files("site", vec![
-            PaletteStoredFile {
-                id: "08".into(), at: 42, by: "M".into(), by_name: "Maya".into(), name: "Plan.PNG".into(),
-                folder: Some("Today".into()), mime: "text/plain".into(),
-            },
-            PaletteStoredFile {
-                id: "03".into(), at: 4, by: "A".into(), by_name: "Ana".into(), name: "Notice.pdf".into(),
-                folder: None, mime: "application/pdf".into(),
-            },
-            PaletteStoredFile {
-                id: "05".into(), at: 8, by: "".into(), by_name: "".into(), name: "No ending".into(),
-                folder: None, mime: "image/png".into(),
-            },
-        ]);
-        let found = rows.into_iter().map(|m| {
-            crate::json!([m.key, m.text, m.at, m.who, m.name, m.files, m.has_image, m.unread, m.is_apart, m.is_file])
-        }).collect();
+        let rows = palette_files(
+            "site",
+            vec![
+                PaletteStoredFile {
+                    id: "08".into(),
+                    at: 42,
+                    by: "M".into(),
+                    by_name: "Maya".into(),
+                    name: "Plan.PNG".into(),
+                    folder: Some("Today".into()),
+                    mime: "text/plain".into(),
+                },
+                PaletteStoredFile {
+                    id: "03".into(),
+                    at: 4,
+                    by: "A".into(),
+                    by_name: "Ana".into(),
+                    name: "Notice.pdf".into(),
+                    folder: None,
+                    mime: "application/pdf".into(),
+                },
+                PaletteStoredFile {
+                    id: "05".into(),
+                    at: 8,
+                    by: "".into(),
+                    by_name: "".into(),
+                    name: "No ending".into(),
+                    folder: None,
+                    mime: "image/png".into(),
+                },
+            ],
+        );
+        let found = rows
+            .into_iter()
+            .map(|m| crate::json!([m.key, m.text, m.at, m.who, m.name, m.files, m.has_image, m.unread, m.is_apart, m.is_file]))
+            .collect();
         assert_eq!(Json::List(found), *book.get("files").unwrap());
         for row in book.get("labels").unwrap().list().unwrap() {
             let [body, names, label] = row.list().unwrap() else { panic!() };
@@ -366,24 +385,38 @@ mod history_tests {
         for i in 0..256 {
             let linked = i & 8 != 0;
             let row = PaletteDestination {
-                name:"id".into(), title:"title".into(), conversation:(i&1!=0).then_some(7), kept:i&128!=0,
-                room:None, me:String::new(), seed:String::new(), network:linked.then(||"example".into()),
-                service_name:linked.then(||"Example".into()), account:if i&16!=0 {""}else{"x"}.into(),
-                group:(i&2!=0).then(||"group".into()), group_chat:false, chat:None,
-                people:vec![SearchPerson{address:if i&4!=0 {"@abc"}else{"123"}.into(),name:"Name".into()}],
-                section:Some("work".into()), section_label:"Work".into(), read_to:0, unread:false, blocked:i&32!=0,
-                service:i&64!=0, aside:false,
+                name: "id".into(),
+                title: "title".into(),
+                conversation: (i & 1 != 0).then_some(7),
+                kept: i & 128 != 0,
+                room: None,
+                me: String::new(),
+                seed: String::new(),
+                network: linked.then(|| "example".into()),
+                service_name: linked.then(|| "Example".into()),
+                account: if i & 16 != 0 { "" } else { "x" }.into(),
+                group: (i & 2 != 0).then(|| "group".into()),
+                group_chat: false,
+                chat: None,
+                people: vec![SearchPerson { address: if i & 4 != 0 { "@abc" } else { "123" }.into(), name: "Name".into() }],
+                section: Some("work".into()),
+                section_label: "Work".into(),
+                read_to: 0,
+                unread: false,
+                blocked: i & 32 != 0,
+                service: i & 64 != 0,
+                aside: false,
             };
             let got = palette_destination(row);
-            assert_eq!(format!("{} {} {}",got.network,got.is_apart,got.chat.is_some()),rows.next().unwrap());
-            assert_eq!(got.tag.unwrap().id,"auto:work");
+            assert_eq!(format!("{} {} {}", got.network, got.is_apart, got.chat.is_some()), rows.next().unwrap());
+            assert_eq!(got.tag.unwrap().id, "auto:work");
         }
         for n in 0..32 {
-            let shown = palette_visible(n&1!=0,n&2!=0,n&4!=0,n&8!=0,n&16!=0);
-            assert_eq!(shown.to_string(),rows.next().unwrap());
+            let shown = palette_visible(n & 1 != 0, n & 2 != 0, n & 4 != 0, n & 8 != 0, n & 16 != 0);
+            assert_eq!(shown.to_string(), rows.next().unwrap());
         }
         for n in 0..8 {
-            assert_eq!(palette_follow(n&1!=0,n&2!=0,n&4!=0).to_string(),rows.next().unwrap());
+            assert_eq!(palette_follow(n & 1 != 0, n & 2 != 0, n & 4 != 0).to_string(), rows.next().unwrap());
         }
         assert!(rows.next().is_none());
     }
@@ -525,11 +558,11 @@ mod origin_tests {
 
     #[test]
     fn browser_scope_matches_dart() {
-        let cases:serde_json::Value=serde_json::from_str(include_str!("../../vectors/scope_floor_dart.json")).unwrap();
-        for row in cases["rows"].as_array().unwrap(){
-            let view=palette_file_rows(serde_json::from_value(cases["files"].clone()).unwrap(),serde_json::from_value(row[0].clone()).unwrap());
-            assert_eq!(serde_json::json!(view.indices),row[1]);
-            assert_eq!(view.folders,row[2]);
+        let cases: serde_json::Value = serde_json::from_str(include_str!("../../vectors/scope_floor_dart.json")).unwrap();
+        for row in cases["rows"].as_array().unwrap() {
+            let view = palette_file_rows(serde_json::from_value(cases["files"].clone()).unwrap(), serde_json::from_value(row[0].clone()).unwrap());
+            assert_eq!(serde_json::json!(view.indices), row[1]);
+            assert_eq!(view.folders, row[2]);
         }
     }
 

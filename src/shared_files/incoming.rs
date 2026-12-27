@@ -1,6 +1,6 @@
 //! Files offered by another app or dropped onto a window. References are positions in the device's lists.
-use crate::text::{small, units};
 use super::screen::{FilesDestination, files_targets};
+use crate::text::{small, units};
 use crate::{calls, names, wire};
 
 names! {

@@ -136,10 +136,10 @@ fn on_white(picture: DynamicImage) -> RgbImage {
 mod tests {
     #[test]
     fn old_image_and_editor_blocks() {
-        let picture = || ReadyPicture { mime: "image/png".into(), picture: vec![1,2,3] };
+        let picture = || ReadyPicture { mime: "image/png".into(), picture: vec![1, 2, 3] };
         let image = r#"{"type":"image","source":{"type":"base64","media_type":"image/png","data":"AQID"}}"#;
-        assert_eq!(block(picture(),None), image);
-        assert_eq!(block(picture(),Some("photo")), format!(r#"[{image},{{"type":"text","text":"The picture at photo."}}]"#));
+        assert_eq!(block(picture(), None), image);
+        assert_eq!(block(picture(), Some("photo")), format!(r#"[{image},{{"type":"text","text":"The picture at photo."}}]"#));
     }
 
     use super::*;

@@ -496,9 +496,8 @@ mod second_pass_blends {
             let mut service = fixture();
             service.issuer = "https://example.org".into();
             service.codex_client = row[1].as_str().unwrap().into();
-            let next = |previous, reply: &str| {
-                picture_visit(service.clone(), "mock", "https://example.invalid", row[0].as_bool().unwrap(), previous, reply)
-            };
+            let next =
+                |previous, reply: &str| picture_visit(service.clone(), "mock", "https://example.invalid", row[0].as_bool().unwrap(), previous, reply);
             let mut visit = next(None, "");
             let mut seen = vec![];
             for _ in 0..12 {

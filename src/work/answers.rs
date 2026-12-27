@@ -18,14 +18,26 @@ pub(super) enum Trouble {
 impl Trouble {
     pub fn of(value: &str) -> Self {
         match value {
-            "signedOut" => Self::SignedOut, "hidden" => Self::Hidden, "readOnly" => Self::ReadOnly, "busy" => Self::Busy,
-            "offline" => Self::Offline, "storage" => Self::Storage, "cancelled" => Self::Cancelled, _ => Self::Odd,
+            "signedOut" => Self::SignedOut,
+            "hidden" => Self::Hidden,
+            "readOnly" => Self::ReadOnly,
+            "busy" => Self::Busy,
+            "offline" => Self::Offline,
+            "storage" => Self::Storage,
+            "cancelled" => Self::Cancelled,
+            _ => Self::Odd,
         }
     }
     pub fn name(self) -> &'static str {
         match self {
-            Self::SignedOut => "signedOut", Self::Hidden => "hidden", Self::ReadOnly => "readOnly", Self::Busy => "busy",
-            Self::Offline => "offline", Self::Odd => "odd", Self::Storage => "storage", Self::Cancelled => "cancelled",
+            Self::SignedOut => "signedOut",
+            Self::Hidden => "hidden",
+            Self::ReadOnly => "readOnly",
+            Self::Busy => "busy",
+            Self::Offline => "offline",
+            Self::Odd => "odd",
+            Self::Storage => "storage",
+            Self::Cancelled => "cancelled",
         }
     }
 }
@@ -109,7 +121,13 @@ mod tests {
                 count += 1;
             }
             assert_eq!(r[5].int(), Some(count));
-            assert_eq!(result(answer.map(|a| match a { Reply::Answer(value) => value, Reply::Wait(_) => panic!("third attempt") })), r[4]);
+            assert_eq!(
+                result(answer.map(|a| match a {
+                    Reply::Answer(value) => value,
+                    Reply::Wait(_) => panic!("third attempt"),
+                })),
+                r[4]
+            );
         }
         for row in cases.get("graph").unwrap().list().unwrap() {
             let r = row.list().unwrap();

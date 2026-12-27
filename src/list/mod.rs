@@ -4,11 +4,11 @@
 //! cuts what is drawn of a [`Tab`] out of it. What was read under the hand stays where it is for a while ([`hold`]); a chat
 //! is in the section that its words or the person put it in ([`sections`]); and those of one person are one row
 //! ([`people`]).
-mod engine;
 pub(crate) mod display;
-pub(crate) mod timeline;
-pub(crate) mod screens;
+mod engine;
 mod pages;
+pub(crate) mod screens;
+pub(crate) mod timeline;
 pub use engine::{CALLS, Lists};
 mod hold;
 pub mod people;

@@ -240,10 +240,7 @@ fn person_line(row: &Row) -> Option<PersonLine> {
 }
 
 fn sections(kinds: Vec<ListKind>) -> Vec<Section> {
-    kinds
-        .into_iter()
-        .map(|it| Section { id: it.id, filter: it.filter, shown: it.shown, foreign: it.foreign, ..Section::default() })
-        .collect()
+    kinds.into_iter().map(|it| Section { id: it.id, filter: it.filter, shown: it.shown, foreign: it.foreign, ..Section::default() }).collect()
 }
 
 fn tab(name: &str) -> Tab {

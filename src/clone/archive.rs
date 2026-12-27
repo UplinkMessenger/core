@@ -40,10 +40,16 @@ fn reply(id: &str, source: &Json, keys: [&str; 3]) -> Json {
 
 fn attachment(name: &str, mime: &str, size: i64, width: i64, height: i64) -> Map {
     let mut out = json!({"n": name}).into_map();
-    if size > 0 { out.set("z", size); }
+    if size > 0 {
+        out.set("z", size);
+    }
     some(&mut out, "m", mime.to_owned());
-    if width > 0 { out.set("w", width); }
-    if height > 0 { out.set("h", height); }
+    if width > 0 {
+        out.set("w", width);
+    }
+    if height > 0 {
+        out.set("h", height);
+    }
     out
 }
 
@@ -65,7 +71,9 @@ impl People {
             let name = if who.get("name").is_none_or(Json::is_null) { handle.clone() } else { text(who, "name") };
             let mut person = json!({"n": name}).into_map();
             some(&mut person, "h", handle);
-            if who.get("bot") == Some(&Json::Bool(true)) { person.set("b", 1_i64); }
+            if who.get("bot") == Some(&Json::Bool(true)) {
+                person.set("b", 1_i64);
+            }
             let url = text(who, "avatar");
             if files && !url.is_empty() && self.positions.len() < FACES && stored < FILES {
                 assets.push_back(Asset { name: "face.png".into(), mime: "image/png".into(), pointer: json!({"url": url}), slot: None });
@@ -75,7 +83,9 @@ impl People {
         }
         let mut body = json!({"i": id, "t": at, "u": author.as_str()}).into_map();
         some(&mut body, "x", text(row, "text"));
-        if let Some(edit) = row.get("edited").and_then(Json::whole) { body.set("e", edit); }
+        if let Some(edit) = row.get("edited").and_then(Json::whole) {
+            body.set("e", edit);
+        }
         let to = text(row, "reply_to");
         if !to.is_empty() {
             body.set("r", reply(&to, row.get("reply").unwrap_or(&Json::Null), ["from", "name", "text"]));
@@ -88,18 +98,28 @@ impl People {
             if files {
                 let kind = if mime.is_empty() { mime_of(&name).to_owned() } else { mime.clone() };
                 assets.push_back(Asset {
-                    name: name.clone(), mime: kind, pointer: file.get("pointer").cloned().unwrap_or_default(), slot: Some(entries.len()),
+                    name: name.clone(),
+                    mime: kind,
+                    pointer: file.get("pointer").cloned().unwrap_or_default(),
+                    slot: Some(entries.len()),
                 });
             }
             entries.push(attachment(&name, &mime, n("size"), n("width"), n("height")));
         }
-        if !entries.is_empty() { body.set("f", Json::Null); }
-        let reactions = list(row, "reactions").iter().filter_map(|r| {
-            Some(json!([r.get_str("emoji")?, r.get("count")?.whole()?]))
-        }).collect::<Vec<_>>();
-        if !reactions.is_empty() { body.set("re", reactions); }
-        if row.get("pinned") == Some(&Json::Bool(true)) { body.set("p", 1_i64); }
-        if let Some(thread) = thread { body.set("th", thread); }
+        if !entries.is_empty() {
+            body.set("f", Json::Null);
+        }
+        let reactions =
+            list(row, "reactions").iter().filter_map(|r| Some(json!([r.get_str("emoji")?, r.get("count")?.whole()?]))).collect::<Vec<_>>();
+        if !reactions.is_empty() {
+            body.set("re", reactions);
+        }
+        if row.get("pinned") == Some(&Json::Bool(true)) {
+            body.set("p", 1_i64);
+        }
+        if let Some(thread) = thread {
+            body.set("th", thread);
+        }
         Some(Post { body, files: entries, assets, brought: 0, author })
     }
 
@@ -111,7 +131,9 @@ impl People {
             }
             None => {
                 let i = self.positions[&post.author];
-                if let Json::Map(person) = &mut self.rows.0[i].1 { person.set("f", file); }
+                if let Json::Map(person) = &mut self.rows.0[i].1 {
+                    person.set("f", file);
+                }
             }
         }
     }
@@ -123,7 +145,9 @@ impl People {
 
 impl Post {
     pub fn finish(mut self) -> Json {
-        if !self.files.is_empty() { self.body.set("f", self.files); }
+        if !self.files.is_empty() {
+            self.body.set("f", self.files);
+        }
         self.body.into()
     }
 }
@@ -141,23 +165,41 @@ pub fn chunk(rows: &mut [Json]) -> String {
 pub fn message(row: &Json) -> Option<Json> {
     let mut body = json!({"i": row.get_str("i")?, "t": row.get("t")?.whole()?, "u": row.get_str("u")?}).into_map();
     some(&mut body, "x", row.get_text("x").unwrap_or_default());
-    if let Some(edited) = row.get("e").and_then(Json::whole) { body.set("e", edited); }
-    if let Some(r) = row.get("r") && let Some(id) = r.get_str("i") {
+    if let Some(edited) = row.get("e").and_then(Json::whole) {
+        body.set("e", edited);
+    }
+    if let Some(r) = row.get("r")
+        && let Some(id) = r.get_str("i")
+    {
         body.set("r", reply(id, r, ["u", "n", "x"]));
     }
-    let files = list(row, "f").iter().filter_map(|f| {
-        let n = |key| f.get(key).and_then(Json::whole).unwrap_or(0);
-        let entry = attachment(f.get_str("n")?, f.get_str("m").unwrap_or_default(), n("z"), n("w"), n("h"));
-        Some(Json::from(entry).and("f", f.get("f").cloned()))
-    }).collect::<Vec<_>>();
-    if !files.is_empty() { body.set("f", files); }
-    let reactions = list(row, "re").iter().filter_map(|r| {
-        let [emoji, count] = r.list()? else { return None };
-        Some(json!([emoji.str()?, count.whole()?]))
-    }).collect::<Vec<_>>();
-    if !reactions.is_empty() { body.set("re", reactions); }
-    if row.get("p").is_some_and(Json::is_one) { body.set("p", 1_i64); }
-    if let Some(thread) = row.get_str("th") { body.set("th", thread); }
+    let files = list(row, "f")
+        .iter()
+        .filter_map(|f| {
+            let n = |key| f.get(key).and_then(Json::whole).unwrap_or(0);
+            let entry = attachment(f.get_str("n")?, f.get_str("m").unwrap_or_default(), n("z"), n("w"), n("h"));
+            Some(Json::from(entry).and("f", f.get("f").cloned()))
+        })
+        .collect::<Vec<_>>();
+    if !files.is_empty() {
+        body.set("f", files);
+    }
+    let reactions = list(row, "re")
+        .iter()
+        .filter_map(|r| {
+            let [emoji, count] = r.list()? else { return None };
+            Some(json!([emoji.str()?, count.whole()?]))
+        })
+        .collect::<Vec<_>>();
+    if !reactions.is_empty() {
+        body.set("re", reactions);
+    }
+    if row.get("p").is_some_and(Json::is_one) {
+        body.set("p", 1_i64);
+    }
+    if let Some(thread) = row.get_str("th") {
+        body.set("th", thread);
+    }
     Some(body.into())
 }
 
@@ -175,8 +217,12 @@ pub fn read_index(index: &Json) -> Option<Json> {
         let Some(name) = p.get_str("n") else { continue };
         let mut person = json!({"n": name}).into_map();
         some(&mut person, "h", text(p, "h"));
-        if p.get("b").is_some_and(Json::is_one) { person.set("b", 1_i64); }
-        if let Some(face) = p.get("f") { person.set("f", face.clone()); }
+        if p.get("b").is_some_and(Json::is_one) {
+            person.set("b", 1_i64);
+        }
+        if let Some(face) = p.get("f") {
+            person.set("f", face.clone());
+        }
         people.rows.0.push((id.clone(), person.into()));
     }
     let n = |key| index.get(key).and_then(Json::whole);
@@ -191,7 +237,8 @@ mod tests {
     fn the_v1_chunk_and_index_are_kept_in_order() {
         let examples = Json::read(include_str!("../../vectors/clone_archive_v1.json")).unwrap();
         let mut people = People::default();
-        let mut rows = list(&examples, "messages").iter().filter_map(|m| people.read(m, m.get_str("thread"), false, 0).map(Post::finish)).collect::<Vec<_>>();
+        let mut rows =
+            list(&examples, "messages").iter().filter_map(|m| people.read(m, m.get_str("thread"), false, 0).map(Post::finish)).collect::<Vec<_>>();
         assert_eq!(chunk(&mut rows), examples.get("chunk").unwrap().to_string());
         assert_eq!(Json::from(people.rows), *examples.get("people").unwrap());
         let index = examples.get("emptyIndex").unwrap();

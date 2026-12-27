@@ -99,13 +99,37 @@ struct Run {
 impl Run {
     fn new(choice: CloneRequest) -> Self {
         let status = CloneProgress {
-            stage: CloneStage::Reading, stopped: false, over: false, channels: vec![], too_big: 0, failed: 0, over_store: 0, missed: 0,
-            error: None, fault: None,
+            stage: CloneStage::Reading,
+            stopped: false,
+            over: false,
+            channels: vec![],
+            too_big: 0,
+            failed: 0,
+            over_store: 0,
+            missed: 0,
+            error: None,
+            fault: None,
         };
         Self {
-            choice, status, number: 0, action: CloneAction::Layout, name: String::new(), store: hex(&random::<32>()),
-            planned: None, rooms: vec![], room: 0, page: VecDeque::new(), cursor: None, next: None, attempts: 0, post: None,
-            people: People::default(), stored: 0, at: 0, topics: VecDeque::new(), final_flush: false,
+            choice,
+            status,
+            number: 0,
+            action: CloneAction::Layout,
+            name: String::new(),
+            store: hex(&random::<32>()),
+            planned: None,
+            rooms: vec![],
+            room: 0,
+            page: VecDeque::new(),
+            cursor: None,
+            next: None,
+            attempts: 0,
+            post: None,
+            people: People::default(),
+            stored: 0,
+            at: 0,
+            topics: VecDeque::new(),
+            final_flush: false,
         }
     }
 
@@ -153,8 +177,14 @@ impl Run {
             }
             self.rooms.push(room);
             self.status.channels.push(CloneChannel {
-                id: c.id.into(), name: text(c.row, "name"), seed: seed.into(), state: CloneState::Waiting,
-                messages: 0, files: 0, waiting: None, error: None,
+                id: c.id.into(),
+                name: text(c.row, "name"),
+                seed: seed.into(),
+                state: CloneState::Waiting,
+                messages: 0,
+                files: 0,
+                waiting: None,
+                error: None,
             });
         }
         for (seed, topic) in &plan.topics.0 {
@@ -204,9 +234,13 @@ impl Run {
     }
 
     fn failed(&mut self, why: &str) -> Option<CloneTask> {
-        if self.final_flush { return self.finish(None, Some(why.into())); }
+        if self.final_flush {
+            return self.finish(None, Some(why.into()));
+        }
         let channel = &mut self.status.channels[self.room];
-        if channel.state == CloneState::Failed { return self.end_room(); }
+        if channel.state == CloneState::Failed {
+            return self.end_room();
+        }
         channel.state = CloneState::Failed;
         channel.error = Some(why.into());
         if self.rooms[self.room].rows.is_empty() { self.end_room() } else { self.flush() }
@@ -226,7 +260,9 @@ impl Run {
                 post.assets.clear();
                 break;
             }
-            if let Some(slot) = asset.slot && post.files[slot].get("z").and_then(Json::whole).unwrap_or(0) > self.choice.file_most {
+            if let Some(slot) = asset.slot
+                && post.files[slot].get("z").and_then(Json::whole).unwrap_or(0) > self.choice.file_most
+            {
                 self.status.too_big += 1;
             } else if self.stored >= archive::FILES {
                 self.status.over_store += 1;
@@ -234,7 +270,11 @@ impl Run {
                 self.action = CloneAction::Download;
                 self.number += 1;
                 return Some(CloneTask {
-                    number: self.number, action: self.action, target: asset.name.clone(), body: asset.pointer.to_string(), mime: asset.mime.clone(),
+                    number: self.number,
+                    action: self.action,
+                    target: asset.name.clone(),
+                    body: asset.pointer.to_string(),
+                    mime: asset.mime.clone(),
                 });
             }
             post.assets.pop_front();
@@ -245,14 +285,18 @@ impl Run {
     fn advance(&mut self) -> Option<CloneTask> {
         loop {
             if self.post.is_some() {
-                if let Some(job) = self.download() { return Some(job); }
+                if let Some(job) = self.download() {
+                    return Some(job);
+                }
                 let post = self.post.take().unwrap();
                 let channel = &mut self.status.channels[self.room];
                 channel.files += post.brought;
                 channel.messages += 1;
                 let rows = &mut self.rooms[self.room].rows;
                 rows.push(post.finish());
-                if rows.len() == archive::CHUNK { return self.flush(); }
+                if rows.len() == archive::CHUNK {
+                    return self.flush();
+                }
             }
             if self.status.stopped {
                 return if self.rooms[self.room].rows.is_empty() { self.end_room() } else { self.flush() };
@@ -263,8 +307,12 @@ impl Run {
                 continue;
             }
             self.cursor = self.next.take();
-            if self.cursor.is_none() { self.rooms[self.room].chats.pop_front(); }
-            if !self.rooms[self.room].chats.is_empty() { return self.fetch(); }
+            if self.cursor.is_none() {
+                self.rooms[self.room].chats.pop_front();
+            }
+            if !self.rooms[self.room].chats.is_empty() {
+                return self.fetch();
+            }
             return if self.rooms[self.room].rows.is_empty() { self.end_room() } else { self.flush() };
         }
     }
@@ -280,7 +328,9 @@ impl Run {
         }
         let mut spaces = Map::default();
         for (room, channel) in self.rooms.iter_mut().zip(&self.status.channels) {
-            if !room.started { continue; }
+            if !room.started {
+                continue;
+            }
             room.chunks.sort_by_key(|(at, _)| *at);
             let chunks = room.chunks.drain(..).map(|(_, file)| file).collect::<Vec<_>>();
             let part = json!({"ch": channel.name.as_str(), "n": channel.messages as i64, "c": chunks});
@@ -295,13 +345,19 @@ impl Run {
         let why = error.unwrap_or_default();
         match self.action {
             CloneAction::Layout => {
-                if let Some(error) = error { return self.finish(None, Some(error.into())); }
+                if let Some(error) = error {
+                    return self.finish(None, Some(error.into()));
+                }
                 self.layout(data())
             }
             CloneAction::Icon => self.make(),
             CloneAction::Make => {
-                if let Some(error) = error { return self.finish(None, Some(error.into())); }
-                if value.is_none() { return self.finish(Some(CloneFault::Make), None); }
+                if let Some(error) = error {
+                    return self.finish(None, Some(error.into()));
+                }
+                if value.is_none() {
+                    return self.finish(Some(CloneFault::Make), None);
+                }
                 self.status.stage = CloneStage::Messages;
                 self.at = at;
                 self.start_room()
@@ -334,7 +390,9 @@ impl Run {
                 self.advance()
             }
             CloneAction::Chunk => {
-                if value.is_none() { return self.failed(why); }
+                if value.is_none() {
+                    return self.failed(why);
+                }
                 let room = &mut self.rooms[self.room];
                 room.chunks.push((archive::at(&room.rows[0]), data()));
                 room.rows.clear();
@@ -348,11 +406,15 @@ impl Run {
                 }
             }
             CloneAction::Topic => {
-                if value.is_none() { self.status.missed += 1; }
+                if value.is_none() {
+                    self.status.missed += 1;
+                }
                 self.finish_files()
             }
             CloneAction::Contents => {
-                if value.is_none() { return self.finish(None, Some(why.into())); }
+                if value.is_none() {
+                    return self.finish(None, Some(why.into()));
+                }
                 let n = self.status.channels.iter().map(|r| i64::from(r.messages)).sum::<i64>();
                 let choices = json!({"s": self.store.as_str(), "g": self.name.as_str(), "ix": data(), "n": n});
                 self.job(CloneAction::Publish, "discordcloner".into(), choices.to_string())
@@ -363,7 +425,9 @@ impl Run {
 }
 
 fn send(core: &mut Core, run: u32, task: Option<CloneTask>) {
-    if let Some(task) = task { clone_job(core, run, task); }
+    if let Some(task) = task {
+        clone_job(core, run, task);
+    }
 }
 
 calls! {

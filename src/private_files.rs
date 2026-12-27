@@ -453,43 +453,47 @@ mod permissions {
     use super::*;
     #[test]
     fn command_arguments_marker_paths_and_overrides_match_the_device() {
-        let mut rows=include_str!("../vectors/desktop_permissions_v1.txt").lines();
-        for system in ["macos","ios","windows","linux"] {
-            for windows in [None,Some(false),Some(true)] {
-                assert_eq!(format!("{:?}",private_access(system,windows)),rows.next().unwrap());
+        let mut rows = include_str!("../vectors/desktop_permissions_v1.txt").lines();
+        for system in ["macos", "ios", "windows", "linux"] {
+            for windows in [None, Some(false), Some(true)] {
+                assert_eq!(format!("{:?}", private_access(system, windows)), rows.next().unwrap());
             }
         }
-        for directory in [false,true] {
-            for prior in [None,Some(0o700),Some(0o600),Some(0o40700),Some(0o644)] {
-                for path in ["-x","key"] {
-                    let command=private_chmod(path,directory,prior);
-                    let got=command.map_or_else(||"-".into(),|v|format!("{} {}",v.label,v.args.join(" ")));
-                    assert_eq!(got,rows.next().unwrap());
+        for directory in [false, true] {
+            for prior in [None, Some(0o700), Some(0o600), Some(0o40700), Some(0o644)] {
+                for path in ["-x", "key"] {
+                    let command = private_chmod(path, directory, prior);
+                    let got = command.map_or_else(|| "-".into(), |v| format!("{} {}", v.label, v.args.join(" ")));
+                    assert_eq!(got, rows.next().unwrap());
                 }
             }
         }
         use PrivateVaultOp::*;
         use PrivateVaultStep::*;
-        for vault in [false,true] {
-            for marked in [false,true] {
-                for left in [false,true] {
-                    for op in [Keep,Retire,Forget] {
-                        let mut seen=vec![];
-                        for step in private_vault_plan(op,vault,"macos",Some(marked)) {
-                            if step==InspectFolder && !left {continue}
+        for vault in [false, true] {
+            for marked in [false, true] {
+                for left in [false, true] {
+                    for op in [Keep, Retire, Forget] {
+                        let mut seen = vec![];
+                        for step in private_vault_plan(op, vault, "macos", Some(marked)) {
+                            if step == InspectFolder && !left {
+                                continue;
+                            }
                             seen.push(format!("{step:?}"));
-                            if step==InspectFolder {break}
+                            if step == InspectFolder {
+                                break;
+                            }
                         }
-                        assert_eq!(seen.join(","),rows.next().unwrap());
+                        assert_eq!(seen.join(","), rows.next().unwrap());
                     }
                 }
             }
         }
-        assert_eq!(private_vault_plan(Keep,true,"linux",None),[Verify,InspectFolder,Marker]);
-        assert_eq!(private_vault_plan(Keep,true,"windows",None),[Verify,InspectFolder,Marker]);
-        assert_eq!(private_vault_plan(Keep,true,"ios",None),[Verify,Scrub]);
-        let command=private_owner_command();
-        assert_eq!(format!("{}|{}",command.label,command.args.join(",")),rows.next().unwrap());
+        assert_eq!(private_vault_plan(Keep, true, "linux", None), [Verify, InspectFolder, Marker]);
+        assert_eq!(private_vault_plan(Keep, true, "windows", None), [Verify, InspectFolder, Marker]);
+        assert_eq!(private_vault_plan(Keep, true, "ios", None), [Verify, Scrub]);
+        let command = private_owner_command();
+        assert_eq!(format!("{}|{}", command.label, command.args.join(",")), rows.next().unwrap());
         assert!(rows.next().is_none());
     }
 }

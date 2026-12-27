@@ -145,7 +145,9 @@ fn both_ends_match_the_phone_read_sizes_replies_and_results() {
             if !plan.send.is_empty() {
                 writes.push(plan.send.clone());
             }
-            if plan.field == ProxyField::Done { break; }
+            if plan.field == ProxyField::Done {
+                break;
+            }
             let end = at + plan.take as usize;
             reads.push(plan.take);
             plan = proxy_next(plan, &input[at..end]);

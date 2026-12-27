@@ -280,10 +280,7 @@ fn a_named_business_replaces_a_notification_only_thread() {
     // arrived under two notification shortcuts, before it had an address.
     let chat = |address: &str| GmKept { title: Some("Acme Bank".into()), group: false, addresses: vec![address.into()] };
     let expected = -1_290_419_722;
-    for (conversation, previous, address) in [
-        ("gm:shortcut:afternoon", -1_425_602_589, BANK),
-        ("gm:shortcut:morning", -1_808_171_173, BOT),
-    ] {
+    for (conversation, previous, address) in [("gm:shortcut:afternoon", -1_425_602_589, BANK), ("gm:shortcut:morning", -1_808_171_173, BOT)] {
         let plan = bridge::gm_thread(conversation, chat(address), vec![], Some(previous));
         assert_eq!(plan.fallback, expected);
         assert_eq!(plan.business.as_deref(), Some("acme_bank_4x7k2m9q_agent"));

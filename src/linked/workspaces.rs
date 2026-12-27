@@ -405,7 +405,8 @@ impl Account {
                 synced: self.is_synced(&it.id),
                 hidden: self.is_hidden(&it.id),
             })
-        }).ok_or(LinkedRefusal::ChatGone)
+        })
+        .ok_or(LinkedRefusal::ChatGone)
     }
 
     pub fn can_start_thread(&self, chat: &str, private: bool) -> bool {

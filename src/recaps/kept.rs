@@ -197,7 +197,9 @@ impl Kept {
             self.take(rows, WAITING, now);
             return String::new();
         }
-        if !self.shares() { return String::new(); }
+        if !self.shares() {
+            return String::new();
+        }
         let mut sent = crate::json::Map::default();
         if let Some(found) = data.get("sent").and_then(Json::map).filter(|m| m.0.len() <= WAITING * 2) {
             for (hash, value) in &found.0 {
@@ -210,7 +212,9 @@ impl Kept {
         if rows.len() <= WAITING {
             for row in rows {
                 let Some((name, mut item)) = self.read_row(row, now) else { continue };
-                if self.said.get(name).is_some_and(|old| old.at >= item.at) { continue; }
+                if self.said.get(name).is_some_and(|old| old.at >= item.at) {
+                    continue;
+                }
                 // A newer replacement moves to the end of the 0.16.6 outbox.
                 item.came = false;
                 item.sent = Some(QUEUED);
@@ -234,9 +238,13 @@ impl Kept {
         let language = self.choices.language != choices.language;
         self.choices = choices;
         self.expire(now);
-        if !self.shares() { self.delivered.clear(); }
+        if !self.shares() {
+            self.delivered.clear();
+        }
         self.prune_posts(now);
-        if self.unshared.is_empty() { self.share_at = None; }
+        if self.unshared.is_empty() {
+            self.share_at = None;
+        }
         self.wants.retain(|want| !language && allowed(&self.choices, want.kind, want.why));
         self.go_on(now);
     }
@@ -267,7 +275,9 @@ impl Kept {
 
     /// A displayed inbox can stay open beyond the lifetime of its oldest row.
     pub(super) fn next_expiry(&self) -> Option<i64> {
-        if !self.receives() { return None; }
+        if !self.receives() {
+            return None;
+        }
         self.said.values().filter(|row| row.came).map(|row| row.at.saturating_add(GOOD)).min()
     }
 
@@ -441,7 +451,9 @@ impl Kept {
     /// When there is something to do again.
     pub fn wake(&self) -> Option<i64> {
         let share = self.share_at.filter(|_| self.sending.is_empty());
-        if !self.ready || self.asking.is_some() { return share; }
+        if !self.ready || self.asking.is_some() {
+            return share;
+        }
         self.wants.iter().filter_map(|want| self.due(want.why)).chain(share).min()
     }
 
@@ -476,12 +488,19 @@ impl Kept {
     }
 
     /// Has an answer of this computer's shared, if it was not lately.
-    pub(super) fn save(&mut self, name:&str, kind:Kind, text:&str, now:i64) {
-        if !is_hex(name,64) || kind==Kind::Message || units::trim(text).is_empty() || units::length(text)>LONGEST || !allowed(&self.choices,kind,Why::Ahead) {return;}
-        if self.said.get(name).is_none_or(|it|it.text!=text || it.model!=self.model && !it.came) {
-            self.put(name,Sentence{kind,text:text.into(),model:self.model.clone(),at:now,came:false,sent:None});
+    pub(super) fn save(&mut self, name: &str, kind: Kind, text: &str, now: i64) {
+        if !is_hex(name, 64)
+            || kind == Kind::Message
+            || units::trim(text).is_empty()
+            || units::length(text) > LONGEST
+            || !allowed(&self.choices, kind, Why::Ahead)
+        {
+            return;
         }
-        self.share(name,now);
+        if self.said.get(name).is_none_or(|it| it.text != text || it.model != self.model && !it.came) {
+            self.put(name, Sentence { kind, text: text.into(), model: self.model.clone(), at: now, came: false, sent: None });
+        }
+        self.share(name, now);
         self.go_on(now);
     }
 
@@ -489,8 +508,10 @@ impl Kept {
         !self.unshared.is_empty()
     }
 
-    pub(super) fn flush(&mut self,now:i64){
-        if !self.unshared.is_empty(){self.share_at=Some(now);}
+    pub(super) fn flush(&mut self, now: i64) {
+        if !self.unshared.is_empty() {
+            self.share_at = Some(now);
+        }
         self.send(now);
     }
 
@@ -503,12 +524,12 @@ impl Kept {
 
     /// Resume only the answers already queued by this account while opted in.
     pub(super) fn resume_posts(&mut self, now: i64) {
-        let mut rows: Vec<_> = self.said.iter().filter(|(_, row)| row.sent == Some(QUEUED))
-            .map(|(name,row)| (row.at,name.clone(),row.kind)).collect();
-        rows.sort_by_key(|(at,_,_)|*at);
-        for (at,name,kind) in rows {
+        let mut rows: Vec<_> =
+            self.said.iter().filter(|(_, row)| row.sent == Some(QUEUED)).map(|(name, row)| (row.at, name.clone(), row.kind)).collect();
+        rows.sort_by_key(|(at, _, _)| *at);
+        for (at, name, kind) in rows {
             if self.shares() && fresh(at, now) && allowed(&self.choices, kind, Why::Ahead) {
-                self.share(&name,now);
+                self.share(&name, now);
             }
             if !self.unshared.contains(&name) {
                 self.unqueue(&name);
@@ -518,12 +539,16 @@ impl Kept {
 
     fn share(&mut self, name: &str, now: i64) {
         let Some(it) = self.said.get(name) else { return };
-        if !self.shares() || !self.shareable(it) || it.sent.is_some_and(|at| fresh(at, now)) { return; }
+        if !self.shares() || !self.shareable(it) || it.sent.is_some_and(|at| fresh(at, now)) {
+            return;
+        }
         if it.sent != Some(QUEUED) {
             if !self.delivered.is_empty() {
                 let model = if it.model == SYSTEM { "null" } else { &it.model };
                 let signature = crate::files::hex(&crate::crypto::sha256(format!("{name}:{model}:{}", it.text).as_bytes()));
-                if self.delivered.get(&signature).is_some_and(|&at| fresh(at, now)) { return; }
+                if self.delivered.get(&signature).is_some_and(|&at| fresh(at, now)) {
+                    return;
+                }
             }
             // A fresh offer of a cached answer gets today's date. A retry
             // or a restart keeps the time the original offer was made.
@@ -544,8 +569,11 @@ impl Kept {
     }
 
     fn shareable(&self, it: &Sentence) -> bool {
-        !it.came && it.kind != Kind::Message && allowed(&self.choices, it.kind, Why::Ahead)
-            && !units::trim(&it.text).is_empty() && units::length(&it.text) <= SHARED
+        !it.came
+            && it.kind != Kind::Message
+            && allowed(&self.choices, it.kind, Why::Ahead)
+            && !units::trim(&it.text).is_empty()
+            && units::length(&it.text) <= SHARED
     }
 
     fn prune_posts(&mut self, now: i64) {
@@ -565,7 +593,8 @@ impl Kept {
         self.share_at = None;
         self.prune_posts(now);
         let lot: Vec<_> = self.unshared.iter().take(LOT).map(|name| (name, &self.said[name])).collect();
-        let rows: Vec<Json> = lot.iter().map(|(name, it)| json!([it.kind.word(), name.as_str(), it.text.as_str(), it.model.as_str(), it.at])).collect();
+        let rows: Vec<Json> =
+            lot.iter().map(|(name, it)| json!([it.kind.word(), name.as_str(), it.text.as_str(), it.model.as_str(), it.at])).collect();
         self.sending = lot.iter().map(|(name, it)| (name.to_string(), (*it).clone())).collect();
         if !rows.is_empty() {
             self.todo.push(Do::Send(json!({"v": 1, "rows": rows})));
@@ -607,8 +636,14 @@ impl Kept {
     fn read_row<'a>(&self, row: &'a Json, now: i64) -> Option<(&'a str, Sentence)> {
         let [kind, name, text, model, at] = row.list()? else { return None };
         let (kind, name, text, model, at) = (Kind::of(kind.str()?)?, name.str()?, text.str()?, model.str()?, at.int()?);
-        if !(model == SYSTEM || MODELS.contains(&model)) || !is_hex(name, 64) || units::length(text) > SHARED
-            || units::trim(text).is_empty() || !fresh(at, now) || kind == Kind::Message || !allowed(&self.choices, kind, Why::Ahead) {
+        if !(model == SYSTEM || MODELS.contains(&model))
+            || !is_hex(name, 64)
+            || units::length(text) > SHARED
+            || units::trim(text).is_empty()
+            || !fresh(at, now)
+            || kind == Kind::Message
+            || !allowed(&self.choices, kind, Why::Ahead)
+        {
             return None;
         }
         Some((name, Sentence { kind, text: text.into(), model: model.into(), at, came: true, sent: None }))

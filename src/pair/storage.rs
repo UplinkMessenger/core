@@ -85,7 +85,7 @@ fn publication(slots: &PairSlots, vault: bool, linked: bool) -> PairPublication 
         }
     }
     steps.push(Publish);
-    let retire = if slots.replacing {vec![slots.old_account.clone(), slots.old_link.clone()]} else {vec![]};
+    let retire = if slots.replacing { vec![slots.old_account.clone(), slots.old_link.clone()] } else { vec![] };
     PairPublication { steps, rollback, retire }
 }
 
@@ -223,7 +223,6 @@ mod tests {
     }
 }
 
-
 #[cfg(test)]
 mod commits {
     use super::*;
@@ -232,34 +231,44 @@ mod commits {
     fn unlock_and_publish_match_the_recorded_vault_calls() {
         use PairUnlock::*;
         let mut rows = include_str!("../../vectors/desktop_commit_v1.txt").lines();
-        for required in [false,true] {
-            for slot in [None,Some(""),Some("link")] {
-                let plan = PairReadFile {key_slot:required.then(||"key".into()), link_slot:slot.map(str::to_owned), migrate:false};
-                for key in [None,Some(0),Some(5)] {
-                    for link in [None,Some(0),Some(5)] {
-                        let mut back=None;
-                        let mut ops=vec![];
+        for required in [false, true] {
+            for slot in [None, Some(""), Some("link")] {
+                let plan = PairReadFile { key_slot: required.then(|| "key".into()), link_slot: slot.map(str::to_owned), migrate: false };
+                for key in [None, Some(0), Some(5)] {
+                    for link in [None, Some(0), Some(5)] {
+                        let mut back = None;
+                        let mut ops = vec![];
                         loop {
-                            let step=pair_unlock(plan.clone(),back);
+                            let step = pair_unlock(plan.clone(), back);
                             ops.push(format!("{step:?}"));
                             assert!(ops.len() <= 3);
-                            let length = match step {Key=>key,Link=>link,_=>break};
-                            back=Some(PairReadBack {step,length});
+                            let length = match step {
+                                Key => key,
+                                Link => link,
+                                _ => break,
+                            };
+                            back = Some(PairReadBack { step, length });
                         }
-                        assert_eq!(ops.join(","),rows.next().unwrap());
+                        assert_eq!(ops.join(","), rows.next().unwrap());
                     }
                 }
             }
         }
-        for vault in [false,true] {
-            for linked in [false,true] {
-                for replacing in [false,true] {
-                    let slots = PairSlots {replacing,alternate:false,account:"new-key".into(),link:"new-link".into(),
-                        old_account:"old-key".into(),old_link:"old-link".into()};
-                    let plan=publication(&slots,vault,linked);
-                    let ops=plan.steps.iter().map(|op|format!("{op:?}")).collect::<Vec<_>>().join(",");
-                    let got=[ops,plan.rollback.join(","),plan.retire.join(",")].join("|");
-                    assert_eq!(got,rows.next().unwrap());
+        for vault in [false, true] {
+            for linked in [false, true] {
+                for replacing in [false, true] {
+                    let slots = PairSlots {
+                        replacing,
+                        alternate: false,
+                        account: "new-key".into(),
+                        link: "new-link".into(),
+                        old_account: "old-key".into(),
+                        old_link: "old-link".into(),
+                    };
+                    let plan = publication(&slots, vault, linked);
+                    let ops = plan.steps.iter().map(|op| format!("{op:?}")).collect::<Vec<_>>().join(",");
+                    let got = [ops, plan.rollback.join(","), plan.retire.join(",")].join("|");
+                    assert_eq!(got, rows.next().unwrap());
                 }
             }
         }

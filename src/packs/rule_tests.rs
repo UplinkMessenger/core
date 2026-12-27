@@ -281,9 +281,8 @@ fn only_a_readable_wallet_copy_needs_the_roster_before_signature_checks() {
     use super::device::{plugin_folder, plugin_roster_candidates, plugin_roster_copy};
     use super::turns::PackCopy;
     let package = bytes(&pack("bills", json!({})));
-    let receipt = |v: i64, bytes: &[u8]| {
-        json!({"v":v, "plugin":"bills", "version":"1.0.0", "sha256":hash(bytes), "at":1, "key":"", "sig":""}).to_string()
-    };
+    let receipt =
+        |v: i64, bytes: &[u8]| json!({"v":v, "plugin":"bills", "version":"1.0.0", "sha256":hash(bytes), "at":1, "key":"", "sig":""}).to_string();
     let ordinary = receipt(1, &package);
     let wallet = receipt(2, &package);
     assert_eq!(plugin_roster_candidates(vec![&ordinary, r#"{"v":2}"#, "null", &wallet]), [3]);
@@ -320,21 +319,19 @@ fn removing_a_readable_pack_only_resets_its_own_incoming_settings() {
         package: Some(br#"{"rules":{"incoming":[{"setting":"older"},{"setting":"older"}]}}"#.to_vec()),
         ..Copy::default()
     };
-    let newest = Copy {
-        id: "bills".into(),
-        version: "1.0.0".into(),
-        package: Some(current.package),
-        approval: Some(current.approval),
-        ..Copy::default()
-    };
+    let newest =
+        Copy { id: "bills".into(), version: "1.0.0".into(), package: Some(current.package), approval: Some(current.approval), ..Copy::default() };
     let clear = |copies| {
         let mut all = device(Kept { copies, ..Kept::default() });
         all.kept();
         assert!(all.remove("bills", false));
-        all.kept().into_iter().filter_map(|job| match job {
-            Do::Keep(name, _) if name.starts_with("plugin_xbills_") => Some(name),
-            _ => None,
-        }).collect::<Vec<_>>()
+        all.kept()
+            .into_iter()
+            .filter_map(|job| match job {
+                Do::Keep(name, _) if name.starts_with("plugin_xbills_") => Some(name),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
     };
     assert_eq!(clear(vec![old.clone(), newest.clone()]), ["plugin_xbills_autoread"]);
     assert_eq!(clear(vec![newest, old.clone()]), ["plugin_xbills_autoread"]);

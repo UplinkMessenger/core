@@ -209,40 +209,40 @@ mod commits {
     #[test]
     fn overlay_folding_and_worker_lifetime_match_the_device() {
         let mut rows = include_str!("../../vectors/desktop_commit_v1.txt").lines().skip(62);
-        for fold in [false,true] {
-            for marked in [false,true] {
-                for torn in [false,true] {
-                    for marks in [None,Some(0),Some(25),Some(26)] {
-                        for activity in [false,true] {
-                            let got=desk_overlay_write(marks,activity,100,fold,marked,torn)
-                                .map_or_else(||"snapshot".into(),|p|format!("{}|{}",p.marked,p.write.join(",")));
-                            assert_eq!(got,rows.next().unwrap());
+        for fold in [false, true] {
+            for marked in [false, true] {
+                for torn in [false, true] {
+                    for marks in [None, Some(0), Some(25), Some(26)] {
+                        for activity in [false, true] {
+                            let got = desk_overlay_write(marks, activity, 100, fold, marked, torn)
+                                .map_or_else(|| "snapshot".into(), |p| format!("{}|{}", p.marked, p.write.join(",")));
+                            assert_eq!(got, rows.next().unwrap());
                         }
                     }
                 }
             }
         }
         use MirrorEvent::*;
-        for stop in [false,true] {
-            for pending in [0,1] {
-                for starting in [false,true] {
-                    for event in [Call,Done,Idle,Dispose,Died] {
-                        let got=mirror_worker(event,stop,pending,starting);
-                        assert_eq!(format!("{} {}",got.retire,got.shutdown),rows.next().unwrap());
+        for stop in [false, true] {
+            for pending in [0, 1] {
+                for starting in [false, true] {
+                    for event in [Call, Done, Idle, Dispose, Died] {
+                        let got = mirror_worker(event, stop, pending, starting);
+                        assert_eq!(format!("{} {}", got.retire, got.shutdown), rows.next().unwrap());
                     }
                 }
             }
         }
-        for files in [vec![],vec!["list.bin","t1.bin","t-2.bin","tt.bin","t1.bin.1.tmp","foreign.bin","readme"]] {
-            let sizes=files.iter().map(|f|MirrorLength{kind:mirror_file(f),bytes:(f.len()*10) as i64}).collect();
-            let got=mirror_size(sizes);
-            assert_eq!(format!("{} {}",got.conversations,got.bytes),rows.next().unwrap());
+        for files in [vec![], vec!["list.bin", "t1.bin", "t-2.bin", "tt.bin", "t1.bin.1.tmp", "foreign.bin", "readme"]] {
+            let sizes = files.iter().map(|f| MirrorLength { kind: mirror_file(f), bytes: (f.len() * 10) as i64 }).collect();
+            let got = mirror_size(sizes);
+            assert_eq!(format!("{} {}", got.conversations, got.bytes), rows.next().unwrap());
             if !files.is_empty() {
-                assert_eq!(mirror_cleanup(files.into_iter().map(str::to_owned).collect()),[0,1,2,4]);
+                assert_eq!(mirror_cleanup(files.into_iter().map(str::to_owned).collect()), [0, 1, 2, 4]);
             }
         }
         assert!(rows.next().is_none());
-        assert_eq!(desk_snapshot(vec![],false,1,1,1,false).retire,["marks"]);
-        assert_eq!(desk_snapshot(vec![],false,1,1,1,true).retire,["activity","marks"]);
+        assert_eq!(desk_snapshot(vec![], false, 1, 1, 1, false).retire, ["marks"]);
+        assert_eq!(desk_snapshot(vec![], false, 1, 1, 1, true).retire, ["activity", "marks"]);
     }
 }

@@ -47,7 +47,9 @@ wire! {
 }
 
 fn field(draft: &mut Map, key: &str, raw: Option<&str>) -> Option<()> {
-    if let Some(raw) = raw { draft.set(key, Json::read(raw)?); }
+    if let Some(raw) = raw {
+        draft.set(key, Json::read(raw)?);
+    }
     Some(())
 }
 
@@ -203,12 +205,12 @@ mod tests {
         let tape = Json::read(include_str!("../../vectors/space_windows_v1.json")).unwrap();
         let times = || tape.get("gatherings").unwrap().list().unwrap().iter().map(|v| v.int().unwrap()).collect();
         let age = tape.get("age_ms").unwrap().int().unwrap();
-        let all = space_recent_polls(age+19,times());
-        assert_eq!(all.count,3);
-        assert_eq!(all.until,Some(age+20));
-        let next = space_recent_polls(age+20,times());
-        assert_eq!(next,SpacePollWindow{count:2,since:Some(age+20),until:Some(age+30)});
-        assert_eq!(space_recent_polls(age+42,times()).count,0);
+        let all = space_recent_polls(age + 19, times());
+        assert_eq!(all.count, 3);
+        assert_eq!(all.until, Some(age + 20));
+        let next = space_recent_polls(age + 20, times());
+        assert_eq!(next, SpacePollWindow { count: 2, since: Some(age + 20), until: Some(age + 30) });
+        assert_eq!(space_recent_polls(age + 42, times()).count, 0);
     }
 
     #[test]
@@ -229,14 +231,18 @@ mod tests {
         }
         assert_eq!(space_mentions_me("m", batch), 4);
         let card = SpaceReviewCard {
-            kind: "t".into(), title: "".into(), words: "".into(), footer: "f".into(), labels: vec!["ok".into()],
+            kind: "t".into(),
+            title: "".into(),
+            words: "".into(),
+            footer: "f".into(),
+            labels: vec!["ok".into()],
             facts: vec![RoomFact { name: "".into(), value: "x".into() }, RoomFact { name: "a".into(), value: "1".into() }],
         };
         assert_eq!(tape["review"], space_review_text("hello".into(), vec!["first".into(), "second".into()], vec!["file.txt".into()], vec![card]));
     }
 
     fn request(text: &str) -> SpaceDraftRequest<'_> {
-        SpaceDraftRequest { text, files:0, sticker:None, voice:false, cards:false, poll:false, shown:false, writable:true, agent:false }
+        SpaceDraftRequest { text, files: 0, sticker: None, voice: false, cards: false, poll: false, shown: false, writable: true, agent: false }
     }
 
     #[test]
@@ -244,7 +250,9 @@ mod tests {
         let tape = Json::read(include_str!("../../vectors/space_room_policy_v1.json")).unwrap();
         let sent = tape.get("sent").unwrap().list().unwrap();
         assert_eq!(space_draft_parts(request("  ")).is_some(), sent[0].bool().unwrap());
-        for (i, (q, answers, attending)) in [("  ", 2, false), ("Drink?", 1, false), ("Drink?", 2, true), ("  Drink?  ", 2, false)].into_iter().enumerate() {
+        for (i, (q, answers, attending)) in
+            [("  ", 2, false), ("Drink?", 1, false), ("Drink?", 2, true), ("  Drink?  ", 2, false)].into_iter().enumerate()
+        {
             assert_eq!(space_poll_question(q, poll(vec!["x".into(); answers]), attending, true, 1000).is_some(), sent[i + 5].bool().unwrap());
         }
         for entry in tape.get("uploads").unwrap().list().unwrap() {
@@ -263,9 +271,13 @@ mod tests {
             assert!(space_uploads(true, vec![true; picks.len()]).send);
         }
         let lines = tape.get("lines").unwrap().list().unwrap();
-        let view = space_layout(lines.iter().enumerate().map(|(i, line)| SpacePosition {
-            at: i as i64, thread: line.list().unwrap()[1].str().map(str::to_owned), gathering: false,
-        }).collect());
+        let view = space_layout(
+            lines
+                .iter()
+                .enumerate()
+                .map(|(i, line)| SpacePosition { at: i as i64, thread: line.list().unwrap()[1].str().map(str::to_owned), gathering: false })
+                .collect(),
+        );
         let texts = |rows: &[u32]| rows.iter().map(|i| lines[*i as usize].list().unwrap()[0].clone()).collect::<Vec<_>>();
         assert_eq!(texts(&view.main), tape.get("timeline").unwrap().list().unwrap());
         assert_eq!(texts(&view.threads[0].rows), tape.get("replies").unwrap().list().unwrap());
@@ -274,15 +286,27 @@ mod tests {
     #[test]
     fn drafts_and_postage() {
         let input = SpaceDraftInput {
-            id:"m", files:vec![r#"{"u":"one","at":42,"name":"hello"}"#], shape:Some(r#""loud""#), cards:Some("[1]"),
-            note:Some(r#"{"p":"a"}"#), at:None,name:None,sticker:None,mentions:None,poll:None,reply:None,thread:None,agent:None,proof:None,
+            id: "m",
+            files: vec![r#"{"u":"one","at":42,"name":"hello"}"#],
+            shape: Some(r#""loud""#),
+            cards: Some("[1]"),
+            note: Some(r#"{"p":"a"}"#),
+            at: None,
+            name: None,
+            sticker: None,
+            mentions: None,
+            poll: None,
+            reply: None,
+            thread: None,
+            agent: None,
+            proof: None,
         };
-        let parts = space_draft_parts(SpaceDraftRequest { files:1,voice:true,cards:true,..request("  hi ") }).unwrap();
+        let parts = space_draft_parts(SpaceDraftRequest { files: 1, voice: true, cards: true, ..request("  hi ") }).unwrap();
         let draft = space_draft(parts, input).unwrap();
         assert_eq!(draft, r#"{"id":"m","x":"hi","w":"hi","a":[{"name":"hello"}],"vo":1,"wf":"loud"}"#);
         assert_eq!(space_paid_draft(&draft, "{}"), Some(draft.clone()));
         assert!(space_paid_draft(&draft, r#"{"paid":1}"#).unwrap().ends_with(r#","pr":{"paid":1}}"#));
-        assert!(space_draft_parts(SpaceDraftRequest { files:1,voice:true,cards:true,writable:false,..request("hi") }).is_none());
+        assert!(space_draft_parts(SpaceDraftRequest { files: 1, voice: true, cards: true, writable: false, ..request("hi") }).is_none());
         assert_eq!(space_message_time(400, 1399), 1400);
         assert_eq!(space_message_time(400, 1400), 400);
     }
@@ -332,14 +356,14 @@ mod tests {
 
     #[test]
     fn excluded_parts_are_known_before_encoding() {
-        let sticker = space_draft_parts(SpaceDraftRequest { files:1,sticker:Some("hi-there"),voice:true,cards:true,..request("") }).unwrap();
+        let sticker = space_draft_parts(SpaceDraftRequest { files: 1, sticker: Some("hi-there"), voice: true, cards: true, ..request("") }).unwrap();
         assert!(sticker.more && !sticker.cards && !sticker.voice);
         assert_eq!(sticker.files, 0);
-        let files = space_draft_parts(SpaceDraftRequest { files:12,voice:true,cards:true,..request("") }).unwrap();
+        let files = space_draft_parts(SpaceDraftRequest { files: 12, voice: true, cards: true, ..request("") }).unwrap();
         assert_eq!(files.files, 10);
         assert!(!files.cards && !files.voice);
-        let cards = SpaceDraftRequest { cards:true,writable:false,..request("") };
+        let cards = SpaceDraftRequest { cards: true, writable: false, ..request("") };
         assert!(space_draft_parts(cards.clone()).is_none());
-        assert!(space_draft_parts(SpaceDraftRequest { agent:true,..cards }).unwrap().cards);
+        assert!(space_draft_parts(SpaceDraftRequest { agent: true, ..cards }).unwrap().cards);
     }
 }

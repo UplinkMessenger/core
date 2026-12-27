@@ -139,9 +139,13 @@ impl MapWarmState {
         let mut rows = vec![];
         let mut keys = vec![];
         for index in (0..priority.min(chats.len())).chain(recent) {
-            if keys.len() >= if self.phone { PHONE } else { LINKED } { break; }
+            if keys.len() >= if self.phone { PHONE } else { LINKED } {
+                break;
+            }
             let chat = &chats[index];
-            if !chat.eligible || !seen.insert(chat.key.as_str()) { continue; }
+            if !chat.eligible || !seen.insert(chat.key.as_str()) {
+                continue;
+            }
             keys.push(chat.key.clone());
             rows.push(index as u32);
         }
@@ -154,9 +158,8 @@ impl MapWarmState {
     }
 
     fn spaces(&mut self, rooms: Vec<MapSpace>) -> Vec<u32> {
-        let mut at: Vec<usize> = rooms.iter().enumerate().filter_map(|(i, room)| {
-            (self.needs_stamp(room) && room.at.is_some()).then_some(i)
-        }).collect();
+        let mut at: Vec<usize> =
+            rooms.iter().enumerate().filter_map(|(i, room)| (self.needs_stamp(room) && room.at.is_some()).then_some(i)).collect();
         at.sort_by_key(|i| (!self.spaces.contains(&rooms[*i].room), Reverse(rooms[*i].at)));
         at.truncate(SPACES);
         self.rooms.retain(|it| at.iter().any(|i| rooms[*i].room == it.room));

@@ -402,10 +402,7 @@ mod tests {
             let step = hosting_advance(state, input);
             state = step.state;
             assert_eq!(Some(state.phase), HostStage::named(r[2].str().unwrap()));
-            assert_eq!(
-                crate::json!([state.elsewhere, state.off_network, state.background, step.delay, step.event]),
-                Json::List(r[3..].to_vec()),
-            );
+            assert_eq!(crate::json!([state.elsewhere, state.off_network, state.background, step.delay, step.event]), Json::List(r[3..].to_vec()),);
         }
     }
 
@@ -453,10 +450,7 @@ mod tests {
             let r = row.list().unwrap();
             let power = if r[0].bool() == Some(true) { "on" } else { "" };
             let access = hosting_access(power, r[1].bool().unwrap(), r[2].bool().unwrap(), r[3].str(), r[4].str());
-            assert_eq!(
-                crate::json!([access.enabled, access.set_up, access.may_hand_over, access.clear_shared]),
-                Json::List(r[5..].to_vec())
-            );
+            assert_eq!(crate::json!([access.enabled, access.set_up, access.may_hand_over, access.clear_shared]), Json::List(r[5..].to_vec()));
         }
     }
 

@@ -1,8 +1,8 @@
 //! Usage events waiting to be sent. Keep the order an event was made in, even across a restart.
-use crate::{calls, wire};
 use crate::files::is_hex;
 use crate::json::{Json, Map};
 use crate::time::{MINUTE, SECOND};
+use crate::{calls, wire};
 use std::collections::HashSet;
 
 pub mod host;
@@ -18,8 +18,20 @@ const SOON: i64 = 2 * SECOND;
 fn important(event: &Json) -> bool {
     matches!(
         event.get_str("event"),
-        Some("app_installed" | "app_updated" | "username_claimed" | "signed_in" | "signed_out" | "account_created" | "onboarding_done"
-            | "signup_submitted" | "signup_exited" | "signup_done" | "signup_stopped" | "update_restarted")
+        Some(
+            "app_installed"
+                | "app_updated"
+                | "username_claimed"
+                | "signed_in"
+                | "signed_out"
+                | "account_created"
+                | "onboarding_done"
+                | "signup_submitted"
+                | "signup_exited"
+                | "signup_done"
+                | "signup_stopped"
+                | "update_restarted"
+        )
     ) || event.get("properties").and_then(|p| p.get("$set_once")).is_some_and(|v| !v.is_null())
 }
 
@@ -39,12 +51,14 @@ fn trim(events: &mut Vec<Json>, limit: usize) {
 }
 
 fn identity(props: &Json, top: bool) -> bool {
-    props.map().is_some_and(|m| m.0.iter().any(|(key, value)| match key.as_str() {
-        "distinct_id" => !top,
-        "username" | "$distinct_id" | "$anon_distinct_id" | "$user_id" | "$device_id" | "alias" => true,
-        "$set" | "$set_once" => identity(value, false),
-        _ => false,
-    }))
+    props.map().is_some_and(|m| {
+        m.0.iter().any(|(key, value)| match key.as_str() {
+            "distinct_id" => !top,
+            "username" | "$distinct_id" | "$anon_distinct_id" | "$user_id" | "$device_id" | "alias" => true,
+            "$set" | "$set_once" => identity(value, false),
+            _ => false,
+        })
+    })
 }
 
 fn can_restore(event: &Json) -> bool {
@@ -100,8 +114,15 @@ struct Send {
 impl Default for Queue {
     fn default() -> Self {
         Self {
-            events: Vec::new(), acknowledged: Map::default(), last: None, session: String::new(),
-            limit: BATCH, failures: 0, due: None, generation: 0, sending: false,
+            events: Vec::new(),
+            acknowledged: Map::default(),
+            last: None,
+            session: String::new(),
+            limit: BATCH,
+            failures: 0,
+            due: None,
+            generation: 0,
+            sending: false,
         }
     }
 }
@@ -140,9 +161,7 @@ impl Queue {
     }
 
     fn revoke(&mut self) {
-        *self = Self {
-            generation: self.generation.wrapping_add(1), acknowledged: std::mem::take(&mut self.acknowledged), ..Self::default()
-        };
+        *self = Self { generation: self.generation.wrapping_add(1), acknowledged: std::mem::take(&mut self.acknowledged), ..Self::default() };
     }
 
     fn flush(&mut self, on: bool) -> Option<Send> {
@@ -230,7 +249,9 @@ impl Queue {
         if name == "notification_permission" {
             self.acknowledged.set("analytics_permissions", permission_state(props));
         }
-        if let Some(key) = first(name) && props.get("$set_once").is_some_and(|v| !v.is_null()) {
+        if let Some(key) = first(name)
+            && props.get("$set_once").is_some_and(|v| !v.is_null())
+        {
             self.acknowledged.set(&format!("analytics_ack_{key}"), owner);
         }
     }
@@ -270,9 +291,12 @@ impl Queue {
             once.set(key, at.timestamp);
             properties.set("$set_once", once);
         }
-        self.push(crate::json!({
-            "event": name, "uuid": at.id, "distinct_id": at.owner, "timestamp": at.timestamp, "properties": properties
-        }), at.now);
+        self.push(
+            crate::json!({
+                "event": name, "uuid": at.id, "distinct_id": at.owner, "timestamp": at.timestamp, "properties": properties
+            }),
+            at.now,
+        );
         true
     }
 }
@@ -340,26 +364,33 @@ wire! {
 impl Queue {
     fn clock(&self) -> UsageClock {
         UsageClock {
-            last: self.last, session: self.session.clone(), limit: self.limit as u32, failures: self.failures, due: self.due,
-            generation: self.generation as i64, sending: self.sending,
+            last: self.last,
+            session: self.session.clone(),
+            limit: self.limit as u32,
+            failures: self.failures,
+            due: self.due,
+            generation: self.generation as i64,
+            sending: self.sending,
         }
     }
 
     fn resume(state: UsageClock, bodies: Vec<&str>) -> Self {
         Self {
-            events: bodies.into_iter().filter_map(Json::read).collect(), last: state.last, session: state.session,
-            limit: (state.limit as usize).clamp(1, BATCH), failures: state.failures, due: state.due,
-            generation: state.generation as u64, sending: state.sending, acknowledged: Map::default(),
+            events: bodies.into_iter().filter_map(Json::read).collect(),
+            last: state.last,
+            session: state.session,
+            limit: (state.limit as usize).clamp(1, BATCH),
+            failures: state.failures,
+            due: state.due,
+            generation: state.generation as u64,
+            sending: state.sending,
+            acknowledged: Map::default(),
         }
     }
 }
 
 fn timers(urgent: bool, flush: bool, due: Option<i64>, now: i64) -> UsageTimers {
-    UsageTimers {
-        save: if urgent { 0 } else { host::SAVE_AFTER },
-        send: if flush { Some(0) } else { due.map(|at| at.saturating_sub(now)) },
-        flush,
-    }
+    UsageTimers { save: if urgent { 0 } else { host::SAVE_AFTER }, send: if flush { Some(0) } else { due.map(|at| at.saturating_sub(now)) }, flush }
 }
 
 impl UsagePending {
@@ -378,17 +409,11 @@ fn queued_first(event: &Json) -> Option<UsagePending> {
 }
 
 fn queued_permission(event: &Json) -> Option<String> {
-    (event.get_str("event") == Some("notification_permission"))
-        .then(|| event.get("properties").map(permission_state).unwrap_or_default())
+    (event.get_str("event") == Some("notification_permission")).then(|| event.get("properties").map(permission_state).unwrap_or_default())
 }
 
 fn row(event: &Json) -> UsageRow {
-    UsageRow {
-        pending: queued_first(event),
-        permission: queued_permission(event),
-        urgent: important(event),
-        body: event.to_string(),
-    }
+    UsageRow { pending: queued_first(event), permission: queued_permission(event), urgent: important(event), body: event.to_string() }
 }
 
 calls! {

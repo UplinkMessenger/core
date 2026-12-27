@@ -261,7 +261,7 @@ impl Profile {
     /// A picture brought in with the words of a profile, in its old size only.
     pub fn set_small(&mut self, picture: &str, now: i64) {
         let was = self.large().to_string();
-        self.set(PICTURE, if units::length(picture) <= MOST_SMALL {picture} else {""});
+        self.set(PICTURE, if units::length(picture) <= MOST_SMALL { picture } else { "" });
         self.set(SHARP, "");
         self.set(LARGE, "");
         if self.large() != was {

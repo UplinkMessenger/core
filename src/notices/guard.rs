@@ -161,16 +161,16 @@ mod tests {
     #[test]
     fn late_fetches_and_a_renewed_choice() {
         let pending = || vec![GuardPending { chat: "a".into(), at: 1, asking: None }, GuardPending { chat: "b".into(), at: 1, asking: None }];
-        let off = guard_return("a",pending(),false,true,true,false);
+        let off = guard_return("a", pending(), false, true, true, false);
         assert!(!off.proceed);
         assert_eq!(off.pending.len(), 1);
         assert_eq!(off.pending[0].chat, "b");
-        assert!(!guard_return("a",pending(),true,false,true,true).proceed);
-        assert!(guard_return("a",pending(),true,true,true,false).proceed);
-        assert!(guard_selection(false,true,None).first);
-        assert!(!guard_due(true,true,true,20,None));
-        assert!(!guard_due(true,true,true,20,Some(21)));
-        assert!(guard_due(true,true,true,21,Some(21)));
-        assert!(guard_due(true,true,false,20,None));
+        assert!(!guard_return("a", pending(), true, false, true, true).proceed);
+        assert!(guard_return("a", pending(), true, true, true, false).proceed);
+        assert!(guard_selection(false, true, None).first);
+        assert!(!guard_due(true, true, true, 20, None));
+        assert!(!guard_due(true, true, true, 20, Some(21)));
+        assert!(guard_due(true, true, true, 21, Some(21)));
+        assert!(guard_due(true, true, false, 20, None));
     }
 }

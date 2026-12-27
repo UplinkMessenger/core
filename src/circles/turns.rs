@@ -160,8 +160,7 @@ pub(super) fn read(record: &str) -> Option<Record> {
 
 /// A permission of the composer needs the right to post as well.
 pub(super) fn circle_requires_post(kind: SpaceKind, right: CircleRight) -> bool {
-    matches!(right, CircleRight::Claude | CircleRight::Codex | CircleRight::Delegate)
-        || right == CircleRight::Files && kind == SpaceKind::Text
+    matches!(right, CircleRight::Claude | CircleRight::Codex | CircleRight::Delegate) || right == CircleRight::Files && kind == SpaceKind::Text
 }
 
 calls! {

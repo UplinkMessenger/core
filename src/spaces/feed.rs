@@ -105,16 +105,32 @@ mod tests {
         let seen = |row| SpaceFeedItem { row, held: false, elsewhere: false };
         let old = row("a", 20, 1);
         let update = space_feed(SpaceFeedChange {
-            whole:false, incoming:vec![seen(row("b", 10, 1)), seen(old.clone())], gone:vec![], previous:vec![old.clone()],
-            last:Some(old), held:vec![], elsewhere:vec![], me:"anna", now:100,
+            whole: false,
+            incoming: vec![seen(row("b", 10, 1)), seen(old.clone())],
+            gone: vec![],
+            previous: vec![old.clone()],
+            last: Some(old),
+            held: vec![],
+            elsewhere: vec![],
+            me: "anna",
+            now: 100,
         });
         assert!(update.sort && update.own && update.recent && !update.all);
         assert_eq!(update.fresh, vec![0]);
         assert_eq!(update.write[0].count, 2);
         let rows = vec![row("a", 20, 2), row("b", 10, 2)];
         assert_eq!(space_feed_order(rows.clone()), vec![1, 0]);
-        let update = space_feed(SpaceFeedChange { whole:true, incoming:vec![], gone:vec![], previous:rows,
-            last:None, held:vec![], elsewhere:vec![], me:"anna", now:100 });
+        let update = space_feed(SpaceFeedChange {
+            whole: true,
+            incoming: vec![],
+            gone: vec![],
+            previous: rows,
+            last: None,
+            held: vec![],
+            elsewhere: vec![],
+            me: "anna",
+            now: 100,
+        });
         assert!(update.all && update.own);
         assert_eq!(update.write[0].count, 0);
         assert_eq!(update.remove.len(), 2);

@@ -134,12 +134,7 @@ fn inspect(saved: &str, shipped: &str, copies: bool, signed: bool, kept: Option<
     if let Some(at) = saved.get("at").and_then(Json::int) {
         history.set("at", at);
     }
-    PluginFolder {
-        withdrawn: Json::Map(history).to_string(),
-        ask: refresh != 0 && copies,
-        refresh,
-        later,
-    }
+    PluginFolder { withdrawn: Json::Map(history).to_string(), ask: refresh != 0 && copies, refresh, later }
 }
 
 fn collision(draft: bool) -> &'static str {

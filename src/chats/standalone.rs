@@ -429,11 +429,17 @@ mod tests {
     #[test]
     fn only_outgoing_messages_outside_notes_have_a_prefix() {
         let line = |address: &str, out| ChatLine {
-            id: 1, address: address.into(), rev: 1, made: 12, unread: false, read_at: 12,
-            archived: false, muted: false, pinned: false, draft: None,
-            last: Some(super::super::ChatRow {
-                id: 2, body: "hello".into(), at: 16, out, state: ChatState::Failed, notice: None,
-            }),
+            id: 1,
+            address: address.into(),
+            rev: 1,
+            made: 12,
+            unread: false,
+            read_at: 12,
+            archived: false,
+            muted: false,
+            pinned: false,
+            draft: None,
+            last: Some(super::super::ChatRow { id: 2, body: "hello".into(), at: 16, out, state: ChatState::Failed, notice: None }),
         };
         let sent = username_summary(line("@bee", true), 14);
         assert!(sent.failed && sent.mine);
@@ -447,10 +453,21 @@ mod tests {
     #[test]
     fn dispatch_keeps_standalone_and_overlay_recipients_distinct() {
         use UsernameAction::*;
-        let route = |method, overlay, off, addresses: &[&str]| username_dispatch(UsernameRequest {
-            method, overlay, own: false, address: Some("@bee"), row: 10, base: 10, offset: 2, limit: 5, pinned: true, texts_off: off,
-            addresses: addresses.iter().map(|s| (*s).into()).collect(),
-        });
+        let route = |method, overlay, off, addresses: &[&str]| {
+            username_dispatch(UsernameRequest {
+                method,
+                overlay,
+                own: false,
+                address: Some("@bee"),
+                row: 10,
+                base: 10,
+                offset: 2,
+                limit: 5,
+                pinned: true,
+                texts_off: off,
+                addresses: addresses.iter().map(|s| (*s).into()).collect(),
+            })
+        };
         assert_eq!(route("threadFor", false, false, &[]).action, MissingThread);
         assert_eq!(route("send", false, false, &["@bee", "123"]).action, InvalidSend);
         assert_eq!(route("send", true, false, &["@bee", "123"]).action, UsernameAlone);

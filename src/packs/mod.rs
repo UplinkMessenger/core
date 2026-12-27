@@ -6,42 +6,44 @@
 //! What is wrong is said by codes. The words for people are the app's.
 #![allow(dead_code)] // until the app asks it
 pub mod asks;
-pub mod browse;
-pub mod screens;
 pub mod author;
 pub mod author_panel;
-mod compare;
-pub mod command;
-pub mod drafts;
-pub mod device;
-pub mod host_plan;
+pub mod browse;
 pub mod call_media;
-pub mod host_list;
-pub mod threads;
-pub mod resources;
-pub mod sync;
 pub mod carry;
+pub mod command;
+mod compare;
+pub mod device;
+pub mod drafts;
 pub mod embeds;
 pub mod format;
+pub mod host_list;
+pub mod host_plan;
 pub mod installed;
 #[cfg(test)]
 mod installed_tests;
 pub mod market;
 pub mod market_device;
-pub mod models;
 #[cfg(test)]
 mod market_tests;
 pub mod messages;
+pub mod models;
 mod moderation;
+pub mod resources;
+pub mod screens;
+pub mod sync;
+pub mod threads;
 pub use moderation::CALLS as REVIEW;
 mod names;
 pub(crate) use names::listed;
+pub mod contributions;
 mod parts;
 mod phrases;
 mod png;
 pub mod portable;
 mod program;
 pub mod reach;
+pub mod registration;
 pub mod review;
 #[cfg(test)]
 mod rule_tests;
@@ -49,17 +51,15 @@ mod rules;
 pub mod run;
 #[cfg(test)]
 mod run_tests;
-pub mod shop;
 pub mod shelf;
-pub mod registration;
 #[cfg(test)]
 mod shelf_tests;
+pub mod shop;
 #[cfg(test)]
 mod sync_tests;
 #[cfg(test)]
 mod tests;
 pub mod tool;
-pub mod contributions;
 #[cfg(test)]
 mod turn_tests;
 pub mod turns;

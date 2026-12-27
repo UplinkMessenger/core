@@ -2,10 +2,10 @@
 //! again each time, and are not shown where they are gone, or are others now. A code to sign in with is in no topic.
 use crate::crypto::sha256;
 use crate::files::hex;
-use crate::{json, wire};
 use crate::json::{Json, Map};
 use crate::strangers::codes;
 use crate::text::units;
+use crate::{json, wire};
 use std::collections::HashSet;
 
 /// How long a topic's name may be.

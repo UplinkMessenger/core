@@ -68,17 +68,17 @@ mod tests {
     fn only_starter_beats_and_same_file_keeps_starter() {
         let book = Json::read(include_str!("../../../vectors/space_adapters_v1.json")).unwrap();
         let packet = book.get("watch").unwrap().get("packet").unwrap().to_string();
-        let me = start("film".into(),"sam-id".into(),0);
-        let w = receive("sam",&packet,20,Some(me.watch)).unwrap().watch.unwrap();
+        let me = start("film".into(), "sam-id".into(), 0);
+        let w = receive("sam", &packet, 20, Some(me.watch)).unwrap().watch.unwrap();
         assert_eq!(w.by, "me");
-        assert_eq!(send(r#"{"id":"film"}"#,Some(w.clone())),packet);
-        let player = SpacePlayer { ready:true, playing:false, position:0 };
-        let mine = heartbeat(Some(w.clone()),true,Some(player.clone()),30);
+        assert_eq!(send(r#"{"id":"film"}"#, Some(w.clone())), packet);
+        let player = SpacePlayer { ready: true, playing: false, position: 0 };
+        let mine = heartbeat(Some(w.clone()), true, Some(player.clone()), 30);
         assert!(!mine.cancel && !mine.update.unwrap().playing);
-        let other = receive("sam",&packet,20,None).unwrap().watch;
-        assert!(heartbeat(other,true,Some(player.clone()),30).cancel);
-        let w = SpaceWatch { position:0, at:0, ..w };
+        let other = receive("sam", &packet, 20, None).unwrap().watch;
+        assert!(heartbeat(other, true, Some(player.clone()), 30).cancel);
+        let w = SpaceWatch { position: 0, at: 0, ..w };
         assert_eq!(apply(Some(w.clone()), player.clone(), 1_500_000).seek, None);
-        assert_eq!(apply(Some(w), player, 1_500_001), SpacePlayback { seek:Some(1_500_001), playing:Some(true) });
+        assert_eq!(apply(Some(w), player, 1_500_001), SpacePlayback { seek: Some(1_500_001), playing: Some(true) });
     }
 }

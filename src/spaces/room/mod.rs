@@ -41,8 +41,8 @@ use held::Automod;
 use here::Person;
 use outside::{RoomFacts, RoomPacket, RoomSeat, RoomSpace, RoomWho};
 pub use outside::{RoomKey, RoomSent, RoomWay};
-pub use shown::{RoomFile, RoomMention, RoomMessage, RoomPoll, RoomTally, RoomVote};
 use shown::{News, RoomOut, RoomShows, RoomState};
+pub use shown::{RoomFile, RoomMention, RoomMessage, RoomPoll, RoomTally, RoomVote};
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::sync::Arc;
 

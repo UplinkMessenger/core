@@ -131,9 +131,12 @@ impl Account {
         let mut pending = Vec::new();
         for (chat, had) in std::mem::take(&mut self.chats) {
             let mut rows = had.messages.unwrap_or_else(|| self.shelf.messages(&chat));
-            rows.retain(|it| recovery || match through {
-                Some(place) => it.place > place,
-                None => exported.is_none_or(|when| it.at > when),
+            rows.retain(|it| {
+                recovery
+                    || match through {
+                        Some(place) => it.place > place,
+                        None => exported.is_none_or(|when| it.at > when),
+                    }
             });
             self.shelf.remove(&chat);
             if recovery || !rows.is_empty() {
@@ -146,11 +149,15 @@ impl Account {
     /// The old writer did not name the owner. Keep only the rows it could not have deleted
     /// out of view until the helper confirms whose they are, even across another restart.
     fn wait_for_owner(&mut self, me: String, pending: Vec<Pending>, repair: bool) {
-        let chats = pending.into_iter().map(|it| {
-            let rows = it.rows.into_iter().map(|row| json!([row.id, row.at, row.is])).collect::<Vec<_>>();
-            json!([it.chat, it.body, rows])
-        }).collect::<Vec<_>>();
-        let people = std::mem::take(&mut self.people.all).into_iter().map(|(id, who)| json!([id, who.name, who.handle, who.face])).collect::<Vec<_>>();
+        let chats = pending
+            .into_iter()
+            .map(|it| {
+                let rows = it.rows.into_iter().map(|row| json!([row.id, row.at, row.is])).collect::<Vec<_>>();
+                json!([it.chat, it.body, rows])
+            })
+            .collect::<Vec<_>>();
+        let people =
+            std::mem::take(&mut self.people.all).into_iter().map(|(id, who)| json!([id, who.name, who.handle, who.face])).collect::<Vec<_>>();
         let contacts = std::mem::take(&mut self.contacts).into_iter().collect::<Vec<_>>();
         let saved = json!({"me":me, "chats":chats, "repair":repair, "people":people, "contacts":contacts});
         self.forget();

@@ -286,12 +286,34 @@ calls! {
 #[test]
 fn memory_defaults_match_the_released_host() {
     let v = crate::json::Json::read(include_str!("../../vectors/host_policy_0166.json")).unwrap();
-    let MemoryDefaults {interval, gap, rules: r, pictures: p} = memory_defaults(false);
-    let values = vec![interval,gap,r.saving,r.leave_saving,r.critical,r.leave_critical,r.tighten.into(),r.urgent.into(),r.recover.into(),
-        r.hold,r.pressure,r.fallback,p.normal.decoded,p.saving.decoded,p.critical.decoded,p.normal.effects,p.saving.effects,
-        p.critical.effects,p.normal.after,p.saving.after,p.critical.after,p.normal.keep,p.critical.keep];
-    assert_eq!(v.get("memory"),Some(&crate::json::Json::from(values)));
-    assert_eq!((usage_log_drop(499),usage_log_drop(500),usage_log_drop(501)),(0,0,1));
+    let MemoryDefaults { interval, gap, rules: r, pictures: p } = memory_defaults(false);
+    let values = vec![
+        interval,
+        gap,
+        r.saving,
+        r.leave_saving,
+        r.critical,
+        r.leave_critical,
+        r.tighten.into(),
+        r.urgent.into(),
+        r.recover.into(),
+        r.hold,
+        r.pressure,
+        r.fallback,
+        p.normal.decoded,
+        p.saving.decoded,
+        p.critical.decoded,
+        p.normal.effects,
+        p.saving.effects,
+        p.critical.effects,
+        p.normal.after,
+        p.saving.after,
+        p.critical.after,
+        p.normal.keep,
+        p.critical.keep,
+    ];
+    assert_eq!(v.get("memory"), Some(&crate::json::Json::from(values)));
+    assert_eq!((usage_log_drop(499), usage_log_drop(500), usage_log_drop(501)), (0, 0, 1));
 }
 
 #[cfg(test)]

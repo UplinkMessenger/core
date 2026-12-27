@@ -34,7 +34,7 @@ wire! {
         pub display:bool,pub read:bool,pub generate:bool,
     }
 }
-pub(super) const CACHE:u32=200;
+pub(super) const CACHE: u32 = 200;
 const MESSAGE: &str = "Summarize the message below for me in one sentence of at most 25 words. Only use facts from the message. No preamble.";
 const CHAT: &str = "Summarize the chat below for me in one sentence of at most 25 words. Each line is \"name: message\". Lines starting \"You:\" are mine; everyone else is someone else. Say who said what by name, and say plainly if anyone asked me for something. Only use facts from the chat. No preamble.";
 const REPLY: &str = "Suggest three different short replies I could send next in the chat below, each at most 8 words, written casually like a text, in the chat's language. Each line is \"name: message\"; lines starting \"You:\" are mine. Reply to the newest messages from others. Do not start a reply with a name.";

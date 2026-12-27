@@ -44,30 +44,14 @@ fn key(name: &str) -> Option<Key> {
         "shift" => Some(("Shift", "ShiftLeft", 16, None)),
         "ctrl" | "control" => Some(("Control", "ControlLeft", 17, None)),
         "alt" | "option" | "opt" => Some(("Alt", "AltLeft", 18, None)),
-        "meta" | "cmd" | "command" | "super" | "win" | "windows" => {
-            Some(("Meta", "MetaLeft", 91, None))
-        }
+        "meta" | "cmd" | "command" | "super" | "win" | "windows" => Some(("Meta", "MetaLeft", 91, None)),
         _ => None,
     };
     if let Some((name, code, vk, text)) = named {
-        return Some(Key {
-            name: name.into(),
-            code: code.into(),
-            vk,
-            text: text.map(String::from),
-        });
+        return Some(Key { name: name.into(), code: code.into(), vk, text: text.map(String::from) });
     }
-    if let Some(f) = lower
-        .strip_prefix('f')
-        .and_then(|s| s.parse::<i64>().ok())
-        .filter(|f| (1..=12).contains(f) && lower == format!("f{f}"))
-    {
-        return Some(Key {
-            name: format!("F{f}"),
-            code: format!("F{f}"),
-            vk: 111 + f,
-            text: None,
-        });
+    if let Some(f) = lower.strip_prefix('f').and_then(|s| s.parse::<i64>().ok()).filter(|f| (1..=12).contains(f) && lower == format!("f{f}")) {
+        return Some(Key { name: format!("F{f}"), code: format!("F{f}"), vk: 111 + f, text: None });
     }
     let mut chars = name.chars();
     let c = chars.next()?;
@@ -97,21 +81,11 @@ fn key(name: &str) -> Option<Key> {
         };
         (code.into(), vk)
     };
-    Some(Key {
-        name: name.into(),
-        code,
-        vk,
-        text: Some(name.into()),
-    })
+    Some(Key { name: name.into(), code, vk, text: Some(name.into()) })
 }
 
 fn events(chord: &str, mac: bool) -> BrowserChord {
-    let mut plan = BrowserChord {
-        error: None,
-        down: vec![],
-        repeat: None,
-        up: vec![],
-    };
+    let mut plan = BrowserChord { error: None, down: vec![], repeat: None, up: vec![] };
     let trimmed = units::trim(chord);
     if trimmed.is_empty() {
         return plan;
@@ -128,9 +102,7 @@ fn events(chord: &str, mac: bool) -> BrowserChord {
     let mut mods = 0;
     for part in parts {
         let Some((bit, k)) = modifier(part).zip(key(units::trim(part))) else {
-            plan.error = Some(format!(
-                "Error: \"{part}\" in \"{chord}\" is not a modifier; use ctrl, shift, alt or meta."
-            ));
+            plan.error = Some(format!("Error: \"{part}\" in \"{chord}\" is not a modifier; use ctrl, shift, alt or meta."));
             return plan;
         };
         mods |= bit;
@@ -142,11 +114,7 @@ fn events(chord: &str, mac: bool) -> BrowserChord {
         ));
         return plan;
     };
-    if mods & 8 != 0
-        && k.text
-            .as_ref()
-            .is_some_and(|s| s.len() == 1 && s.as_bytes()[0].is_ascii_lowercase())
-    {
+    if mods & 8 != 0 && k.text.as_ref().is_some_and(|s| s.len() == 1 && s.as_bytes()[0].is_ascii_lowercase()) {
         k.name.make_ascii_uppercase();
         k.text = Some(k.name.clone());
     }
@@ -175,19 +143,11 @@ fn events(chord: &str, mac: bool) -> BrowserChord {
         plan.down.push(h.event("rawKeyDown", mask).to_string());
     }
     let event = k
-        .event(
-            if k.text.is_some() {
-                "keyDown"
-            } else {
-                "rawKeyDown"
-            },
-            mods,
-        )
+        .event(if k.text.is_some() { "keyDown" } else { "rawKeyDown" }, mods)
         .and("text", k.text.as_deref())
         .and("unmodifiedText", k.text.as_deref());
     plan.repeat = Some(event.clone().and("autoRepeat", Some(true)).to_string());
-    plan.down
-        .push(event.and("commands", command.map(|c| vec![c])).to_string());
+    plan.down.push(event.and("commands", command.map(|c| vec![c])).to_string());
     plan.up.push(k.event("keyUp", mods).to_string());
     for (bit, h) in held.into_iter().rev() {
         mask &= !bit;

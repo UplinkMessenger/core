@@ -29,14 +29,7 @@ const ALLOWED: &[&str] = &[
     "Bash(wc:*)",
     "Bash(sed -n:*)",
 ];
-const DENIED: &[&str] = &[
-    "Bash(git push:*)",
-    "Bash(git checkout main:*)",
-    "Bash(git reset --hard:*)",
-    "Bash(node:*)",
-    "Bash(curl:*)",
-    "WebFetch",
-];
+const DENIED: &[&str] = &["Bash(git push:*)", "Bash(git checkout main:*)", "Bash(git reset --hard:*)", "Bash(node:*)", "Bash(curl:*)", "WebFetch"];
 const EXTRA: &[&str] = &[
     "Bash(git:*)",
     "Bash(flutter:*)",
@@ -83,29 +76,10 @@ wire! {
 }
 
 fn tools(release: bool) -> CircleTools {
-    let allowed: Vec<_> = ALLOWED
-        .iter()
-        .chain(if release { EXTRA.iter() } else { [].iter() })
-        .map(|s| s.to_string())
-        .collect();
-    let denied = if release { RELEASE_DENIED } else { DENIED }
-        .iter()
-        .map(|s| s.to_string())
-        .collect();
-    let prefixes = allowed
-        .iter()
-        .filter_map(|t| {
-            t.strip_prefix("Bash(")?
-                .strip_suffix(":*)")
-                .map(str::to_owned)
-        })
-        .collect();
-    CircleTools {
-        allowed,
-        denied,
-        prefixes,
-        limit_ms: crate::time::HOUR * if release { 3 } else { 1 },
-    }
+    let allowed: Vec<_> = ALLOWED.iter().chain(if release { EXTRA.iter() } else { [].iter() }).map(|s| s.to_string()).collect();
+    let denied = if release { RELEASE_DENIED } else { DENIED }.iter().map(|s| s.to_string()).collect();
+    let prefixes = allowed.iter().filter_map(|t| t.strip_prefix("Bash(")?.strip_suffix(":*)").map(str::to_owned)).collect();
+    CircleTools { allowed, denied, prefixes, limit_ms: crate::time::HOUR * if release { 3 } else { 1 } }
 }
 
 fn arguments(command: &str, release: bool) -> Option<Vec<String>> {
@@ -117,37 +91,18 @@ fn arguments(command: &str, release: bool) -> Option<Vec<String>> {
         .into_iter()
         .map(|range| {
             let w = &command[range];
-            if w.starts_with(['\'', '"']) {
-                w[1..w.len() - 1].to_owned()
-            } else {
-                w.to_owned()
-            }
+            if w.starts_with(['\'', '"']) { w[1..w.len() - 1].to_owned() } else { w.to_owned() }
         })
         .collect();
     let first = args.first()?.as_str();
     let words = args.join(" ");
-    if !tools(release)
-        .prefixes
-        .iter()
-        .any(|p| words == *p || words.strip_prefix(p).is_some_and(|s| s.starts_with(' ')))
-    {
+    if !tools(release).prefixes.iter().any(|p| words == *p || words.strip_prefix(p).is_some_and(|s| s.starts_with(' '))) {
         return None;
     }
-    if first == "git"
-        && args.iter().any(|s| {
-            matches!(
-                s.as_str(),
-                "push" | "clean" | "reset" | "checkout" | "switch"
-            )
-        })
-    {
+    if first == "git" && args.iter().any(|s| matches!(s.as_str(), "push" | "clean" | "reset" | "checkout" | "switch")) {
         return None;
     }
-    if first == "find"
-        && args
-            .iter()
-            .any(|s| s.starts_with("-exec") || s == "-delete")
-    {
+    if first == "find" && args.iter().any(|s| s.starts_with("-exec") || s == "-delete") {
         return None;
     }
     Some(args)
@@ -165,10 +120,7 @@ mod tests {
     use super::*;
     #[test]
     fn quoted_words_are_one_argument() {
-        assert_eq!(
-            arguments("git log 'two words'", false).unwrap(),
-            ["git", "log", "two words"]
-        );
+        assert_eq!(arguments("git log 'two words'", false).unwrap(), ["git", "log", "two words"]);
         assert!(arguments("git switch branch", true).is_none());
         assert!(arguments("find . -delete", false).is_none());
         assert_ne!(tools(false).limit_ms, tools(true).limit_ms);

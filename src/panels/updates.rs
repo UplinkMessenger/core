@@ -121,7 +121,11 @@ calls! {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{json, json::Json, packs::browse::{ShelfShot, plugin_shots, plugin_support_mail}};
+    use crate::{
+        json,
+        json::Json,
+        packs::browse::{ShelfShot, plugin_shots, plugin_support_mail},
+    };
     fn indexes(v: Vec<u32>) -> Json {
         Json::from(v.into_iter().map(i64::from).collect::<Vec<_>>())
     }
@@ -144,8 +148,8 @@ mod tests {
                 }
                 "pictures" => {
                     let names = r[1].list().unwrap().iter().map(|v| v.str().unwrap().to_owned()).collect();
-                    let asked = ["first", "bad", "r"].into_iter()
-                        .map(|id| ShelfShot { key: id.into(), done: id != "first", available: id == "r" }).collect();
+                    let asked =
+                        ["first", "bad", "r"].into_iter().map(|id| ShelfShot { key: id.into(), done: id != "first", available: id == "r" }).collect();
                     let out = plugin_shots(names, asked);
                     json!([out.shown, out.request, i64::from(out.pending)])
                 }

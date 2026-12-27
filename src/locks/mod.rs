@@ -10,12 +10,12 @@ mod lock;
 pub mod outside;
 mod record;
 pub mod screens;
-pub mod views;
 #[cfg(test)]
 pub mod tests;
 mod vault;
 #[cfg(test)]
 mod vault_tests;
+pub mod views;
 
 use crate::json::Json;
 use crate::running::{Core, Engine, lock_write};

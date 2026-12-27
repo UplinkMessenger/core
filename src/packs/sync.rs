@@ -1,11 +1,11 @@
 //! How local plugins participate in the account switch list. Installing a
 //! portable module or a visual effect always requires a local person.
 use super::names::{pack_of, version};
+use crate::running::Core;
 use crate::sign_ins::{
     switches::{Switches, will_do},
     turns::{PluginHere, PluginSaid},
 };
-use crate::running::Core;
 use crate::{calls, wire};
 
 wire! {
@@ -212,15 +212,20 @@ mod tests {
     fn recorded_fetches_use_the_hash_and_the_exact_retry_deadline() {
         let mut device = crate::running::tests::Device::new([]);
         let ask = |device: &mut crate::running::tests::Device, hash: &str, now| {
-            device.turn(|core| plugin_sync_offer(core, PluginFetchInput {
-                allowed: true,
-                installed: false,
-                listing: Some(SyncedListing { version: "1.0.0".into(), portable: false, effects: false, newer: false }),
-                withdrawn: false,
-                synced: None,
-                hash: Some(hash.into()),
-                now,
-            }))
+            device.turn(|core| {
+                plugin_sync_offer(
+                    core,
+                    PluginFetchInput {
+                        allowed: true,
+                        installed: false,
+                        listing: Some(SyncedListing { version: "1.0.0".into(), portable: false, effects: false, newer: false }),
+                        withdrawn: false,
+                        synced: None,
+                        hash: Some(hash.into()),
+                        now,
+                    },
+                )
+            })
         };
         assert_eq!(ask(&mut device, "a", 20).action, "install");
         assert_eq!(device.turn(|core| plugin_sync_result(core, "a", false, "offline", 20)), "later");

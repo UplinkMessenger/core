@@ -87,8 +87,15 @@ mod tests {
     #[test]
     fn one_result_for_one_attempt() {
         let mut arrival = ProfileArrival {
-            received: false, finished: false, method: "GET".into(), host: Some(LOOPBACK.into()), port: Some(5000), path: CALLBACK.into(),
-            states: vec!["a".into()], codes: Some(vec!["ok".into()]), refused: false,
+            received: false,
+            finished: false,
+            method: "GET".into(),
+            host: Some(LOOPBACK.into()),
+            port: Some(5000),
+            path: CALLBACK.into(),
+            states: vec!["a".into()],
+            codes: Some(vec!["ok".into()]),
+            refused: false,
         };
         assert_eq!(profile_arrived(5000, "a", arrival.clone()).as_deref(), Some("ok"));
         assert_eq!(profile_arrived(5001, "a", arrival.clone()), None);

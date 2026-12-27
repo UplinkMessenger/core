@@ -50,7 +50,6 @@ pub(super) fn browser_key(keys: &Keys) -> Do {
     Do::Keep(MINE, hex(&Zeroizing::new(mine_key(keys.seed()))).into())
 }
 
-
 /// What whoever runs this is to do.
 pub enum Do {
     /// Ask the relay this, and give its answer to `heard`: none where it said nothing in time.

@@ -4,15 +4,15 @@
 //! ([`run`]) and which ones it takes ([`desk`]). No key to a service is ever handed to any of it but to be looked at.
 #![allow(dead_code)] // until the app asks it
 mod browser;
-pub mod circle;
 mod carry;
+pub mod circle;
 #[cfg(not(target_family = "wasm"))]
 mod database;
 mod desk;
+pub mod device;
 mod dm;
 mod engine;
 pub mod host;
-pub mod device;
 pub mod jobs;
 mod outside;
 pub use dm::TaskWay;

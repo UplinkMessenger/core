@@ -1,7 +1,7 @@
 //! A lossless connection alongside the call's Opus. The device holds the PCM, writes
 //! it to the player and reports what is left. All positions count stereo frames.
-use crate::{calls, names, wire};
 use super::media::{DRIFT_MOST, DRIFT_NEAR, correction};
+use crate::{calls, names, wire};
 
 const RATE: i64 = 48_000;
 const START: i64 = RATE * 6 / 10;
@@ -50,9 +50,19 @@ wire! {
 impl MusicPlayback {
     fn new(buffer: MusicBuffer) -> Self {
         Self {
-            buffer, restart: false, clear: false, hold: false, flush: false,
-            open: false, silence: false, close: false, gap: 0, write: false,
-            watch: None, hear: None, why: None,
+            buffer,
+            restart: false,
+            clear: false,
+            hold: false,
+            flush: false,
+            open: false,
+            silence: false,
+            close: false,
+            gap: 0,
+            write: false,
+            watch: None,
+            hear: None,
+            why: None,
         }
     }
 
@@ -75,10 +85,14 @@ impl MusicPlayback {
     fn trouble(&mut self, now: i64, quiet: bool) {
         self.hear(false);
         self.buffer.given = 0;
-        if quiet { return; }
+        if quiet {
+            return;
+        }
         self.buffer.troubles.retain(|&at| now.saturating_sub(at) < WINDOW);
         self.buffer.troubles.push(now);
-        if self.buffer.troubles.len() >= STRIKES { self.end(Some("slow")); }
+        if self.buffer.troubles.len() >= STRIKES {
+            self.end(Some("slow"));
+        }
     }
 
     fn restart(&mut self, clear: bool) {
@@ -99,7 +113,9 @@ impl MusicPlayback {
     // The held chunks are issued in order, with no wait between platform writes.
     fn begin(&mut self) {
         let b = &mut self.buffer;
-        if b.held < START || b.opening { return; }
+        if b.held < START || b.opening {
+            return;
+        }
         if !b.opened {
             b.opening = true;
             self.open = true;
@@ -117,7 +133,9 @@ impl MusicPlayback {
 
     fn piece(&mut self, at: i64, frames: i64, corrupt: bool, now: i64) {
         let b = &mut self.buffer;
-        if b.playing { b.paused = false; }
+        if b.playing {
+            b.paused = false;
+        }
         let gap = at.saturating_sub(b.next.unwrap_or(at));
         if gap < 0 {
             b.repeats += 1;
@@ -136,7 +154,9 @@ impl MusicPlayback {
         if gap > 0 {
             b.gaps += 1;
             self.trouble(now, false);
-            if self.buffer.closed { return; }
+            if self.buffer.closed {
+                return;
+            }
             if gap > RATE {
                 self.restart(true);
             } else if !self.buffer.priming {
@@ -151,7 +171,9 @@ impl MusicPlayback {
             self.begin();
         } else {
             b.adjust = b.fill.map_or(0, |fill| correction(b.adjust, fill - START as f64));
-            if b.adjust != 0 { b.evened += 1; }
+            if b.adjust != 0 {
+                b.evened += 1;
+            }
             let count = self.gap + frames - i64::from(b.adjust);
             b.given += count;
             b.flying += count;
@@ -162,7 +184,9 @@ impl MusicPlayback {
     fn report(&mut self, frames: i64, waiting: i64, dry: i64, now: i64) {
         let b = &mut self.buffer;
         b.flying = (b.flying - frames).max(0);
-        if b.priming { return; }
+        if b.priming {
+            return;
+        }
         let ran = b.dry >= 0 && dry > b.dry;
         b.dry = dry;
         b.waiting = waiting;
@@ -175,7 +199,9 @@ impl MusicPlayback {
         let fill = left as f64;
         b.fill = Some(b.fill.map_or(fill, |old| old + (fill - old) * 0.02));
         self.watch = Some(left.saturating_sub(LOW).max(0).saturating_mul(1000) / RATE);
-        if b.given.saturating_sub(left) >= RATE { self.hear(true); }
+        if b.given.saturating_sub(left) >= RATE {
+            self.hear(true);
+        }
     }
 }
 
@@ -300,8 +326,8 @@ calls! {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use super::MusicBufferEvent::*;
+    use super::*;
     use crate::json::Json;
 
     fn recording() -> Json {
@@ -355,7 +381,9 @@ mod tests {
             assert_eq!(Some(action.gap), r[3].int());
             assert_eq!(Some(action.clear), r[4].bool());
             assert_eq!(action.hear, (action.buffer.gaps > 0).then_some(false));
-            if action.clear { assert!(action.hold && !action.write); }
+            if action.clear {
+                assert!(action.hold && !action.write);
+            }
         }
         for row in tape.get("strikesMicros").unwrap().list().unwrap() {
             let r = row.list().unwrap();
@@ -413,7 +441,7 @@ mod tests {
 fn stereo_sink_bytes_and_meter_boundaries() {
     let frames = music_stereo(vec![i16::MIN, i16::MAX, 1, 0], 200);
     assert_eq!(frames.peak, 1.0);
-    assert_eq!(frames.pcm, [0,128,255,127,1,0,0,0]);
+    assert_eq!(frames.pcm, [0, 128, 255, 127, 1, 0, 0, 0]);
     assert_eq!(music_samples(&frames.pcm), [i16::MIN, i16::MAX, 1, 0]);
     assert_eq!(frames.discard, 1);
     let mut buffer = music_buffer();

@@ -1,17 +1,17 @@
 //! One end of a link between a phone and its computer. A line belongs to one socket and is never reused.
 //! Writes to the device's key store are acknowledged before the next message goes out.
-pub mod desktop;
 pub mod client;
-pub mod session;
-pub mod voice;
-pub mod tools;
-pub mod services;
-pub mod storage;
-pub mod writes;
+pub mod desktop;
+pub mod mirror;
 pub mod outside;
 pub mod phone;
+pub mod services;
+pub mod session;
+pub mod storage;
 pub mod texts;
-pub mod mirror;
+pub mod tools;
+pub mod voice;
+pub mod writes;
 
 use crate::crypto::{new_key, public_key, random};
 use crate::json::Json;

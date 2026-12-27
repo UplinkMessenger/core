@@ -2,8 +2,8 @@
 //! Pages give positions back. Contact photos, the message bodies and attachments stay on the phone.
 use crate::helpers::google::{business::gm_group_name, threads::gm_placeholder};
 use crate::json::Json;
-use crate::time::MINUTE;
 use crate::text::units;
+use crate::time::MINUTE;
 use crate::{calls, wire};
 use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};

@@ -1,10 +1,10 @@
 //! Choices shared by Flutter's appearance and assistant screens. Positions refer
 //! to the snapshot supplied by the caller so Flutter can keep its own objects.
-pub mod people;
-pub mod contacts;
 pub mod circles;
-pub mod gates;
+pub mod contacts;
 pub mod forms;
+pub mod gates;
+pub mod people;
 use crate::account::profile::worn::{self, Kind};
 use crate::text::units;
 use crate::{calls, wire};

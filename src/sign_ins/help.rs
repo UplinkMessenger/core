@@ -1,9 +1,9 @@
 //! One account's sign-in helpers and connection checks. Only the earliest of the three wakes needs a device timer.
 use super::checks::{self, Answer, Checks, Do};
-use super::switches::Switches;
-use crate::{calls, names, wire};
 use super::exchanges::{Approval, Asks, Codes, LetIn, Show, Telegram};
+use super::switches::Switches;
 use crate::json::Json;
+use crate::{calls, names, wire};
 
 #[derive(serde::Serialize, serde::Deserialize)]
 pub struct Help {
@@ -53,7 +53,10 @@ impl Help {
     }
 
     pub fn todo(&mut self) -> Vec<Action> {
-        self.approval.todo().into_iter().map(Action::Telegram)
+        self.approval
+            .todo()
+            .into_iter()
+            .map(Action::Telegram)
             .chain(self.codes.todo().into_iter().map(Action::Computer))
             .chain(self.checks.todo().into_iter().map(Action::Connection))
             .collect()
@@ -159,25 +162,21 @@ wire! {
 
 impl From<Answer> for HelpAnswer {
     fn from(a: Answer) -> Self {
-        Self {
-            connected: a.connected, answered: a.answered, heard: a.heard, took: a.took, held: a.held,
-            phone_idle: a.phone_idle, out: a.out,
-        }
+        Self { connected: a.connected, answered: a.answered, heard: a.heard, took: a.took, held: a.held, phone_idle: a.phone_idle, out: a.out }
     }
 }
 
 impl From<HelpAnswer> for Answer {
     fn from(a: HelpAnswer) -> Self {
-        Self {
-            connected: a.connected, answered: a.answered, heard: a.heard, took: a.took, held: a.held,
-            phone_idle: a.phone_idle, out: a.out,
-        }
+        Self { connected: a.connected, answered: a.answered, heard: a.heard, took: a.took, held: a.held, phone_idle: a.phone_idle, out: a.out }
     }
 }
 
 impl Help {
     fn time(&mut self, event: HelpEvent, clock: i64) -> i64 {
-        if event == HelpEvent::Wake && let Some(deadline) = self.wake() {
+        if event == HelpEvent::Wake
+            && let Some(deadline) = self.wake()
+        {
             self.floor = deadline;
         }
         clock.max(self.floor)
@@ -191,18 +190,33 @@ impl Help {
             let mut job = HelpJob { task: Task::Update, id: String::new(), body: String::new(), number: 0, manual: false };
             job.task = match action {
                 Action::Telegram(LetIn::Keep(_, _)) if remembered => continue,
-                Action::Telegram(LetIn::Keep(_, _)) => { remembered = true; Task::Remember }
-                Action::Telegram(LetIn::Say(body)) => { job.body = body.to_string(); Task::Say }
-                Action::Telegram(LetIn::SayLink(body)) => { job.body = body.to_string(); Task::SayLink }
+                Action::Telegram(LetIn::Keep(_, _)) => {
+                    remembered = true;
+                    Task::Remember
+                }
+                Action::Telegram(LetIn::Say(body)) => {
+                    job.body = body.to_string();
+                    Task::Say
+                }
+                Action::Telegram(LetIn::SayLink(body)) => {
+                    job.body = body.to_string();
+                    Task::SayLink
+                }
                 Action::Telegram(LetIn::Begin) => Task::SwitchOn,
                 Action::Telegram(LetIn::AskLink) => Task::AskLink,
-                Action::Telegram(LetIn::Approve(link)) => { job.body = link; Task::Approve }
+                Action::Telegram(LetIn::Approve(link)) => {
+                    job.body = link;
+                    Task::Approve
+                }
                 Action::Computer(Show::Ask(body)) => {
                     job.id = body.get_str("id").unwrap_or_default().into();
                     job.body = body.to_string();
                     Task::AskComputer
                 }
-                Action::Computer(Show::Say(body)) => { job.body = body.to_string(); Task::TellComputer }
+                Action::Computer(Show::Say(body)) => {
+                    job.body = body.to_string();
+                    Task::TellComputer
+                }
                 Action::Computer(Show::Changed) => Task::Display,
                 Action::Connection(Do::Ask { id, number, by_hand }) => {
                     job.id = id;
@@ -210,26 +224,48 @@ impl Help {
                     job.manual = by_hand;
                     Task::Ping
                 }
-                Action::Connection(Do::Slept(id)) => { job.id = id; Task::Slept }
-                Action::Connection(Do::Begin(id)) => { job.id = id; Task::Reconnect }
+                Action::Connection(Do::Slept(id)) => {
+                    job.id = id;
+                    Task::Slept
+                }
+                Action::Connection(Do::Begin(id)) => {
+                    job.id = id;
+                    Task::Reconnect
+                }
                 Action::Connection(Do::Changed) => Task::Update,
             };
             jobs.push(job);
         }
-        let links = self.checks.ids().map(|id| {
-            let answer = self.checks.answer(id);
-            HelpLink {
-                id: id.into(), standing: self.checks.stands(id, now) as u32, checking: self.checks.asking(id),
-                checked: answer.and_then(|(_, checked)| checked), answer: answer.map(|(reply, _)| reply.clone().into()),
-            }
-        }).collect();
+        let links = self
+            .checks
+            .ids()
+            .map(|id| {
+                let answer = self.checks.answer(id);
+                HelpLink {
+                    id: id.into(),
+                    standing: self.checks.stands(id, now) as u32,
+                    checking: self.checks.asking(id),
+                    checked: answer.and_then(|(_, checked)| checked),
+                    answer: answer.map(|(reply, _)| reply.clone().into()),
+                }
+            })
+            .collect();
         let shown = self.codes.shown().map(|code| HelpCode {
-            id: code.id.clone(), service: code.service.clone(), code: code.code.clone(), from: code.from.clone(),
+            id: code.id.clone(),
+            service: code.service.clone(),
+            code: code.code.clone(),
+            from: code.from.clone(),
         });
         let wake = self.wake();
         HelpStep {
-            memory: serde_json::to_vec(self).unwrap_or_default(), jobs, links, shown, on: self.codes.on().map(str::to_owned),
-            asking: self.codes.asking(), wake, wait_ms: wake.map(|at| at.saturating_sub(now)),
+            memory: serde_json::to_vec(self).unwrap_or_default(),
+            jobs,
+            links,
+            shown,
+            on: self.codes.on().map(str::to_owned),
+            asking: self.codes.asking(),
+            wake,
+            wait_ms: wake.map(|at| at.saturating_sub(now)),
         }
     }
 }
@@ -402,10 +438,12 @@ mod tests {
         let mut help = Help::new("", "", false, "");
         help.checks.online = true;
         let networks = ["work".into()];
-        let ask = |h: &mut Help| h.todo().into_iter().find_map(|action| match action {
-            Action::Connection(Do::Ask { number, by_hand, .. }) => Some((number, by_hand)),
-            _ => None,
-        });
+        let ask = |h: &mut Help| {
+            h.todo().into_iter().find_map(|action| match action {
+                Action::Connection(Do::Ask { number, by_hand, .. }) => Some((number, by_hand)),
+                _ => None,
+            })
+        };
         help.changed(Telegram::default(), &networks, 0);
         let (first, _) = ask(&mut help).unwrap();
         help.changed(Telegram::default(), &[], 1);

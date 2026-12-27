@@ -239,11 +239,9 @@ fn durable_copy_a_database_id_alone_does_not_mean_the_account_was_imported() {
 #[test]
 fn durable_copy_the_main_database_has_the_rows_before_the_old_form_is_retired() {
     let matrix = r#"{"me":"@me:x","rooms":{"!a":{"id":"!a","title":"Den"}},"messages":{"!a":[{"id":"$1","from":"@jo:x","text":"one","ts":1}]}}"#;
-    for (service, input, chat) in [
-        (LinkedService::Signal, BEFORE, "t"),
-        (LinkedService::WhatsApp, BEFORE, "t"),
-        (LinkedService::Matrix, matrix, "!a"),
-    ] {
+    for (service, input, chat) in
+        [(LinkedService::Signal, BEFORE, "t"), (LinkedService::WhatsApp, BEFORE, "t"), (LinkedService::Matrix, matrix, "!a")]
+    {
         let home = Home::new();
         let path = home.0.join("chats.db");
         let db = Database::open(Some(&path), 0, false).unwrap();

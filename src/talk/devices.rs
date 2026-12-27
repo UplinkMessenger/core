@@ -116,8 +116,9 @@ fn settle(core: &mut Core) {
 #[test]
 fn first_sighting_is_not_a_return_to_the_route() {
     let mut known = None;
-    for (joined, siblings, notify) in [(false,true,false), (true,true,false), (false,false,false),
-                                       (true,false,false), (false,false,false), (true,true,true)] {
+    for (joined, siblings, notify) in
+        [(false, true, false), (true, true, false), (false, false, false), (true, false, false), (false, false, false), (true, true, true)]
+    {
         let step = remote_route(known, joined, siblings);
         known = step.known;
         assert_eq!(step.probe, notify);

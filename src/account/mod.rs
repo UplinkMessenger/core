@@ -6,9 +6,6 @@
 //! means is its owner's to say.
 #![allow(dead_code)] // until the app asks it
 pub mod access;
-pub mod install;
-pub mod upkeep;
-pub mod shared_parts;
 mod afresh;
 #[cfg(test)]
 mod afresh_tests;
@@ -29,6 +26,7 @@ mod entry_tests;
 mod handover;
 #[cfg(test)]
 mod handover_tests;
+pub mod install;
 pub mod invites;
 #[cfg(test)]
 mod invites_tests;
@@ -44,20 +42,22 @@ pub mod profile;
 mod record;
 pub mod roster;
 pub mod rows;
+pub mod screens;
 mod shared;
+pub mod shared_parts;
 #[cfg(test)]
 mod shared_tests;
-pub mod screens;
-pub(crate) mod surface;
 mod standings;
 mod strangers;
+pub(crate) mod surface;
 #[cfg(test)]
 mod testing;
 #[cfg(test)]
 mod tests;
 mod things;
-mod turns;
 pub mod transfer;
+mod turns;
+pub mod upkeep;
 mod words;
 #[cfg(test)]
 mod words_tests;

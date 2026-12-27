@@ -3,16 +3,16 @@
 mod cards;
 pub mod composer;
 pub mod feed;
+pub(crate) mod file;
 pub mod follow;
 pub mod gathering;
-pub(crate) mod file;
 mod kept;
 pub mod list;
 pub mod live;
 pub(crate) mod message;
 mod packets;
-pub mod pairing;
 pub mod pages;
+pub mod pairing;
 mod polls;
 pub mod room;
 pub(crate) mod roster;
