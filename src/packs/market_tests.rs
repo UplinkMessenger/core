@@ -203,7 +203,7 @@ impl Device {
         let Some(package) = self.files.get(sha256).cloned() else { return Err("fetch_failed") };
         let wanted = Wanted { package, approval, listed_at, is_on, agreed, replaces: None };
         let ready = self.packs.check_wanted(wanted, self.now)?;
-        self.packs.install(ready, self.now)
+        self.packs.install(ready)
     }
     fn view(&self, ids: &Json) -> Json {
         let app = &self.packs.here.app;

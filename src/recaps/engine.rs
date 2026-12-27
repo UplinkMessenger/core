@@ -96,7 +96,7 @@ pub(super) fn current(core:&mut Core, id:u32) -> Option<&mut Kept> {
 
 fn time(core:&mut Core) {
     let now=core.now;
-    if let Some(it)=&mut core.recaps.0 { it.kept.go_on(now); }
+    if let Some(it)=&mut core.recaps.0 { it.kept.expire(now); it.kept.go_on(now); }
     finish(core);
 }
 
@@ -137,7 +137,7 @@ pub(super) fn finish(core:&mut Core) {
     let progress=(working.map(str::to_owned),queued,it.kept.waiting_for_cpu(now));
     it.dirty |= it.progress != progress;
     it.progress=progress;
-    let next=it.kept.wake();
+    let next=it.kept.wake().into_iter().chain(it.kept.next_expiry()).min();
     if let Some(at)=next {
         core.later("recaps",at.saturating_sub(now).max(1),time);
     } else {
@@ -158,7 +158,7 @@ calls! {
     }
     turn {
         /// Start a new account and take over previously received answers.
-        pub fn recap_open(core: &mut Core, session: u32, owner: &str, desktop: bool, config: RecapConfig, inbox: &str) {
+        pub fn recap_open(core: &mut Core, session: u32, owner: &str, desktop: bool, config: RecapConfig, inbox: &str) -> String {
             #[cfg(not(target_family="wasm"))]
             let saved=core.database.as_ref().map(|db| super::database::open(db,owner)).unwrap_or_default();
             #[cfg(target_family="wasm")]
@@ -168,10 +168,18 @@ calls! {
             let mut kept=Kept::new(desktop,owner,config.choices(),saved);
             kept.set_model(&model,true,core.now);
             kept.set_front(front,core.now);
+            kept.expire(core.now);
             kept.resume_posts(core.now);
-            if !inbox.is_empty(){kept.take_over(inbox,core.now);}
+            let remaining = kept.take_over(inbox, core.now);
+            // Without durable storage keep the original desktop copy for the next launch.
+            #[cfg(not(target_family="wasm"))]
+            let durable = core.database.is_some();
+            #[cfg(target_family="wasm")]
+            let durable = false;
+            let remaining = if desktop && !durable && kept.pending_posts() { inbox.to_owned() } else { remaining };
             core.recaps.0=Some(Session{id:session,owner:owner.into(),kept,requests:BTreeMap::new(),changed:BTreeSet::new(),reset:true,dirty:true,progress:(None,0,false)});
             finish(core);
+            remaining
         }
         pub fn recap_close(core: &mut Core, session: u32) {
             if current(core,session).is_some() {
@@ -182,8 +190,8 @@ calls! {
         pub fn recap_choose(core: &mut Core, session: u32, config: RecapConfig) {
             let now=core.now;
             let Some(it)=core.recaps.0.as_mut().filter(|it|it.id==session) else {return};
-            it.kept.set_front(config.front,now);
-            it.kept.choose(config.choices(),now);
+            let front = config.front;
+            it.kept.configure(config.choices(),front,now);
             it.reset=true;
             finish(core);
         }

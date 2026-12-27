@@ -18,6 +18,15 @@ wire! {
         pub update: Option<SmsUpdateReply>,
         pub voice: Option<SmsVoiceReply>,
     }
+    pub struct SmsScanReply {
+        pub text: Option<String>,
+        pub denied: bool,
+    }
+    pub struct SmsKeptFileReply {
+        pub path: String,
+        pub name: String,
+        pub size: i64,
+    }
     pub struct SmsLogReply {
         pub lines: Vec<String>,
         pub report: String,
@@ -418,12 +427,44 @@ calls! {
             let row=object(reply)?;
             Some(SmsLogReply{lines:rows(row.get("lines"),|line|Some(line.text()?.into_owned()))?,report:text(&row,"report")?.unwrap_or_default()})
         }
-        pub fn sms_group_receipt(thread:i64,reply:&str) -> bool {
-            match Json::read(reply) {
-                Some(Json::Int(n))=>n==thread,
-                Some(Json::Real(n))=>n.fract()==0. && n<9_223_372_036_854_775_808. && n as i64==thread,
-                _=>false,
+        /// A receipt is a number, never a string or a structured answer.
+        /// Keep full-width thread IDs intact. Casting a floating-point reply
+        /// without both bounds would saturate it to a different thread ID.
+        pub fn sms_group_ack(thread: i64, integer: Option<i64>, decimal: Option<f64>) -> bool {
+            match (integer, decimal) {
+                (Some(id), None) => id == thread,
+                (None, Some(id)) => {
+                    const LIMIT: f64 = 9_223_372_036_854_775_808.;
+                    (-LIMIT..LIMIT).contains(&id) && id.fract() == 0. && id as i64 == thread
+                }
+                _ => false,
             }
+        }
+        pub fn sms_group_receipt(thread: i64, reply: &str) -> bool {
+            match Json::read(reply) {
+                Some(Json::Int(id)) => sms_group_ack(thread, Some(id), None),
+                Some(Json::Real(id)) => sms_group_ack(thread, None, Some(id)),
+                _ => false,
+            }
+        }
+        /// A kept file must have a real path, name and size. Unlike a
+        /// picker description, a partial reply cannot start an upload.
+        pub fn sms_kept_file_reply(reply: &str) -> Option<SmsKeptFileReply> {
+            let row = object(reply)?;
+            Some(SmsKeptFileReply {
+                path: text(&row, "path")??, name: text(&row, "name")??, size: row.get("size")?.whole()?,
+            })
+        }
+        /// Peeking at a code does not require a paired computer record.
+        pub fn sms_code_name(name: Option<String>) -> String {
+            name.unwrap_or_else(|| "A computer".into())
+        }
+        pub fn sms_scan_reply(reply: &str) -> Option<SmsScanReply> {
+            let row = object(reply)?;
+            Some(SmsScanReply { text: text(&row, "text")?, denied: yes(&row, "denied") })
+        }
+        pub fn sms_phone_addresses(reply: &str) -> Option<Vec<String>> {
+            rows(Some(&Json::read(reply)?), |value| Some(label(value)))
         }
         pub fn sms_people_reply(reply: &str) -> Option<Vec<SmsPersonReply>> {
             rows(Some(&Json::read(reply)?),person)
@@ -516,7 +557,7 @@ calls! {
             let row = object(reply)?;
             Some(SmsComputerReply {
                 id: text(&row,"id")?.unwrap_or_default(),
-                name: text(&row,"name")?.unwrap_or_else(|| "A computer".into()),
+                name: sms_code_name(text(&row, "name")?),
                 mode: text(&row,"mode")?.unwrap_or_else(|| "both".into()),
                 relay: text(&row,"relay")?.unwrap_or_default(), since: when(&row,"since")?,
                 seen: when(&row,"seen")?, via: text(&row,"via")?,
@@ -541,6 +582,46 @@ calls! {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn recorded_phone_channel_replies() {
+        use super::super::channel::{sms_model_action, sms_open_thread, sms_suggestions};
+        use serde_json::{Value, json};
+        let old: Value = serde_json::from_str(include_str!("../../vectors/sms_channel_v1.json")).unwrap();
+        for row in old["receipts"].as_array().unwrap() {
+            let thread = row[0].as_i64().unwrap();
+            let value = row[2].as_str().unwrap();
+            let integer = (row[1] == "int").then(|| value.parse().unwrap());
+            let decimal = (row[1] == "double").then(|| value.parse().unwrap());
+            // Dart 0.16.6 rounded the thread when comparing doubles,
+            // accepting two mismatched destinations above 2^53. Require
+            // an exact destination even on those two recorded receipts.
+            let rounded = thread == 9_007_199_254_740_993 || thread == i64::MAX;
+            assert_eq!(sms_group_ack(thread, integer, decimal), row[3] == "ok" && !rounded, "{row}");
+        }
+        assert!(sms_group_ack(i64::MAX, Some(i64::MAX), None));
+        assert!(!sms_group_receipt(i64::MIN, "-1e50"));
+        assert_eq!(sms_open_thread(None), old["calls"][2][1]["thread"].as_i64().unwrap());
+        assert_eq!(sms_open_thread(Some(0)), old["calls"][3][1]["thread"].as_i64().unwrap());
+        assert_eq!(sms_model_action(false), old["calls"][4][1]["action"]);
+        assert_eq!(sms_model_action(true), old["calls"][5][1]["action"]);
+        let answers = json!(["a", 2, null, true, 1.8, "", "a"]);
+        let words = answers.as_array().unwrap().iter().map(|v| v.as_str().map(str::to_owned)).collect();
+        assert_eq!(json!(sms_suggestions(words)), old["suggestions"]);
+        assert_eq!(json!(sms_phone_addresses(&answers.to_string()).unwrap()), old["addresses"]);
+        assert_eq!(sms_code_name(Some("phone".into())), old["peek"]);
+        assert_eq!(sms_code_name(None), old["unnamed"]);
+        for row in old["scans"].as_array().unwrap() {
+            let scan = sms_scan_reply(&row[0].to_string()).unwrap();
+            assert_eq!(json!(scan.text), row[1]);
+            assert_eq!(json!(scan.denied), row[2]);
+        }
+        assert!(sms_scan_reply(r#"{"text":7}"#).is_none());
+        let kept = sms_kept_file_reply(r#"{"name":"f","path":"/local","size":4.8}"#).unwrap();
+        assert_eq!(json!([kept.name, kept.path, kept.size]), old["file"]);
+        assert!(sms_kept_file_reply(r#"{"name":"f","path":"/local"}"#).is_none());
+        assert!(sms_kept_file_reply(r#"{"name":"f","path":"/local","size":"4"}"#).is_none());
+    }
 
     #[test]
     fn event_payloads_and_group_send_receipts() {

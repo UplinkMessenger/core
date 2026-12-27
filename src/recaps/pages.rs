@@ -137,6 +137,13 @@ calls! {
         pub fn recap_plan(text: &str, sent: i64, offset: i64, change: Option<i64>, next: i64) -> Option<i64> {
             super::front::plan(text,sent,&|at|if change.is_some_and(|time|at>=time){next}else{offset})
         }
+        /// The device's calendar resolves a skipped or repeated local time.
+        pub fn recap_wall_time(text: &str, sent: i64, offset: i64) -> Option<i64> {
+            super::front::wall_time(text, sent, offset)
+        }
+        pub fn recap_plan_valid(sent: i64, resolved: i64, hour: u32, actual: u32) -> bool {
+            resolved > sent && actual == hour
+        }
         pub fn recap_open_chat(input: RecapChatState) -> bool {
             let RecapChatState { muted, blocked, archived, snoozed, deleted, hidden, held, scam, service, away } = input;
             ahead::Closed{muted,blocked,archived,snoozed,deleted,hidden,held,scam,service,away}.may_read()
@@ -252,4 +259,21 @@ fn edit_layout(layout: &str, action: &str, key: &str, x: i64, y: i64, minimum: i
         _ => {}
     }
     Some(page)
+}
+
+#[test]
+fn plans_resolve_in_the_device_calendar_across_both_clock_changes() {
+    let cases = Json::read(include_str!("../../vectors/host_policy_0166.json")).unwrap();
+    for row in cases.get("times").unwrap().list().unwrap() {
+        let [text,sent,offset,expected,hour,resolved,actual] = row.list().unwrap() else {panic!()};
+        let sent = sent.int().unwrap();
+        let wall = recap_wall_time(text.str().unwrap(),sent,offset.int().unwrap());
+        let at = wall.and_then(|w| {
+            let asked = w.div_euclid(3_600_000).rem_euclid(24);
+            assert_eq!(hour.int(),Some(asked));
+            let resolved = resolved.int().unwrap();
+            recap_plan_valid(sent,resolved,asked as u32,actual.int().unwrap() as u32).then_some(resolved)
+        });
+        assert_eq!(at,expected.int(),"{row}");
+    }
 }

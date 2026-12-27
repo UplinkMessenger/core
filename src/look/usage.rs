@@ -28,6 +28,9 @@ wire! {
         pub window:UsageWindow,pub counters:UsageFrames,pub reading:UsageReading,pub elapsed:i64,
         pub frames:u32,pub worst:i64,pub drop:u32,pub minute:Option<UsageSummary>,
     }
+    pub struct MemoryDefaults {
+        pub interval:i64, pub gap:i64, pub rules:MemoryRules, pub pictures:super::memory::PictureLimits,
+    }
     pub struct MemoryRules {
         pub saving:i64,pub critical:i64,pub leave_saving:i64,pub leave_critical:i64,
         pub tighten:u32,pub urgent:u32,pub recover:u32,
@@ -180,6 +183,24 @@ calls! {
             let drop=input.history.saturating_add(1).saturating_sub(meter_policy().history);
             UsageStep{window:w,counters,reading,elapsed,frames,worst,drop,minute}
         }
+        /// Released defaults, in bytes and microseconds. A platform may override them for a test.
+        pub fn memory_defaults(forced: bool) -> MemoryDefaults {
+            use super::memory::{PictureBudget, PictureLimits};
+            const SECOND:i64 = 1_000_000;
+            let pictures = PictureLimits {
+                normal: PictureBudget { decoded: 100 << 20, effects: 32 << 20, after: 300 * SECOND, keep: 16 << 20 },
+                saving: PictureBudget { decoded: 48 << 20, effects: 16 << 20, after: 60 * SECOND, keep: 16 << 20 },
+                critical: PictureBudget { decoded: 24 << 20, effects: 8 << 20, after: 30 * SECOND, keep: 8 << 20 },
+            };
+            let rules = MemoryRules {
+                saving: 1024 << 20, critical: 512 << 20, leave_saving: 1536 << 20, leave_critical: 768 << 20,
+                tighten: 2, urgent: 1, recover: 3, hold: 45 * SECOND, pressure: 120 * SECOND, fallback: 180 * SECOND, forced,
+            };
+            MemoryDefaults { interval: 15 * SECOND, gap: 2 * SECOND, rules, pictures }
+        }
+        pub fn usage_log_drop(count: u32) -> u32 {
+            count.saturating_sub(meter_policy().log)
+        }
         /// Pressure is immediate. Samples and the fallback timer can each restore one level at a time.
         pub fn memory_reading(rules:MemoryRules,prior:Option<MemoryReading>,now:i64,available:Option<i64>,pressure:bool,wake:bool)->MemoryReading {
             let mut next=prior.unwrap_or(MemoryReading{tier:u32::from(rules.forced),low:0,very_low:0,good:0,tightened:None,pressure:None,changed:None,delay:None});
@@ -260,6 +281,17 @@ calls! {
             }).collect())
         }
     }
+}
+
+#[test]
+fn memory_defaults_match_the_released_host() {
+    let v = crate::json::Json::read(include_str!("../../vectors/host_policy_0166.json")).unwrap();
+    let MemoryDefaults {interval, gap, rules: r, pictures: p} = memory_defaults(false);
+    let values = vec![interval,gap,r.saving,r.leave_saving,r.critical,r.leave_critical,r.tighten.into(),r.urgent.into(),r.recover.into(),
+        r.hold,r.pressure,r.fallback,p.normal.decoded,p.saving.decoded,p.critical.decoded,p.normal.effects,p.saving.effects,
+        p.critical.effects,p.normal.after,p.saving.after,p.critical.after,p.normal.keep,p.critical.keep];
+    assert_eq!(v.get("memory"),Some(&crate::json::Json::from(values)));
+    assert_eq!((usage_log_drop(499),usage_log_drop(500),usage_log_drop(501)),(0,0,1));
 }
 
 #[cfg(test)]

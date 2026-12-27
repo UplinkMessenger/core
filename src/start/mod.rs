@@ -25,6 +25,8 @@ pub use choices::CALLS as CHOICES;
 pub(crate) use choices::installation;
 pub use handover::CALLS as HANDOVER;
 
+pub(crate) const COMPUTER_LOOK: i64 = 10 * SECOND;
+
 names! {
     pub enum StartOn { Phone, Computer, Page }
     pub enum Footing { Nobody, Waiting, SignedIn, Unreadable, Elsewhere }
@@ -226,7 +228,7 @@ calls! {
         }
         /// A computer's periodic look, or the window being shown.
         pub fn computer_awake(core: &mut Core, link: WakeLink) -> Option<i64> {
-            let clock = wake_look(core.start.clock.take(), core.now, 10 * SECOND, link);
+            let clock = wake_look(core.start.clock.take(), core.now, COMPUTER_LOOK, link);
             let slept = clock.resume;
             core.start.clock = Some(clock);
             if let Some(ms) = slept { seen(core, ms); }

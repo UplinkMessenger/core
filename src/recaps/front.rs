@@ -173,6 +173,17 @@ pub fn sentences(text: &str) -> Vec<String> {
 /// When something is planned for that a message names one day and one hour of, by the clock where it is read: "tomorrow at 7
 /// pm" is the day after the message, whenever it is read. `here` is how far local time is ahead of the world's at a time.
 pub fn plan(text: &str, sent: i64, here: &dyn Fn(i64) -> i64) -> Option<i64> {
+    if !(0..=LATEST).contains(&sent) { return None; }
+    let offset = here(sent);
+    let at = wall_time(text, sent, offset)?;
+    // The clocks may be changed until then, and an hour may be left out.
+    let guess = at - here(at - offset);
+    let then = if guess + here(guess) == at { guess } else { at - here(guess) };
+    (then + here(then) == at && then > sent).then_some(then)
+}
+
+/// The requested clock components, encoded as UTC for the host's local calendar.
+pub(super) fn wall_time(text: &str, sent: i64, offset: i64) -> Option<i64> {
     let words: String = tidy(text).chars().map(small).collect();
     let (days, clocks) = (DAYS.all(&words), CLOCKS.all(&words));
     let ([day], [clock]) = (&days[..], &clocks[..]) else { return None };
@@ -190,7 +201,8 @@ pub fn plan(text: &str, sent: i64, here: &dyn Fn(i64) -> i64) -> Option<i64> {
         None if hour < 24 => hour,
         _ => return None,
     };
-    let local = sent + here(sent);
+    let local = sent.checked_add(offset)?;
+    if !(-DAY..=LATEST + DAY).contains(&local) { return None; }
     let today = local.div_euclid(DAY);
     // The world's first day was a Thursday.
     let weekday = (today + 3).rem_euclid(7);
@@ -200,9 +212,6 @@ pub fn plan(text: &str, sent: i64, here: &dyn Fn(i64) -> i64) -> Option<i64> {
         "tomorrow" => 1,
         _ => (WEEK.iter().position(|it| *it == day)? as i64 - weekday).rem_euclid(7),
     };
-    let at = (today + ahead) * DAY + hour * HOUR + minute * MINUTE;
-    // The clocks may be changed until then, and an hour may be left out.
-    let guess = at - here(at - here(sent));
-    let then = if guess + here(guess) == at { guess } else { at - here(guess) };
-    (then + here(then) == at && then > sent).then_some(then)
+    let wall = (today + ahead) * DAY + hour * HOUR + minute * MINUTE;
+    (wall <= LATEST).then_some(wall)
 }

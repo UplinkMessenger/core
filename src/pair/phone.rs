@@ -7,7 +7,7 @@ use crate::{calls, json, names, wire};
 use std::collections::{HashSet, VecDeque};
 
 pub const PIECE: usize = 384 * 1024;
-const FILE: usize = 12 * 1024 * 1024;
+pub(super) const FILE: usize = 12 * 1024 * 1024;
 const HELD: usize = 36 * 1024 * 1024;
 const PARTS: usize = 64 * 1024 * 1024;
 const CAPS: &str = "threadName deleteMessage deleteThread deleteThreads editMessage resendMms setBlocked blockedNumbers e2eOffer e2eOff e2eVerify e2ePlainSeen e2eList mmsStatus voiceLimit put putWindow drop sendPictures sendVoice sendSticker ownNumber me voice telegram translate buddies handover rcs signins";
@@ -311,6 +311,9 @@ calls! {
         pub fn pair_upload_plan(total:i64, window:bool, previous:Option<PairBatch>, replies:Vec<String>) -> PairUploadPlan {
             use PairUploadIssue::*;
             let error=|issue|PairUploadPlan{batch:None,issue:Some(issue)};
+            // The phone accepts the mode with the first piece. A refreshed
+            // capability list cannot renegotiate an upload in progress.
+            let window = previous.as_ref().map_or(window, |batch| batch.window);
             let have=match previous {
                 None=>0,
                 Some(batch)=>match pair_uploaded(batch,replies){Some(next)=>next,None=>return error(Incomplete)},

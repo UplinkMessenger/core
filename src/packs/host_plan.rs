@@ -5,7 +5,7 @@ use super::{
     drafts::developer_problem,
     format::MOST,
     messages::{PackCost, PackField, PackTag, pack_cost},
-    names::{listed, section_of, tag_of},
+    names::{is_apps_id, is_id, listed, section_of, tag_of, version},
 };
 use crate::{calls, names, talk::songs::song_id, wire};
 
@@ -132,6 +132,18 @@ calls! {
                 package:"package.ghostplugin".into(),approval:"approval.json".into(),listing:"listing.json".into(),
                 source:"source.json".into(),revoked:"revoked.json".into(),unverified:"unverified.json".into(),
             }
+        }
+        /// Select directories before opening any package files or considering
+        /// their approvals. Keep pack discovery order and visit newest versions first.
+        pub fn pack_host_folders(names: Vec<&str>, versions: bool) -> Vec<u32> {
+            if !versions {
+                return positions(names.into_iter().map(|name| is_id(name) && !is_apps_id(name)));
+            }
+            let mut selected: Vec<_> = names.into_iter().enumerate().filter_map(|(i, name)| {
+                version(name).map(|v| (std::cmp::Reverse(v), i as u32))
+            }).collect();
+            selected.sort_unstable();
+            selected.into_iter().map(|(_, i)| i).collect()
         }
         /// A too-large file must be reported as such, without allocating the file's actual size.
         pub fn pack_host_oversize(length:i64)->Option<u32>{(length>MOST as i64).then_some(MOST as u32+1)}
@@ -290,6 +302,13 @@ mod tests {
             tool,
             calls,
         })
+    }
+
+    #[test]
+    fn scan_ignores_unrelated_folders_before_reading_packages() {
+        assert_eq!(pack_host_folders(vec!["github", "12", "Upper", "ghoststuff", "bills", "abc"], false), [4, 5]);
+        let versions = vec!["01.0.0", "0.11.1", "1.2.1", "1.10.0", "0.0.0", "100000.1.1", "backup", "1.1"];
+        assert_eq!(pack_host_folders(versions, true), [3, 2, 1, 4]);
     }
 
     #[test]

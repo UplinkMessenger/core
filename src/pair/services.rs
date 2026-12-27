@@ -1,6 +1,6 @@
 //! Desktop requests that depend on a phone capability. The same fallback is used for
 //! a missing feature and a lost connection only when callers accept the same answer.
-use super::texts::PairIndex;
+use super::texts::{PairIndex, PairReconnect, PairReplayStatus};
 use crate::helpers::google::views::{GmRoute, GmRouteFacts, gm_route};
 use crate::json::Json;
 use crate::linked::{said, whole, word};
@@ -70,6 +70,23 @@ wire! {
         pub own: bool,
         pub threads: Vec<i64>,
     }
+    pub struct PairPhoneCall {
+        pub method: String,
+        pub args: Option<String>,
+        pub timeout: u32,
+        pub refresh: bool,
+        pub answer: bool,
+        pub disabled: bool,
+        pub unsupported: Option<String>,
+        pub offline: Option<String>,
+        pub failed: Option<String>,
+    }
+    pub struct PairDeskDefaults {
+        pub enter_sends: String,
+        pub pictures: u32,
+        pub files: u32,
+        pub upload_bytes: u32,
+    }
     pub struct PairPhoneEdit {
         pub method: String,
         pub batch: bool,
@@ -94,6 +111,25 @@ pub(super) fn text_request(key: &str, addresses: Vec<String>, body: &str, thread
 
 calls! {
     now {
+        pub fn pair_desk_defaults() -> PairDeskDefaults {
+            let enter = crate::settings::settings_flag("enter_sends", None, None, true, false);
+            PairDeskDefaults {
+                enter_sends: if enter { "on" } else { "off" }.into(),
+                pictures: 5, files: 10, upload_bytes: super::phone::FILE as u32,
+            }
+        }
+        /// The transfer id names a byte buffer. A distinct, longer send key
+        /// survives every retry and identifies one result in the phone's log.
+        pub fn pair_transfer_id(upload: bool) -> String {
+            use crate::{crypto::random, files::hex};
+            if upload { hex(&random::<8>()) } else { hex(&random::<12>()) }
+        }
+        /// A malformed receipt reply is terminal for that receipt. A send
+        /// stays pending on an unexpected failure, which the host propagates.
+        pub fn pair_replay_error(phase: PairReconnect, offline: bool, refused: bool) -> Option<PairReplayStatus> {
+            if offline { return Some(PairReplayStatus::Offline) }
+            (refused || phase == PairReconnect::Reads).then_some(PairReplayStatus::Refused)
+        }
         /// Dismiss a locally read notification even when the phone owns
         /// the thread or its mark request will fail. A Google page folds
         /// the entire phone page, while a missing message limit means 50.
@@ -164,6 +200,7 @@ calls! {
                     let thread=value.get("thread").filter(|v|!v.is_null()).cloned();
                     Some(text_request(key,addresses,&body,thread))
                 }
+                "sendGmGroup"=>Some(value.and("key",Some(key)).to_string()),
                 "sendPictures"=>{
                     let files=files.into_iter().map(|file|json!({"upload":file.upload,"name":file.name,"type":file.mime})).collect::<Vec<_>>();
                     Some(json!({"key":key,"addresses":addresses,"body":body,"files":files}).to_string())
@@ -217,6 +254,35 @@ calls! {
                 "updateBackground" | "updatePage" if elapsed_micros >= 300_000_000 =>Check,
                 _=>Skip,
             }
+        }
+        /// Forwarded calls include only the fields the wire method accepts.
+        /// A one-thread deletion is a batch, but still returns no value.
+        pub fn pair_phone_call(method: &str, caps: Vec<&str>, args: &str) -> Option<PairPhoneCall> {
+            if let Some(edit) = pair_phone_edit(method) {
+                let args = if edit.batch {
+                    let thread = Json::read(args)?.get("thread").cloned().unwrap_or_default();
+                    json!({"threads":vec![thread]}).to_string()
+                } else {
+                    args.to_owned()
+                };
+                return Some(PairPhoneCall {
+                    method: edit.method, args: Some(args), timeout: (super::desktop::pair_timers().request / crate::time::SECOND) as u32,
+                    refresh: edit.refresh, answer: edit.answer, disabled: false, unsupported: None, offline: None, failed: None,
+                })
+            }
+            let service = pair_service(method, caps)?;
+            let args = if service.disabled || service.no_args {
+                None
+            } else if let Some(op) = service.operation {
+                let request = Json::read(args)?.and("op", Some(op));
+                Some(json!({"what":request}).to_string())
+            } else {
+                Some(args.to_owned())
+            };
+            Some(PairPhoneCall {
+                method: service.method, args, timeout: service.timeout, refresh: false, answer: true, disabled: service.disabled,
+                unsupported: service.unsupported, offline: service.offline, failed: service.failed,
+            })
         }
         pub fn pair_phone_edit(method: &str) -> Option<PairPhoneEdit> {
             let (refresh,answer) = match method {

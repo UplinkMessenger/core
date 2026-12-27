@@ -1,5 +1,5 @@
 //! File sources, opening the two plugin folders, and the steps of a development download.
-use super::{drafts::developer_problem, format::MOST};
+use super::{drafts::developer_problem, format::MOST, installed::check_copy, review::Approval, turns::PackCopy};
 use crate::json::{Json, Map};
 use crate::running::Kept;
 use crate::text::units;
@@ -112,19 +112,25 @@ fn records<'a>(source: &'a Json, key: &str) -> &'a [Json] {
     source.get(key).and_then(Json::list).unwrap_or_default()
 }
 
-fn inspect(saved: &str, shipped: &str, approvals: &[String]) -> PluginFolder {
+fn wallet_approval(raw: &str) -> Option<Approval> {
+    Json::read(raw).filter(super::review::is_teams).as_ref().and_then(Approval::read)
+}
+
+fn inspect(saved: &str, shipped: &str, copies: bool, signed: bool, kept: Option<bool>) -> PluginFolder {
     let saved = Json::read(saved).unwrap_or_default();
     let shipped = Json::read(shipped).unwrap_or_default();
     let merge = |name| records(&shipped, name).iter().chain(records(&saved, name)).cloned().collect::<Vec<_>>();
     let revoked = merge("revoked");
     let withdrawn = revoked.iter().any(wallet);
-    let signed = approvals.iter().any(|approval| Json::read(approval).is_some_and(|it| wallet(&it)));
-    let refresh = if approvals.is_empty() { 0 } else { u32::from(withdrawn) + u32::from(signed) };
+    // A store that could not be listed may still contain a marketplace
+    // pack. Only a known empty store can defer wallet withdrawals.
+    let later = withdrawn && kept == Some(false) && !copies;
+    let refresh = u32::from(withdrawn && !later) + u32::from(signed);
     PluginFolder {
         withdrawn: json!({"revoked":Json::List(revoked),"retired":Json::List(merge("retired"))}).to_string(),
-        ask: refresh != 0,
+        ask: refresh != 0 && copies,
         refresh,
-        later: withdrawn && approvals.is_empty(),
+        later,
     }
 }
 
@@ -261,8 +267,19 @@ calls! {
             }
         }
 
-        pub fn plugin_folder(saved: &str, shipped: &str, approvals: Vec<String>) -> PluginFolder {
-            inspect(saved, shipped, &approvals)
+        /// Only complete wallet approvals need a package preflight. The host
+        /// can stop supplying copies as soon as one requires the roster.
+        pub fn plugin_roster_candidates(approvals: Vec<&str>) -> Vec<u32> {
+            approvals.into_iter().enumerate().filter_map(|(i, raw)| wallet_approval(raw).map(|_| i as u32)).collect()
+        }
+        pub fn plugin_roster_copy(app: &str, copy: PackCopy) -> bool {
+            let (Some(bytes), Some(approval)) = (copy.package, wallet_approval(&copy.approval)) else { return false };
+            let listing = Json::read(&copy.listing);
+            let consent = listing.as_ref().and_then(|it| it.get_str("effectConsent"));
+            check_copy(&bytes, &approval.sha256, consent, app).2.is_none()
+        }
+        pub fn plugin_folder(saved: &str, shipped: &str, copies: bool, signed: bool, kept: Option<bool>) -> PluginFolder {
+            inspect(saved, shipped, copies, signed, kept)
         }
         pub fn plugin_withdrawals_need_team(raw: &str) -> bool {
             Json::read(raw).is_some_and(|record| records(&record, "revoked").iter().any(wallet))
@@ -459,9 +476,14 @@ mod tests {
     #[test]
     fn a_wallet_withdrawal_waits_only_when_no_copy_needs_checking() {
         let wallet = r#"{"revoked":[{"v":2}]}"#;
-        let scan = inspect(wallet, "null", &[]);
+        let scan = inspect(wallet, "null", false, false, Some(false));
         assert!(!scan.ask && scan.later);
-        let scan = inspect("null", wallet, &[r#"{"v":2}"#.into()]);
+        for kept in [None, Some(true)] {
+            let scan = inspect(wallet, "null", false, false, kept);
+            assert!(!scan.ask && !scan.later);
+            assert_eq!(scan.refresh, 1);
+        }
+        let scan = inspect("null", wallet, true, true, Some(true));
         assert!(scan.ask && !scan.later);
         assert_eq!(scan.refresh, 2);
         assert!(plugin_withdrawals_need_team(&scan.withdrawn));

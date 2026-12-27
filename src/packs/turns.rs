@@ -10,6 +10,9 @@ use crate::{calls, wire};
 pub struct Packs {
     pub installed: Installed,
     pub(super) market: super::market::Market,
+    // A catalogue refresh or registry recheck must not reset backoff for an
+    // unchanged artifact. New package bytes have a different key.
+    pub(super) retries: std::collections::HashMap<String, super::sync::PluginRetry>,
     pub(super) store: super::market_device::Store,
     ready: Option<Ready>,
     started: bool,
@@ -229,8 +232,9 @@ calls! {
                 is_developer: start.developer,
             };
             core.keep(PAUSED, start.paused);
+            let retries = std::mem::take(&mut core.packs.retries);
             *core.packs =
-                Packs { installed: Installed::open(here, trusted, kept), started: true, reset: true, ..Packs::default() };
+                Packs { installed: Installed::open(here, trusted, kept), retries, started: true, reset: true, ..Packs::default() };
             finish(core);
         }
         /// Checks a reviewed copy and returns the files to put in place, or the first reason to refuse.
@@ -258,7 +262,7 @@ calls! {
         /// Whether every file was written. None when the pack is running.
         pub fn pack_written(core: &mut Core, written: bool) -> Option<String> {
             let Some(ready) = core.packs.ready.take() else { return Some("changed".into()) };
-            let code = if written { core.packs.installed.install(ready, core.now).err() } else { Some("io") };
+            let code = if written { core.packs.installed.install(ready).err() } else { Some("io") };
             if code.is_none() {
                 finish(core);
             }

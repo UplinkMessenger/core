@@ -23,6 +23,8 @@ wire! {
         pub sending: bool,
         pub receiving: bool,
         pub inbox: Option<String>,
+        pub outbox: Option<String>,
+        pub forget: bool,
     }
     pub struct RecapUnreadState {
         pub unread:bool,pub ignored:bool,pub enabled:bool,pub front:bool,
@@ -102,6 +104,8 @@ calls! {
                 sending: enabled && desktop,
                 receiving: enabled && !desktop,
                 inbox: (!owner.is_empty() && !desktop).then(|| format!("summary_inbox_{owner}")),
+                outbox: (!owner.is_empty() && desktop).then(|| format!("summary_outbox_{owner}")),
+                forget: !enabled,
             }
         }
         pub fn recap_old_keys(names:Vec<&str>)->Vec<String>{

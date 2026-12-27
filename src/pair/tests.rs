@@ -491,6 +491,171 @@ fn desktop_call_adds_local_rows_only_to_the_first_phone_page() {
     assert_eq!(pair_desk_call(d, "send", r#"{"addresses":["123"]}"#).unwrap().plan.first, PairDeskSource::StrictPhone);
 }
 
+fn desktop_answers() -> Json {
+    Json::read(include_str!("../../vectors/phone_desktop_v7.json")).unwrap()
+}
+
+#[test]
+fn delete_message_without_a_thread_uses_the_row_not_its_label() {
+    use crate::chats::{chat_out, chat_with, chats_begin};
+    let mut device = Device::new([]);
+    let d = &mut device.core;
+    assert!(chats_begin(d, None, None, 0, None, None, false).is_ok());
+    let thread = chat_with(d, "@ann");
+    let id = chat_out(d, "@ann", "hi", None, None, None);
+    for case in desktop_answers().get("delete").unwrap().list().unwrap() {
+        let row = case.list().unwrap();
+        let mut args = row[0].clone();
+        if args.get("id").and_then(Json::int) == Some(1) {
+            args = args.and("id", Some(id));
+        }
+        if args.get("thread").and_then(Json::int) == Some(5) {
+            args = args.and("thread", Some(thread));
+        }
+        let call = pair_desk_call(d, "deleteMessage", &args.to_string()).unwrap();
+        assert_eq!(call.plan.first == PairDeskSource::StrictPhone, row[1].bool().unwrap(), "{case}");
+    }
+}
+
+#[test]
+fn the_first_piece_reserves_the_window_and_the_send_has_its_own_key() {
+    let v = desktop_answers();
+    let key = services::pair_transfer_id(false);
+    assert!(crate::files::is_hex(&key, v.get("name").unwrap().int().unwrap() as usize));
+    for case in v.get("upload").unwrap().list().unwrap() {
+        let row = case.list().unwrap();
+        assert!(crate::files::is_hex(&services::pair_transfer_id(true), row[1].int().unwrap() as usize));
+        let mut window = row[0].bool().unwrap();
+        let mut previous = None;
+        let mut answers = vec![];
+        let mut pieces = vec![];
+        loop {
+            let plan = pair_upload_plan(786_442, window, previous, answers);
+            assert!(plan.issue.is_none());
+            let Some(batch) = plan.batch else { break };
+            answers = vec![];
+            for range in &batch.ranges {
+                pieces.push(json!([range.start, batch.window]));
+                answers.push(json!({"have": range.end}).to_string());
+                window = !window;
+            }
+            previous = Some(batch);
+        }
+        assert_eq!(Json::from(pieces), row[2]);
+    }
+}
+
+#[test]
+fn the_desktop_sends_the_original_phone_envelopes() {
+    for case in desktop_answers().get("calls").unwrap().list().unwrap() {
+        let row = case.list().unwrap();
+        let request = services::pair_phone_call(row[0].str().unwrap(), vec!["translate", "ownNumber"], &row[1].to_string()).unwrap();
+        let args = request.args.map(|s| Json::read(&s).unwrap());
+        assert_eq!(json!([request.method, args, i64::from(request.timeout)]), row[2]);
+    }
+    let defaults = services::pair_desk_defaults();
+    let values = json!([defaults.enter_sends, i64::from(defaults.pictures), i64::from(defaults.files), i64::from(defaults.upload_bytes)]);
+    assert_eq!(values, *desktop_answers().get("defaults").unwrap());
+    assert_eq!(
+        services::pair_submission("sendGmGroup", "k", r#"{"conv":"c","body":"Hi"}"#, None, vec![]).as_deref(),
+        Some(r#"{"conv":"c","body":"Hi","key":"k"}"#)
+    );
+}
+
+#[test]
+fn replay_preserves_read_order_and_stops_at_the_last_original_send() {
+    use mirror::*;
+    let v = desktop_answers();
+    let d = &mut Core::default();
+    let phone = pair_mirror_start(d, r#"{"5":2,"3":1}"#).phone;
+    assert_eq!(Json::from(pair_read_debts(d)), *v.get("order").unwrap());
+    assert_eq!(d.pair.texts.read_waiting(), r#"{"5":2,"3":1}"#);
+    pair_list(d, r#"[{"id":4,"people":[{"address":"1"}]}]"#, true);
+    pair_mirror_queue(d, phone, "first", vec!["1".into()], "one").unwrap();
+    let start = pair_replay_begin(d, PairReconnect::Sends, phone).unwrap();
+    pair_mirror_queue(d, phone, "second", vec!["1".into()], "two").unwrap();
+    let done = pair_replay_next(d, start.token, PairReplayStatus::Accepted, None).unwrap();
+    assert!(done.next.is_none());
+    assert_eq!(done.waiting, 1);
+    let left = pair_replay_begin(d, PairReconnect::Sends, phone).unwrap();
+    let args = Json::read(&left.args).unwrap();
+    assert_eq!(json!([args.get_str("key").unwrap()]), *v.get("snapshot").unwrap());
+}
+
+#[test]
+fn a_refusal_restores_only_the_read_that_was_already_pending() {
+    use mirror::*;
+    let d = &mut Core::default();
+    pair_mirror_start(d, r#"{"4":41}"#);
+    pair_list(d, r#"[{"id":4,"unread":true,"date":42}]"#, true);
+    let ticket = pair_mirror_mark(d, 4);
+    assert_eq!(pair_mirror_refused(d, ticket.clone()).as_deref(), Some(r#"{"4":41}"#));
+    assert!(!pair_owe_read(d, 4, r#"{"unread":true,"date":"malformed"}"#));
+    pair_list(d, r#"[{"id":4,"unread":true,"date":43}]"#, true);
+    pair_mirror_mark(d, 4);
+    assert!(pair_mirror_refused(d, ticket).is_none());
+    assert_eq!(d.pair.texts.read_waiting(), r#"{"4":43}"#);
+}
+
+#[test]
+fn released_desktop_failure_traces() {
+    use mirror::*;
+    use services::*;
+    for case in desktop_answers().get("failures").unwrap().list().unwrap() {
+        let row = case.list().unwrap();
+        let failure = row[0].str().unwrap();
+        let action = row[1].str().unwrap();
+        let d = &mut Core::default();
+        let phone = pair_mirror_start(d, if action == "readReplay" { r#"{"4":42,"5":43}"# } else { "{}" }).phone;
+        pair_list(d, r#"[{"id":4,"date":42,"unread":true,"people":[{"address":"4"}]},{"id":5,"people":[{"address":"5"}]}]"#, true);
+        let mut threw = false;
+        let mut trace = vec![];
+        if action == "markRead" {
+            trace.push("markRead".to_owned());
+            let ticket = pair_mirror_mark(d, 4);
+            if failure == "success" {
+                pair_mirror_settle(d, ticket, true);
+            } else if pair_initial_error(action, failure == "lost").action == PairInitialAction::KeepRead {
+                pair_mirror_settle(d, ticket, false);
+            } else {
+                pair_mirror_refused(d, ticket);
+                threw = true;
+            }
+        } else {
+            let phase = if action == "sendReplay" {
+                for key in ["4", "5"] {
+                    pair_mirror_queue(d, phone, key, vec![key.into()], "hi").unwrap();
+                }
+                PairReconnect::Sends
+            } else {
+                PairReconnect::Reads
+            };
+            let mut work = pair_replay_begin(d, phase, phone);
+            while let Some(request) = work {
+                trace.push(request.method);
+                let status = if failure == "success" || trace.len() > 1 {
+                    PairReplayStatus::Accepted
+                } else if let Some(status) = pair_replay_error(phase, failure == "lost", failure == "refused") {
+                    status
+                } else {
+                    pair_replay_abort(d, request.token);
+                    threw = true;
+                    break;
+                };
+                work = pair_replay_next(d, request.token, status, Some(r#"{"unread":true,"date":42}"#)).and_then(|next| next.next);
+            }
+        }
+        let mut waiting = vec![];
+        for thread in [4, 5] {
+            for w in Json::read(&pair_waiting(d, thread)).unwrap().list().unwrap() {
+                waiting.push(json!([thread, w.get_str("state") == Some("failed")]));
+            }
+        }
+        let actual = json!([failure, action, threw, pair_read_debts(d), waiting, trace]);
+        assert_eq!(actual, *case);
+    }
+}
+
 #[test]
 fn typed_desktop_steps_apply_phone_and_local_contributions_in_order() {
     use PairDeskStep::*;

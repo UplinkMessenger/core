@@ -58,6 +58,7 @@ wire! {
         pub phone: u32,
         pub thread: i64,
         pub through: Option<i64>,
+        pub previous: Option<i64>,
         pub changed: bool,
     }
     pub struct PairReplayWork {
@@ -114,7 +115,7 @@ wire! {
 // One callback may advance each request. A reply belongs to its original
 // phone even when the cache is independently cleared while it is in flight.
 enum Replay {
-    Send { key: String, thread: i64 },
+    Send { key: String, thread: i64, remaining: u32 },
     Receipt { ticket: PairReadTicket, mark: bool, rest: VecDeque<PairReadTicket> },
 }
 
@@ -134,9 +135,12 @@ impl PairReadTicket {
     }
 }
 
-fn replay_send(core: &mut Core, key: Option<&str>, failed: bool) -> Option<PairReplayWork> {
+fn replay_send(core: &mut Core, key: Option<&str>, failed: bool, remaining: u32) -> Option<PairReplayWork> {
+    // Settle the last send even if this pass has no further work. New sends
+    // appended while the phone was answering wait for the next reconnect.
     let (key, thread, args) = next_send(core, key, failed)?;
-    Some(core.pair.mirror.issue(Replay::Send { key, thread }, "send", args))
+    let remaining = remaining.checked_sub(1)?;
+    Some(core.pair.mirror.issue(Replay::Send { key, thread, remaining }, "send", args))
 }
 
 fn replay_read(core: &mut Core, mut rest: VecDeque<PairReadTicket>) -> Option<PairReplayWork> {
@@ -158,8 +162,20 @@ calls! {
             Some(PairQueued { thread, waiting: pair_wait_count(core) })
         }
         pub fn pair_mirror_mark(core: &mut Core, thread: i64) -> PairReadTicket {
+            let previous = core.pair.texts.read.get(&thread).copied();
             let changed = pair_mark_here(core, thread).changed;
-            PairReadTicket { phone: core.pair.mirror.phone, thread, through: core.pair.texts.read.get(&thread).copied(), changed }
+            PairReadTicket { phone: core.pair.mirror.phone, thread, through: core.pair.texts.read.get(&thread).copied(), previous, changed }
+        }
+        /// Only a lost link adds a receipt to the retry queue. Refusals
+        /// leave the local row read and restore any earlier debt for this thread.
+        pub fn pair_mirror_refused(core: &mut Core, ticket: PairReadTicket) -> Option<String> {
+            if !ticket.current(core) { return None }
+            if let Some(previous) = ticket.previous {
+                core.pair.texts.read.insert(ticket.thread, previous);
+            } else {
+                core.pair.texts.read.remove(&ticket.thread);
+            }
+            Some(core.pair.texts.read_waiting())
         }
         /// Persist the current set, never a snapshot taken before an async call.
         pub fn pair_mirror_settle(core: &mut Core, ticket: PairReadTicket, accepted: bool) -> Option<String> {
@@ -173,10 +189,13 @@ calls! {
             if core.pair.mirror.phone != phone { return None }
             let mut pending = core.pair.mirror.pending.values();
             match phase {
-                PairReconnect::Sends if !pending.any(|p| matches!(p, Replay::Send { .. })) => replay_send(core, None, false),
+                PairReconnect::Sends if !pending.any(|p| matches!(p, Replay::Send { .. })) => {
+                    let remaining = pair_wait_count(core);
+                    replay_send(core, None, false, remaining)
+                }
                 PairReconnect::Reads if !pending.any(|p| matches!(p, Replay::Receipt { .. })) => {
                     let rest = core.pair.texts.read.iter().map(|(&thread, &date)| PairReadTicket {
-                        phone, thread, through: Some(date), changed: false
+                        phone, thread, through: Some(date), previous: None, changed: false
                     }).collect();
                     replay_read(core, rest)
                 }
@@ -193,9 +212,9 @@ calls! {
             let mut changed = None;
             let mut save = None;
             let next = match replay {
-                Replay::Send { key, thread } => {
+                Replay::Send { key, thread, remaining } => {
                     changed = Some(thread);
-                    replay_send(core, Some(&key), plan.failed)
+                    replay_send(core, Some(&key), plan.failed, remaining)
                 }
                 Replay::Receipt { ticket, mark, rest } => {
                     if !mark && !plan.failed && ticket.current(core) && row.is_some_and(|r| pair_owe_read(core, ticket.thread, r)) {
@@ -384,19 +403,19 @@ mod tests {
         let phone = pair_mirror_start(d, r#"{"5":2,"3":1}"#).phone;
         let ask = pair_replay_begin(d, PairReconnect::Reads, phone).unwrap();
         assert!(ask.inspect);
-        assert_eq!(ask.args, r#"{"thread":3}"#);
+        assert_eq!(ask.args, r#"{"thread":5}"#);
         let unread = Some(r#"{"unread":true,"date":1}"#);
         let mark = pair_replay_next(d, ask.token, Accepted, unread).unwrap().next.unwrap();
         assert_eq!(mark.method, "markRead");
         assert!(pair_replay_next(d, mark.token, Offline, None).is_none());
-        assert_eq!(pair_read_debts(d), [3, 5]);
+        assert_eq!(pair_read_debts(d), [5, 3]);
         let ask = pair_replay_begin(d, PairReconnect::Reads, phone).unwrap();
-        let newer = Some(r#"{"unread":true,"date":2}"#);
+        let newer = Some(r#"{"unread":true,"date":3}"#);
         let next = pair_replay_next(d, ask.token, Accepted, newer).unwrap();
-        assert_eq!(next.save.as_deref(), Some(r#"{"5":2}"#));
+        assert_eq!(next.save.as_deref(), Some(r#"{"3":1}"#));
         let last = next.next.unwrap();
         assert_eq!(last.method, "conversation");
-        assert_eq!(last.args, r#"{"thread":5}"#);
+        assert_eq!(last.args, r#"{"thread":3}"#);
         assert_eq!(pair_replay_next(d, last.token, Refused, None).unwrap().save.as_deref(), Some("{}"));
     }
 

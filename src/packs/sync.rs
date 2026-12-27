@@ -5,6 +5,7 @@ use crate::sign_ins::{
     switches::{Switches, will_do},
     turns::{PluginHere, PluginSaid},
 };
+use crate::running::Core;
 use crate::{calls, wire};
 
 wire! {
@@ -31,6 +32,15 @@ wire! {
         pub portable: bool,
         pub effects: bool,
         pub newer: bool,
+    }
+    pub struct PluginFetchInput {
+        pub allowed: bool,
+        pub installed: bool,
+        pub listing: Option<SyncedListing>,
+        pub withdrawn: bool,
+        pub synced: Option<String>,
+        pub hash: Option<String>,
+        pub now: i64,
     }
     pub struct PluginFetchPlan {
         pub action: String,
@@ -133,17 +143,6 @@ calls! {
         pub fn plugin_sync_listing(listed: &str, synced: Option<&str>) -> PluginFetchPlan {
             PluginFetchPlan { invalid: first_bad(listed, synced), action: if will_do(listed, synced) { "install" } else { "later" }.into(), retry: None }
         }
-        pub fn plugin_sync_fetch(
-            allowed: bool,
-            installed: bool,
-            listing: Option<SyncedListing>,
-            withdrawn: bool,
-            synced: Option<&str>,
-            retry: Option<PluginRetry>,
-            now: i64,
-        ) -> PluginFetchPlan {
-            fetch(allowed, installed, listing, withdrawn, synced, retry, now)
-        }
         pub fn plugin_sync_reply(ok: bool, code: &str, previous: Option<PluginRetry>, now: i64) -> PluginFetchPlan {
             let (action, retry) = if ok {
                 ("done", None)
@@ -154,6 +153,24 @@ calls! {
                 ("later", Some(PluginRetry { failures: n + 1, after: now.saturating_add(60_000_000 << n) }))
             };
             PluginFetchPlan { action: action.into(), retry, invalid: None }
+        }
+    }
+    turn {
+        /// Retry state belongs to the device's registry, keyed by the reviewed
+        /// artifact. The host clock supplies microseconds, as in 0.16.6.
+        pub fn plugin_sync_offer(core: &mut Core, input: PluginFetchInput) -> PluginFetchPlan {
+            let retry = input.hash.as_ref().and_then(|hash| core.packs.retries.get(hash)).cloned();
+            fetch(input.allowed, input.installed, input.listing, input.withdrawn, input.synced.as_deref(), retry, input.now)
+        }
+        /// An installation can fail temporarily, fail permanently or complete.
+        /// Permanent refusals schedule no further attempt for this switch.
+        pub fn plugin_sync_result(core: &mut Core, hash: &str, ok: bool, code: &str, now: i64) -> String {
+            let retries = &mut core.packs.retries;
+            let result = plugin_sync_reply(ok, code, retries.remove(hash), now);
+            if let Some(retry) = result.retry {
+                retries.insert(hash.into(), retry);
+            }
+            result.action
         }
     }
 }
@@ -191,6 +208,37 @@ mod tests {
             assert_eq!(plan.action.chars().next().unwrap(), c, "combination {i}");
         }
     }
+    #[test]
+    fn recorded_fetches_use_the_hash_and_the_exact_retry_deadline() {
+        let mut device = crate::running::tests::Device::new([]);
+        let ask = |device: &mut crate::running::tests::Device, hash: &str, now| {
+            device.turn(|core| plugin_sync_offer(core, PluginFetchInput {
+                allowed: true,
+                installed: false,
+                listing: Some(SyncedListing { version: "1.0.0".into(), portable: false, effects: false, newer: false }),
+                withdrawn: false,
+                synced: None,
+                hash: Some(hash.into()),
+                now,
+            }))
+        };
+        assert_eq!(ask(&mut device, "a", 20).action, "install");
+        assert_eq!(device.turn(|core| plugin_sync_result(core, "a", false, "offline", 20)), "later");
+        let early = ask(&mut device, "a", 21);
+        assert_eq!(early.action, "later");
+        assert_eq!(early.retry.unwrap(), PluginRetry { failures: 1, after: 60_000_020 });
+        assert_eq!(ask(&mut device, "b", 21).action, "install");
+        assert_eq!(device.turn(|core| plugin_sync_result(core, "b", true, "", 21)), "done");
+        assert_eq!(ask(&mut device, "a", 60_000_020).action, "install");
+        assert_eq!(device.turn(|core| plugin_sync_result(core, "a", false, "bad", 60_000_020)), "later");
+        let due = ask(&mut device, "a", 180_000_020);
+        assert_eq!(due.action, "install");
+        assert_eq!(due.retry.unwrap(), PluginRetry { failures: 2, after: 180_000_020 });
+        assert_eq!(device.turn(|core| plugin_sync_result(core, "a", false, "revoked", 180_000_020)), "never");
+        assert_eq!(device.turn(|core| plugin_sync_result(core, "a", true, "", 180_000_020)), "done");
+        assert!(ask(&mut device, "a", 180_000_020).retry.is_none());
+    }
+
     #[test]
     fn retries_by_artifact_end_at_thirty_two_minutes() {
         let mut retry = None;

@@ -60,7 +60,7 @@ fn device(kept: Kept) -> Installed {
 impl Installed {
     fn add(&mut self, wanted: Wanted) -> Result<(), &'static str> {
         let ready = self.check_wanted(wanted, NOW)?;
-        self.install(ready, NOW)
+        self.install(ready)
     }
     fn kept(&mut self) -> Vec<Do> {
         std::mem::take(&mut self.to_do)
@@ -274,6 +274,71 @@ fn a_file_that_was_changed_never_runs() {
     assert_eq!(problem(copy(b"{}".to_vec())), Some("bad_approval"));
     assert_eq!(problem(Copy { package: None, ..copy(Vec::new()) }), Some("io"));
     assert_eq!(problem(Copy { version: "1.0.1".into(), ..copy(file(PACKAGE)) }), Some("bad_approval"));
+}
+
+#[test]
+fn only_a_readable_wallet_copy_needs_the_roster_before_signature_checks() {
+    use super::device::{plugin_folder, plugin_roster_candidates, plugin_roster_copy};
+    use super::turns::PackCopy;
+    let package = bytes(&pack("bills", json!({})));
+    let receipt = |v: i64, bytes: &[u8]| {
+        json!({"v":v, "plugin":"bills", "version":"1.0.0", "sha256":hash(bytes), "at":1, "key":"", "sig":""}).to_string()
+    };
+    let ordinary = receipt(1, &package);
+    let wallet = receipt(2, &package);
+    assert_eq!(plugin_roster_candidates(vec![&ordinary, r#"{"v":2}"#, "null", &wallet]), [3]);
+    let copy = |bytes: Option<Vec<u8>>, approval: String| PackCopy {
+        id: "bills".into(),
+        version: "1.0.0".into(),
+        package: bytes,
+        approval,
+        listing: "null".into(),
+        changed: 0,
+    };
+    let asks = |copy| plugin_folder("null", "null", true, plugin_roster_copy("0.16.6", copy), Some(true)).ask;
+    assert!(!asks(copy(None, wallet.clone())));
+    assert!(!asks(copy(Some(package.clone()), ordinary)));
+    assert!(!asks(copy(Some(package.clone()), receipt(2, b"other"))));
+    assert!(!asks(copy(Some(package.clone()), r#"{"v":2}"#.into())));
+    let mut pretty = package.clone();
+    pretty.push(b' ');
+    let mut no_icon = pack("bills", json!({}));
+    no_icon.remove("icon");
+    for bad in [vec![], pretty, bytes(&no_icon), bytes(&pack("bills", json!({"minApp": "1.0.0"})))] {
+        let approval = receipt(2, &bad);
+        assert!(!asks(copy(Some(bad), approval)));
+    }
+    assert!(asks(copy(Some(package), wallet)));
+}
+
+#[test]
+fn removing_a_readable_pack_only_resets_its_own_incoming_settings() {
+    let current = wanted(1, &pack("bills", json!({})));
+    let old = Copy {
+        id: "bills".into(),
+        version: "0.9.0".into(),
+        package: Some(br#"{"rules":{"incoming":[{"setting":"older"},{"setting":"older"}]}}"#.to_vec()),
+        ..Copy::default()
+    };
+    let newest = Copy {
+        id: "bills".into(),
+        version: "1.0.0".into(),
+        package: Some(current.package),
+        approval: Some(current.approval),
+        ..Copy::default()
+    };
+    let clear = |copies| {
+        let mut all = device(Kept { copies, ..Kept::default() });
+        all.kept();
+        assert!(all.remove("bills", false));
+        all.kept().into_iter().filter_map(|job| match job {
+            Do::Keep(name, _) if name.starts_with("plugin_xbills_") => Some(name),
+            _ => None,
+        }).collect::<Vec<_>>()
+    };
+    assert_eq!(clear(vec![old.clone(), newest.clone()]), ["plugin_xbills_autoread"]);
+    assert_eq!(clear(vec![newest, old.clone()]), ["plugin_xbills_autoread"]);
+    assert_eq!(clear(vec![old]), ["plugin_xbills_older"]);
 }
 
 #[test]

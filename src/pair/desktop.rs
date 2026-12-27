@@ -81,6 +81,8 @@ wire! {
         pub flush: i64,
         pub save_list: i64,
         pub request: i64,
+        pub wake: i64,
+        pub quit: i64,
     }
 
     pub struct PairPeer {
@@ -260,6 +262,7 @@ calls! {
                 offer:OFFER_LIFE,look:3*SECOND,upgrade:15*SECOND,ping:HEARTBEAT,
                 connect:1500,hello:HELLO,retry:200,switch_over:250,forget:150,
                 flush:2*SECOND,save_list:300,request:20*SECOND,
+                wake:crate::start::COMPUTER_LOOK,quit:5*SECOND,
             }
         }
         /// The last colon separates the port even for unbracketed IPv6.
@@ -399,6 +402,8 @@ mod tests {
             [600_000, 3000, 15_000, 20_000, 1500, 8000, 200, 250, 150, 2000, 300]
         );
         assert_eq!(t.request, 20_000);
+        let record = Json::read(include_str!("../../vectors/desktop_timers_v1.json")).unwrap();
+        assert_eq!(record.get("timers"), Some(&json!({"quit":t.quit,"wake":t.wake,"request":t.request})));
     }
 
     #[test]

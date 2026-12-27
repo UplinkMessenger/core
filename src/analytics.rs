@@ -325,6 +325,7 @@ wire! {
         pub flush: bool,
     }
     pub struct UsageFlight {
+        pub generation: i64,
         pub turns: u32,
         pub items: Vec<String>,
     }
@@ -445,24 +446,33 @@ calls! {
             Queue::resume(Queue::default().clock(), waiting).saved()
         }
         /// The caller supplies the flight on replies only. Waiting may have changed while the request was away.
-        pub fn usage_send(clock: UsageClock, waiting: Vec<&str>, sent: Option<UsageFlight>, status: i64, now: i64, enabled: bool) -> UsageReply {
+        pub fn usage_send(clock: UsageClock, waiting: Vec<&str>, sent: Option<UsageFlight>, status: i64, now: i64, enabled: bool) -> Option<UsageReply> {
+            // A late response can arrive while a different generation is sending.
+            // It must not acknowledge the new batch or cancel its timer.
+            match sent.as_ref() {
+                Some(batch) if batch.generation != clock.generation || !clock.sending => return None,
+                None if clock.sending || waiting.is_empty() => return None,
+                _ => {}
+            }
             let mut queue = Queue::resume(clock, waiting);
             let next = if let Some(done) = sent {
                 let mut send = Send {
                     batch: done.items.iter().filter_map(|text| Json::read(text)).collect(),
-                    generation: queue.generation,
+                    generation: done.generation as u64,
                     turns: done.turns as usize,
                 };
                 queue.answered(&mut send, status, Some("usage"), now).then_some(send)
             } else {
                 queue.flush(enabled)
             };
-            UsageReply {
+            Some(UsageReply {
                 clock: queue.clock(),
-                flight: next.map(|send| UsageFlight { turns: send.turns as u32, items: send.batch.iter().map(ToString::to_string).collect() }),
+                flight: next.map(|send| UsageFlight {
+                    generation: send.generation as i64, turns: send.turns as u32, items: send.batch.iter().map(ToString::to_string).collect()
+                }),
                 waiting: queue.events.iter().map(row).collect(),
                 acknowledgements: Json::Map(queue.acknowledged).to_string(),
-            }
+            })
         }
     }
 }

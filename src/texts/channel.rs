@@ -19,6 +19,7 @@ wire! {
         pub allowed: bool,
         pub optional: bool,
         pub fallback: Option<String>,
+        pub wait_for_prefs: bool,
     }
     pub struct SmsMethod {
         pub allowed: bool,
@@ -123,10 +124,30 @@ calls! {
             // malformed probe has the same value as a missing answer.
             let optional = choice.is_some() || matches!(method, "voiceLength" | "videoPreview");
             let plan = choice.unwrap_or_else(|| sms_provider(method, host.network, store));
-            SmsCall { allowed: plan.allowed, optional, fallback: fallback(plan.missing).map(str::to_owned) }
+            // Restart after the writes already requested settle, even if one failed.
+            // Later writes need not delay it. The host retains the pending futures.
+            let wait_for_prefs = method == "restartApp";
+            SmsCall { allowed: plan.allowed, optional, fallback: fallback(plan.missing).map(str::to_owned), wait_for_prefs }
         }
         pub fn sms_capability(host: SmsHost, listed: bool) -> bool {
             host.local || listed
+        }
+        /// None asks the linked provider for its live list. A local provider
+        /// (including a phone overlay) never has to supply that list.
+        pub fn sms_capability_check(host: SmsHost, capable: bool) -> Option<bool> {
+            if capable && !host.local { None } else { Some(sms_capability(host, false)) }
+        }
+        /// The channel uses -1 for no open conversation. Thread zero is distinct.
+        pub fn sms_open_thread(thread: Option<i64>) -> i64 {
+            thread.unwrap_or(-1)
+        }
+        pub fn sms_model_action(delete: bool) -> String {
+            if delete { "delete" } else { "fetch" }.into()
+        }
+        /// Each unrecognized platform value is passed as None. Keep order,
+        /// duplicates and even empty strings from the model.
+        pub fn sms_suggestions(words: Vec<Option<String>>) -> Vec<String> {
+            words.into_iter().flatten().collect()
         }
         pub fn sms_label(address: &str, name: Option<&str>, business: Option<&str>) -> String {
             label(address, name, business).into()
@@ -242,20 +263,27 @@ mod tests {
             assert_eq!(plan.optional, optional, "{op}");
             assert_eq!(plan.fallback.as_deref(), answer, "{op}");
         }
+        assert!(call("restartApp").wait_for_prefs);
+        for method in ["prefs", "setPref", "identityForget", "send", "updateInstall"] {
+            assert!(!call(method).wait_for_prefs, "{method}");
+        }
         assert!(!call("buddiesKept").allowed);
         assert!(call("translate").allowed);
         let disabled = sms_call("translate", host(true, false), false);
         assert!(!disabled.allowed);
         assert_eq!(disabled.fallback.as_deref(), Some(r#"{"state":"unavailable"}"#));
         assert!(!sms_call("updateCheck", host(false, true), true).allowed);
-        assert_eq!(call("unknown"), SmsCall { allowed: true, optional: false, fallback: None });
+        assert_eq!(call("unknown"), SmsCall { allowed: true, optional: false, fallback: None, wait_for_prefs: false });
     }
 
     #[test]
     fn missing_media_and_malformed_language_rows_take_optional_defaults() {
         for remote in [false, true] {
             for (method, json) in [("voiceLength", "0"), ("videoPreview", "{}"), ("translateLanguages", "[]")] {
-                assert_eq!(sms_call(method, host(remote, true), false), SmsCall { allowed: true, optional: true, fallback: Some(json.into()) });
+                assert_eq!(
+                    sms_call(method, host(remote, true), false),
+                    SmsCall { allowed: true, optional: true, fallback: Some(json.into()), wait_for_prefs: false }
+                );
             }
             assert!(!sms_call("voiceLevel", host(remote, true), false).optional);
         }
@@ -294,6 +322,15 @@ mod tests {
                 assert_eq!(invoke("identityForget").allowed, !remote || !texts);
             }
         }
+    }
+
+    #[test]
+    fn local_phone_never_consults_a_link_capability_list() {
+        for capable in [true, false] {
+            assert_eq!(sms_capability_check(host(false, true), capable), Some(true));
+        }
+        assert_eq!(sms_capability_check(host(true, true), false), Some(false));
+        assert_eq!(sms_capability_check(host(true, true), true), None);
     }
 
     #[test]

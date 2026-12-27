@@ -20,6 +20,14 @@ names! {
 }
 
 wire! {
+    /// Only the public QR contents are shared with the screen.
+    pub struct PairDesktopOffer {
+        pub key: Vec<u8>,
+        pub secret: Vec<u8>,
+        pub name: String,
+        pub mode: String,
+        pub relay: String,
+    }
     /// Host sockets and binary frames stay outside the protocol state.
     pub struct PairRelayFlow {
         pub dialing: bool,
@@ -153,6 +161,10 @@ impl PairRelayFlow {
     }
 }
 
+fn current_offer(core: &Core, text: &str) -> bool {
+    core.pair.offer.as_ref().is_some_and(|pending| !pending.phone && pending.offer.as_text(false) == text)
+}
+
 calls! {
     now {
         pub fn pair_relay_new() -> PairRelayFlow {
@@ -207,11 +219,30 @@ calls! {
         }
     }
     turn {
+        /// Start the lifetime when the computer shows the code, even if
+        /// it takes several attempts before a socket reaches the phone.
+        pub fn pair_desktop_offer(core: &mut Core, name: &str, how: &str, relay: &str) -> Option<PairDesktopOffer> {
+            let relay = crate::text::units::trim(relay);
+            super::pair_offer(core, name, &super::desktop::pair_offer_mode(how, relay), relay)?;
+            let shown = &core.pair.offer.as_ref()?.offer;
+            Some(PairDesktopOffer {
+                key: shown.public.clone(), secret: shown.secret.to_vec(),
+                name: shown.name.clone(), mode: shown.mode.clone(), relay: shown.relay.clone(),
+            })
+        }
+        /// A late cancellation can only remove the code that was on screen.
+        pub fn pair_discard_offer(core: &mut Core, text: &str) {
+            if current_offer(core, text) { super::pair_cancel(core); }
+        }
         pub fn pair_session_start(
             core: &mut Core, line: u32, endpoint: PairEndpoint<'_>, own: Option<&[u8]>,
             offer: Option<&str>, key: Option<&[u8]>, link: Option<&[u8]>
         ) -> Option<PairSessionPlan> {
-            if let Some(own) = own && !pair_show(core, own, offer?) { return None }
+            if let Some(own) = own {
+                if !pair_show(core, own, offer?) { return None }
+            } else if let Some(text) = offer && !current_offer(core, text) {
+                return None
+            }
             Some(session(core, line, false, |core, _| pair_dial(core, line, endpoint, key, link)))
         }
         pub fn pair_session_frame(core: &mut Core, line: u32, frame: &[u8]) -> PairSessionPlan {
@@ -247,6 +278,56 @@ mod tests {
 
     fn endpoint(name: &str) -> PairEndpoint<'_> {
         PairEndpoint { local: true, name, app: "1", how: "both" }
+    }
+
+    #[test]
+    fn offers_are_bound_to_the_original_desktop_code_and_expiration() {
+        use super::super::{client, desktop, outside, pair_close, pair_pending};
+        let record = Json::read(include_str!("../../vectors/desktop_offer_v1.json")).unwrap();
+        let d = &mut Core::default();
+        for case in record.get("offers").unwrap().list().unwrap() {
+            let row = case.list().unwrap();
+            d.now = 0;
+            let shown = pair_desktop_offer(d, "Desk", "both", row[0].str().unwrap()).unwrap();
+            let expiry = [599_999, 600_000, 600_001].map(|age| desktop::pair_expired(age, desktop::OFFER_LIFE));
+            assert_eq!(
+                json!([row[0].clone(), shown.secret.len() as i64, shown.name.as_str(), shown.mode.as_str(), shown.relay.as_str(), expiry.to_vec()]),
+                *case
+            );
+            let text = outside::pair_words(&shown.key, &shown.secret, &shown.name, &shown.mode, &shown.relay, false).unwrap();
+            let dial = pair_session_start(d, 3, endpoint("Desk"), None, Some(&text), None, None).unwrap();
+            assert_eq!(ops(&dial), [Write, Wake]);
+            pair_close(d, 3);
+            d.now = 599_999;
+            assert!(pair_session_start(d, 4, endpoint("Desk"), None, Some(&text), None, None).is_some());
+            pair_close(d, 4);
+            d.now = 600_001;
+            assert!(pair_pending(d).is_none());
+            let replacement = pair_desktop_offer(d, "Desk", "local", "").unwrap();
+            pair_discard_offer(d, &text);
+            assert!(pair_session_start(d, 5, endpoint("Desk"), None, Some(&text), None, None).is_none());
+            let live = outside::pair_words(&replacement.key, &replacement.secret, "Desk", "local", "", false).unwrap();
+            assert!(pair_pending(d).is_some());
+            pair_discard_offer(d, &live);
+            assert!(pair_pending(d).is_none());
+        }
+        for case in record.get("cancel").unwrap().list().unwrap() {
+            use client::PairReleaseOp as Release;
+            let row = case.list().unwrap();
+            let mut dropped = false;
+            let mut steps = vec![];
+            for step in client::pair_cancel_order(row[0].str().unwrap()) {
+                match step {
+                    Release::Cancel => steps.push("cancel"),
+                    Release::DropOffer => dropped = true,
+                    Release::Close => steps.push("close"),
+                    Release::Notify => steps.push("notify"),
+                    Release::Look => steps.push("look"),
+                    _ => panic!("unexpected cancellation step"),
+                }
+            }
+            assert_eq!(json!([row[0].clone(), dropped, steps]), *case);
+        }
     }
 
     #[test]

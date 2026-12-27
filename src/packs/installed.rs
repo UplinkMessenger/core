@@ -75,7 +75,7 @@ pub struct One {
     pub is_paused: bool,
     /// Why it doesn't run.
     pub problem: Option<&'static str>,
-    /// The switches that what it does as texts come waits for; none where no copy of it could be read.
+    /// Settings recoverable from old files when the selected copy cannot be read.
     switches: Option<Vec<String>>,
 }
 
@@ -191,11 +191,15 @@ fn jobs(pack: &Pack) -> Vec<(&str, Vec<(&str, bool)>)> {
     all
 }
 
+fn incoming(pack: &Pack) -> Vec<String> {
+    jobs(pack).into_iter().map(|(setting, _)| setting.into()).collect()
+}
+
 /// The switches that what a pack does as texts come waits for, however the copy can be read: one that a later app's rules
 /// refuse still says them. None for a file that says nothing.
 pub(super) fn switches(package: &[u8]) -> Option<Vec<String>> {
     if let Some(pack) = read(package, Asked::default()).pack {
-        return Some(jobs(&pack).into_iter().map(|(setting, _)| setting.into()).collect());
+        return Some(incoming(&pack));
     }
     let json = plain(package)?;
     let rules = json.get("rules");
@@ -206,6 +210,28 @@ pub(super) fn switches(package: &[u8]) -> Option<Vec<String>> {
 /// A package that is no pack, as what it is all the same.
 pub(super) fn plain(package: &[u8]) -> Option<Json> {
     super::format::json(package).ok().filter(|json| json.map().is_some())
+}
+
+/// Checks made on disk before asking who may review. A pack with the wrong
+/// digest must not be displayed. Other failures can still show its details.
+pub(super) fn check_copy(package: &[u8], expected: &str, consent: Option<&str>, app: &str) -> (String, Option<Pack>, Option<&'static str>) {
+    let hash = hash(package);
+    if package.len() > MOST {
+        return (hash, None, Some("invalid"));
+    }
+    if hash != expected {
+        return (hash, None, Some("bad_approval"));
+    }
+    let checked = read(package, Asked { app, to_send: false });
+    let is_newer = !checked.issues.is_empty() && checked.issues.iter().all(|issue| issue.code == "needs_newer_app");
+    let canonical = checked.canonical.as_ref().is_some_and(|(bytes, _)| bytes == package);
+    let problem = match &checked.pack {
+        None => Some(if is_newer { "needs_newer_app" } else { "invalid" }),
+        Some(pack) if matches!(pack.does, Does::Effects(_)) && consent != Some(&hash) => Some("invalid"),
+        Some(pack) if pack.icon.is_none() || !canonical => Some("invalid"),
+        Some(_) => None,
+    };
+    (hash, checked.pack, problem)
 }
 
 impl Installed {
@@ -280,24 +306,17 @@ impl Installed {
             switches: copy.package.as_deref().and_then(switches),
         };
         let (Some(package), Some(approval)) = (&copy.package, &one.approval) else { return one };
-        let hash = hash(package);
-        let checked = read(package, Asked { app: &self.here.app, to_send: false });
-        let is_newer = !checked.issues.is_empty() && checked.issues.iter().all(|issue| issue.code == "needs_newer_app");
-        let is_as_signed = checked.canonical.as_ref().is_some_and(|(bytes, _)| bytes == package);
         let consent = one.listing.get("effectConsent").and_then(Json::str);
-        one.problem = match &checked.pack {
+        let (hash, pack, problem) = check_copy(package, &approval.sha256, consent, &self.here.app);
+        one.problem = match &pack {
             _ if self.is_revoked(&copy.id, &hash) => Some("revoked"),
-            _ if package.len() > MOST => Some("invalid"),
-            _ if hash != approval.sha256 => Some("bad_approval"),
-            None => Some(if is_newer { "needs_newer_app" } else { "invalid" }),
-            Some(pack) if matches!(pack.does, Does::Effects(_)) && consent != Some(&hash) => Some("invalid"),
-            Some(pack) if pack.icon.is_none() || !is_as_signed => Some("invalid"),
+            _ if problem.is_some() => problem,
+            None => Some("invalid"),
             Some(pack) if (&pack.id, &pack.version) != (&copy.id, &copy.version) => Some("bad_approval"),
             Some(_) if !approval.is_for(&copy.id, &copy.version, &hash) || !approval.is_signed() => Some("bad_approval"),
             Some(_) => (!approval.is_by(&self.trusted)).then_some("untrusted_key"),
         };
-        // What nobody approved is not shown as the pack.
-        one.pack = checked.pack.filter(|_| hash == approval.sha256);
+        one.pack = pack;
         one.developer = super::device::plugin_developer(one.pack.as_ref().and_then(|pack| pack.developer.clone()), one.developer, None);
         one.is_paused = self.is_paused(&copy.id, &hash);
         one.sha256 = hash;
@@ -418,8 +437,10 @@ impl Installed {
 
     /// The pack runs from now on. Its files are written; where something changed since they were asked for, it is said
     /// again why not.
-    pub fn install(&mut self, ready: Ready, now: i64) -> Result<(), &'static str> {
-        let Ready { wanted, pack, approval, listing, since, .. } = self.check_wanted(ready.wanted, now)?;
+    pub fn install(&mut self, ready: Ready) -> Result<(), &'static str> {
+        // Recheck the current registry, retaining the installation time already
+        // written to listing.json before the platform acknowledged the files.
+        let Ready { wanted, pack, approval, listing, since, .. } = self.check_wanted(ready.wanted, ready.since)?;
         let (id, sha256) = (pack.id.clone(), hash(&wanted.package));
         let is_fresh = wanted.replaces.is_some();
         let had = self.store.iter().position(|one| one.id == id);
@@ -444,7 +465,7 @@ impl Installed {
         let one = One {
             version: pack.version.clone(),
             developer: pack.developer.clone(),
-            switches: Some(jobs(&pack).into_iter().map(|(setting, _)| setting.into()).collect()),
+            switches: Some(incoming(&pack)),
             approval: Some(approval),
             pack: Some(pack),
             is_running: true,
@@ -468,7 +489,10 @@ impl Installed {
     pub fn remove(&mut self, id: &str, forget: bool) -> bool {
         let Some(at) = self.store.iter().position(|one| one.id == id) else { return false };
         let one = self.store.remove(at);
-        self.forget(id, one.switches, forget);
+        // A leftover version can name different jobs. Only use its switches
+        // as a fallback when the selected package could not be read.
+        let switches = one.pack.as_ref().map(incoming).or(one.switches);
+        self.forget(id, switches, forget);
         self.to_do.push(Do::Delete(folder(id)));
         self.pause(id, None);
         self.index();
@@ -481,7 +505,14 @@ impl Installed {
         self.to_do.push(Do::Keep(format!("plugin_{}", listed(id)), String::new()));
         match switches {
             None => self.to_do.push(Do::Clear(choice(id, ""), true)),
-            Some(all) => self.to_do.extend(all.iter().map(|setting| Do::Keep(choice(id, setting), String::new()))),
+            Some(all) => {
+                let mut seen = HashSet::new();
+                for setting in &all {
+                    if seen.insert(setting) {
+                        self.to_do.push(Do::Keep(choice(id, setting), String::new()));
+                    }
+                }
+            }
         }
         if everything {
             self.to_do.push(Do::Clear(choice(id, ""), false));

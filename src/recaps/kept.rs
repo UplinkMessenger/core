@@ -141,7 +141,9 @@ pub struct Kept {
     failed: HashMap<String, (i64, i64)>,
     unshared: Vec<String>,
     /// What is on its way, and when each was made.
-    sending: Vec<(String, i64)>,
+    sending: Vec<(String, Sentence)>,
+    // 0.16.6 kept only fingerprints for delivered answers, never their text.
+    delivered: HashMap<String, i64>,
     share_at: Option<i64>,
     refused: u32,
     todo: Vec<Do>,
@@ -167,6 +169,7 @@ impl Kept {
             failed: HashMap::new(),
             unshared: Vec::new(),
             sending: Vec::new(),
+            delivered: HashMap::new(),
             share_at: None,
             refused: 0,
             todo: Vec::new(),
@@ -177,27 +180,55 @@ impl Kept {
         std::mem::take(&mut self.todo)
     }
 
-    /// Takes the answers a phone kept in its earlier form, with the time and all.
-    pub fn take_over(&mut self, inbox: &str, now: i64) {
-        if let Some(rows) = Json::read(inbox).as_ref().and_then(|it| it.get("rows")?.list()) {
+    /// Move the current account's old mailbox into the queue. Only legacy
+    /// delivery fingerprints outlive this import, until their original expiry.
+    pub fn take_over(&mut self, inbox: &str, now: i64) -> String {
+        let Some(data) = Json::read(inbox) else { return String::new() };
+        let rows = data.get("rows").and_then(Json::list).unwrap_or_default();
+        if !self.desktop {
             self.take(rows, WAITING, now);
+            return String::new();
         }
+        if !self.shares() { return String::new(); }
+        let mut sent = crate::json::Map::default();
+        if let Some(found) = data.get("sent").and_then(Json::map).filter(|m| m.0.len() <= WAITING * 2) {
+            for (hash, value) in &found.0 {
+                if let Some(at) = value.int().filter(|&at| is_hex(hash, 64) && fresh(at, now)) {
+                    self.delivered.insert(hash.clone(), at);
+                    sent.set(hash, at);
+                }
+            }
+        }
+        if rows.len() <= WAITING {
+            for row in rows {
+                let Some((name, mut item)) = self.read_row(row, now) else { continue };
+                if self.said.get(name).is_some_and(|old| old.at >= item.at) { continue; }
+                // A newer replacement moves to the end of the 0.16.6 outbox.
+                item.came = false;
+                item.sent = Some(QUEUED);
+                self.unshared.retain(|other| other != name);
+                self.put(name, item);
+                self.share(name, now);
+            }
+        }
+        if sent.0.is_empty() { String::new() } else { json!({"rows": Json::List(vec![]), "sent": Json::Map(sent)}).to_string() }
     }
 
     /// What is asked under other choices is not wanted any more: whoever wants something has to say so again.
     pub fn choose(&mut self, choices: Choices, now: i64) {
-        let (language, had) = (self.choices.language != choices.language, self.receives());
+        self.configure(choices, self.front, now);
+    }
+
+    // Visibility and sharing can change together. Do not dispatch either
+    // a model request or a batch against a half-applied configuration.
+    pub(super) fn configure(&mut self, choices: Choices, front: bool, now: i64) {
+        self.front = front;
+        let language = self.choices.language != choices.language;
         self.choices = choices;
-        let (receives, maps) = (self.receives(), self.choices.maps);
-        if had {
-            self.forget_where(|it| it.came && (!receives || !maps && it.kind == Kind::Section));
-        }
-        if !self.shares() {
-            for name in std::mem::take(&mut self.unshared) {
-                self.unqueue(&name);
-            }
-            self.share_at = None;
-        }
+        self.expire(now);
+        if !self.shares() { self.delivered.clear(); }
+        self.prune_posts(now);
+        if self.unshared.is_empty() { self.share_at = None; }
         self.wants.retain(|want| !language && allowed(&self.choices, want.kind, want.why));
         self.go_on(now);
     }
@@ -224,6 +255,19 @@ impl Kept {
     pub fn said(&self, why: Why, name: &str, now: i64) -> Option<&str> {
         let it = self.said.get(name).filter(|it| !it.text.is_empty() && self.holds(it, now) && allowed(&self.choices, it.kind, why))?;
         Some(&it.text)
+    }
+
+    /// A displayed inbox can stay open beyond the lifetime of its oldest row.
+    pub(super) fn next_expiry(&self) -> Option<i64> {
+        if !self.receives() { return None; }
+        self.said.values().filter(|row| row.came).map(|row| row.at.saturating_add(GOOD)).min()
+    }
+
+    pub(super) fn expire(&mut self, now: i64) {
+        if !self.desktop {
+            let (receives, maps) = (self.receives(), self.choices.maps);
+            self.forget_where(|row| row.came && (!receives || !maps && row.kind == Kind::Section || !fresh(row.at, now)));
+        }
     }
 
     /// Whether an answer is still to come.
@@ -415,12 +459,16 @@ impl Kept {
 
     /// Has an answer of this computer's shared, if it was not lately.
     pub(super) fn save(&mut self, name:&str, kind:Kind, text:&str, now:i64) {
-        if !is_hex(name,64) || kind==Kind::Message || text.trim().is_empty() || units::length(text)>LONGEST || !allowed(&self.choices,kind,Why::Ahead) {return;}
+        if !is_hex(name,64) || kind==Kind::Message || units::trim(text).is_empty() || units::length(text)>LONGEST || !allowed(&self.choices,kind,Why::Ahead) {return;}
         if self.said.get(name).is_none_or(|it|it.text!=text || it.model!=self.model && !it.came) {
             self.put(name,Sentence{kind,text:text.into(),model:self.model.clone(),at:now,came:false,sent:None});
         }
         self.share(name,now);
         self.go_on(now);
+    }
+
+    pub(super) fn pending_posts(&self) -> bool {
+        !self.unshared.is_empty()
     }
 
     pub(super) fn flush(&mut self,now:i64){
@@ -451,19 +499,44 @@ impl Kept {
     }
 
     fn share(&mut self, name: &str, now: i64) {
-        let Some(it) = self.said.get(name).filter(|it| !it.came && it.kind != Kind::Message) else { return };
-        let good = !it.text.is_empty() && units::length(&it.text) <= SHARED && !it.sent.is_some_and(|sent| fresh(sent, now));
-        if self.shares() && good && !self.unshared.iter().any(|one| one == name) {
-            if let Some(row) = self.said.get_mut(name).filter(|row| row.sent != Some(QUEUED)) {
-                row.sent = Some(QUEUED);
-                self.todo.push(Do::Keep(name.into(),Some(row.clone())));
+        let Some(it) = self.said.get(name) else { return };
+        if !self.shares() || !self.shareable(it) || it.sent.is_some_and(|at| fresh(at, now)) { return; }
+        if it.sent != Some(QUEUED) {
+            if !self.delivered.is_empty() {
+                let model = if it.model == SYSTEM { "null" } else { &it.model };
+                let signature = crate::files::hex(&crate::crypto::sha256(format!("{name}:{model}:{}", it.text).as_bytes()));
+                if self.delivered.get(&signature).is_some_and(|&at| fresh(at, now)) { return; }
             }
+            // A fresh offer of a cached answer gets today's date. A retry
+            // or a restart keeps the time the original offer was made.
+            let row = self.said.get_mut(name).unwrap();
+            row.at = now;
+            row.sent = Some(QUEUED);
+            self.todo.push(Do::Keep(name.into(), Some(row.clone())));
+            self.unshared.retain(|other| other != name);
+        }
+        if !self.unshared.iter().any(|one| one == name) {
             self.unshared.push(name.into());
             if self.unshared.len() > WAITING {
                 let oldest = self.unshared.remove(0);
                 self.unqueue(&oldest);
             }
-            self.share_at.get_or_insert(now + GATHER);
+            self.share_at.get_or_insert(now.saturating_add(GATHER));
+        }
+    }
+
+    fn shareable(&self, it: &Sentence) -> bool {
+        !it.came && it.kind != Kind::Message && allowed(&self.choices, it.kind, Why::Ahead)
+            && !units::trim(&it.text).is_empty() && units::length(&it.text) <= SHARED
+    }
+
+    fn prune_posts(&mut self, now: i64) {
+        for name in std::mem::take(&mut self.unshared) {
+            if self.shares() && self.said.get(&name).is_some_and(|it| it.sent == Some(QUEUED) && fresh(it.at, now) && self.shareable(it)) {
+                self.unshared.push(name);
+            } else {
+                self.unqueue(&name);
+            }
         }
     }
 
@@ -472,12 +545,10 @@ impl Kept {
             return;
         }
         self.share_at = None;
-        let mut unshared = std::mem::take(&mut self.unshared);
-        unshared.retain(|name| self.said.contains_key(name));
-        self.unshared = unshared;
+        self.prune_posts(now);
         let lot: Vec<_> = self.unshared.iter().take(LOT).map(|name| (name, &self.said[name])).collect();
-        let rows: Vec<Json> = lot.iter().map(|(name, it)| json!([it.kind.word(), name.as_str(), it.text.as_str(), it.model.as_str(), now])).collect();
-        self.sending = lot.iter().map(|(name, it)| (name.to_string(), it.at)).collect();
+        let rows: Vec<Json> = lot.iter().map(|(name, it)| json!([it.kind.word(), name.as_str(), it.text.as_str(), it.model.as_str(), it.at])).collect();
+        self.sending = lot.iter().map(|(name, it)| (name.to_string(), (*it).clone())).collect();
         if !rows.is_empty() {
             self.todo.push(Do::Send(json!({"v": 1, "rows": rows})));
         }
@@ -489,9 +560,9 @@ impl Kept {
         if went {
             self.refused = 0;
             for (name, made) in sent {
-                if let Some(it) = self.said.get_mut(&name).filter(|it| it.at == made) {
+                if let Some(it) = self.said.get_mut(&name).filter(|it| **it == made) {
                     self.unshared.retain(|one| *one != name);
-                    it.sent = Some(now);
+                    it.sent = Some(made.at);
                     self.todo.push(Do::Keep(name, Some(it.clone())));
                 }
             }
@@ -515,25 +586,24 @@ impl Kept {
         }
     }
 
+    fn read_row<'a>(&self, row: &'a Json, now: i64) -> Option<(&'a str, Sentence)> {
+        let [kind, name, text, model, at] = row.list()? else { return None };
+        let (kind, name, text, model, at) = (Kind::of(kind.str()?)?, name.str()?, text.str()?, model.str()?, at.int()?);
+        if !(model == SYSTEM || MODELS.contains(&model)) || !is_hex(name, 64) || units::length(text) > SHARED
+            || units::trim(text).is_empty() || !fresh(at, now) || kind == Kind::Message || !allowed(&self.choices, kind, Why::Ahead) {
+            return None;
+        }
+        Some((name, Sentence { kind, text: text.into(), model: model.into(), at, came: true, sent: None }))
+    }
+
     fn take(&mut self, rows: &[Json], most: usize, now: i64) {
         if !self.receives() || rows.len() > most {
             return;
         }
         for row in rows {
-            let Some([kind, name, text, model, at]) = row.list().and_then(|row| <&[Json; 5]>::try_from(row).ok()) else { continue };
-            let (Some(kind), Some(name), Some(text), Some(model), Some(at)) =
-                (kind.str().and_then(Kind::of), name.str(), text.str(), model.str(), at.int())
-            else {
-                continue;
-            };
-            let known = model == SYSTEM || MODELS.contains(&model);
-            let whole = is_hex(name, 64) && units::length(text) <= SHARED && !units::trim(text).is_empty();
-            if !known || !whole || !fresh(at, now) || kind == Kind::Message || !allowed(&self.choices, kind, Why::Ahead) {
-                continue;
-            }
-            let it = Sentence { kind, text: text.into(), model: model.into(), at, came: true, sent: None };
+            let Some((name, it)) = self.read_row(row, now) else { continue };
             // It is no news, or this device has as good a one.
-            let better = |had: &Sentence| if had.came { had.at >= at } else { self.holds(had, now) && !self.holds(&it, now) };
+            let better = |had: &Sentence| if had.came { had.at >= it.at } else { self.holds(had, now) && !self.holds(&it, now) };
             if self.said.get(name).is_some_and(better) {
                 continue;
             }

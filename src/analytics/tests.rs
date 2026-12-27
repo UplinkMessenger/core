@@ -306,3 +306,19 @@ fn compact_markers_preserve_firsts_and_latest_permission() {
         assert_eq!(Some(row(&q.events[0]).pending.is_none()), v[7].bool());
     }
 }
+
+#[test]
+fn a_revoked_upload_cannot_settle_a_new_generation() {
+    let cases = Json::read(include_str!("../../vectors/usage_callbacks.json")).unwrap();
+    let body = event(13, "ordinary").to_string();
+    for case in cases.list().unwrap() {
+        let [sent, current, busy, empty, allowed] = case.list().unwrap() else { panic!() };
+        let clock = UsageClock { sending: busy.bool().unwrap(), generation: if current.bool().unwrap() {9} else {10}, ..usage_begin() };
+        let flight = sent.bool().unwrap().then(|| UsageFlight {generation: 9, turns: 1, items: vec![body.clone()]});
+        let waiting = if empty.bool().unwrap() { vec![] } else { vec![body.as_str()] };
+        for status in [200, 413, 503] {
+            let result = usage_send(clock.clone(), waiting.clone(), flight.clone(), status, 42, true);
+            assert_eq!(result.is_some(), allowed.bool().unwrap(), "{case}");
+        }
+    }
+}

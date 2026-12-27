@@ -171,7 +171,7 @@ fn packs_come_and_go_as_in_the_app() {
                     };
                     all.check_wanted(wanted, now).and_then(|ready| {
                         host.files.extend(ready.files.iter().cloned());
-                        all.install(ready, now)
+                        all.install(ready)
                     })
                 }
                 "remove" => all.remove(text(&op[1]), is_so(&op[2])).then_some(()).ok_or("not_found"),

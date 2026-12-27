@@ -59,7 +59,7 @@ fn a_computer_shares_what_it_did() {
             now += 3_000;
             it.go_on(now);
             for body in sent(&mut it) {
-                bodies.push(body.to_string().replace(&format!(",{now}]"), ",0]"));
+                bodies.push(body.to_string().replace(&format!(",{NOW}]"), ",0]"));
                 it.sent(true, now);
             }
         }
@@ -192,6 +192,17 @@ fn nothing_is_asked_twice_or_in_vain() {
     assert_eq!(answer(&mut it, None, NOW + HOUR), "Ana: two");
     it.set_front(true, NOW + HOUR);
     assert_eq!(asked(&mut it).len(), 1);
+}
+
+#[test]
+fn backgrounding_while_ending_the_desktop_wait_does_not_start_a_model() {
+    let mut phone = device(false);
+    phone.want("row", Why::Unread, day(&["one"]), NOW);
+    assert!(asked(&mut phone).is_empty());
+    phone.configure(Choices { shared: false, ..choices() }, false, NOW + 1);
+    assert!(asked(&mut phone).is_empty());
+    phone.set_front(true, NOW + 2);
+    assert_eq!(asked(&mut phone).len(), 1);
 }
 
 #[test]
@@ -432,4 +443,65 @@ fn only_pending_opted_in_answers_resume_after_reopening() {
     off.flush(NOW+2);
     assert!(sent(&mut off).is_empty());
     assert_eq!(off.said[&key].sent,None);
+}
+
+#[test]
+fn previous_desktop_outbox_keeps_order_and_original_dates_until_expiry() {
+    let cases = Json::read(include_str!("../../vectors/recap_outbox_0166.json")).unwrap();
+    for case in cases.list().unwrap() {
+        let mut it = device(true);
+        it.choose(Choices {maps: case.get("maps").unwrap().bool().unwrap(), ..choices()}, NOW);
+        let old = it.take_over(case.get_str("before").unwrap(), NOW);
+        assert_eq!(Json::read(&old).unwrap().get("sent"), case.get("sent"));
+        assert_eq!(super::local::recap_mailbox("account",true,true,true).outbox.as_deref(),case.get_str("key"));
+        it.flush(NOW);
+        assert_eq!(sent(&mut it)[0].get("rows"), case.get("first"));
+        it.sent(false, NOW);
+        it.flush(NOW+3000);
+        assert_eq!(sent(&mut it)[0].get("rows"), case.get("later"));
+        it.sent(true, NOW+3000);
+        let mut restored = device(true);
+        restored.take_over(&old, NOW+5000);
+        restored.save(&"ab".repeat(32), Kind::Day, "Shared before", NOW+5000);
+        restored.flush(NOW+5000);
+        assert!(sent(&mut restored).is_empty());
+    }
+}
+
+#[test]
+fn a_pending_offer_is_rechecked_after_a_choice_or_answer_changes() {
+    let mut it = device(true);
+    let key = "12".repeat(32);
+    it.save(&key, Kind::Section, "An answer", NOW);
+    it.choose(Choices {maps:false,..choices()}, NOW+1);
+    it.flush(NOW+2);
+    assert!(sent(&mut it).is_empty());
+    it.choose(choices(), NOW+3);
+    it.save(&key, Kind::Section, "Old", NOW+4);
+    it.flush(NOW+4);
+    assert_eq!(sent(&mut it).len(),1);
+    it.save(&key, Kind::Section, "Replacement", NOW+4);
+    it.sent(true,NOW+5);
+    it.flush(NOW+5);
+    let batch=sent(&mut it);
+    assert_eq!(batch[0].get("rows").unwrap().list().unwrap()[0].list().unwrap()[2].str(),Some("Replacement"));
+    it.sent(false,NOW+6);
+    it.save(&key, Kind::Section, &"x".repeat(601), NOW+7);
+    it.flush(NOW+8);
+    assert!(sent(&mut it).is_empty());
+}
+
+#[test]
+fn an_open_inbox_expires_without_another_packet() {
+    let mut phone = device(false);
+    let name = "12".repeat(32);
+    phone.take_over(&json!({"rows":vec![json!(["tldr",name.as_str(),"Old","system", NOW])]}).to_string(),NOW);
+    let deadline = NOW + 7 * DAY;
+    assert_eq!(phone.next_expiry(),Some(deadline));
+    phone.expire(deadline - 1);
+    assert_eq!(phone.said(Why::Day,&name,deadline-1),Some("Old"));
+    phone.todo();
+    phone.expire(deadline);
+    assert_eq!(phone.todo(),[Do::Keep(name,None)]);
+    assert_eq!(phone.next_expiry(),None);
 }

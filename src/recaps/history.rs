@@ -25,6 +25,15 @@ wire! {
         pub wanted: u32,
         pub rows: Vec<RecapPhoneChat>,
     }
+    pub struct RecapWeekReads {
+        pub desktop: bool,
+        pub cache_if_missing: bool,
+    }
+    pub struct RecapWeekCheck {
+        pub active: bool,
+        pub publish: bool,
+        pub finish: bool,
+    }
     pub struct WeekChange {
         pub desktop: bool,
         pub received: bool,
@@ -164,15 +173,25 @@ calls! {
         pub fn recap_wanted(visible:bool,unread:bool,at:i64,from:i64)->bool {
             visible && (unread || at>=from)
         }
+        /// A refresh with a model skips both reads. Without one, a
+        /// refresh may use the desktop but never the old local cache.
+        pub fn recap_week_reads(refresh: bool, available: bool) -> RecapWeekReads {
+            RecapWeekReads { desktop: !refresh || !available, cache_if_missing: !refresh }
+        }
+        /// Only the owning scan may clear the spinner. Its generated text
+        /// may not replace a desktop answer that arrived during inference.
+        pub fn recap_week_check(disposed: bool, current: bool, enabled: bool, desktop: bool) -> RecapWeekCheck {
+            let finish = !disposed && current;
+            let active = finish && enabled;
+            RecapWeekCheck { active, publish: active && !desktop, finish }
+        }
         /// Refresh may bypass a saved answer. It cannot displace one received
         /// while the history was being read, or require a model absent on this phone.
         pub fn recap_week_answer(refresh:bool,available:bool,failed:bool,remote:bool,saved:bool,answered:bool)->WeekAnswer {
-            if refresh && available {
-                if answered {return WeekAnswer::Prior;}
-            } else if remote {
-                return WeekAnswer::Desktop;
-            }
-            if !refresh && saved {WeekAnswer::Cached}
+            let reads = recap_week_reads(refresh, available);
+            if !reads.desktop && answered {return WeekAnswer::Prior;}
+            if reads.desktop && remote {return WeekAnswer::Desktop;}
+            if reads.cache_if_missing && saved {WeekAnswer::Cached}
             else if available && !failed {WeekAnswer::Generate}
             else {WeekAnswer::Empty}
         }
@@ -361,6 +380,22 @@ mod tests {
             assert_eq!(recap_reply_choices(input), result.list().unwrap_or_default().iter().map(s).collect::<Vec<_>>());
         }
     }
+    #[test]
+    fn weekly_reads_and_late_answers_follow_the_owning_scan() {
+        let old = Json::read(include_str!("../../vectors/recaps_week_races_v1.json")).unwrap();
+        for mask in 0..16 {
+            let flag = |i: usize| mask & (1usize << i) != 0;
+            let reads = recap_week_reads(flag(0), flag(1));
+            let probes = [reads.desktop, reads.cache_if_missing && !flag(2)];
+            let check = recap_week_check(flag(0), flag(1), flag(2), flag(3));
+            let changes = [check.active, check.publish, check.finish];
+            for (key, expected) in [("reads", probes.as_slice()), ("changes", changes.as_slice())] {
+                let row = &old.get(key).unwrap().list().unwrap()[mask];
+                assert_eq!(row.list().unwrap().iter().map(yes).collect::<Vec<_>>(), expected, "{key} {mask}");
+            }
+        }
+    }
+
     #[test]
     fn weekly_answer_sources_match_the_dashboard() {
         let examples = Json::read(include_str!("../../vectors/recaps_week_answers_v1.json")).unwrap();

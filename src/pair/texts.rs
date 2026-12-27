@@ -5,7 +5,7 @@ use super::services::{PairThreadGroup, pair_delete_groups, pair_own_page};
 use crate::json::{Json, Map};
 use crate::running::Core;
 use crate::{calls, json, names, wire};
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
+use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 
 const WINDOW: usize = 40;
 const OPEN: usize = 120;
@@ -26,7 +26,7 @@ pub struct Texts {
     holds: HashSet<i64>,
     dirty: BTreeSet<i64>,
     removed: BTreeSet<i64>,
-    pub(super) read: BTreeMap<i64, i64>,
+    pub(super) read: Receipts,
     messages: HashMap<i64, Messages>,
     // A full fetch this session still counts after its rows leave RAM.
     // None means those rows were already stale when they left.
@@ -47,6 +47,36 @@ struct Messages {
     whole: bool,
     current: bool,
     revision: u32,
+}
+
+/// The order in read_waiting is the order of the offline reads. A connection
+/// lost halfway through replay must leave the same tail as the desktop did.
+#[derive(Default)]
+pub(super) struct Receipts {
+    through: HashMap<i64, i64>,
+    order: Vec<i64>,
+}
+
+impl Receipts {
+    pub(super) fn get(&self, thread: &i64) -> Option<&i64> {
+        self.through.get(thread)
+    }
+
+    pub(super) fn insert(&mut self, thread: i64, at: i64) {
+        if self.through.insert(thread, at).is_none() {
+            self.order.push(thread);
+        }
+    }
+
+    pub(super) fn remove(&mut self, thread: &i64) {
+        if self.through.remove(thread).is_some() {
+            self.order.retain(|id| id != thread);
+        }
+    }
+
+    pub(super) fn iter(&self) -> impl Iterator<Item = (&i64, &i64)> {
+        self.order.iter().map(|id| (id, &self.through[id]))
+    }
 }
 
 struct Waiting {
@@ -435,11 +465,11 @@ fn desk_steps(plan: &PairDeskPlan, local_page: bool) -> Vec<PairDeskStep> {
     steps
 }
 
-fn route(core: &Core, method: &str, a: &Json) -> PairDeskPlan {
+fn route(core: &mut Core, method: &str, a: &Json) -> PairDeskPlan {
     if let Some(plan) = pair_desk_plan(method) {
         return plan;
     }
-    let mine = |thread| core.chats.address_of(thread).is_some();
+
     let own = matches!(
         method,
         "archive"
@@ -487,14 +517,18 @@ fn route(core: &Core, method: &str, a: &Json) -> PairDeskPlan {
             let name = |it: &str| it.starts_with('@');
             let here = if own {
                 if let Some(id) = number(a, "thread") {
-                    mine(id)
+                    core.chats.address_of(id).is_some()
+                } else if method == "deleteMessage" {
+                    // A message id belongs to whichever store actually holds the
+                    // row. Its displayed address can be missing or stale.
+                    number(a, "id").is_none_or(|id| core.chats.are_open() && core.chats.row(id).is_some())
                 } else if let Some(address) = a.get_str("address") {
                     name(address)
                 } else {
                     a.get("addresses").and_then(Json::list).is_none_or(|list| list.iter().all(|v| v.str().is_some_and(name)))
                 }
             } else {
-                number(a, "thread").is_some_and(mine) || a.get_str("address").is_some_and(name)
+                number(a, "thread").is_some_and(|thread| core.chats.address_of(thread).is_some()) || a.get_str("address").is_some_and(name)
             };
             if here { PairDeskSource::Own } else { PairDeskSource::StrictPhone }
         }
@@ -593,7 +627,12 @@ calls! {
     turn {
         /// Begins the paired computer's cache, with any reads it still owes this phone.
         pub fn pair_texts(core: &mut Core, read_waiting: &str) {
-            let read = Json::read(read_waiting).unwrap_or_default().members().iter().filter_map(|(k, v)| Some((k.parse().ok()?, v.whole()?))).collect();
+            let mut read = Receipts::default();
+            for (key, value) in Json::read(read_waiting).unwrap_or_default().members() {
+                if let (Ok(thread), Some(at)) = (key.parse(), value.whole()) {
+                    read.insert(thread, at);
+                }
+            }
             core.pair.texts = Texts { since: core.now, read, ..Texts::default() };
         }
         /// Which device answers a call when this computer has its own account.
@@ -717,7 +756,7 @@ calls! {
             it.read_waiting()
         }
         pub fn pair_read_debts(core: &mut Core) -> Vec<i64> {
-            core.pair.texts.read.keys().copied().collect()
+            core.pair.texts.read.order.clone()
         }
         /// Empty the disk mirror without losing live drafts, pending sends or reads.
         pub fn pair_clear_cache(core: &mut Core) {
@@ -904,7 +943,7 @@ calls! {
             if let Some(m) = it.list.get_mut(&thread) {
                 if yes(m, "unread") {
                     if !told {
-                        it.read.insert(thread, date(m));
+                        it.read.insert(thread, number(m, "date").unwrap_or(core.now));
                     }
                     *m = std::mem::take(m).and("unread", Some(false));
                     it.dirty.insert(thread);
@@ -917,7 +956,10 @@ calls! {
         /// Whether the phone still needs an old mark. A newer unread message is left alone.
         pub fn pair_owe_read(core: &mut Core, thread: i64, row: &str) -> bool {
             let Some(&until) = core.pair.texts.read.get(&thread) else { return false };
-            Json::read(row).is_some_and(|m| yes(&m, "unread") && date(&m) <= until)
+            Json::read(row).is_some_and(|m| yes(&m, "unread") && match m.get("date") {
+                None | Some(Json::Null) => 0 <= until,
+                Some(value) => value.whole().is_some_and(|at| at <= until),
+            })
         }
         /// A draft is available even while the phone is away.
         pub fn pair_draft(core: &mut Core, thread: i64, text: Option<&str>) -> Option<String> {

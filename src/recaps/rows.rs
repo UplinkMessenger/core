@@ -14,6 +14,10 @@ names! {
     pub enum RecapFocus { Remove, Keep, Remember, Request }
 }
 wire! {
+    pub struct RecapLinkedCaption {
+        pub caption: RecapCaption,
+        pub text: String,
+    }
     pub struct RecapPhoneMessage {
         pub mine:bool,pub address:String,pub body:bool,pub missing:bool,pub parts:Vec<RecapPhonePart>,
     }
@@ -155,6 +159,27 @@ impl From<Card> for RecapSelection {
 
 calls! {
     now {
+        /// Both the day and week put the same plain words into a transcript.
+        pub fn recap_plain(text: &str) -> String {
+            crate::text::recap::tidy(&crate::text::format::plain(text))
+        }
+        /// Use the first attachment only when the unformatted message is blank.
+        pub fn recap_linked_caption(text: &str, first: Option<&str>) -> RecapLinkedCaption {
+            use RecapCaption::*;
+            let text = crate::text::units::trim(text);
+            if !text.is_empty() {
+                return RecapLinkedCaption { caption: Body, text: recap_plain(text) };
+            }
+            let caption = match first {
+                Some("photo") => Picture,
+                Some("sticker") => Sticker,
+                Some("video") => Video,
+                Some("audio") => Audio,
+                Some(_) => File,
+                None => Empty,
+            };
+            RecapLinkedCaption { caption, text: String::new() }
+        }
         /// Rows are oldest first for every source, including texts. Only metadata crosses here.
         pub fn recap_select(input: RecapChatRows) -> Vec<RecapSelection> {
             let RecapChatRows { network, source, title, at, unread, mentions, snippet, since, rows } = input;
@@ -309,6 +334,31 @@ mod tests {
     use super::*;
     use crate::json;
     use crate::recaps::tests::{n, s};
+    #[test]
+    fn transcript_lines_match_released_plain_text_and_first_attachment_choices() {
+        use RecapCaption::*;
+        let data = Json::read(include_str!("../../vectors/recap_lines_0166.json")).unwrap();
+        for row in data.get("rows").unwrap().list().unwrap() {
+            let [text, first, answer] = row.list().unwrap() else { panic!() };
+            let line = recap_linked_caption(s(text), first.str());
+            let words = match line.caption {
+                Body => line.text.as_str(),
+                Picture => "Picture",
+                Sticker => "Sticker",
+                Video => "Video",
+                Audio => "Audio",
+                File => "File",
+                Empty => "",
+                Missing => panic!(),
+            };
+            assert_eq!(words, s(answer));
+        }
+        for row in data.get("lines").unwrap().list().unwrap() {
+            let [text, answer] = row.list().unwrap() else { panic!() };
+            assert_eq!(recap_plain(s(text)), s(answer));
+        }
+    }
+
     #[test]
     fn only_listed_sources_can_change() {
         let data = include_str!("../../vectors/recap_sources_v2.txt");

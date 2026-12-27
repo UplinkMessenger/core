@@ -67,6 +67,11 @@ wire! {
         pub tags: Vec<String>,
     }
     pub struct ResourceLimits {
+        pub preference: String,
+        pub usual: String,
+        pub hub: String,
+        pub status: u32,
+        pub minimum_sprites: u32,
         pub wanted: Vec<String>,
         pub samples: Vec<String>,
         pub archive: u32,
@@ -122,9 +127,11 @@ impl ResourceEntry {
         {
             return None;
         }
-        let name = field(&["displayName", "name"]).unwrap_or_default();
-        let name = units::trim(&name);
-        let name = units::start(if name.is_empty() { &id } else { name }, 60);
+        // A missing name uses the id as display text, subject to the limit.
+        // An explicitly blank name falls back to the whole branch id.
+        let display = field(&["displayName", "name"]);
+        let name = units::trim(display.as_deref().unwrap_or(&id));
+        let name = if name.is_empty() { id.clone() } else { units::start(name, 60) };
         let tags = match j.get("tags") {
             Some(Json::Null) | None => vec![],
             Some(list) => list.list()?.iter().map(Json::displayed).collect(),
@@ -263,6 +270,11 @@ calls! {
         }
         pub fn resource_limits() -> ResourceLimits {
             ResourceLimits {
+                preference: "resource_pack".into(),
+                usual: "pack-duckscape".into(),
+                hub: "https://raw.githubusercontent.com/melkypie/resource-packs/github-actions/manifest.js".into(),
+                status: 200,
+                minimum_sprites: 1,
                 wanted: WANTED.iter().map(|s| s.to_string()).collect(),
                 archive: 16 * MIB,
                 picture: MIB,
@@ -345,6 +357,29 @@ calls! {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn released_resource_defaults_and_acceptance() {
+        let limits = resource_limits();
+        assert_eq!(limits.preference, "resource_pack");
+        assert_eq!(limits.usual, "pack-duckscape");
+        assert_eq!(limits.hub, "https://raw.githubusercontent.com/melkypie/resource-packs/github-actions/manifest.js");
+        assert_eq!((limits.archive, limits.picture, limits.side, limits.minimum_sprites), (16_777_216, 1_048_576, 1024, 1));
+        assert_eq!(limits.status, 200);
+    }
+
+    #[test]
+    fn a_blank_title_keeps_the_whole_branch_name_but_an_absent_title_is_shortened() {
+        let id = "a".repeat(80);
+        let commit = "e".repeat(40);
+        let short = "a".repeat(60);
+        let missing = json!({"id": id.as_str(), "commit": commit.as_str()});
+        assert_eq!(ResourceEntry::read(&missing).unwrap().name, short);
+        for title in ["", "  "] {
+            let raw = json!({"id": id.as_str(), "commit": commit.as_str(), "name": title});
+            assert_eq!(ResourceEntry::read(&raw).unwrap().name, id);
+        }
+    }
 
     #[test]
     fn archive_precedes_the_local_listing() {
