@@ -233,3 +233,54 @@ fn helper_projection_never_restores_a_watch_without_a_gap() {
     assert_eq!(list("slack", WorkspaceUpdate::Restore)[0].change, WorkspaceChange::Gap);
     assert!(list("discord", WorkspaceUpdate::List).is_empty());
 }
+
+#[test]
+fn workspace_panel_choices() {
+    let labels = ["abc", "custom", "emoji", "x", "XYZ", "abc xyz"];
+    let samples = Json::read(include_str!("../../../vectors/market_workspaces_v1.json")).unwrap();
+    for sample in samples.list().unwrap() {
+        let r = sample.list().unwrap();
+        let bit = |n: i64| r[1].int().unwrap() & n != 0;
+        let answer = match r[0].str().unwrap() {
+            "fold" => {
+                let row = WorkspaceFoldRow { unread: if bit(2) { 3 } else { 0 }, muted: bit(4), selected: bit(8) };
+                let parent = WorkspaceFoldRow { unread: 0, muted: false, selected: bit(16) };
+                let fold = workspace_fold(bit(1), parent, vec![row]);
+                json!([!fold.children.is_empty(), fold.shown, workspace_stream(bit(32), bit(8))])
+            }
+            "menu" => {
+                let provider = bit(1).then_some(if bit(2) { "discord" } else { "slack" });
+                let menu = workspace_actions(provider, bit(4), bit(8), bit(16), if bit(32) { "address" } else { "" });
+                json!([menu.read, menu.directory, menu.hide, menu.address])
+            }
+            "grant" => {
+                let available = workspace_tools(bit(1), bit(2), bit(4), bit(8));
+                let form = workspace_form("", if bit(32) { vec!["pins"] } else { vec![] }, bit(8).then_some(0), bit(16), true, false);
+                json!([available, form.can_pin])
+            }
+            "field" => {
+                let form = workspace_form(r[1].str().unwrap(), vec![], None, true, false, false);
+                json!([i64::from(form.limit), form.action.is_some()])
+            }
+            "source" => Json::from(workspace_collection_sources(r[1].str().unwrap(), r[2].bool().unwrap())),
+            "emoji" => Json::from(workspace_emoji(r[1].str().unwrap(), labels.to_vec()).into_iter().map(i64::from).collect::<Vec<_>>()),
+            "channel" => {
+                let rows = labels
+                    .into_iter()
+                    .map(|k| CollectionChannel { handle: k.into(), label: k.into(), muted: false, team_muted: true, unread: 5 })
+                    .collect();
+                let plan = workspace_collection_rows(true, vec![], r[1].str().unwrap(), rows);
+                assert!(plan.iter().all(|e| e.unread == 0));
+                Json::from(plan.into_iter().filter_map(|e| e.matches.then_some(i64::from(e.index))).collect::<Vec<_>>())
+            }
+            other => panic!("{other}"),
+        };
+        assert_eq!(answer, *r.last().unwrap(), "{sample}");
+    }
+    assert_eq!(workspace_collection_channels("one", vec![Some("two"), Some("one"), None]), [1]);
+    assert_eq!(workspace_collection_pins(vec![WorkspaceChange::Deleted, WorkspaceChange::Saved]), [1]);
+    let create = WorkspaceEdit { action: WorkspaceEditKind::Create, space: 0, row: 0, value: "one".into() };
+    let first = workspace_apply("[]", "[]", true, vec![], create.clone()).unwrap();
+    assert_eq!(first.selected, Some(0));
+    assert!(workspace_apply("[]", &first.kept, true, vec![], create).is_none());
+}

@@ -45,6 +45,7 @@ mod office;
 mod open_text;
 mod packets;
 mod packs;
+mod panels;
 mod pair;
 pub use packs::command as plugin_command;
 mod people;
@@ -58,6 +59,7 @@ mod running;
 pub mod search;
 mod settings;
 mod shared_files;
+mod screen_choices;
 mod sign_ins;
 mod signed;
 mod spaces;
@@ -141,6 +143,12 @@ static PARTS: &[&[&[calls::Call]]] = &[
     look::meter::CALLS,
     look::activity::CALLS,
     look::css::CALLS,
+    screen_choices::CALLS,
+    screen_choices::people::CALLS,
+    screen_choices::contacts::CALLS,
+    screen_choices::circles::CALLS,
+    screen_choices::gates::CALLS,
+    screen_choices::forms::CALLS,
     shortcuts::CALLS,
     files::CALLS,
     recaps::dashboard::CALLS,
@@ -181,6 +189,8 @@ static PARTS: &[&[&[calls::Call]]] = &[
     running::CALLS,
     start::CALLS,
     start::browser::CALLS,
+    start::window::CALLS,
+    start::actions::CALLS,
     start::CHOICES,
     start::HANDOVER,
     start::host::CALLS,
@@ -202,8 +212,12 @@ static PARTS: &[&[&[calls::Call]]] = &[
     settings::record::CALLS,
     chats::CALLS,
     list::CALLS,
+    list::display::CALLS,
+    list::timeline::CALLS,
     open_chat::CALLS,
     open_chat::screen::CALLS,
+    open_chat::thread::CALLS,
+    open_chat::sheets::CALLS,
     open_chat::stickers::CALLS,
     open_chat::destinations::CALLS,
     open_chat::draft::CALLS,
@@ -223,6 +237,7 @@ static PARTS: &[&[&[calls::Call]]] = &[
     spaces::feed::CALLS,
     spaces::live::CALLS,
     spaces::pages::CALLS,
+    spaces::gathering::CALLS,
     spaces::texts::CALLS,
     helpers::google::CALLS,
     helpers::google::bridge::CALLS,
@@ -244,6 +259,8 @@ static PARTS: &[&[&[calls::Call]]] = &[
     talk::playout::CALLS,
     talk::receiver::CALLS,
     talk::screen::CALLS,
+    talk::playback::CALLS,
+    talk::panel::CALLS,
     talk::floor::CALLS,
     talk::studio::CALLS,
     talk::sound::CALLS,
@@ -314,6 +331,7 @@ static PARTS: &[&[&[calls::Call]]] = &[
     net::CALLS,
     net::board::CALLS,
     net::direct::CALLS,
+    net::display::CALLS,
     net::node::CALLS,
     net::ledger::CALLS,
     net::start::CALLS,
@@ -340,6 +358,7 @@ static PARTS: &[&[&[calls::Call]]] = &[
     people::desktop::CALLS,
     signed::CALLS,
     account::screens::CALLS,
+    account::surface::CALLS,
     account::transfer::CALLS,
     locks::screens::CALLS,
     shared_files::engine::CALLS,
@@ -362,6 +381,16 @@ static PARTS: &[&[&[calls::Call]]] = &[
     packs::shop::CALLS,
     packs::market_device::CALLS,
     packs::models::CALLS,
+    packs::author_panel::CALLS,
+    panels::CALLS,
+    panels::dashboard::CALLS,
+    panels::inbox::CALLS,
+    panels::live::CALLS,
+    panels::recap::CALLS,
+    panels::recap::launcher::CALLS,
+    panels::recap::moments::CALLS,
+    panels::recap::selection::CALLS,
+    panels::updates::CALLS,
     recaps::requests::CALLS,
     recaps::rows::CALLS,
     recaps::history::CALLS,

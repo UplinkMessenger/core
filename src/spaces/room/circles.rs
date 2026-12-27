@@ -2,6 +2,15 @@
 use super::{Rooms, read, shown::RoomPerson};
 use crate::circles::pages::{Roll, Writer};
 
+/// As with the room's visible map, an update keeps an existing entry in
+/// place, a departure drops it and a new arrival goes at the end. Within a
+/// single update the room publishes people in id order.
+pub(super) fn arrivals<'a>(order: &mut Vec<String>, present: impl Iterator<Item = &'a String>) {
+    let mut new: std::collections::BTreeSet<_> = present.collect();
+    order.retain(|id| new.remove(id));
+    order.extend(new.into_iter().cloned());
+}
+
 impl Rooms {
     pub(crate) fn place(&self, name: &str) -> Option<(u32, bool)> {
         self.all
@@ -51,6 +60,14 @@ impl Rooms {
                 roll.people.insert(id.clone(), person(id));
             }
         }
+        if everyone || !news.people.is_empty() {
+            // A circle can first open after several greetings, or switch
+            // room handles. Seed it with the same order a live viewer saw.
+            if roll.number != Some(number) {
+                roll.present.clone_from(&room.arrivals);
+            }
+            arrivals(&mut roll.present, room.people.keys());
+        }
         roll.number = Some(number);
         roll.receiving = room.shown.as_ref().is_some_and(|it| it.receiving);
         if whole {
@@ -71,4 +88,20 @@ impl Rooms {
         }
         true
     }
+}
+
+#[test]
+fn roster_namesakes_keep_arrival_order_on_late_attachment() {
+    // Round 117 of the exhaustive Dart roster: two people both called Dee.
+    let mut history = Vec::new();
+    let eight = String::from("person-8");
+    let twelve = String::from("person-12");
+    arrivals(&mut history, [&eight].into_iter());
+    arrivals(&mut history, [&twelve, &eight].into_iter());
+    let mut attached = history.clone();
+    arrivals(&mut attached, [&twelve, &eight].into_iter());
+    assert_eq!(attached, ["person-8", "person-12"]);
+    arrivals(&mut attached, [&twelve].into_iter());
+    arrivals(&mut attached, [&twelve, &eight].into_iter());
+    assert_eq!(attached, ["person-12", "person-8"]);
 }

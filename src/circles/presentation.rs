@@ -5,6 +5,9 @@ use crate::{calls, wire};
 use std::collections::HashSet;
 
 wire! {
+    pub struct CircleRoleState {pub mine:bool,pub holders:u32}
+    pub struct CircleVoiceRoom {pub index:u32,pub joined:bool}
+    pub struct CirclePostRoute {pub check:bool,pub at:Option<i64>}
     pub struct CircleChannelView {
         pub blend: bool,
         pub rights: Option<u32>,
@@ -38,6 +41,27 @@ wire! {
 
 calls! {
     now {
+        /// Keep the exact body of the wire record, including whitespace.
+        pub fn circle_record_body(said:&str)->Option<String>{
+            crate::json::Json::read(said)?.get_str("b").map(str::to_owned)
+        }
+        /// Missing roles use role creation rights, never ownership of another role.
+        pub fn circle_role_state(current:Option<CircleRoleState>,create:bool)->CircleRoleState{
+            current.unwrap_or(CircleRoleState{mine:create,holders:0})
+        }
+        pub fn circle_voice_rooms(voice:Vec<bool>, rooms:Vec<&str>, active:Option<&str>)->Vec<CircleVoiceRoom>{
+            voice.into_iter().zip(rooms).enumerate().filter_map(|(i,(has_voice,room))|
+                has_voice.then_some(CircleVoiceRoom{index:i as u32,joined:Some(room)==active})
+            ).collect()
+        }
+        /// Blends and chats outside a circle have their own moderation.
+        /// A historical message is checked at its own date, live speech against current revocations.
+        pub fn circle_post_route(circle:bool,blend:bool,history:bool,at:Option<i64>)->CirclePostRoute{
+            CirclePostRoute{check:circle&&!blend,at:at.filter(|_|history)}
+        }
+        pub fn circle_forget_known(ids:Vec<&str>,known:Vec<bool>)->Vec<String>{
+            ids.into_iter().zip(known).filter(|(_,known)|*known).map(|(id,_)|id.to_owned()).collect()
+        }
         /// A space manager is exempt from slow mode. A blend has its own moderation.
         pub fn circle_channel_rules(view: CircleChannelView) -> CircleChannelRules {
             let rights = view.rights.map_or(Rights::ALL, Rights::of_bits);
@@ -93,6 +117,28 @@ calls! {
 mod tests {
     use super::*;
     use serde_json::{Value, json};
+    #[test]
+    fn circle_adapter_handles_unknown_roles_and_keeps_body_verbatim() {
+        assert!(!circle_role_state(None, false).mine);
+        assert!(circle_role_state(None, true).mine);
+        let state = circle_role_state(Some(CircleRoleState { mine: false, holders: 3 }), true);
+        assert!(!state.mine);
+        assert_eq!(state.holders, 3);
+        assert_eq!(circle_record_body(r#"{"b":"  []  "}"#).as_deref(), Some("  []  "));
+        assert_eq!(circle_record_body("{}"), None);
+    }
+    #[test]
+    fn circle_adapter_voice_and_history() {
+        let shown = circle_voice_rooms(vec![false, true, true], vec!["a", "b", "c"], Some("b"));
+        assert_eq!(shown.len(), 2);
+        assert!(shown[0].joined);
+        assert_eq!(shown[0].index, 1);
+        assert!(!shown[1].joined);
+        assert!(!circle_post_route(true, true, true, Some(8)).check);
+        assert!(!circle_post_route(false, false, false, None).check);
+        assert_eq!(circle_post_route(true, false, true, Some(8)).at, Some(8));
+        assert_eq!(circle_post_route(true, false, false, Some(8)).at, None);
+    }
     #[test]
     fn circle_adapter_matches_dart() {
         let old: Value = serde_json::from_str(include_str!("../../vectors/circle_adapter_dart.json")).unwrap();

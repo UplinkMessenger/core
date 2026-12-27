@@ -51,7 +51,8 @@ wire! {
         pub assistant: bool,
         pub proof: Option<&'a str>,
         pub principal: &'a str,
-        pub out: bool,
+        pub out: Vec<&'a str>,
+        pub actor: Option<&'a str>,
         pub revoked: bool,
         pub history: bool,
         pub at: Option<i64>,
@@ -177,7 +178,8 @@ calls! {
         }
         /// What may be written in this space, including a delegated post and a hosted assistant.
         pub fn circle_post(input: CirclePostCheck) -> bool {
-            let CirclePostCheck { record, circle, space, id, same, assistant, proof, principal, out, revoked, history, at, room, message, now } = input;
+            let CirclePostCheck { record, circle, space, id, same, assistant, proof, principal, out, actor, revoked, history, at, room, message, now } = input;
+            let out = actor.is_some_and(|actor| [id,same,actor,principal].iter().any(|who|out.contains(who)));
             let Some(m) = read(record) else { return false };
             let Some(s) = m.space(space) else { return true };
             if s.is_blend() {

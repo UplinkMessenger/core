@@ -4,6 +4,7 @@ use crate::time::{MINUTE, SECOND};
 use crate::{calls, names, wire};
 
 names! {
+    pub enum PageLockFailure { Reject, Taken, Ignore }
     pub enum PageLock { Free, Ask, Wait, Steal, Held, Failed }
 }
 wire! {
@@ -28,7 +29,22 @@ wire! {
         pub history: bool,
         pub old: String,
     }
+    pub struct PageSchema {
+        pub records: String,
+        pub seal: String,
+        pub version: u32,
+        pub algorithm: String,
+        pub bits: u32,
+        pub extractable: bool,
+        pub request: String,
+        pub yielding: String,
+        pub yielded: String,
+    }
     pub struct PageClear {
+        pub path: String,
+        pub method: String,
+        pub cache: String,
+        pub credentials: String,
         pub database_ms: i64,
         pub site_ms: i64,
     }
@@ -41,6 +57,9 @@ wire! {
 
 const CHATS: &str = "chats:";
 const OLD: &str = "old";
+const REQUEST: &str = "yield";
+const YIELDING: &str = "yielding";
+const YIELDED: &str = "yielded";
 const NONCE: u32 = 12;
 
 calls! {
@@ -98,6 +117,30 @@ calls! {
         pub fn page_open_link(url: &str, scheme: &str, host: &str) -> bool {
             url.trim_matches(|c: char| c.is_whitespace() || c == '\u{feff}') == url && matches!(scheme, "http" | "https") && !host.is_empty()
         }
+        pub fn page_schema() -> PageSchema {
+            PageSchema {
+                records: "kept".into(), seal: "seal-key".into(), version: 1,
+                algorithm: "AES-GCM".into(), bits: 256, extractable: false,
+                request: REQUEST.into(), yielding: YIELDING.into(), yielded: YIELDED.into(),
+            }
+        }
+        pub fn page_tab(database: &str) -> String {
+            format!("{database}-tab")
+        }
+        pub fn page_range_end(prefix: &str) -> String {
+            format!("{prefix}\u{ffff}")
+        }
+        pub fn page_reload_note(path: &str, search: &str, note: Option<&str>) -> Option<String> {
+            let value = note?;
+            (page_note(value).as_deref() == note).then(|| format!("{path}{search}#{value}"))
+        }
+        pub fn page_lock_failure(answered: bool, mine: bool) -> PageLockFailure {
+            match (answered, mine) {
+                (false, _) => PageLockFailure::Reject,
+                (true, true) => PageLockFailure::Taken,
+                (true, false) => PageLockFailure::Ignore,
+            }
+        }
         pub fn page_lock(after: Option<PageLock>, ok: bool, take: bool) -> PageLockRequest {
             use PageLock::*;
             let action = match after {
@@ -117,13 +160,17 @@ calls! {
             PageLockRequest { action, wait_ms }
         }
         pub fn page_yield(mine: bool, going: bool, word: &str) -> Option<i64> {
-            (mine && !going && word == "yield").then_some(10 * SECOND)
+            (mine && !going && word == REQUEST).then_some(10 * SECOND)
         }
         pub fn page_yielded(word: &str) -> bool {
-            matches!(word, "yielding" | "yielded")
+            matches!(word, YIELDING | YIELDED)
         }
         pub fn page_clear() -> PageClear {
-            PageClear { database_ms: 15 * SECOND, site_ms: 10 * SECOND }
+            PageClear {
+                database_ms: 15 * SECOND, site_ms: 10 * SECOND,
+                path: "clear-site-data".into(), method: "GET".into(),
+                cache: "no-store".into(), credentials: "same-origin".into(),
+            }
         }
         pub fn page_watch_interval() -> i64 {
             3 * MINUTE
@@ -171,6 +218,50 @@ calls! {
                 nonce_bytes: NONCE,
                 valid: size.is_none_or(|n| n >= NONCE + 16),
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod device_answers {
+    use super::*;
+    use serde_json::{Value, json};
+
+    #[test]
+    fn a_tab_keeps_its_database_and_lock_protocol() {
+        let dart: Value = serde_json::from_str(include_str!("../../vectors/network_device_v1.json")).unwrap();
+        let schema = page_schema();
+        assert_eq!(
+            dart["schema"],
+            json!([
+                page_tab("ghost-messaging"),
+                schema.records,
+                schema.seal,
+                schema.version,
+                schema.algorithm,
+                schema.bits,
+                schema.extractable,
+                page_range_end("secret:"),
+                schema.request,
+                schema.yielding,
+                schema.yielded
+            ])
+        );
+        let clear = page_clear();
+        assert_eq!(dart["wipe"], json!([clear.path, clear.method, clear.cache, clear.credentials]));
+        for row in dart["lock"].as_array().unwrap() {
+            let error = page_lock_failure(row[0].as_bool().unwrap(), row[1].as_bool().unwrap());
+            assert_eq!(
+                row[2],
+                match error {
+                    PageLockFailure::Reject => "reject",
+                    PageLockFailure::Taken => "taken",
+                    PageLockFailure::Ignore => "ignore",
+                }
+            );
+        }
+        for row in dart["notes"].as_array().unwrap() {
+            assert_eq!(row[1].as_str(), page_reload_note("/chat", "?page=new", row[0].as_str()).as_deref());
         }
     }
 }

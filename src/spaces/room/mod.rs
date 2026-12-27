@@ -326,6 +326,8 @@ struct Room {
     arrived: bool,
 
     people: BTreeMap<String, Person>,
+    /// Arrival order as delivered to the screen, even before its circle is loaded.
+    arrivals: Vec<String>,
     typing: BTreeSet<String>,
     /// When whoever came lately was greeted.
     greeted: BTreeMap<String, i64>,
@@ -446,7 +448,12 @@ impl Engine for Rooms {
         self.shelves.as_mut().map_or_else(Vec::new, Shelves::commit)
     }
     fn settle(&mut self) {
-        self.all.values_mut().for_each(|it| it.news = News::default());
+        for room in self.all.values_mut() {
+            if room.news.whole || room.news.everyone || !room.news.people.is_empty() {
+                circles::arrivals(&mut room.arrivals, room.people.keys());
+            }
+            room.news = News::default();
+        }
     }
 }
 
@@ -510,6 +517,7 @@ impl Room {
             again: None,
             arrived: false,
             people: BTreeMap::new(),
+            arrivals: Vec::new(),
             typing: BTreeSet::new(),
             greeted: BTreeMap::new(),
             tags: BTreeMap::new(),

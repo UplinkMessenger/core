@@ -5,6 +5,8 @@ use std::collections::BTreeSet;
 
 wire! {
     pub struct WorkInsertion {pub start:u32,pub end:u32}
+    pub struct WorkEntrySource {pub service:String,pub still:bool,pub copy:bool,pub supplied:bool}
+    pub struct WorkEmbedPlan {pub observe:bool,pub check_loaded:bool,pub readers:Vec<u32>}
     pub struct WorkCardCandidate { pub url:String, pub service:String, pub key:String, pub supplied:bool, pub embed:bool }
     pub struct WorkCardOrder { pub work:Vec<u32>, pub plain:Vec<u32>, pub place:u32 }
     pub struct WorkOfferRow {
@@ -80,6 +82,26 @@ calls! {
                 }
             }
             out
+        }
+        /// Copies supplied by an inbox have no link-preview cap. Preserve all plain cards in order.
+        pub fn work_inbox_order(keys:Vec<Option<&str>>)->WorkCardOrder{
+            let mut seen=BTreeSet::new();
+            let mut out=WorkCardOrder{work:vec![],plain:vec![],place:0};
+            for (i,key) in keys.into_iter().enumerate(){
+                if let Some(k)=key{
+                    if !seen.insert(k){continue}
+                    if out.work.is_empty(){out.place=out.plain.len() as u32;}
+                    out.work.push(i as u32);
+                }else{
+                    out.plain.push(i as u32);
+                }
+            }
+            out
+        }
+        pub fn work_embed_plan(web:bool,entries:Vec<WorkEntrySource>)->WorkEmbedPlan{
+            let observe=!web&&entries.iter().any(|e|e.service!="github"&&!e.still);
+            let readers:Vec<_>=entries.iter().enumerate().filter_map(|(i,e)|(!e.still&&!e.copy&&!e.supplied).then_some(i as u32)).collect();
+            WorkEmbedPlan{observe,check_loaded:!web&&!readers.is_empty(),readers}
         }
         /// A supplied account or a bot's copy needs no offer. The host may have no widget for a plain result.
         pub fn work_card_rows(entries:Vec<WorkOfferRow>,offer:bool,web:bool,loaded:bool)->Vec<WorkCardRow> {
@@ -179,5 +201,38 @@ fn bot_runs_from_the_ledger() {
         let rows = (0..6).map(|j| WorkRunInput { day: if j >= i % 7 { 1 } else { 2 }, post: i & (1 << j) != 0, boundary: j == i / 8 % 8 }).collect();
         let runs = work_post_runs(rows).into_iter().map(|r| crate::json!([r.oldest as i64, r.newest as i64])).collect::<Vec<_>>();
         assert_eq!(answer.list().unwrap(), runs.as_slice(), "case {i}");
+    }
+}
+
+#[cfg(test)]
+mod host_tests {
+    use super::*;
+    use crate::{json, json::Json};
+    #[test]
+    fn account_access_and_inbox_card_order() {
+        let cases = Json::read(include_str!("../../vectors/work_inbox_hosts_v1.json")).unwrap();
+        let indices = |v: Vec<u32>| v.into_iter().map(i64::from).collect::<Vec<_>>();
+        for case in cases.list().unwrap() {
+            let row = case.list().unwrap();
+            let got = match row[0].str().unwrap() {
+                "work" => {
+                    let bit = |b: i64| row[1].int().unwrap() & b != 0;
+                    let entry = |github, still, copy, supplied| WorkEntrySource {
+                        service: if bit(github) { "github" } else { "notion" }.into(),
+                        still: bit(still),
+                        copy: bit(copy),
+                        supplied: bit(supplied),
+                    };
+                    let p = work_embed_plan(bit(1), vec![entry(2, 4, 8, 16), entry(32, 64, 128, 8)]);
+                    json!([p.observe, p.check_loaded, indices(p.readers)])
+                }
+                "cards" => {
+                    let p = work_inbox_order(row[1].list().unwrap().iter().map(|v| v.str()).collect());
+                    json!([indices(p.work), indices(p.plain), i64::from(p.place)])
+                }
+                _ => panic!("unrecorded {case}"),
+            };
+            assert_eq!(&got, &row[2], "{case}");
+        }
     }
 }

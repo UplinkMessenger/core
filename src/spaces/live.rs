@@ -15,6 +15,7 @@ names! {
 }
 
 wire! {
+    pub struct LiveLimits { pub recent: i64, pub guests: u32 }
     pub struct GatheringAlertsInput<'a> {
         pub now: i64,
         pub kept: &'a str,
@@ -390,6 +391,10 @@ fn view(input: LiveChatInput) -> Option<LiveChatView> {
 
 calls! {
     now {
+        pub fn live_limits() -> LiveLimits {
+            LiveLimits { recent: RECENT, guests: GUESTS as u32 }
+        }
+
         /// Preserve insertion order across room, circle and call. Only the active call includes this device.
         pub fn live_attendees(input: LivePresence) -> LiveAttendees {
             let LivePresence { me, voice, in_call, here, nearby, members, mentioned } = input;

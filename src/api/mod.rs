@@ -93,7 +93,8 @@ calls! {
             ApiAccess::Denied
         }
         pub fn api_methods(store: bool) -> String {
-            let list = METHODS.list().unwrap_or_default().iter().filter(|m| !store || !matches!(m.get_str("name"), Some("plugins.devInstall" | "plugins.devRemove")));
+            let dev = device::api_plugin_plan(store, "{}").available;
+            let list = METHODS.list().unwrap_or_default().iter().filter(|m| dev || !matches!(m.get_str("name"), Some("plugins.devInstall" | "plugins.devRemove")));
             Json::List(list.cloned().collect()).to_string()
         }
         pub fn api_allowed() -> Vec<String> { ALLOWED.map(String::from).to_vec() }
@@ -381,6 +382,7 @@ fn checked(spec: &Json, params: &mut Map) -> Result<(), String> {
             fallback("from", "+15555550100".into());
             fallback("contact", Json::Bool(false));
         }
+        "networks.react" => fallback("remove", Json::Bool(false)),
         "agent.spaces.send" => fallback("cards", Json::List(vec![])),
         _ => {}
     }
@@ -413,6 +415,12 @@ fn checked(spec: &Json, params: &mut Map) -> Result<(), String> {
                 } else if params.get(key).is_none_or(Json::is_null) {
                     params.set(key, Json::List(vec![]));
                 }
+            }
+        }
+        "conversations.threadFor" | "messages.send" => {
+            if let Some(addresses) = params.get("addresses").and_then(Json::list) {
+                let addresses: Vec<_> = addresses.iter().map(Json::displayed).collect();
+                params.set("addresses", addresses);
             }
         }
         "circles.setAgentMode" => {

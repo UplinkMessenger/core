@@ -92,17 +92,9 @@ wire! {
     }
 }
 
-fn displayed(j: &Json) -> String {
-    match j {
-        Json::List(values) => format!("[{}]", values.iter().map(displayed).collect::<Vec<_>>().join(", ")),
-        Json::Map(m) => format!("{{{}}}", m.0.iter().map(|(k, v)| format!("{k}: {}", displayed(v))).collect::<Vec<_>>().join(", ")),
-        _ => j.text().map(|s| s.into_owned()).unwrap_or_else(|| j.to_string()),
-    }
-}
-
 impl ResourceEntry {
     fn read(j: &Json) -> Option<Self> {
-        let field = |names: &[&str]| names.iter().filter_map(|name| j.get(name)).find(|v| !v.is_null()).map(displayed);
+        let field = |names: &[&str]| names.iter().filter_map(|name| j.get(name)).find(|v| !v.is_null()).map(Json::displayed);
         let id = field(&["internalName", "id"])?;
         let commit = field(&["commit"])?;
         if id.len() > 80
@@ -118,7 +110,7 @@ impl ResourceEntry {
         let name = units::start(if name.is_empty() { &id } else { name }, 60);
         let tags = match j.get("tags") {
             Some(Json::Null) | None => vec![],
-            Some(list) => list.list()?.iter().map(displayed).collect(),
+            Some(list) => list.list()?.iter().map(Json::displayed).collect(),
         };
         let author = units::trim(&field(&["author"]).unwrap_or_default()).to_owned();
         Some(Self { id, name, author, commit, tags })

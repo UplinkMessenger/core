@@ -93,6 +93,16 @@ fn editor(scope: &DashboardScope, kept: &str) -> DashboardEditor {
         write: None,
     }
 }
+/// A filter is only accessible while the saved layout has its selector.
+pub(crate) fn retain_filters<'a>(source: &mut Option<String>, unread_only: &mut bool, mut parts: impl Iterator<Item = &'a str> + Clone) {
+    if !parts.clone().any(|id| id == "unread") {
+        *source = None;
+    }
+    if !parts.any(|id| id == "mentions") {
+        *unread_only = false;
+    }
+}
+
 calls! {
     now {
         /// Apply an editor action. The two distances are grid units, or x is the reorder step. Only write, when present, goes to preferences.
@@ -145,12 +155,7 @@ calls! {
                         if action == Save {
                             state.saved = old.written();
                             state.write = Some(state.saved.clone());
-                            if !old.0.iter().any(|s| s.key == "unread") {
-                                state.source = None;
-                            }
-                            if !old.0.iter().any(|s| s.key == "mentions") {
-                                state.unread_only = false;
-                            }
+                            retain_filters(&mut state.source, &mut state.unread_only, old.0.iter().map(|s| s.key.as_str()));
                         }
                         state.editing = None;
                         state.undo.clear();

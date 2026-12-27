@@ -137,6 +137,13 @@ fn step(at:FloorPoint, facing:f64, way:FloorPoint, target:Option<FloorPoint>, se
 
 calls! {
     now {
+        pub fn floor_can_add_group(count: u32) -> bool { (count as usize) < MAX_GROUPS }
+        pub fn floor_people_order(people:Vec<String>, me:&str)->Vec<String>{
+            let mut people=people;
+            people.retain(|id|id!=me);
+            people.push(me.to_owned());
+            people
+        }
         pub fn floor_radius(people: u32) -> f64 {radius(people as usize)}
         pub fn floor_gain(distance: f64, together: bool, edge: bool) -> f64 {gain(distance,together,edge)}
         /// The listener is first, followed by current call members.
@@ -177,6 +184,17 @@ calls! {
 mod tests {
     use super::*;
 
+    #[test]
+    fn group_limit_and_local_presence_match_dart() {
+        let cases:serde_json::Value=serde_json::from_str(include_str!("../../vectors/scope_floor_dart.json")).unwrap();
+        for row in cases["people"].as_array().unwrap(){
+            let people=floor_people_order(serde_json::from_value(row[0].clone()).unwrap(),"self");
+            assert_eq!(serde_json::json!(people),row[1]);
+        }
+        for row in cases["create"].as_array().unwrap(){
+            assert_eq!(floor_can_add_group(row[0].as_u64().unwrap() as u32),row[1]);
+        }
+    }
     #[test]
     fn a_group_can_grow_to_take_in_another_person() {
         let group=FloorGroup{id:"a".into(),name:"A".into(),at:FloorPoint{x:0.0,y:0.0},hue:"mint".into(),changed:1,gone:false};

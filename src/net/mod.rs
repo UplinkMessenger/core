@@ -6,6 +6,7 @@
 pub mod adapter;
 pub mod board;
 pub mod direct;
+pub mod display;
 pub mod fallback;
 pub mod homes;
 pub(crate) mod kinds;

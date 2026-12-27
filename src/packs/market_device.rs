@@ -4,7 +4,7 @@ use super::{asks, format, installed::hash, market::Market, names::is_id, png};
 use crate::json::{Json, Map};
 use crate::running::Core;
 use crate::text::{base64, units};
-use crate::{calls, json, wire};
+use crate::{calls, json, names, wire};
 use std::collections::{HashMap, HashSet, VecDeque};
 
 const MEMORY: usize = 64 << 20;
@@ -51,7 +51,16 @@ impl Store {
     }
 }
 
+names! {
+    pub enum MarketRefreshStep { Join, Wait, Read }
+}
+
 wire! {
+    pub struct MarketFieldEdit {
+        pub previous: bool,
+        pub cut: Option<i64>,
+        pub position: i64,
+    }
     pub struct MarketAccessInput<'a> {
         pub address: &'a str,
         pub wallet: Option<&'a str>,
@@ -220,6 +229,20 @@ calls! {
         }
         pub fn market_live(hub: &str) -> String {
             asks::market_of(hub).into()
+        }
+        /// Flutter preserves selection, composing span and affinity on unmodified edits.
+        pub fn market_field(text: &str, before: i64, collapsed: bool, composing: bool, position: i64, limit: i64) -> MarketFieldEdit {
+            let most = limit.max(0) as usize;
+            let exceeds = !composing && units::length(text) > most;
+            let previous = exceeds && collapsed && before == limit;
+            let cut = (exceeds && !previous).then(|| units::length(units::cut(text, most)) as i64);
+            let position = cut.filter(|&n| position < 0 || position > n).unwrap_or(position);
+            MarketFieldEdit { previous, cut, position }
+        }
+        pub fn market_refresh_step(running: bool, last: Option<i64>, now: i64, force: bool) -> MarketRefreshStep {
+            if running { MarketRefreshStep::Join }
+            else if market_refresh(last, now, force) { MarketRefreshStep::Read }
+            else { MarketRefreshStep::Wait }
         }
         pub fn market_refresh(last: Option<i64>, now: i64, force: bool) -> bool {
             force || last.is_none_or(|time| now.saturating_sub(time) >= super::market::FRESH)

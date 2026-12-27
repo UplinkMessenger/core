@@ -7,7 +7,29 @@ names! {
     pub enum TestTimeUnit { Milliseconds, Seconds, Minutes }
     pub enum SyncNeed { Connection, Spaces, Ready, Wait }
 }
+const SHOTS: i64 = 3;
+const SHOT_BYTES: i64 = 2400 * 1024;
+const SIDES: [i64; 5] = [2400, 1800, 1400, 1080, 800];
 wire! {
+    pub struct FeedbackDraft {
+        pub title:String,
+        pub text:String,
+        pub username:Option<String>,
+    }
+    pub struct FeedbackDimensions {
+        pub width:i64,
+        pub height:i64,
+    }
+    pub struct DiagnosticsSample {
+        pub lag:i64,
+        pub slow:i64,
+        pub cpu:Option<i64>,
+    }
+    pub struct DiagnosticsTimeline {
+        pub cpu:bool,
+        pub peak:i64,
+        pub selected:u32,
+    }
     pub struct FeedbackNudge {
         pub count: i64,
         pub due: bool,
@@ -18,9 +40,13 @@ wire! {
         pub username: Option<String>,
         pub send: bool,
         pub add: bool,
+        pub room: bool,
+        pub choose: bool,
+        pub words: bool,
     }
     pub struct FeedbackShot {
         pub keep: bool,
+        pub mime: String,
         pub name: String,
         pub most: i64,
         pub resize: Vec<i64>,
@@ -44,13 +70,36 @@ calls! {
         }
         pub fn feedback_page(username: Option<&str>, text: &str, sending: bool, picking: bool, shots: i64) -> FeedbackPage {
             let username = username.map(units::trim).map(|name| name.strip_prefix('@').unwrap_or(name)).filter(|n| !n.is_empty()).map(String::from);
-            FeedbackPage { username, send: !sending && !picking && !units::trim(text).is_empty(), add: !picking && shots < 3 }
+            let words=!units::trim(text).is_empty();
+            let room=shots<SHOTS;
+            let choose=!sending&&!picking;
+            FeedbackPage { username, send: choose && words, add: !picking && room, room, choose, words }
+        }
+        pub fn feedback_draft(title:&str,text:&str,username:Option<&str>,include:bool)->FeedbackDraft{
+            FeedbackDraft{title:units::trim(title).into(),text:units::trim(text).into(),username:username.filter(|_|include).map(String::from)}
+        }
+        pub fn feedback_filename(path:&str)->String{
+            path.rsplit(['/', '\\']).next().unwrap_or_default().into()
+        }
+        pub fn feedback_picture(name:&str,size:i64)->FeedbackShot{
+            feedback_shot(name,crate::spaces::file::mime_of(&name.to_lowercase()),size)
+        }
+        pub fn feedback_dimensions(width:i64,height:i64)->Vec<FeedbackDimensions>{
+            if width<=0 || height<=0{return vec![];}
+            SIDES.into_iter().map(|side|{
+                let k=(side as f64 / width.max(height) as f64).min(1.);
+                let scale=|value:i64|((value as f64*k).round() as i64).max(1);
+                FeedbackDimensions{width:scale(width),height:scale(height)}
+            }).collect()
+        }
+        pub fn feedback_png(size:i64)->bool{
+            (0..=SHOT_BYTES).contains(&size)
         }
         pub fn feedback_shot(name: &str, mime: &str, size: i64) -> FeedbackShot {
-            let most = 2400 * 1024;
+            let most = SHOT_BYTES;
             let keep = matches!(mime,"image/png"|"image/jpeg"|"image/webp"|"image/gif") && size <= most;
             let base = name.rsplit_once('.').map_or(name, |(base,_)|base);
-            FeedbackShot { keep, most, name: if keep {name.into()} else {format!("{base}.png")}, resize: vec![2400,1800,1400,1080,800] }
+            FeedbackShot { keep, most, mime: mime.into(), name: if keep {name.into()} else {format!("{base}.png")}, resize: SIDES.to_vec() }
         }
         pub fn api_agent_config(name: &str, token: &str, port: i64) -> String {
             let server = name.to_lowercase().split(|c: char|!c.is_ascii_alphanumeric()).filter(|s|!s.is_empty()).collect::<Vec<_>>().join("-");
@@ -67,6 +116,18 @@ calls! {
         pub fn api_agent_name(text: &str) -> Option<String> {
             let text=units::trim(text);
             (!text.is_empty()).then(||text.into())
+        }
+        pub fn diagnostics_timeline(samples:Vec<DiagnosticsSample>)->DiagnosticsTimeline{
+            let cpu=samples.iter().any(|s|s.cpu.is_some());
+            let mut best=i64::MIN;
+            let mut selected=0;
+            let mut peak=i64::MIN;
+            for (i,s) in samples.iter().enumerate(){
+                let score=s.lag.saturating_add(s.slow.saturating_mul(100)).saturating_add(s.cpu.unwrap_or_default());
+                if score>best{best=score;selected=i as u32;}
+                peak=peak.max(if cpu{s.cpu.unwrap_or_default()}else{s.lag});
+            }
+            DiagnosticsTimeline{cpu,selected,peak:if samples.is_empty(){0}else{peak}}
         }
         pub fn diagnostics_tests(passed: Vec<i64>, failed: Vec<i64>) -> TestSummary {
             let sum = |v:Vec<i64>|v.into_iter().fold(0i64,i64::saturating_add);
@@ -113,5 +174,69 @@ mod tests {
         let server = Json::read(&config).unwrap();
         let env = server.get("mcpServers").unwrap().get("uplink-a-b").unwrap().get("env").unwrap();
         assert_eq!(env.get_str("UPLINK_AGENT_URL"), Some("http://127.0.0.1:8765"));
+    }
+}
+
+#[cfg(test)]
+mod panel_tests {
+    use super::*;
+    use crate::settings::pages::*;
+
+    #[test]
+    fn settings_and_feedback_answers() {
+        let samples = Json::read(include_str!("../../vectors/market_settings_v1.json")).unwrap();
+        for sample in samples.list().unwrap() {
+            let r = sample.list().unwrap();
+            let bit = |n: i64| r[1].int().unwrap() & n != 0;
+            let answer = match r[0].str().unwrap() {
+                "file" => Json::from(feedback_filename(r[1].str().unwrap())),
+                "size" => Json::List(
+                    feedback_dimensions(r[1].int().unwrap(), r[2].int().unwrap()).into_iter().map(|d| json!([d.width, d.height])).collect(),
+                ),
+                "page" => {
+                    let p = feedback_page(Some("@name"), if bit(4) { "x" } else { " " }, bit(2), bit(1), if bit(8) { 3 } else { 2 });
+                    let data = feedback_draft("  title ", " body ", p.username.as_deref(), bit(16));
+                    assert_eq!((data.title.as_str(), data.text.as_str()), ("title", "body"));
+                    json!([p.send, p.add, p.room, p.choose, data.username])
+                }
+                "setting" => {
+                    let device = if bit(4) {
+                        "everywhere"
+                    } else if bit(8) {
+                        "phone"
+                    } else {
+                        "computer"
+                    };
+                    let id = if bit(16) { "vpn" } else { "general" };
+                    let row = SettingsVisibility { id: id.into(), device: device.into(), conditional: false };
+                    json!([settings_eligible(id, device, bit(1), bit(2)), settings_unconditional(vec![row], bit(2))])
+                }
+                "timeline" => {
+                    let samples = r[1]
+                        .list()
+                        .unwrap()
+                        .iter()
+                        .enumerate()
+                        .map(|(i, v)| DiagnosticsSample { lag: [7, 1, 8][i], slow: [0, 1, 0][i], cpu: v.int() })
+                        .collect();
+                    let plan = diagnostics_timeline(samples);
+                    json!([plan.cpu, plan.peak, i64::from(plan.selected)])
+                }
+                other => panic!("{other}"),
+            };
+            assert_eq!(answer, *r.last().unwrap(), "{sample}");
+        }
+        assert!(feedback_picture("CAPTURE.PNG", 10).keep);
+        assert!(!feedback_png(SHOT_BYTES + 1));
+        let rows = vec![
+            SettingsListEntry { id: "plugins".into(), group: "plugins".into(), listed: true },
+            SettingsListEntry { id: "hidden".into(), group: "app".into(), listed: false },
+            SettingsListEntry { id: "display".into(), group: "app".into(), listed: true },
+        ];
+        let list = settings_list_plan(rows, " hello ");
+        assert_eq!(list.first, Some(2));
+        assert_eq!(list.catalog, Some(0));
+        assert_eq!(list.rows, vec![2]);
+        assert_eq!(list.query, "hello");
     }
 }

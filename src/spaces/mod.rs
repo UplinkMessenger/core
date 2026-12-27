@@ -4,6 +4,7 @@ mod cards;
 pub mod composer;
 pub mod feed;
 pub mod follow;
+pub mod gathering;
 pub(crate) mod file;
 mod kept;
 pub mod list;

@@ -32,6 +32,7 @@ const RETRY: &str = "direct: retry";
 const FIRST_HINT: &str = "direct: first address";
 
 names! {
+    pub enum DirectLoad { Stop, Ready, Read }
     pub enum DirectStatus { Off, Connecting, Down, Up }
     pub enum DirectIncoming { Ignore, Close, Accept }
     pub enum DirectStep { Read, Off, Need, Waiting, Ready, Failed }
@@ -106,6 +107,12 @@ calls! {
         /// A read error is not proof that the key is absent. Never send key material to decide an erase.
         pub fn direct_erase(empty: Option<bool>) -> bool {
             empty != Some(true)
+        }
+        pub fn direct_load(attached: bool, loaded: bool) -> DirectLoad {
+            if !attached { DirectLoad::Stop } else if loaded { DirectLoad::Ready } else { DirectLoad::Read }
+        }
+        pub fn direct_down_event(attached: bool, state: &str) -> bool {
+            attached && state == "down"
         }
         pub fn direct_incoming(channel: i64, attached: bool) -> DirectIncoming {
             if channel != 0 { DirectIncoming::Ignore } else if attached { DirectIncoming::Accept } else { DirectIncoming::Close }

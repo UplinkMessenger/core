@@ -13,6 +13,8 @@ const ADDRESSES: usize = 8;
 const FRAME: i64 = 1 << 20;
 
 names! {
+    pub enum NodeStreamMode { Open, Deaf, Closing, Over }
+    pub enum NodeStreamEvent { Begin, Cancel, Close, End }
     pub enum NodeInstall { Ready, Install, Failed, Another }
     pub enum NodeShow { None, Up, Down, Lost }
     pub enum NodeChange { Allow, Disallow, Public }
@@ -51,6 +53,15 @@ wire! {
         pub wrong: Option<String>,
         pub command: Vec<u8>,
         pub wait_ms: i64,
+    }
+    pub struct NodeStreamPlan {
+        pub mode: NodeStreamMode,
+        pub close: bool,
+        pub finish: bool,
+        pub take_reason: bool,
+        pub discard: bool,
+        pub send: bool,
+        pub over: bool,
     }
     pub struct NodeStopPlan {
         pub action: NodeStopAction,
@@ -100,6 +111,7 @@ wire! {
         pub node: String,
         pub channel: i64,
         pub path: NodePathKind,
+        pub keep_path: bool,
         pub rtt: Option<i64>,
         pub written: i64,
         pub reason: i64,
@@ -154,6 +166,22 @@ calls! {
             let event = read_event(header, up);
             let consume = event.as_ref().is_some_and(|e| e.kind == NodeEventKind::Frame);
             NodePacket { consume, event: event.filter(|e| !consume || payload && e.why.is_none()) }
+        }
+        /// Cancel discards future input without closing the write side. A local close
+        /// is sent at most once, with an end notification completing its waiter.
+        pub fn node_stream(before: NodeStreamMode, event: NodeStreamEvent) -> NodeStreamPlan {
+            use NodeStreamMode::*;
+            let close = event == NodeStreamEvent::Close && matches!(before, Open | Deaf);
+            let finish = event == NodeStreamEvent::End && before != Over;
+            let mode = if close { Closing } else if finish { Over }
+                else if event == NodeStreamEvent::Cancel && before == Open { Deaf } else { before };
+            NodeStreamPlan {
+                mode, close, finish, take_reason: finish && before != Closing,
+                discard: mode != Open, send: matches!(mode, Open | Deaf), over: mode == Over,
+            }
+        }
+        pub fn node_dial_ready(gone: bool, state: &str, handle: bool) -> bool {
+            !gone && state == "up" && handle
         }
         pub fn node_install_wait() -> i64 {
             10_000
@@ -519,6 +547,7 @@ fn read_event(b: &[u8], up: bool) -> Option<NodeEvent> {
         node: String::new(),
         channel: 0,
         path: NodePathKind::None,
+        keep_path: false,
         rtt: None,
         written: 0,
         reason: 0,
@@ -555,6 +584,7 @@ fn read_event(b: &[u8], up: bool) -> Option<NodeEvent> {
                 2 => NodePathKind::Direct,
                 _ => NodePathKind::None,
             };
+            event.keep_path = event.path != NodePathKind::None;
             let rtt = u32_at(34)?;
             event.rtt = (rtt != u32::MAX).then_some(rtt as i64);
         }

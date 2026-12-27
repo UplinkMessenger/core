@@ -459,7 +459,7 @@ pub(crate) struct Roll {
     // The first remaining byline orders namesakes. Keep the order per writer
     // so an edit or a deletion never has to re-read the rest of a room.
     writers: WriterOrder,
-    present: Vec<String>,
+    pub present: Vec<String>,
     names: BTreeMap<String, BTreeSet<Name>>,
 }
 
@@ -483,12 +483,6 @@ impl Writer {
     }
 }
 impl Roll {
-    fn update_present(&mut self) {
-        self.present.retain(|id| self.people.get(id).is_some_and(|p| p.here));
-        let previous: BTreeSet<_> = self.present.iter().cloned().collect();
-        self.present.extend(self.people.iter().filter(|(id, p)| p.here && !previous.contains(*id)).map(|(id, _)| id.clone()));
-    }
-
     fn by_first_message(&self) -> impl Iterator<Item = &(String, Option<String>)> {
         let mut writers: Vec<_> = self.writers.iter().collect();
         writers.sort_unstable_by(|a, b| a.1.first().cmp(&b.1.first()));
@@ -702,7 +696,11 @@ fn gather(circles: &Circles, pages: &Pages, circle: &Circle) -> Gathered {
         }
     }
     first.extend(arrived);
-    first.extend(m.given.keys().map(|id| same(id)));
+    if !m.given.is_empty() {
+        // The manifest lists people by stand. Sorting by id here instead
+        // exchanges namesakes with the same top role but different lower roles.
+        first.extend(super::shown::stand_groups(m, me).flatten().filter(|id| m.given.contains_key(id)).map(|id| same(&id)));
+    }
     ids.extend(here.iter().cloned());
     ids.remove("");
     let visitors: BTreeSet<_> = guests.iter().map(|id| same(id)).filter(|id| !ids.contains(id)).collect();
@@ -813,7 +811,6 @@ pub(crate) fn follow(core: &mut Core) {
                     *name = read_only_room(&circle.record, s).filter(|_| !s.is_blend()).map_or_else(|| room_name(&s.seed), |g| g.room);
                 }
                 if core.rooms.circle_roll(name, places.get(name.as_str()).copied(), roll) {
-                    roll.update_present();
                     changed.insert(s.seed.clone());
                 }
                 if s.kind == SpaceKind::Files
@@ -1052,6 +1049,29 @@ mod tests {
         }
         let old = Json::read(include_str!("../../vectors/circle_namesakes_old_dart.json")).unwrap();
         assert_eq!(Json::from(cases), old);
+    }
+
+    #[test]
+    fn roster_namesakes_follow_manifest_stands_after_writers() {
+        // Round 5 of the exhaustive Dart roster. Both unknown people are
+        // shown as "Someone (person)" and both have Leads as their top role.
+        let mut m = Record::blank("", "Example", "blue");
+        let role = |id: &str| super::super::rights::Role { id: id.into(), name: id.into(), hue: "blue".into(), rights: Rights::default() };
+        m.roles = vec![role("r1"), role("r2")];
+        m.given.insert("person-0".into(), vec!["r2".into(), "r1".into()]);
+        m.given.insert("person-3".into(), vec!["r1".into()]);
+        m.spaces.push(Space::new("room", "Talk", SpaceKind::Text, 0));
+        let circle = Circle { seed: "seed".into(), record: m, owner: String::new(), mine: false };
+        let mut pages = Pages::default();
+        let roster = |pages: &Pages| gather(&Circles::default(), pages, &circle).rows.order;
+        assert_eq!(roster(&pages), ["person-3", "person-0"]);
+        pages
+            .rooms
+            .entry("room".into())
+            .or_default()
+            .1
+            .insert("line".into(), Writer { from: "person-0".into(), name: String::new(), tag: None, at: 1, own: true });
+        assert_eq!(roster(&pages), ["person-0", "person-3"]);
     }
 
     #[test]

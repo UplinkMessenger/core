@@ -1,6 +1,6 @@
 //! Device operations for the reviewed image service. No socket, credential
 //! store, native image codec or Codex subprocess is opened here.
-use super::{PictureKind, PictureProblem, PictureService, pictures};
+use super::{PictureAction, PictureKind, PictureProblem, PictureService, pictures};
 use crate::{
     calls, json,
     json::{Json, Map},
@@ -20,6 +20,15 @@ wire! {
     pub struct PictureHeader {
         pub key: String,
         pub value: String,
+    }
+    pub struct PictureHttpPlan {
+        pub method: String,
+        pub headers: Vec<PictureHeader>,
+        pub bearer: bool,
+        pub redirect: bool,
+        pub wait: i64,
+        pub read: i64,
+        pub drain: bool,
     }
     pub struct PictureResponse {
         pub problem: Option<PictureProblem>,
@@ -118,6 +127,30 @@ calls! {
             let problem =
                 super::picture_refusal(status).or_else(|| length.is_some_and(|size| size > limits().max_bytes).then_some(PictureProblem::Invalid));
             PictureResponse { problem, content_type: header("content-type").unwrap_or_default(), session: header("mcp-session-id") }
+        }
+        /// The download must never inherit credentials from the MCP service.
+        /// The device supplies the bearer value only on the service request.
+        pub fn picture_http_plan(action: PictureAction, headers: Vec<String>) -> Option<PictureHttpPlan> {
+            let times = limits();
+            if action == PictureAction::Fetch {
+                return Some(PictureHttpPlan {
+                    method: "GET".into(), headers: vec![], bearer: false, redirect: false,
+                    wait: times.fetch, read: times.read, drain: false,
+                });
+            }
+            if !matches!(action, PictureAction::Post | PictureAction::Notify) || headers.len() % 2 != 0 {
+                return None;
+            }
+            let drain = action == PictureAction::Notify;
+            let headers = headers.chunks_exact(2).map(|h| PictureHeader { key: h[0].clone(), value: h[1].clone() }).collect();
+            Some(PictureHttpPlan {
+                method: "POST".into(), headers, bearer: true, redirect: false,
+                wait: times.post, read: if drain { times.chunk } else { times.post }, drain,
+            })
+        }
+        pub fn picture_executable(os: &str, found: Vec<bool>) -> String {
+            let program = picture_program(os);
+            program.locations.into_iter().zip(found).find_map(|(path, exists)| exists.then_some(path)).unwrap_or(program.binary)
         }
         pub fn picture_program(os: &str) -> PictureProgram {
             let locations = if os == "macos" {
@@ -332,6 +365,32 @@ mod second_pass_blends {
             status_tools: vec!["status".into()],
         }
     }
+    #[test]
+    fn headers_and_waits_are_scoped_to_the_service() {
+        let dart: serde_json::Value = serde_json::from_str(include_str!("../../../vectors/direct_stream_choices_v1.json")).unwrap();
+        for row in dart["http"].as_array().unwrap() {
+            let action = match row[0].as_str().unwrap() {
+                "post" => PictureAction::Post,
+                "notify" => PictureAction::Notify,
+                "fetch" => PictureAction::Fetch,
+                _ => unreachable!(),
+            };
+            let plan = picture_http_plan(action, vec!["session".into(), "example".into()]).unwrap();
+            assert_eq!(row[1], plan.method);
+            assert_eq!(row[2], plan.bearer);
+            assert_eq!(row[3], plan.redirect);
+            assert_eq!(row[4], plan.wait);
+            assert_eq!(row[5], plan.read);
+            assert_eq!(plan.headers.is_empty(), !plan.bearer);
+        }
+        assert!(picture_http_plan(PictureAction::Post, vec!["key".into()]).is_none());
+        for row in dart["exe"].as_array().unwrap() {
+            let program = picture_program("macos");
+            let expected = program.locations.get(row[1].as_i64().unwrap() as usize).unwrap_or(&program.binary);
+            assert_eq!(&picture_executable("macos", serde_json::from_value(row[0].clone()).unwrap()), expected);
+        }
+    }
+
     #[test]
     fn grant_storage_is_scoped_and_damaged_data_is_retained() {
         let old = Json::read(include_str!("../../../vectors/blends_old_dart.json")).unwrap();

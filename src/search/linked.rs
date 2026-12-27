@@ -17,6 +17,14 @@ wire! {
         pub read_to:i64,pub unread:bool,pub blocked:bool,pub service:bool,pub aside:bool,
     }
 
+    pub struct PaletteFileRows {pub indices:Vec<u32>, pub folders:bool}
+    pub struct PaletteAccess {
+        pub linked: bool,
+        pub current: Option<String>,
+        pub account: String,
+        pub blocked: bool,
+        pub hidden: bool,
+    }
     pub struct SearchPhoneRow {
         pub key: String,
         pub at: i64,
@@ -171,6 +179,20 @@ calls! {
                 tag:row.section.map(|id|SearchFilter{field:SearchField::Tag,id:format!("auto:{id}"),label:row.section_label}),
                 read_to:row.read_to,unread:row.unread,is_apart:apart,is_aside:row.aside,
             }
+        }
+        /// Return matching indices so a page crosses the host boundary only once.
+        pub fn palette_visible_rows(rows:Vec<PaletteAccess>)->Vec<u32>{
+            rows.into_iter().enumerate().filter_map(|(i,r)|{
+                palette_visible(r.linked, r.current.unwrap_or_default()==r.account, r.blocked, true, r.hidden).then_some(i as u32)
+            }).collect()
+        }
+        /// An active kind hides folders and keeps matching files in store order.
+        pub fn palette_file_rows(kinds:Vec<u32>,kind:Option<u32>)->PaletteFileRows{
+            let indices=kinds.into_iter().enumerate().filter_map(|(i,k)|kind.is_none_or(|v|v==k).then_some(i as u32)).collect();
+            PaletteFileRows{indices,folders:kind.is_none()}
+        }
+        pub fn palette_origins(rows:Vec<PaletteDestination>)->Vec<SearchPlace>{
+            rows.into_iter().map(palette_destination).collect()
         }
         /// A scoped chat gets the full history limit even in a shallow search.
         pub fn palette_scan(deep: bool, scope: Option<&str>, place: &str) -> SearchScan {
@@ -444,5 +466,94 @@ mod history_tests {
             let rows = palette_texts(group.bool().unwrap(), people, vec![m], "File");
             assert_eq!(shown(&rows[0]), *want);
         }
+    }
+}
+
+#[cfg(test)]
+mod origin_tests {
+    use super::*;
+    use crate::{json, json::Json, search::controls::*};
+
+    #[test]
+    fn browser_scope_matches_dart() {
+        let cases:serde_json::Value=serde_json::from_str(include_str!("../../vectors/scope_floor_dart.json")).unwrap();
+        for row in cases["rows"].as_array().unwrap(){
+            let view=palette_file_rows(serde_json::from_value(cases["files"].clone()).unwrap(),serde_json::from_value(row[0].clone()).unwrap());
+            assert_eq!(serde_json::json!(view.indices),row[1]);
+            assert_eq!(view.folders,row[2]);
+        }
+    }
+
+    #[test]
+    fn command_palette_answers() {
+        let samples = Json::read(include_str!("../../vectors/market_palette_v1.json")).unwrap();
+        for sample in samples.list().unwrap() {
+            let r = sample.list().unwrap();
+            let bit = |n: i64| r[1].int().unwrap() & n != 0;
+            let place = || {
+                palette_destination(PaletteDestination {
+                    name: "id".into(),
+                    title: "title".into(),
+                    conversation: bit(1).then_some(1),
+                    kept: true,
+                    room: None,
+                    me: String::new(),
+                    seed: String::new(),
+                    network: bit(8).then(|| "chat".into()),
+                    service_name: None,
+                    account: if bit(16) { "me" } else { "" }.into(),
+                    group_chat: false,
+                    group: bit(2).then(|| "g".into()),
+                    people: vec![SearchPerson { address: if bit(4) { "@a" } else { "555" }.into(), name: String::new() }],
+                    chat: None,
+                    section: None,
+                    section_label: String::new(),
+                    read_to: 0,
+                    unread: false,
+                    blocked: bit(32),
+                    service: bit(64),
+                    aside: false,
+                })
+            };
+            let indices = |v: Vec<u32>| Json::from(v.into_iter().map(i64::from).collect::<Vec<_>>());
+            let answer = match r[0].str().unwrap() {
+                "origin" => {
+                    let p = place();
+                    json!([p.network, p.is_apart])
+                }
+                "access" => {
+                    let gate = PaletteAccess {
+                        linked: bit(8),
+                        current: bit(16).then(|| "me".into()),
+                        account: "me".into(),
+                        blocked: bit(32),
+                        hidden: bit(2),
+                    };
+                    let reply = palette_contact_reply(1, 1, bit(1), "a", if bit(2) { "b" } else { "a" }, bit(4));
+                    json!([!palette_visible_rows(vec![gate]).is_empty(), reply])
+                }
+                "file" => {
+                    let path = palette_file_key(r[1].str().unwrap()).unwrap();
+                    json!([path.seed, path.id])
+                }
+                "contacts" => {
+                    let p = palette_contact_query(r[1].str().unwrap(), "", r[2].bool().unwrap(), false);
+                    json!([p.text, p.delay.is_some()])
+                }
+                "actions" => indices(palette_actions(r[1].int().unwrap() as u32, vec!["a", "go:settings", "b"], r[2].bool().unwrap(), false)),
+                "sections" => {
+                    let rows = ["A", "B", "Settings", "C", "A", "Keyboard shortcuts", "B", "C"]
+                        .into_iter()
+                        .enumerate()
+                        .map(|(i, label)| PaletteSection { label: label.into(), inside: i < 4, listed: true, here: true })
+                        .collect();
+                    indices(palette_settings(rows, vec!["Settings".into(), "Plugins".into(), "Keyboard shortcuts".into()]))
+                }
+                other => panic!("{other}"),
+            };
+            assert_eq!(answer, *r.last().unwrap(), "{sample}");
+        }
+        assert!(palette_file_key("invalid").is_none());
+        assert!(!palette_contact_reply(4, 5, true, "a", "a", true));
     }
 }

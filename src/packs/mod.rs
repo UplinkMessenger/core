@@ -8,6 +8,7 @@
 pub mod asks;
 pub mod browse;
 pub mod author;
+pub mod author_panel;
 mod compare;
 pub mod command;
 pub mod drafts;

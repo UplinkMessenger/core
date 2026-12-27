@@ -7,6 +7,27 @@ use std::collections::HashSet;
 const CONTACTS: usize = 8;
 
 wire! {
+    pub struct PaletteSection {
+        pub label: String,
+        pub inside: bool,
+        pub listed: bool,
+        pub here: bool,
+    }
+    pub struct PaletteContactQuery {
+        pub text: String,
+        pub changed: bool,
+        pub delay: Option<u32>,
+    }
+    pub struct PaletteFileKey {
+        pub seed: String,
+        pub id: String,
+    }
+    pub struct PaletteGroups {
+        pub people: bool,
+        pub spaces: bool,
+        pub plugins: bool,
+        pub actions: bool,
+    }
     pub struct PaletteLimits {
         pub recent: u32,
         pub people: u32,
@@ -95,6 +116,52 @@ fn needle<'a>(original: Option<&'a str>, typed: &'a str) -> &'a str {
 
 calls! {
     now {
+        pub fn palette_groups(kind:SearchKind)->PaletteGroups{
+            let include = |k| kind==SearchKind::All || kind==k;
+            PaletteGroups{people:include(SearchKind::People),spaces:include(SearchKind::Spaces),plugins:include(SearchKind::Plugins),actions:include(SearchKind::Actions)}
+        }
+        pub fn palette_matches(kind:SearchKind,rows:Vec<SearchKind>)->Vec<u32>{
+            rows.into_iter().enumerate().filter_map(|(i,k)|(kind==SearchKind::All || kind==k).then_some(i as u32)).collect()
+        }
+        pub fn palette_contact_query(typed:&str,previous:&str,contacts:bool,looking:bool)->PaletteContactQuery{
+            let text=units::trim(typed);
+            let limits=palette_limits();
+            let delay=(contacts && units::length(text)>=limits.letters as usize).then_some(limits.wait);
+            PaletteContactQuery{text:text.into(),changed:text!=previous||contacts!=looking,delay}
+        }
+        pub fn palette_contact_reply(asked:i64,latest:i64,open:bool,query:&str,current:&str,looking:bool)->bool{
+            asked==latest && open && query==current && looking
+        }
+        pub fn palette_file_key(key:&str)->Option<PaletteFileKey>{
+            let (_,path)=key.split_once(':')?;
+            let (seed,id)=path.split_once(':').unwrap_or((path,""));
+            Some(PaletteFileKey{seed:seed.into(),id:id.into()})
+        }
+        pub fn palette_settings(rows:Vec<PaletteSection>,reserved:Vec<String>)->Vec<u32>{
+            let mut seen:HashSet<_>=reserved.iter().collect();
+            let mut out=vec![];
+            for inside in [false,true]{
+                for (i,row) in rows.iter().enumerate(){
+                    if row.here && row.inside==inside && (row.listed||inside) && seen.insert(&row.label){
+                        out.push(i as u32);
+                    }
+                }
+            }
+            out
+        }
+        /// Host rows are commands, then destinations, then current-search and files if present.
+        pub fn palette_actions(commands:u32,places:Vec<&str>,current:bool,files:bool)->Vec<u32>{
+            let mut order=vec![];
+            if commands>0 {order.push(0);}
+            let settings=places.iter().position(|&s|s=="go:settings");
+            if let Some(i)=settings {order.push(commands+i as u32);}
+            let tail=commands+places.len() as u32;
+            if current{order.push(tail);}
+            order.extend(1..commands);
+            order.extend((0..places.len()).filter(|&i|Some(i)!=settings).map(|i|commands+i as u32));
+            if files {order.push(tail+u32::from(current));}
+            order
+        }
         pub fn palette_limits() -> PaletteLimits {
             PaletteLimits { recent: 7, people: 60, messages: 5, letters: 2, contacts: CONTACTS as u32, wait: 150 }
         }

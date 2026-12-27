@@ -148,3 +148,11 @@ fn concurrent_device_answers_keep_their_own_arguments() {
     assert_eq!(end(&mut it, a.number).status, 500);
     assert_eq!(api_log(&it.core).len(), 2);
 }
+
+#[test]
+fn prepare_device_parameters() {
+    let route = api_route("POST", "/api/conversations.threadFor", r#"{"addresses":["+15555550100",15555550101]}"#, "", false);
+    assert_eq!(Json::read(&route.params).unwrap().get("addresses"), Some(&json!(["+15555550100", "15555550101"])));
+    let route = api_route("POST", "/api/networks.react", r#"{"network":"telegram","chat":"a","message":"b","emoji":"c"}"#, "", false);
+    assert_eq!(Json::read(&route.params).unwrap().get("remove"), Some(&Json::Bool(false)));
+}

@@ -663,8 +663,8 @@ fn shown_space(record: &Record, circle: &Circle, space: &Space) -> CircleSpace {
     }
 }
 
-/// Everyone a record says something of, those who stand alike together.
-fn stands(record: &Record, me: &str, spaces: &[&Space]) -> Vec<CircleStand> {
+/// These groups also determine the first appearance of people known only by role.
+pub(super) fn stand_groups<'a>(record: &'a Record, me: &str) -> impl Iterator<Item = Vec<String>> + 'a {
     let direct: BTreeSet<&String> = {
         let all = record.rest.get("mg1").and_then(Json::map).into_iter().flat_map(|all| &all.0);
         all.filter_map(|(_, people)| people.map()).flat_map(|people| people.0.iter().map(|(id, _)| id)).collect()
@@ -678,7 +678,12 @@ fn stands(record: &Record, me: &str, spaces: &[&Space]) -> Vec<CircleStand> {
         let roles: Vec<&str> = record.roles_of(&id).map(|role| role.id.as_str()).collect();
         alike.entry((alone, record.banned.contains(&id), record.is_admin(&id), roles)).or_default().push(id);
     }
-    alike.into_values().map(|ids| stand(record, me.as_deref().unwrap_or_default(), &ids[0].clone(), spaces, ids)).collect()
+    alike.into_values()
+}
+
+/// Everyone a record says something of, those who stand alike together.
+fn stands(record: &Record, me: &str, spaces: &[&Space]) -> Vec<CircleStand> {
+    stand_groups(record, me).map(|ids| stand(record, me, &ids[0].clone(), spaces, ids)).collect()
 }
 
 fn stand(record: &Record, me: &str, id: &str, spaces: &[&Space], ids: Vec<String>) -> CircleStand {

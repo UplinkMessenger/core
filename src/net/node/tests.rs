@@ -285,3 +285,50 @@ fn only_headers_are_interpreted_and_only_listened_streams_are_accepted() {
     d.up = true;
     assert_eq!(direct_step(Some(d), Some(Waiting)), Ready);
 }
+
+#[test]
+fn repeated_close_cancel_and_native_end() {
+    let dart: Value = serde_json::from_str(include_str!("../../../vectors/direct_stream_choices_v1.json")).unwrap();
+    for history in dart["stream"].as_array().unwrap() {
+        let mut state = node_stream(NodeStreamMode::Open, NodeStreamEvent::Begin);
+        for row in history.as_array().unwrap() {
+            let event = match row[0].as_str().unwrap() {
+                "close" => NodeStreamEvent::Close,
+                "cancel" => NodeStreamEvent::Cancel,
+                "end" => NodeStreamEvent::End,
+                _ => unreachable!(),
+            };
+            state = node_stream(state.mode, event);
+            assert_eq!(
+                json!([state.close, state.finish, state.take_reason, state.discard, state.send, state.over]),
+                json!([row[1], row[2], row[3], row[4], row[5], row[6]])
+            );
+        }
+    }
+    use crate::net::direct::{DirectLoad, direct_down_event, direct_load, direct_rules};
+    assert_eq!(dart["defaults"], json!([direct_rules().wait_ms, node_stop(false, true, false).wait_ms]));
+    for r in dart["load"].as_array().unwrap() {
+        let read = direct_load(r[0].as_bool().unwrap(), r[1].as_bool().unwrap());
+        assert_eq!(
+            r[2],
+            match read {
+                DirectLoad::Stop => "stop",
+                DirectLoad::Ready => "ready",
+                DirectLoad::Read => "read",
+            }
+        );
+    }
+    for r in dart["direct"].as_array().unwrap() {
+        let gone = r[0].as_bool().unwrap();
+        let state = r[1].as_str().unwrap();
+        assert_eq!(r[3], node_dial_ready(gone, state, r[2].as_bool().unwrap()));
+        assert_eq!(r[4], direct_down_event(!gone, state));
+    }
+    for r in dart["vpn"].as_array().unwrap() {
+        let plan = vpn_transport_plan(r[0].as_str().unwrap());
+        assert_eq!(r[1], plan.body);
+        assert_eq!(r[2], plan.tunnel);
+    }
+    assert!(vpn_device_up(VpnDeviceState::On));
+    assert!(!vpn_device_up(VpnDeviceState::Connecting));
+}

@@ -7,6 +7,18 @@ use crate::text::units;
 use crate::{calls, json, wire};
 
 wire! {
+    pub struct ApiPluginPlan {
+        pub available: bool,
+        pub dry: bool,
+        pub enabled: bool,
+    }
+    pub struct ApiGroupEdits {
+        pub add: Vec<String>,
+        pub remove: Vec<String>,
+        pub admin: Vec<String>,
+        pub unadmin: Vec<String>,
+        pub timer: Option<i64>,
+    }
     pub struct ApiDialPlan {
         pub close: bool,
         pub dial: bool,
@@ -33,6 +45,22 @@ wire! {
 
 calls! {
     now {
+        pub fn api_plugin_plan(store: bool, options: &str) -> ApiPluginPlan {
+            let opt = Json::read(options).unwrap_or_default();
+            ApiPluginPlan {
+                available: !store,
+                dry: opt.get("dryRun").and_then(Json::bool) == Some(true),
+                enabled: opt.get("on").and_then(Json::bool) == Some(true),
+            }
+        }
+        pub fn api_group_edits(raw: &str) -> ApiGroupEdits {
+            let change = Json::read(raw).unwrap_or_default();
+            let ids = |key| change.get(key).and_then(Json::list).unwrap_or_default().iter().map(Json::displayed).collect();
+            ApiGroupEdits {
+                add: ids("add"), remove: ids("remove"), admin: ids("admin"), unadmin: ids("unadmin"),
+                timer: change.get("timer").and_then(Json::whole),
+            }
+        }
         pub fn api_dial_plan(phase: ApiPhase, same: bool) -> ApiDialPlan {
             ApiDialPlan {
                 close: matches!(phase,ApiPhase::Off | ApiPhase::Retry),

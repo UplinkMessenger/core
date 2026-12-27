@@ -23,7 +23,7 @@ const WAS_KEPT: usize = 500;
 const LONGEST_NAME: usize = 100;
 
 /// Someone who came in longer ago is no news.
-const NEWS_FOR: i64 = 3 * DAY;
+pub(crate) const NEWS_FOR: i64 = 3 * DAY;
 /// How far a clock may be ahead.
 pub(super) const AHEAD: i64 = 10 * MINUTE;
 

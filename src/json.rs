@@ -70,6 +70,14 @@ impl Json {
             _ => None,
         }
     }
+    /// String interpolation of a decoded value, including nested lists and maps.
+    pub(crate) fn displayed(&self) -> String {
+        match self {
+            Json::List(values) => format!("[{}]", values.iter().map(Self::displayed).collect::<Vec<_>>().join(", ")),
+            Json::Map(m) => format!("{{{}}}", m.0.iter().map(|(k, v)| format!("{k}: {}", v.displayed())).collect::<Vec<_>>().join(", ")),
+            _ => self.text().map(|s| s.into_owned()).unwrap_or_else(|| self.to_string()),
+        }
+    }
     /// A text with no half letter in it.
     pub fn str(&self) -> Option<&str> {
         if let Self::Text(it) = self { Some(it) } else { None }

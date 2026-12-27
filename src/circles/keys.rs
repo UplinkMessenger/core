@@ -24,7 +24,7 @@ use zeroize::Zeroizing;
 type Key = Zeroizing<[u8; 32]>;
 
 /// How long after a device learned of a newer key it still takes what comes under those before it: what was on its way.
-const GRACE: i64 = 2 * MINUTE;
+pub(super) const GRACE: i64 = 2 * MINUTE;
 /// How often a device makes itself another inbox, and how long it keeps one put away for the boxes still to come to it.
 const INBOX_EVERY: i64 = 7 * DAY;
 const INBOX_KEPT: i64 = 38 * DAY;

@@ -43,6 +43,9 @@ wire! {
         pub action: MenuAction,
         pub disabled: bool,
     }
+    pub struct RecipientView {
+        pub ready:bool, pub typed:Option<String>, pub lookup:bool, pub results:bool,
+    }
     pub struct ComposePlan {
         pub typed: Option<String>,
         pub networks: bool,
@@ -122,6 +125,10 @@ calls! {
         }
 
         /// Whether to search other networks, and what can already be written to as typed.
+        pub fn compose_recipient_view(query:&str,chosen:bool,matches:bool,network:bool)->RecipientView{
+            let typed=compose_plan(query).typed;
+            RecipientView{ready:chosen||typed.is_some(),lookup:!chosen,results:typed.is_some()||matches||(!chosen&&network),typed}
+        }
         pub fn compose_plan(query: &str) -> ComposePlan {
             let q = units::trim(query);
             let number = q.chars().all(|c| c.is_ascii_digit() || "+()-. ".contains(c) || is_gap(c))

@@ -25,6 +25,8 @@ pub mod screen;
 pub mod stickers;
 #[cfg(test)]
 mod tests;
+pub(crate) mod thread;
+pub(crate) mod sheets;
 pub mod typing;
 pub mod words;
 

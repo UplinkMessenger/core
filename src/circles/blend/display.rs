@@ -13,6 +13,7 @@ names! {
 }
 
 wire! {
+    pub struct BlendLimits { pub circles: u32, pub invite: i64, pub grace: i64 }
     pub struct BlendSeat {
         pub secret:String,pub name:String,pub hue:String,pub owner:String,pub joined:i64,pub mods:Vec<String>,pub made:i64,pub to:String,
     }
@@ -95,6 +96,13 @@ impl From<BlendLink> for Invite {
 
 calls! {
     now{
+        pub fn blend_limits() -> BlendLimits {
+            BlendLimits {
+                circles: MOST_CIRCLES as u32,
+                invite: super::INVITE_LASTS,
+                grace: crate::circles::keys::GRACE,
+            }
+        }
         pub fn blend_pending(joined: i64) -> bool { joined == 0 }
         pub fn blend_row(id:&str, rows: Vec<&str>) -> Option<u32> {
             rows.iter().position(|s| *s==id).map(|n|n as u32)

@@ -5,6 +5,8 @@
 //! is in the section that its words or the person put it in ([`sections`]); and those of one person are one row
 //! ([`people`]).
 mod engine;
+pub(crate) mod display;
+pub(crate) mod timeline;
 mod pages;
 pub use engine::{CALLS, Lists};
 mod hold;

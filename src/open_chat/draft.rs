@@ -103,6 +103,15 @@ calls! {
     }
 }
 
+pub(crate) fn with_effect(mut body: String, effect: Option<BubbleEffect>) -> String {
+    match effect {
+        Some(BubbleEffect::Loud) => body.push_str(" (sent with Loud effect)"),
+        Some(BubbleEffect::Slam) => body.push_str(" (sent with Slam effect)"),
+        _ => {}
+    }
+    body
+}
+
 fn prepare(chat: ChatFacts, from: Sender, text: &str, quote: Option<&str>, effect: Option<BubbleEffect>, named: Vec<Named>) -> DraftPlan {
     use ChatFact::*;
     let has = |fact| chat.facts.contains(&fact);
@@ -126,13 +135,8 @@ fn prepare(chat: ChatFacts, from: Sender, text: &str, quote: Option<&str>, effec
     } else if space || words.is_empty() {
         if space { text.into() } else { String::new() }
     } else {
-        let mut body = quote.map_or_else(|| words.to_owned(), |reply| answer_text(sent_with(reply).text, words));
-        match effect {
-            Some(BubbleEffect::Loud) => body.push_str(" (sent with Loud effect)"),
-            Some(BubbleEffect::Slam) => body.push_str(" (sent with Slam effect)"),
-            _ => {}
-        }
-        body
+        let body = quote.map_or_else(|| words.to_owned(), |reply| answer_text(sent_with(reply).text, words));
+        with_effect(body, effect)
     };
     let target = has(Replying) || view.kind == ChatKind::Thread || has(InThread);
     let track_files = linked && (has(AccountHelper) || has(Workspace) || target);

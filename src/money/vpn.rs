@@ -59,6 +59,8 @@ wire! {
         pub wanted: bool,
         pub chosen: Option<String>,
         pub node: Option<String>,
+        pub selected: Option<u32>,
+        pub sizes: Vec<i64>,
         pub nodes_asked: bool,
         pub nodes: Vec<VpnNode>,
         pub usage: Option<VpnUsage>,
@@ -287,6 +289,11 @@ wire! {
         pub key: String,
         pub value: String,
     }
+    pub struct VpnTransportPlan {
+        pub body: bool,
+        pub tunnel: bool,
+        pub connect_ms: i64,
+    }
     pub struct VpnTimers {
         pub watch_ms: i64,
         pub usage_ms: i64,
@@ -296,6 +303,40 @@ wire! {
 
 calls! {
     now {
+        pub fn vpn_authority(backend: &str) -> String {
+            format!("{backend}/vpn")
+        }
+        /// Lease requests must reach the authority even when the current
+        /// tunnel cannot carry any traffic.
+        pub fn vpn_transport_plan(method: &str) -> VpnTransportPlan {
+            VpnTransportPlan { body: method != "GET", tunnel: false, connect_ms: vpn_timers().connect_ms }
+        }
+        pub fn vpn_device_up(state: VpnDeviceState) -> bool {
+            state == VpnDeviceState::On
+        }
+        pub fn vpn_accept_chunk(read: i64, piece: i64, most: i64) -> bool {
+            read >= 0 && piece >= 0 && read.checked_add(piece).is_some_and(|n| n <= most)
+        }
+        pub fn vpn_prepared(granted: Option<bool>, code: Option<&str>) -> String {
+            match granted {
+                Some(true) => "",
+                Some(false) => "permission",
+                None => code.unwrap_or("tunnel"),
+            }.into()
+        }
+        pub fn vpn_account(ready: bool, addresses: Vec<Option<String>>) -> VpnSigned {
+            if !ready {
+                return VpnSigned { value: String::new(), problem: Some(no("no_wallet")) };
+            }
+            // The first chain determines the address even if it has no account.
+            VpnSigned { value: addresses.into_iter().next().flatten().unwrap_or_default(), problem: None }
+        }
+        pub fn vpn_wallet_failure(message: Option<String>, reconnect: bool) -> VpnSigned {
+            VpnSigned { value: String::new(), problem: Some(VpnProblem { message, reconnect, ..no("wallet") }) }
+        }
+        pub fn vpn_spend_failure(code: Option<&str>, message: Option<String>) -> VpnProblem {
+            VpnProblem { message, ..no(code.unwrap_or("stardust")) }
+        }
         pub fn vpn_timers() -> VpnTimers {
             VpnTimers { watch_ms: 1000, usage_ms: MINUTE, connect_ms: 15_000 }
         }
@@ -496,11 +537,14 @@ calls! {
     watch {
         pub fn vpn_now(core: &Core) -> VpnNow {
             let it = &core.vpn;
+            let node = it.node().map(|n| n.code.clone());
             VpnNow {
                 phase: it.phase,
                 wanted: it.wanted,
                 chosen: it.chosen.clone(),
-                node: it.node().map(|n| n.code.clone()),
+                selected: selected(&it.nodes, node.as_deref()),
+                node,
+                sizes: it.packs.iter().map(|p| p.gb).collect(),
                 nodes_asked: it.nodes_asked,
                 nodes: it.nodes.clone(),
                 usage: it.usage.clone(),
@@ -513,6 +557,11 @@ calls! {
             }
         }
     }
+}
+
+fn selected(nodes: &[VpnNode], code: Option<&str>) -> Option<u32> {
+    let code = code?;
+    nodes.iter().position(|n| n.code == code).map(|index| index as u32)
 }
 
 type Result<T> = std::result::Result<T, VpnProblem>;
@@ -1058,5 +1107,51 @@ mod tests {
         assert_eq!(view.buy_problem.unwrap().code, "unreachable");
         assert_eq!(d.asked.len(), 1);
         assert_eq!(QUESTIONS[d.asked[0].question as usize].name, "vpn_done");
+    }
+}
+
+#[cfg(test)]
+mod device_answers {
+    use super::*;
+
+    #[test]
+    fn wallet_and_permission_replies_match_dart() {
+        let dart: serde_json::Value = serde_json::from_str(include_str!("../../vectors/network_device_v1.json")).unwrap();
+        for row in dart["account"].as_array().unwrap() {
+            let answer = vpn_account(row[0].as_bool().unwrap(), serde_json::from_value(row[1].clone()).unwrap());
+            assert_eq!(row[2], answer.value);
+            assert_eq!(row[3].as_str(), answer.problem.as_ref().map(|p| p.code.as_str()));
+        }
+        for row in dart["prepared"].as_array().unwrap() {
+            assert_eq!(row[2], vpn_prepared(row[0].as_bool(), row[1].as_str()));
+        }
+        assert_eq!(vpn_spend_failure(None, None).code, "stardust");
+        let problem = vpn_wallet_failure(Some("cancelled".into()), true).problem.unwrap();
+        assert!(problem.reconnect);
+        assert_eq!(problem.code, "wallet");
+        assert_eq!(problem.message.as_deref(), Some("cancelled"));
+    }
+
+    #[test]
+    fn duplicate_codes_and_overlong_responses_match_dart() {
+        let dart: serde_json::Value = serde_json::from_str(include_str!("../../vectors/network_device_v1.json")).unwrap();
+        let nodes = [("ams", "Amsterdam"), ("ams", "Second"), ("sfo", "San Francisco")].map(|(code, city)| VpnNode {
+            code: code.into(),
+            city: city.into(),
+            endpoint: String::new(),
+            server: String::new(),
+            api: String::new(),
+            full: false,
+            lat: None,
+            lon: None,
+        });
+        for row in dart["nodes"].as_array().unwrap() {
+            let city = selected(&nodes, row[0].as_str()).map(|n| nodes[n as usize].city.as_str());
+            assert_eq!(row[1].as_str(), city);
+        }
+        for row in dart["fits"].as_array().unwrap() {
+            assert_eq!(row[2], vpn_accept_chunk(row[0].as_i64().unwrap(), row[1].as_i64().unwrap(), 64));
+        }
+        assert!(!vpn_accept_chunk(i64::MAX, 1, i64::MAX));
     }
 }

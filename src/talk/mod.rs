@@ -12,6 +12,8 @@ pub mod lossless;
 pub mod playout;
 pub mod receiver;
 pub mod screen;
+pub mod playback;
+pub mod panel;
 pub mod floor;
 pub mod studio;
 pub mod mix;

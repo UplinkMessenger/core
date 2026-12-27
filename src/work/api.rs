@@ -79,6 +79,13 @@ calls! {
             if Address::read(url, false).is_some_and(|a| !a.host.is_empty()) { url.into() } else { String::new() }
         }
         pub fn work_link(url: &str) -> Option<WorkAddress> { Some(Link::parse(url)?.give()) }
+        /// An attachment may already display this exact address or another address of the same subject.
+        pub fn work_attached(url:&str, addresses:Vec<&str>, subjects:Vec<&str>)->bool{
+            addresses.contains(&url)||(!subjects.is_empty()&&Link::parse(url).is_some_and(|v|subjects.contains(&v.key().as_str())))
+        }
+        pub fn work_github_text(text:&str)->bool{
+            crate::text::format::web_links(text).iter().any(|l|work_github(&l.address).is_some())
+        }
         pub fn work_links(text: &str, most: i64) -> Vec<WorkAddress> {
             Link::all_in(text, most.max(1) as usize).iter().map(Link::give).collect()
         }
@@ -117,5 +124,21 @@ calls! {
         pub fn work_graph(words: &str, body: &str) -> WorkReply {
             answers::graph(words, &Json::read(body).unwrap_or_default()).map(answers::Reply::Answer).into()
         }
+    }
+}
+
+
+#[cfg(test)]
+mod host_tests{
+    use super::*;
+    #[test]
+    fn supplied_address_or_same_subject(){
+        let url="https://github.com/rust-lang/rust/issues/1";
+        let key=work_link(url).unwrap().key;
+        assert!(work_github_text(&format!("See {url} today")));
+        assert!(!work_github_text("See https://example.org/ today"));
+        assert!(work_attached(url,vec![],vec![&key]));
+        assert!(work_attached("image",vec!["image"],vec![]));
+        assert!(!work_attached("other",vec!["image"],vec![&key]));
     }
 }

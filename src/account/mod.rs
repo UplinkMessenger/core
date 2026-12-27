@@ -47,6 +47,7 @@ mod shared;
 #[cfg(test)]
 mod shared_tests;
 pub mod screens;
+pub(crate) mod surface;
 mod standings;
 mod strangers;
 #[cfg(test)]

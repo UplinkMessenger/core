@@ -7,6 +7,34 @@ use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
 
 wire! {
+    pub struct WorkspaceMoves {
+        pub groups: Vec<u32>,
+        pub ungrouped: bool,
+    }
+    pub struct WorkspacePlugin {
+        pub form: bool,
+        pub paused: bool,
+        pub enabled: bool,
+    }
+    pub struct WorkspaceOriginal {
+        pub id: String,
+        pub mine: bool,
+    }
+    pub struct WorkspaceFoldRow {
+        pub unread:i64,
+        pub muted:bool,
+        pub selected:bool,
+    }
+    pub struct WorkspaceFold {
+        pub shown:bool,
+        pub children:Vec<u32>,
+    }
+    pub struct WorkspaceActionsMenu {
+        pub read:bool,
+        pub directory:bool,
+        pub hide:bool,
+        pub address:bool,
+    }
     /// Chats come first. A joined channel known only to the directory has no chat yet.
     pub struct WorkspaceRow {
         pub id:String,
@@ -203,6 +231,37 @@ calls! {
             }
             units::start(&name, 80)
         }
+        pub fn workspace_moves(drawn:Vec<ChannelGroup>,channel:Option<&str>)->WorkspaceMoves{
+            let current=channel.and_then(|id|drawn.iter().find(|g|g.channels.iter().any(|c|c==id)).map(|g|g.id.as_str()));
+            let groups=drawn.iter().enumerate().filter_map(|(i,g)|(Some(g.id.as_str())!=current).then_some(i as u32)).collect();
+            WorkspaceMoves{groups,ungrouped:!drawn.iter().any(|g|g.id.is_empty())}
+        }
+        pub fn workspace_move_before(rows:Vec<String>,moving:&str)->Option<String>{rows.into_iter().find(|id|id!=moving)}
+        pub fn workspace_open_count(archived:Vec<bool>)->u32{archived.into_iter().filter(|a|!*a).count() as u32}
+        pub fn workspace_forms(plugins:Vec<WorkspacePlugin>)->Vec<u32>{
+            plugins.iter().enumerate().filter_map(|(i,p)|(p.form&&!p.paused&&p.enabled).then_some(i as u32)).collect()
+        }
+        pub fn workspace_pinners(features:Vec<Vec<String>>)->Vec<u32>{
+            features.iter().enumerate().filter_map(|(i,items)|items.iter().any(|s|s=="pins").then_some(i as u32)).collect()
+        }
+        pub fn workspace_origin_mine(id:&str,rows:Vec<WorkspaceOriginal>)->bool{rows.iter().any(|m|m.mine&&m.id==id)}
+        pub fn workspace_fold(folded:bool, parent:WorkspaceFoldRow, rows:Vec<WorkspaceFoldRow>)->WorkspaceFold{
+            let visible=|row:&WorkspaceFoldRow| !folded || (row.unread>0 && !row.muted) || row.selected;
+            let children:Vec<_>=rows.iter().enumerate().filter_map(|(i,r)|visible(r).then_some(i as u32)).collect();
+            WorkspaceFold{shown:visible(&parent)||!children.is_empty(),children}
+        }
+        pub fn workspace_stream(stage:bool,connect:bool)->bool{!stage && connect}
+        pub fn workspace_actions(provider:Option<&str>,threads:bool,allows_hide:bool,hidden:bool,url:&str)->WorkspaceActionsMenu{
+            WorkspaceActionsMenu{read:provider==Some("slack"),directory:provider==Some("discord")&&threads,
+                hide:allows_hide&&!hidden,address:!url.is_empty()}
+        }
+        pub fn workspace_tools(mounted:bool, current:bool, authorized:bool, fresh:bool)->bool{
+            mounted && current && authorized && fresh
+        }
+        pub fn workspace_emoji(text:&str,names:Vec<&str>)->Vec<u32>{
+            let query=units::trim(text).to_lowercase().replace(':',"");
+            names.into_iter().enumerate().filter_map(|(i,name)|name.contains(&query).then_some(i as u32)).collect()
+        }
         pub fn workspace_write(channel: Option<LinkedChannel>) -> bool {
             channel.is_none_or(|c| c.member && !c.archived && c.can_send)
         }
@@ -308,33 +367,6 @@ calls! {
                 .collect()
         }
         /// The enabled choices, in the same order as the settings.
-        pub fn workspace_guarded(on: bool, choices: Vec<&str>) -> Vec<String> {
-            if !on {
-                return vec![];
-            }
-            ["telegram", "signal", "whatsapp", "matrix", "teams", "googlechat", "messenger", "instagram", "discord", "twitter", "slack"]
-                .into_iter()
-                .filter(|name| choices.contains(name))
-                .map(str::to_owned)
-                .collect()
-        }
-    }
-    aside {
-        pub fn workspace_page(layout: &str, rows: Vec<WorkspaceRow>, voice: Vec<WorkspaceVoice>) -> WorkspacePage {
-            page(layout, rows, voice)
-        }
-        /// Channel browser results, with the largest memberships first.
-        pub fn workspace_browse(channels: Vec<LinkedChannel>, query: &str, archived: bool) -> Vec<String> {
-            let query = units::trim(query).to_lowercase();
-            let mut results = channels
-                .into_iter()
-                .filter(|c| {
-                    (archived || !c.archived) && (query.is_empty() || [&c.name, &c.topic, &c.purpose].iter().any(|s| s.to_lowercase().contains(&query)))
-                })
-                .collect::<Vec<_>>();
-            results.sort_by_key(|c| Reverse(c.members));
-            results.into_iter().map(|c| c.chat).collect()
-        }
         /// One row per thread. An unread reply takes precedence over a later, already read one.
         pub fn workspace_mentions(
             messages: Vec<WorkspaceMention>,
@@ -373,5 +405,104 @@ calls! {
             }
             rows.into_iter().rev().map(|m| m.id.clone()).collect()
         }
+        pub fn workspace_guarded(on: bool, choices: Vec<&str>) -> Vec<String> {
+            if !on {
+                return vec![];
+            }
+            ["telegram", "signal", "whatsapp", "matrix", "teams", "googlechat", "messenger", "instagram", "discord", "twitter", "slack"]
+                .into_iter()
+                .filter(|name| choices.contains(name))
+                .map(str::to_owned)
+                .collect()
+        }
+    }
+    aside {
+        pub fn workspace_page(layout: &str, rows: Vec<WorkspaceRow>, voice: Vec<WorkspaceVoice>) -> WorkspacePage {
+            page(layout, rows, voice)
+        }
+        /// Channel browser results, with the largest memberships first.
+        pub fn workspace_browse(channels: Vec<LinkedChannel>, query: &str, archived: bool) -> Vec<String> {
+            let query = units::trim(query).to_lowercase();
+            let mut results = channels
+                .into_iter()
+                .filter(|c| {
+                    (archived || !c.archived) && (query.is_empty() || [&c.name, &c.topic, &c.purpose].iter().any(|s| s.to_lowercase().contains(&query)))
+                })
+                .collect::<Vec<_>>();
+            results.sort_by_key(|c| Reverse(c.members));
+            results.into_iter().map(|c| c.chat).collect()
+        }
+    }
+}
+
+#[cfg(test)]
+mod panel_tests {
+    use super::*;
+    use crate::{json, json::Json, packs::author_panel::*};
+
+    #[test]
+    fn recorded_market_and_workspace_choices() {
+        let cases = Json::read(include_str!("../../../vectors/market_review_panels_v1.json")).unwrap();
+        for case in cases.list().unwrap() {
+            let row = case.list().unwrap();
+            let bit = |n: i64| row[1].int().unwrap() & n != 0;
+            let strings = || row[1].list().unwrap().iter().map(|s| s.str().unwrap().to_owned()).collect::<Vec<_>>();
+            let indices = |v: Vec<u32>| v.into_iter().map(i64::from).collect::<Vec<_>>();
+            let got = match row[0].str().unwrap() {
+                "queue" => {
+                    let view = if bit(16) {
+                        "reports"
+                    } else if bit(2) {
+                        "recent"
+                    } else {
+                        "open"
+                    };
+                    let p = review_queue_view(bit(1), view, vec![false, bit(4), false], bit(2), bit(8));
+                    json!([p.empty, p.reports, p.people, p.decided])
+                }
+                "updates" => {
+                    let p = author_updates(if bit(1) { "find" } else { "" }, vec![bit(2), bit(4), bit(8), bit(16)]);
+                    json!([indices(p.quiet), p.offer])
+                }
+                "failure" => Json::from(author_failure(bit(1).then_some("invalid"), u32::from(bit(4)), vec![true, !bit(2)])),
+                "workspace" => {
+                    let forms = workspace_forms(vec![WorkspacePlugin { form: bit(1), paused: bit(2), enabled: bit(4) }]);
+                    let mine = workspace_origin_mine("id", vec![WorkspaceOriginal { id: if bit(8) { "other" } else { "id" }.into(), mine: bit(16) }]);
+                    json!([!forms.is_empty(), mine])
+                }
+                "diff" => Json::from(review_history_view(vec![], vec![], Some(strings()), vec!["one".into(), "three".into()]).differences),
+                "copy" => Json::from(author_paste(row[1].str()).map(|v| v.into_iter().map(i64::from).collect::<Vec<_>>())),
+                "move" => {
+                    let groups = strings()
+                        .into_iter()
+                        .map(|id| ChannelGroup { id: id.clone(), channels: vec![id], name: String::new(), own: false })
+                        .collect();
+                    let p = workspace_moves(groups, row[2].str());
+                    json!([indices(p.groups), p.ungrouped])
+                }
+                _ => panic!("unrecorded {case}"),
+            };
+            assert_eq!(&got, row.last().unwrap(), "{case}");
+        }
+    }
+
+    #[test]
+    fn extra_section_and_review_fallbacks() {
+        let tabs = author_sections(
+            vec![AuthorTab { key: "x".into(), kind: "kind".into(), leaves: false }, AuthorTab { key: "y".into(), kind: "tab".into(), leaves: false }],
+            Some("y"),
+        );
+        assert_eq!((tabs.first, tabs.extra, tabs.tabs, tabs.kinds), (Some(1), true, 1, 1));
+        assert_eq!(author_disabled(vec![false, false, true]), 2);
+        assert_eq!(review_login("  hello ").user, "hello");
+        assert_eq!(review_login_error(false, None).as_deref(), Some("That isn't right."));
+        assert!(review_clear(Some("team_unavailable")));
+        assert!(!review_clear(Some("unreachable")));
+        let review = review_history_view(vec![false, true], vec!["review", "developer"], None, vec!["new".into()]);
+        assert_eq!((review.current, review.note), (Some(1), Some(1)));
+        assert!(review.differences.is_empty());
+        assert_eq!(workspace_move_before(vec!["a".into(), "b".into()], "a").as_deref(), Some("b"));
+        assert_eq!(workspace_open_count(vec![true, false, false]), 2);
+        assert_eq!(workspace_pinners(vec![vec![], vec!["pins".into()]]), vec![1]);
     }
 }

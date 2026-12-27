@@ -10,6 +10,22 @@ names! {
 }
 
 wire! {
+    pub struct SettingsVisibility {
+        pub id:String,
+        pub device:String,
+        pub conditional:bool,
+    }
+    pub struct SettingsListEntry {
+        pub id:String,
+        pub group:String,
+        pub listed:bool,
+    }
+    pub struct SettingsListPlan {
+        pub query:String,
+        pub first:Option<u32>,
+        pub catalog:Option<u32>,
+        pub rows:Vec<u32>,
+    }
     pub struct SettingsPending {
         pub name: String,
         pub round: u32,
@@ -274,6 +290,43 @@ calls! {
             500_i64.saturating_sub(since_ms.saturating_abs()).max(0)
         }
 
+        pub fn settings_eligible(id:&str,device:&str,computer:bool,store:bool)->bool{
+            let here=if computer{"computer"}else{"phone"};
+            (device=="everywhere"||device==here)&&(!store||!LEFT_OUT.contains(&id))
+        }
+        pub fn settings_unconditional(parts:Vec<SettingsVisibility>,store:bool)->bool{
+            !parts.is_empty() && parts.iter().all(|part|part.device=="everywhere"&&!part.conditional&&(!store||!LEFT_OUT.contains(&part.id.as_str())))
+        }
+        pub fn settings_list_plan(entries:Vec<SettingsListEntry>,typed:&str)->SettingsListPlan{
+            let listed:Vec<_>=entries.iter().enumerate().filter_map(|(i,s)|s.listed.then_some(i as u32)).collect();
+            let groups=listed.iter().map(|i|entries[*i as usize].group.as_str()).collect();
+            let first=super::controls::settings_first(groups).map(|i|listed[i as usize]);
+            let catalog=listed.iter().copied().find(|i|entries[*i as usize].id=="plugins");
+            let rows=listed.into_iter().filter(|i|entries[*i as usize].id!="plugins").collect();
+            SettingsListPlan{query:units::trim(typed).into(),first,catalog,rows}
+        }
+        /// Place each plugin page in its home, preserving both source and catalog order.
+        pub fn settings_catalog_pages(sections:Vec<SettingsSectionInfo>,computer:bool,browser:bool)->Vec<SettingsPlace>{
+            use crate::packs::shelf::{PluginArea::*,plugin_pages};
+            let positions:HashMap<_,_>=sections.iter().enumerate().map(|(i,s)|(s.id.as_str(),i)).collect();
+            let mut homes=HashMap::new();
+            let mut linked=Vec::new();
+            for (area,home) in [(Developer,"developer"),(Calls,"calls"),(Presence,"presence"),(Messages,"messages"),(Safety,"safety"),(Storage,"storage")]{
+                for id in plugin_pages(area){
+                    if let Some(&i)=positions.get(id.as_str()){
+                        if homes.insert(id,home).is_none(){linked.push(i);}
+                    }
+                }
+            }
+            let mut all:Vec<_>=sections.iter().filter(|s|!homes.contains_key(&s.id)).cloned().collect();
+            for i in linked {
+                let mut item=sections[i].clone();
+                item.home=homes[&item.id].into();
+                all.push(item);
+            }
+            pages(&all,computer,browser)
+        }
+
         /// The sections in their order. Give the translated labels folded as for search.
         pub fn settings_order(sections: Vec<SettingsSectionInfo>, computer: bool, store: bool) -> Vec<String> {
             ordered(sections, computer, store)
@@ -295,8 +348,7 @@ fn starts(want: &[&str], have: &[impl AsRef<str>]) -> bool {
 }
 
 fn ordered(mut sections: Vec<SettingsSectionInfo>, computer: bool, store: bool) -> Vec<String> {
-    let here = if computer { "computer" } else { "phone" };
-    sections.retain(|s| (s.device == "everywhere" || s.device == here) && (!store || !LEFT_OUT.contains(&s.id.as_str())));
+    sections.retain(|s| settings_eligible(&s.id, &s.device, computer, store));
     let rank = |s: &SettingsSectionInfo| match s.group.as_str() {
         "plugins" => 0,
         "plugin-pages" => 2,

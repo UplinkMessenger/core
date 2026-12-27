@@ -287,7 +287,12 @@ wire! {
         pub artist: String,
         pub length: i64,
     }
+    pub struct GameWatch {
+        pub attach: bool,
+        pub observe: bool,
+    }
     pub struct GameNotice {
+        pub tell: bool,
         pub mine: Option<GamePlaying>,
         pub friends: bool,
         pub spaces: bool,
@@ -341,6 +346,9 @@ fn words(text: &str) -> Vec<String> {
 
 calls! {
     now {
+        pub fn game_watch(assigned: bool, supported: bool) -> GameWatch {
+            GameWatch { attach: !assigned, observe: !assigned && supported }
+        }
         pub fn game_timing() -> GameTiming {
             GameTiming { opening: 20 * SECOND, interval: 30 * SECOND, repeat: 5 * 60 * SECOND }
         }
@@ -545,9 +553,11 @@ calls! {
             };
             let due = mine.is_some() && told.is_some_and(|at| now.saturating_sub(at) >= again);
             let say = due || !same || friends != was_friends || spaces != was_spaces;
+            let tell_friends = say && (friends || was_friends);
+            let tell_spaces = say && (spaces || was_spaces);
             GameNotice {
-                mine, friends, spaces, tell_friends: say && (friends || was_friends),
-                tell_spaces: say && (spaces || was_spaces), told: if say { Some(now) } else { told },
+                mine, friends, spaces, tell: tell_friends || tell_spaces, tell_friends, tell_spaces,
+                told: if say { Some(now) } else { told },
             }
         }
     }

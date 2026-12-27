@@ -23,6 +23,23 @@ names! {
 }
 
 wire! {
+    pub struct WalletDisplay {
+        pub chains:Vec<i64>,
+        pub coins:Vec<String>,
+        pub deposit:Option<i64>,
+        pub test:bool,
+        pub own:bool,
+        pub moves:bool,
+        pub locked:i64,
+    }
+    pub struct StardustGuide {
+        pub link:bool,
+        pub withdraw:bool,
+    }
+    pub struct StardustClaims {
+        pub link:bool,
+        pub claims:bool,
+    }
     pub struct WalletPageInput<'a> {
         pub chains: Vec<i64>,
         pub theirs: Option<Vec<i64>>,
@@ -140,6 +157,50 @@ wire! {
 
 calls! {
     now {
+        /// The balances tab keeps Stardust separate. Until the selected wallet is read, use the built-in network.
+        pub fn wallet_display(chains:Vec<i64>,deposit:Option<i64>,own:bool,loaded:bool,on_chain:bool,spends:bool,locked:i64,waiting:i64)->WalletDisplay{
+            let page=wallet_page(WalletPageInput{chains,theirs:None,coins:vec![],chosen:None,requested:None,deposit,own,loaded,on_chain,spends});
+            let own=own||!loaded;
+            let assets=if own{&super::chain::BUILT_IN[..]}else{&super::chain::CONNECTED[..]};
+            let coins=assets.iter().filter(|a|a.id()!=STARDUST.id()).map(|a|a.id()).collect();
+            WalletDisplay{
+                chains:if loaded{page.chains}else{vec![OWN.id]},
+                deposit:page.chain,coins,own,test:page.test,moves:page.moves,locked:locked.saturating_add(waiting),
+            }
+        }
+        pub fn wallet_coins_on(coins:Vec<String>,chain:i64)->Vec<String>{
+            coins.into_iter().filter(|id|Asset::of(id).is_some_and(|a|a.chain.id==chain)).collect()
+        }
+        pub fn wallet_other_tokens(id:&str)->Vec<String>{
+            let Some(coin)=Asset::of(id)else{return vec![];};
+            Asset::all().filter(|a|a.symbol==coin.symbol&&a.chain.id!=coin.chain.id).map(Asset::id).collect()
+        }
+        pub fn wallet_visible_asset(coins:Vec<&str>,chosen:Option<&str>)->Option<String>{
+            chosen.filter(|id|coins.contains(id)).or_else(||coins.first().copied()).map(String::from)
+        }
+        pub fn wallet_entry(text:&str)->Option<String>{
+            let trimmed=units::trim(text);
+            (!trimmed.is_empty()).then(||trimmed.into())
+        }
+        pub fn wallet_paste(clipboard:Option<&str>,same_revision:bool,sending:bool,same_asset:bool,same_text:bool)->Option<String>{
+            if !same_revision||sending||!same_asset||!same_text{return None;}
+            wallet_entry(clipboard?)
+        }
+        pub fn stardust_linkable(own:bool,linked:bool,other:bool)->bool {own&&(!linked||other)}
+        pub fn stardust_pending(ready:i64,now:i64)->bool {ready>now}
+        pub fn stardust_guide(address:bool,read:bool,linked:bool,on_chain:bool)->StardustGuide{
+            StardustGuide{link:address&&read&&!linked,withdraw:linked&&!on_chain}
+        }
+        pub fn stardust_claims(deposit:bool,standing:bool,linked:bool,vouchers:bool)->StardustClaims{
+            StardustClaims{link:!deposit&&standing&&!linked,claims:!deposit&&vouchers}
+        }
+        pub fn money_request_paid(lines:Vec<MoneyLine>)->bool{
+            let count=lines.len();
+            marks(lines).iter().any(|m|m.index as usize+1==count&&m.paid)
+        }
+        pub fn money_repeated(lines:Vec<MoneyLine>)->bool{
+            marks(lines).iter().any(|m|m.index==0&&m.repeated)
+        }
         /// Chains that both parties use, and the coins the wallet can send there.
         pub fn wallet_page(input: WalletPageInput) -> WalletPage {
             let WalletPageInput { chains, theirs, coins, chosen, requested, deposit, own, loaded, on_chain, spends } = input;
@@ -419,5 +480,45 @@ mod tests {
         assert!(pay_check(it.clone(), it.clone(), true, true, false, true));
         assert!(!pay_check(it.clone(), PayReview { from: "c".into(), ..it.clone() }, true, true, false, true));
         assert!(!pay_check(it.clone(), PayReview { amount: "101".into(), ..it }, true, true, false, true));
+    }
+}
+
+#[cfg(test)]
+mod panel_tests {
+    use super::*;
+
+    #[test]
+    fn wallet_choices_from_the_screens() {
+        let examples = Json::read(include_str!("../../vectors/market_wallet_v1.json")).unwrap();
+        for sample in examples.list().unwrap() {
+            let r = sample.list().unwrap();
+            let bit = |n: i64| r[1].int().unwrap() & n != 0;
+            let answer = match r[0].str().unwrap() {
+                "overview" => {
+                    let page = wallet_display(vec![if bit(1) { 10143 } else { 143 }], None, bit(1), bit(2), bit(4), bit(8), 0, 0);
+                    json!([page.test, page.moves, page.chains[0], stardust_linkable(bit(1), bit(16), bit(32)), page.coins])
+                }
+                "stardust" => {
+                    let claims = stardust_claims(bit(1), bit(2), bit(4), bit(8));
+                    let guide = stardust_guide(bit(16), bit(2), bit(4), bit(8));
+                    json!([claims.link, claims.claims, guide.link, guide.withdraw])
+                }
+                "choice" => Json::from(wallet_visible_asset(r[1].list().unwrap().iter().map(|v| v.str().unwrap()).collect(), r[2].str())),
+                "ready" => Json::from(stardust_pending(r[1].int().unwrap(), 1000)),
+                "request" => Json::from(match payment_amount("143:usdc", r[1].str().unwrap(), None).no {
+                    None => "",
+                    Some(MoneyNo::NoAmount) => "empty",
+                    _ => "invalid",
+                }),
+                other => panic!("{other}"),
+            };
+            assert_eq!(answer, *r.last().unwrap(), "{sample}");
+        }
+        assert!(wallet_paste(Some("new"), false, false, true, true).is_none());
+        assert_eq!(wallet_paste(Some(" new "), true, false, true, true).as_deref(), Some("new"));
+        assert_eq!(wallet_other_tokens("143"), ["10143"]);
+        assert_eq!(wallet_coins_on(vec!["143".into(), "10143".into()], 143), ["143"]);
+        assert!(!money_repeated(vec![]));
+        assert!(!money_request_paid(vec![]));
     }
 }

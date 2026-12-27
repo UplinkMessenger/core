@@ -111,7 +111,7 @@ fn is_path(path: &str) -> bool {
 
 /// A host and the port after it, if there is one. A host whose last part is a number is an IPv4 address and must be a whole
 /// one, or some would take it for another than others do.
-fn read_place(place: &str) -> Option<(String, Option<u16>)> {
+pub(crate) fn read_place(place: &str) -> Option<(String, Option<u16>)> {
     let end = if place.starts_with('[') { place.find(']')? + 1 } else { place.find(':').unwrap_or(place.len()) };
     let (host, port) = (place[..end].to_ascii_lowercase(), &place[end..]);
     let port = match port.strip_prefix(':') {
