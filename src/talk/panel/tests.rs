@@ -18,7 +18,16 @@ fn audience_and_video_are_rechecked_at_the_tap() {
     }
     for r in v["record"].as_array().unwrap() {
         let b = |i: usize| r[i].as_bool().unwrap();
-        let c = controls_recording("one", "2026-12-26T22:31:05.999", false, 0, b(0), b(1), b(2), true);
+        let c = controls_recording(ControlsRecordingInput {
+            space: "one",
+            iso: "2026-12-26T22:31:05.999",
+            video: false,
+            people: 0,
+            words: b(0),
+            scribe: b(1),
+            working: b(2),
+            writable: true,
+        });
         assert_eq!(c.transcribe, b(3));
         assert_eq!(c.file, "Recording one 2026-12-26T22.31.mp4");
     }

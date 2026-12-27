@@ -5,6 +5,19 @@ use crate::{calls, text::units, wire};
 use std::collections::{HashMap, HashSet};
 
 wire! {
+    pub struct AuthorProbeInput<'a> {
+        pub loaded: bool,
+        pub identity: bool,
+        pub other: bool,
+        pub value: &'a str,
+        pub previous: Option<&'a str>,
+        pub hash: &'a str,
+        pub checked_hash: Option<&'a str>,
+        pub refusal: Option<&'a str>,
+        pub incomplete: bool,
+        pub clean: bool,
+        pub force: bool,
+    }
     pub struct ReviewLogin {
         pub direction:String,
         pub user:String,
@@ -92,10 +105,8 @@ fn groups(ids: Vec<String>, statuses: Vec<&str>, plugins: Vec<&str>) -> Vec<Auth
 
 calls! {
     now {
-        pub fn author_probe(
-            loaded: bool, identity: bool, other: bool, value: &str, previous: Option<&str>, hash: &str,
-            checked_hash: Option<&str>, refusal: Option<&str>, incomplete: bool, clean: bool, force: bool
-        ) -> Option<AuthorProbe> {
+        pub fn author_probe(input: AuthorProbeInput) -> Option<AuthorProbe> {
+            let AuthorProbeInput { loaded, identity, other, value, previous, hash, checked_hash, refusal, incomplete, clean, force } = input;
             if !loaded || !identity || other { return None; }
             let value = units::trim(value);
             version(value)?;
@@ -274,19 +285,19 @@ mod tests {
                 }
                 "preflight" => {
                     let bit = |n: i64| row[2].int().unwrap() & n != 0;
-                    let p = author_probe(
-                        true,
-                        true,
-                        false,
-                        row[1].str().unwrap(),
-                        Some("1.0.0"),
-                        "new",
-                        Some(if bit(4) { "old" } else { "new" }),
-                        bit(2).then_some("duplicate"),
-                        bit(8),
-                        bit(16),
-                        bit(1),
-                    );
+                    let p = author_probe(AuthorProbeInput {
+                        loaded: true,
+                        identity: true,
+                        other: false,
+                        value: row[1].str().unwrap(),
+                        previous: Some("1.0.0"),
+                        hash: "new",
+                        checked_hash: Some(if bit(4) { "old" } else { "new" }),
+                        refusal: bit(2).then_some("duplicate"),
+                        incomplete: bit(8),
+                        clean: bit(16),
+                        force: bit(1),
+                    });
                     Json::from(p.map(|p| json!([p.version, p.clear_refusal, p.clear_offline])))
                 }
                 "label" => Json::from(author_label(strings(1).into_iter().map(String::from).collect(), row[2].str().unwrap())),

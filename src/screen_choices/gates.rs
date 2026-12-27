@@ -4,6 +4,16 @@ use crate::text::units;
 use crate::{calls, wire};
 
 wire! {
+    pub struct ScreenAssistantAccessInput<'a> {
+        pub read: bool,
+        pub answerer: Option<&'a str>,
+        pub me: Option<&'a str>,
+        pub edit: bool,
+        pub web: bool,
+        pub here: bool,
+        pub computer: bool,
+        pub owner: &'a str,
+    }
     pub struct ScreenAddLink {pub ask:String,pub fallback:Option<String>,pub note:String}
     pub struct ScreenAddChoice {pub stop:String,pub friends:bool,pub accepted:bool,pub code:Option<String>}
     pub struct ScreenCardButtons {
@@ -181,7 +191,8 @@ calls! {
             let networks=sources.into_iter().enumerate().filter_map(|(i,s)|(!s.soon&&(s.ready||s.blocked)).then_some(i as u32)).collect();
             ScreenBlocked{networks,numbers:capable&&(failed||numbers)}
         }
-        pub fn screen_assistant_access(read:bool,answerer:Option<&str>,me:Option<&str>,edit:bool,web:bool,here:bool,computer:bool,owner:&str)->ScreenAssistantAccess{
+        pub fn screen_assistant_access(input: ScreenAssistantAccessInput) -> ScreenAssistantAccess {
+            let ScreenAssistantAccessInput { read, answerer, me, edit, web, here, computer, owner } = input;
             ScreenAssistantAccess{read:!read&&answerer.is_some()&&answerer==me,edit:edit&&!web,fixes:here&&computer&&Some(owner)==me}
         }
         /// The value of a key stays on the device. The controls need only
@@ -267,16 +278,16 @@ mod tests {
         }
         for (mask, row) in cases.get("controls").unwrap().list().unwrap().iter().enumerate() {
             let r = row.list().unwrap();
-            let access = screen_assistant_access(
-                false,
-                None,
-                Some("me"),
-                mask & 1 != 0,
-                mask & 2 != 0,
-                mask & 4 != 0,
-                mask & 8 != 0,
-                if mask & 16 != 0 { "me" } else { "you" },
-            );
+            let access = screen_assistant_access(ScreenAssistantAccessInput {
+                read: false,
+                answerer: None,
+                me: Some("me"),
+                edit: mask & 1 != 0,
+                web: mask & 2 != 0,
+                here: mask & 4 != 0,
+                computer: mask & 8 != 0,
+                owner: if mask & 16 != 0 { "me" } else { "you" },
+            });
             assert_eq!(Some(access.edit), r[0].bool());
             assert_eq!(Some(access.fixes), r[1].bool());
         }

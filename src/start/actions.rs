@@ -8,6 +8,38 @@ names! {
     pub enum PageIntro { Next, Stop, Show }
 }
 wire! {
+    pub struct PageComposerInput<'a> {
+        pub text: &'a str,
+        pub editing: bool,
+        pub files: bool,
+        pub picked: bool,
+        pub waiting: bool,
+        pub command: bool,
+        pub later: bool,
+        pub polls: bool,
+        pub pick: bool,
+        pub images: bool,
+    }
+    pub struct PageIntroInput {
+        pub returning: bool,
+        pub started: bool,
+        pub ended: bool,
+        pub phone: bool,
+        pub locked: bool,
+        pub calling: bool,
+        pub current: bool,
+        pub resumed: bool,
+    }
+    pub struct PageThreadInput<'a> {
+        pub previous: u32,
+        pub going: u32,
+        pub replies: u32,
+        pub last: Option<&'a str>,
+        pub me: &'a str,
+        pub editing: Option<&'a str>,
+        pub ids: Vec<&'a str>,
+        pub foot: bool,
+    }
     pub struct MenuButtonState {
         pub selected: bool,
         pub original: bool,
@@ -137,7 +169,7 @@ calls! {
             let Some(first) = letters.next() else {
                 return String::new();
             };
-            [Some(first), letters.last()].into_iter().flatten().map(|b| b.to_ascii_uppercase() as char).collect()
+            [Some(first), letters.next_back()].into_iter().flatten().map(|b| b.to_ascii_uppercase() as char).collect()
         }
         pub fn menu_press(primary: bool, elapsed: i64) -> bool {
             elapsed <= if primary { 850_000 } else { 2_000_000 }
@@ -196,16 +228,8 @@ calls! {
         pub fn page_thread_outgoing(threads: Vec<Option<String>>, root: &str) -> Vec<u32> {
             threads.into_iter().enumerate().filter_map(|(i, id)| (id.as_deref() == Some(root)).then_some(i as u32)).collect()
         }
-        pub fn page_thread(
-            previous: u32,
-            going: u32,
-            replies: u32,
-            last: Option<&str>,
-            me: &str,
-            editing: Option<&str>,
-            ids: Vec<&str>,
-            foot: bool,
-        ) -> PageThread {
+        pub fn page_thread(input: PageThreadInput) -> PageThread {
+            let PageThreadInput { previous, going, replies, last, me, editing, ids, foot } = input;
             let count = going.saturating_add(replies);
             PageThread {
                 count,
@@ -281,16 +305,8 @@ calls! {
         pub fn page_timers() -> PageTimers {
             PageTimers { welcome: 600, hold: 450, slow: crate::time::SECOND, play: 3000, skip: 700, stage: 2500 }
         }
-        pub fn page_intro(
-            returning: bool,
-            started: bool,
-            ended: bool,
-            phone: bool,
-            locked: bool,
-            calling: bool,
-            current: bool,
-            resumed: bool,
-        ) -> PageIntro {
+        pub fn page_intro(input: PageIntroInput) -> PageIntro {
+            let PageIntroInput { returning, started, ended, phone, locked, calling, current, resumed } = input;
             if !returning || !started || ended || phone {
                 PageIntro::Next
             } else if locked || calling || !current || !resumed {
@@ -310,18 +326,8 @@ calls! {
             let escaped = slash && text.starts_with("//");
             PageInput { command: slash && !escaped, escaped, blank: units::trim(text).is_empty() }
         }
-        pub fn page_composer(
-            text: &str,
-            editing: bool,
-            files: bool,
-            picked: bool,
-            waiting: bool,
-            command: bool,
-            later: bool,
-            polls: bool,
-            pick: bool,
-            images: bool,
-        ) -> PageComposer {
+        pub fn page_composer(input: PageComposerInput) -> PageComposer {
+            let PageComposerInput { text, editing, files, picked, waiting, command, later, polls, pick, images } = input;
             let words = !units::trim(text).is_empty();
             let send = if editing { words || files } else { (words || picked) && (!waiting || command) };
             PageComposer { send, later: later && words, something: !text.is_empty() || picked, menu: polls || pick && images }

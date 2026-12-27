@@ -5,6 +5,19 @@ use crate::{calls, wire};
 use std::{cmp::Reverse, collections::HashMap};
 
 wire! {
+    pub struct TileControlsInput {
+        pub stacked: bool,
+        pub rtl: bool,
+        pub index: i64,
+        pub count: i64,
+        pub x: i64,
+        pub y: i64,
+        pub width: i64,
+        pub height: i64,
+        pub min_width: i64,
+        pub min_height: i64,
+        pub max_height: i64,
+    }
     pub struct TileReference {
         pub version: String,
         pub provider: String,
@@ -159,19 +172,8 @@ calls! {
             }
             .into()
         }
-        pub fn tile_controls(
-            stacked: bool,
-            rtl: bool,
-            index: i64,
-            count: i64,
-            x: i64,
-            y: i64,
-            width: i64,
-            height: i64,
-            min_width: i64,
-            min_height: i64,
-            max_height: i64,
-        ) -> TileControls {
+        pub fn tile_controls(input: TileControlsInput) -> TileControls {
+            let TileControlsInput { stacked, rtl, index, count, x, y, width, height, min_width, min_height, max_height } = input;
             let end = x.saturating_add(width);
             TileControls {
                 up: if stacked { index > 0 } else { y > 0 },
@@ -245,7 +247,19 @@ mod tests {
         for stacked in [true, false] {
             for rtl in [true, false] {
                 for x in [0, 8] {
-                    let c = tile_controls(stacked, rtl, 0, 1, x, x, 4, 2, 3, 2, 3);
+                    let c = tile_controls(TileControlsInput {
+                        stacked,
+                        rtl,
+                        index: 0,
+                        count: 1,
+                        x,
+                        y: x,
+                        width: 4,
+                        height: 2,
+                        min_width: 3,
+                        min_height: 2,
+                        max_height: 3,
+                    });
                     assert!(c.taller && !c.shorter);
                     actions.push([c.up, c.down, c.left, c.right, c.wider, c.narrower]);
                 }

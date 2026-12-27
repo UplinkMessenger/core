@@ -14,19 +14,19 @@ fn mentions_keep_the_first_position_and_best_install() {
     let known = [("a", "riley"), ("b", "riley"), ("c", "mine"), ("e", "same"), ("f", "same"), ("g", "same")]
         .map(|(id, user)| GatheringInstall { id: id.into(), username: Some(user.into()), here: id == "b" })
         .to_vec();
-    let people = gathering_mentions(
-        "me",
-        Some("mine"),
-        ["me", "a", "d", "b", "ban", "c", "agent"].map(String::from).to_vec(),
+    let people = gathering_mentions(GatheringMentionsInput {
+        me: "me",
+        username: Some("mine"),
+        members: ["me", "a", "d", "b", "ban", "c", "agent"].map(String::from).to_vec(),
         writers,
-        vec!["z".into(), "".into()],
-        vec!["ban".into()],
-        known,
-        vec![
+        circle: vec!["z".into(), "".into()],
+        banned: vec!["ban".into()],
+        installs: known,
+        assistants: vec![
             GatheringAssistant { id: "agent".into(), answers: true, allowed: true },
             GatheringAssistant { id: "hidden".into(), answers: true, allowed: false },
         ],
-    );
+    });
     let rows: Vec<_> = people.iter().map(|p| json!([p.id, p.here, p.last, p.written])).collect();
     assert_eq!(answers()["mentions"], json!(rows));
     assert_eq!(people.last().unwrap().assistant, Some(0));

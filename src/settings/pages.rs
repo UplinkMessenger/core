@@ -313,8 +313,8 @@ calls! {
             let mut linked=Vec::new();
             for (area,home) in [(Developer,"developer"),(Calls,"calls"),(Presence,"presence"),(Messages,"messages"),(Safety,"safety"),(Storage,"storage")]{
                 for id in plugin_pages(area){
-                    if let Some(&i)=positions.get(id.as_str()){
-                        if homes.insert(id,home).is_none(){linked.push(i);}
+                    if let Some(&i) = positions.get(id.as_str()) && homes.insert(id, home).is_none() {
+                        linked.push(i);
                     }
                 }
             }

@@ -23,6 +23,16 @@ names! {
 }
 
 wire! {
+    pub struct WalletDisplayInput {
+        pub chains: Vec<i64>,
+        pub deposit: Option<i64>,
+        pub own: bool,
+        pub loaded: bool,
+        pub on_chain: bool,
+        pub spends: bool,
+        pub locked: i64,
+        pub waiting: i64,
+    }
     pub struct WalletDisplay {
         pub chains:Vec<i64>,
         pub coins:Vec<String>,
@@ -158,7 +168,8 @@ wire! {
 calls! {
     now {
         /// The balances tab keeps Stardust separate. Until the selected wallet is read, use the built-in network.
-        pub fn wallet_display(chains:Vec<i64>,deposit:Option<i64>,own:bool,loaded:bool,on_chain:bool,spends:bool,locked:i64,waiting:i64)->WalletDisplay{
+        pub fn wallet_display(input: WalletDisplayInput) -> WalletDisplay {
+            let WalletDisplayInput { chains, deposit, own, loaded, on_chain, spends, locked, waiting } = input;
             let page=wallet_page(WalletPageInput{chains,theirs:None,coins:vec![],chosen:None,requested:None,deposit,own,loaded,on_chain,spends});
             let own=own||!loaded;
             let assets=if own{&super::chain::BUILT_IN[..]}else{&super::chain::CONNECTED[..]};
@@ -495,7 +506,16 @@ mod panel_tests {
             let bit = |n: i64| r[1].int().unwrap() & n != 0;
             let answer = match r[0].str().unwrap() {
                 "overview" => {
-                    let page = wallet_display(vec![if bit(1) { 10143 } else { 143 }], None, bit(1), bit(2), bit(4), bit(8), 0, 0);
+                    let page = wallet_display(WalletDisplayInput {
+                        chains: vec![if bit(1) { 10143 } else { 143 }],
+                        deposit: None,
+                        own: bit(1),
+                        loaded: bit(2),
+                        on_chain: bit(4),
+                        spends: bit(8),
+                        locked: 0,
+                        waiting: 0,
+                    });
                     json!([page.test, page.moves, page.chains[0], stardust_linkable(bit(1), bit(16), bit(32)), page.coins])
                 }
                 "stardust" => {

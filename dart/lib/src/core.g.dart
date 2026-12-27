@@ -2,7 +2,7 @@
 // ignore_for_file: type=lint
 part of '../uplink_core.dart';
 
-const _contract = 0x39170804;
+const _contract = 0xbc93b624;
 
 enum AccessPrice { free, once, period }
 
@@ -1027,6 +1027,33 @@ typedef AuthorProbe = ({
   bool clearOffline,
 });
 AuthorProbe _readAuthorProbe(In i) => (version: i.text(), clearRefusal: i.flag(), clearOffline: i.flag());
+
+typedef AuthorProbeInput = ({
+  bool loaded,
+  bool identity,
+  bool other,
+  String value,
+  String? previous,
+  String hash,
+  String? checkedHash,
+  String? refusal,
+  bool incomplete,
+  bool clean,
+  bool force,
+});
+void _putAuthorProbeInput(Out o, AuthorProbeInput v) {
+  o.flag(v.loaded);
+  o.flag(v.identity);
+  o.flag(v.other);
+  o.text(v.value);
+  o.maybe(v.previous, (v) => o.text(v));
+  o.text(v.hash);
+  o.maybe(v.checkedHash, (v) => o.text(v));
+  o.maybe(v.refusal, (v) => o.text(v));
+  o.flag(v.incomplete);
+  o.flag(v.clean);
+  o.flag(v.force);
+}
 
 typedef AuthorSections = ({
   int? first,
@@ -4901,6 +4928,39 @@ typedef ControlsPerson = ({
 });
 ControlsPerson _readControlsPerson(In i) => (gone: i.flag(), add: i.flag(), pin: i.flag(), moveToStage: i.flag(), moderatorMute: i.flag(), camera: i.flag());
 
+typedef ControlsPersonInput = ({
+  bool me,
+  bool present,
+  bool username,
+  String? state,
+  bool pinnable,
+  bool pinned,
+  bool stage,
+  bool manage,
+  bool outranks,
+  bool muted,
+  bool mayMute,
+  bool video,
+  bool screen,
+  bool camera,
+});
+void _putControlsPersonInput(Out o, ControlsPersonInput v) {
+  o.flag(v.me);
+  o.flag(v.present);
+  o.flag(v.username);
+  o.maybe(v.state, (v) => o.text(v));
+  o.flag(v.pinnable);
+  o.flag(v.pinned);
+  o.flag(v.stage);
+  o.flag(v.manage);
+  o.flag(v.outranks);
+  o.flag(v.muted);
+  o.flag(v.mayMute);
+  o.flag(v.video);
+  o.flag(v.screen);
+  o.flag(v.camera);
+}
+
 typedef ControlsPicture = ({
   String key,
   String id,
@@ -4924,6 +4984,27 @@ typedef ControlsRecording = ({
   String file,
 });
 ControlsRecording _readControlsRecording(In i) => (first: i.flag(), mixer: i.flag(), read: i.flag(), transcribe: i.flag(), send: i.flag(), sendWords: i.flag(), file: i.text());
+
+typedef ControlsRecordingInput = ({
+  String space,
+  String iso,
+  bool video,
+  int people,
+  bool words,
+  bool scribe,
+  bool working,
+  bool writable,
+});
+void _putControlsRecordingInput(Out o, ControlsRecordingInput v) {
+  o.text(v.space);
+  o.text(v.iso);
+  o.flag(v.video);
+  o.u32(v.people);
+  o.flag(v.words);
+  o.flag(v.scribe);
+  o.flag(v.working);
+  o.flag(v.writable);
+}
 
 typedef ControlsSpeakers = ({
   List<String> ids,
@@ -9365,6 +9446,27 @@ typedef GatheringMention = ({
   int? assistant,
 });
 GatheringMention _readGatheringMention(In i) => (id: i.text(), username: i.maybe(() => i.text()), here: i.flag(), last: i.i64(), written: i.maybe(() => i.text()), assistant: i.maybe(() => i.u32()));
+
+typedef GatheringMentionsInput = ({
+  String me,
+  String? username,
+  List<String> members,
+  List<GatheringWriter> writers,
+  List<String> circle,
+  List<String> banned,
+  List<GatheringInstall> installs,
+  List<GatheringAssistant> assistants,
+});
+void _putGatheringMentionsInput(Out o, GatheringMentionsInput v) {
+  o.text(v.me);
+  o.maybe(v.username, (v) => o.text(v));
+  o.list(v.members, (v) => o.text(v));
+  o.list(v.writers, (v) => _putGatheringWriter(o, v));
+  o.list(v.circle, (v) => o.text(v));
+  o.list(v.banned, (v) => o.text(v));
+  o.list(v.installs, (v) => _putGatheringInstall(o, v));
+  o.list(v.assistants, (v) => _putGatheringAssistant(o, v));
+}
 
 typedef GatheringName = ({
   String id,
@@ -18556,6 +18658,31 @@ typedef PageComposer = ({
 });
 PageComposer _readPageComposer(In i) => (send: i.flag(), later: i.flag(), something: i.flag(), menu: i.flag());
 
+typedef PageComposerInput = ({
+  String text,
+  bool editing,
+  bool files,
+  bool picked,
+  bool waiting,
+  bool command,
+  bool later,
+  bool polls,
+  bool pick,
+  bool images,
+});
+void _putPageComposerInput(Out o, PageComposerInput v) {
+  o.text(v.text);
+  o.flag(v.editing);
+  o.flag(v.files);
+  o.flag(v.picked);
+  o.flag(v.waiting);
+  o.flag(v.command);
+  o.flag(v.later);
+  o.flag(v.polls);
+  o.flag(v.pick);
+  o.flag(v.images);
+}
+
 typedef PageFloorItem = ({
   int index,
   String from,
@@ -18588,6 +18715,27 @@ typedef PageInput = ({
 PageInput _readPageInput(In i) => (command: i.flag(), escaped: i.flag(), blank: i.flag());
 
 enum PageIntro { next, stop, show }
+
+typedef PageIntroInput = ({
+  bool returning,
+  bool started,
+  bool ended,
+  bool phone,
+  bool locked,
+  bool calling,
+  bool current,
+  bool resumed,
+});
+void _putPageIntroInput(Out o, PageIntroInput v) {
+  o.flag(v.returning);
+  o.flag(v.started);
+  o.flag(v.ended);
+  o.flag(v.phone);
+  o.flag(v.locked);
+  o.flag(v.calling);
+  o.flag(v.current);
+  o.flag(v.resumed);
+}
 
 enum PageLock { free, ask, wait, steal, held, failed }
 
@@ -18690,6 +18838,27 @@ typedef PageThread = ({
   bool stopEditing,
 });
 PageThread _readPageThread(In i) => (count: i.u32(), follow: i.flag(), stopEditing: i.flag());
+
+typedef PageThreadInput = ({
+  int previous,
+  int going,
+  int replies,
+  String? last,
+  String me,
+  String? editing,
+  List<String> ids,
+  bool foot,
+});
+void _putPageThreadInput(Out o, PageThreadInput v) {
+  o.u32(v.previous);
+  o.u32(v.going);
+  o.u32(v.replies);
+  o.maybe(v.last, (v) => o.text(v));
+  o.text(v.me);
+  o.maybe(v.editing, (v) => o.text(v));
+  o.list(v.ids, (v) => o.text(v));
+  o.flag(v.foot);
+}
 
 typedef PageTimers = ({
   int welcome,
@@ -25822,6 +25991,27 @@ typedef ScreenAssistantAccess = ({
 });
 ScreenAssistantAccess _readScreenAssistantAccess(In i) => (read: i.flag(), edit: i.flag(), fixes: i.flag());
 
+typedef ScreenAssistantAccessInput = ({
+  bool read,
+  String? answerer,
+  String? me,
+  bool edit,
+  bool web,
+  bool here,
+  bool computer,
+  String owner,
+});
+void _putScreenAssistantAccessInput(Out o, ScreenAssistantAccessInput v) {
+  o.flag(v.read);
+  o.maybe(v.answerer, (v) => o.text(v));
+  o.maybe(v.me, (v) => o.text(v));
+  o.flag(v.edit);
+  o.flag(v.web);
+  o.flag(v.here);
+  o.flag(v.computer);
+  o.text(v.owner);
+}
+
 typedef ScreenBackground = ({
   bool canSync,
   String key,
@@ -25918,6 +26108,29 @@ typedef ScreenCardButtons = ({
   bool known,
 });
 ScreenCardButtons _readScreenCardButtons(In i) => (primary: i.text(), friend: i.flag(), enlarge: i.flag(), report: i.flag(), block: i.flag(), unblock: i.flag(), copy: i.flag(), chat: i.flag(), links: i.flag(), vouch: i.flag(), known: i.flag());
+
+typedef ScreenCardInput = ({
+  String id,
+  String? user,
+  String name,
+  String? owner,
+  String? roomOwner,
+  ScreenCardPerson mine,
+  ScreenCardPerson? buddy,
+  ScreenCardPerson? present,
+  String? previous,
+});
+void _putScreenCardInput(Out o, ScreenCardInput v) {
+  o.text(v.id);
+  o.maybe(v.user, (v) => o.text(v));
+  o.text(v.name);
+  o.maybe(v.owner, (v) => o.text(v));
+  o.maybe(v.roomOwner, (v) => o.text(v));
+  _putScreenCardPerson(o, v.mine);
+  o.maybe(v.buddy, (v) => _putScreenCardPerson(o, v));
+  o.maybe(v.present, (v) => _putScreenCardPerson(o, v));
+  o.maybe(v.previous, (v) => o.text(v));
+}
 
 typedef ScreenCardLink = ({
   String key,
@@ -31344,6 +31557,33 @@ typedef TileControls = ({
 });
 TileControls _readTileControls(In i) => (up: i.flag(), down: i.flag(), left: i.flag(), right: i.flag(), wider: i.flag(), narrower: i.flag(), taller: i.flag(), shorter: i.flag());
 
+typedef TileControlsInput = ({
+  bool stacked,
+  bool rtl,
+  int index,
+  int count,
+  int x,
+  int y,
+  int width,
+  int height,
+  int minWidth,
+  int minHeight,
+  int maxHeight,
+});
+void _putTileControlsInput(Out o, TileControlsInput v) {
+  o.flag(v.stacked);
+  o.flag(v.rtl);
+  o.i64(v.index);
+  o.i64(v.count);
+  o.i64(v.x);
+  o.i64(v.y);
+  o.i64(v.width);
+  o.i64(v.height);
+  o.i64(v.minWidth);
+  o.i64(v.minHeight);
+  o.i64(v.maxHeight);
+}
+
 typedef TileDrafts = ({
   bool local,
   bool stored,
@@ -33150,6 +33390,27 @@ typedef WalletDisplay = ({
   int locked,
 });
 WalletDisplay _readWalletDisplay(In i) => (chains: i.i64s(), coins: i.list(() => i.text()), deposit: i.maybe(() => i.i64()), test: i.flag(), own: i.flag(), moves: i.flag(), locked: i.i64());
+
+typedef WalletDisplayInput = ({
+  List<int> chains,
+  int? deposit,
+  bool own,
+  bool loaded,
+  bool onChain,
+  bool spends,
+  int locked,
+  int waiting,
+});
+void _putWalletDisplayInput(Out o, WalletDisplayInput v) {
+  o.i64s(v.chains);
+  o.maybe(v.deposit, (v) => o.i64(v));
+  o.flag(v.own);
+  o.flag(v.loaded);
+  o.flag(v.onChain);
+  o.flag(v.spends);
+  o.i64(v.locked);
+  o.i64(v.waiting);
+}
 
 typedef WalletFailure = ({
   bool unsure,
@@ -37578,17 +37839,7 @@ int? screenPersonIndex(List<String> ids, String id) => _door.call(573, (o) {
 
 String? screenCardUsername(String user) => _door.call(574, (o) => o.text(user), (i) => i.maybe(() => i.text()));
 
-ScreenCard screenCard({required String id, String? user, required String name, String? owner, String? roomOwner, required ScreenCardPerson mine, ScreenCardPerson? buddy, ScreenCardPerson? present, String? previous}) => _door.call(575, (o) {
-      o.text(id);
-      o.maybe(user, (v) => o.text(v));
-      o.text(name);
-      o.maybe(owner, (v) => o.text(v));
-      o.maybe(roomOwner, (v) => o.text(v));
-      _putScreenCardPerson(o, mine);
-      o.maybe(buddy, (v) => _putScreenCardPerson(o, v));
-      o.maybe(present, (v) => _putScreenCardPerson(o, v));
-      o.maybe(previous, (v) => o.text(v));
-    }, (i) => _readScreenCard(i));
+ScreenCard screenCard(ScreenCardInput input) => _door.call(575, (o) => _putScreenCardInput(o, input), (i) => _readScreenCard(i));
 
 String? screenPresence({required bool busy, required bool away, required bool online, required bool blocked, required bool present}) => _door.call(576, (o) {
       o.flag(busy);
@@ -38000,16 +38251,7 @@ ScreenBlocked screenBlocked({required List<ScreenAccountSource> sources, require
       o.flag(numbers);
     }, (i) => _readScreenBlocked(i));
 
-ScreenAssistantAccess screenAssistantAccess({required bool read, String? answerer, String? me, required bool edit, required bool web, required bool here, required bool computer, required String owner}) => _door.call(649, (o) {
-      o.flag(read);
-      o.maybe(answerer, (v) => o.text(v));
-      o.maybe(me, (v) => o.text(v));
-      o.flag(edit);
-      o.flag(web);
-      o.flag(here);
-      o.flag(computer);
-      o.text(owner);
-    }, (i) => _readScreenAssistantAccess(i));
+ScreenAssistantAccess screenAssistantAccess(ScreenAssistantAccessInput input) => _door.call(649, (o) => _putScreenAssistantAccessInput(o, input), (i) => _readScreenAssistantAccess(i));
 
 /// The value of a key stays on the device. The controls need only
 /// whether the user typed anything and whether the form is busy.
@@ -40911,16 +41153,7 @@ List<int> pageThreadOutgoing(List<String?> threads, String root) => _door.call(1
       o.text(root);
     }, (i) => i.u32s());
 
-PageThread pageThread({required int previous, required int going, required int replies, String? last, required String me, String? editing, required List<String> ids, required bool foot}) => _door.call(1271, (o) {
-      o.u32(previous);
-      o.u32(going);
-      o.u32(replies);
-      o.maybe(last, (v) => o.text(v));
-      o.text(me);
-      o.maybe(editing, (v) => o.text(v));
-      o.list(ids, (v) => o.text(v));
-      o.flag(foot);
-    }, (i) => _readPageThread(i));
+PageThread pageThread(PageThreadInput input) => _door.call(1271, (o) => _putPageThreadInput(o, input), (i) => _readPageThread(i));
 
 int? pageItem(List<String> ids, String? wanted) => _door.call(1272, (o) {
       o.list(ids, (v) => o.text(v));
@@ -40996,16 +41229,7 @@ bool pageCallVisible({required bool session, required bool hangout, required boo
 
 PageTimers pageTimers() => _door.call(1285, (o) {}, (i) => _readPageTimers(i));
 
-PageIntro pageIntro({required bool returning, required bool started, required bool ended, required bool phone, required bool locked, required bool calling, required bool current, required bool resumed}) => _door.call(1286, (o) {
-      o.flag(returning);
-      o.flag(started);
-      o.flag(ended);
-      o.flag(phone);
-      o.flag(locked);
-      o.flag(calling);
-      o.flag(current);
-      o.flag(resumed);
-    }, (i) => PageIntro.values[i.u8()]);
+PageIntro pageIntro(PageIntroInput input) => _door.call(1286, (o) => _putPageIntroInput(o, input), (i) => PageIntro.values[i.u8()]);
 
 bool pageReturning(bool signed, bool seen) => _door.call(1287, (o) {
       o.flag(signed);
@@ -41026,18 +41250,7 @@ PageInput pageInput({required String text, required bool editing, required bool 
       o.flag(blend);
     }, (i) => _readPageInput(i));
 
-PageComposer pageComposer({required String text, required bool editing, required bool files, required bool picked, required bool waiting, required bool command, required bool later, required bool polls, required bool pick, required bool images}) => _door.call(1290, (o) {
-      o.text(text);
-      o.flag(editing);
-      o.flag(files);
-      o.flag(picked);
-      o.flag(waiting);
-      o.flag(command);
-      o.flag(later);
-      o.flag(polls);
-      o.flag(pick);
-      o.flag(images);
-    }, (i) => _readPageComposer(i));
+PageComposer pageComposer(PageComposerInput input) => _door.call(1290, (o) => _putPageComposerInput(o, input), (i) => _readPageComposer(i));
 
 PageMessage pageMessage({required bool edit, required bool editor, required bool remove, required bool remover, required bool inThread, required bool root, required bool write}) => _door.call(1291, (o) {
       o.flag(edit);
@@ -43868,16 +44081,7 @@ bool spaceReviewApprove({required bool acting, required bool canReview, required
 
 /// Preserve each identity's first slot. A present install beats a newer
 /// absent one, and an exact tie never displaces an existing candidate.
-List<GatheringMention> gatheringMentions({required String me, String? username, required List<String> members, required List<GatheringWriter> writers, required List<String> circle, required List<String> banned, required List<GatheringInstall> installs, required List<GatheringAssistant> assistants}) => _door.call(1941, (o) {
-      o.text(me);
-      o.maybe(username, (v) => o.text(v));
-      o.list(members, (v) => o.text(v));
-      o.list(writers, (v) => _putGatheringWriter(o, v));
-      o.list(circle, (v) => o.text(v));
-      o.list(banned, (v) => o.text(v));
-      o.list(installs, (v) => _putGatheringInstall(o, v));
-      o.list(assistants, (v) => _putGatheringAssistant(o, v));
-    }, (i) => i.list(() => _readGatheringMention(i)));
+List<GatheringMention> gatheringMentions(GatheringMentionsInput input) => _door.call(1941, (o) => _putGatheringMentionsInput(o, input), (i) => i.list(() => _readGatheringMention(i)));
 
 List<GatheringPerson> gatheringPeople({required String me, String? otherMe, required bool call, required bool joined, required List<String> voice, required List<GatheringPerson> present}) => _door.call(1942, (o) {
       o.text(me);
@@ -45616,16 +45820,7 @@ bool controlsSameRequest({String? destination, String? current, required bool vi
       o.flag(now);
     }, (i) => i.flag());
 
-ControlsRecording controlsRecording({required String space, required String iso, required bool video, required int people, required bool words, required bool scribe, required bool working, required bool writable}) => _door.call(2374, (o) {
-      o.text(space);
-      o.text(iso);
-      o.flag(video);
-      o.u32(people);
-      o.flag(words);
-      o.flag(scribe);
-      o.flag(working);
-      o.flag(writable);
-    }, (i) => _readControlsRecording(i));
+ControlsRecording controlsRecording(ControlsRecordingInput input) => _door.call(2374, (o) => _putControlsRecordingInput(o, input), (i) => _readControlsRecording(i));
 
 bool controlsBanner({required bool own, required bool others, required bool finishing}) => _door.call(2375, (o) {
       o.flag(own);
@@ -45649,22 +45844,7 @@ bool controlsNoise({required bool browser, required String mode, required bool a
       o.flag(available);
     }, (i) => i.flag());
 
-ControlsPerson controlsPerson({required bool me, required bool present, required bool username, String? state, required bool pinnable, required bool pinned, required bool stage, required bool manage, required bool outranks, required bool muted, required bool mayMute, required bool video, required bool screen, required bool camera}) => _door.call(2379, (o) {
-      o.flag(me);
-      o.flag(present);
-      o.flag(username);
-      o.maybe(state, (v) => o.text(v));
-      o.flag(pinnable);
-      o.flag(pinned);
-      o.flag(stage);
-      o.flag(manage);
-      o.flag(outranks);
-      o.flag(muted);
-      o.flag(mayMute);
-      o.flag(video);
-      o.flag(screen);
-      o.flag(camera);
-    }, (i) => _readControlsPerson(i));
+ControlsPerson controlsPerson(ControlsPersonInput input) => _door.call(2379, (o) => _putControlsPersonInput(o, input), (i) => _readControlsPerson(i));
 
 bool floorCanAddGroup(int count) => _door.call(2380, (o) => o.u32(count), (i) => i.flag());
 
@@ -50466,16 +50646,7 @@ String? shopNewLevels({required String worn, required String choices, required L
     }, (i) => i.maybe(() => i.text()));
 
 /// The balances tab keeps Stardust separate. Until the selected wallet is read, use the built-in network.
-WalletDisplay walletDisplay({required List<int> chains, int? deposit, required bool own, required bool loaded, required bool onChain, required bool spends, required int locked, required int waiting}) => _door.call(3688, (o) {
-      o.i64s(chains);
-      o.maybe(deposit, (v) => o.i64(v));
-      o.flag(own);
-      o.flag(loaded);
-      o.flag(onChain);
-      o.flag(spends);
-      o.i64(locked);
-      o.i64(waiting);
-    }, (i) => _readWalletDisplay(i));
+WalletDisplay walletDisplay(WalletDisplayInput input) => _door.call(3688, (o) => _putWalletDisplayInput(o, input), (i) => _readWalletDisplay(i));
 
 List<String> walletCoinsOn(List<String> coins, int chain) => _door.call(3689, (o) {
       o.list(coins, (v) => o.text(v));
@@ -54442,19 +54613,7 @@ String? marketModel(MarketModel kind, String raw) => _door.call(4841, (o) {
 
 MarketCounts marketCounts(String raw) => _door.call(4842, (o) => o.text(raw), (i) => _readMarketCounts(i));
 
-AuthorProbe? authorProbe({required bool loaded, required bool identity, required bool other, required String value, String? previous, required String hash, String? checkedHash, String? refusal, required bool incomplete, required bool clean, required bool force}) => _door.call(4843, (o) {
-      o.flag(loaded);
-      o.flag(identity);
-      o.flag(other);
-      o.text(value);
-      o.maybe(previous, (v) => o.text(v));
-      o.text(hash);
-      o.maybe(checkedHash, (v) => o.text(v));
-      o.maybe(refusal, (v) => o.text(v));
-      o.flag(incomplete);
-      o.flag(clean);
-      o.flag(force);
-    }, (i) => i.maybe(() => _readAuthorProbe(i)));
+AuthorProbe? authorProbe(AuthorProbeInput input) => _door.call(4843, (o) => _putAuthorProbeInput(o, input), (i) => i.maybe(() => _readAuthorProbe(i)));
 
 /// An unjudged form is checked again once it is clean. A service outage
 /// cannot prevent a full submission. Daily quota refusals still stand.
@@ -55084,19 +55243,7 @@ String tileSummarySource({String? task, required bool thinking, required bool vi
       o.flag(running);
     }, (i) => i.text());
 
-TileControls tileControls({required bool stacked, required bool rtl, required int index, required int count, required int x, required int y, required int width, required int height, required int minWidth, required int minHeight, required int maxHeight}) => _door.call(4971, (o) {
-      o.flag(stacked);
-      o.flag(rtl);
-      o.i64(index);
-      o.i64(count);
-      o.i64(x);
-      o.i64(y);
-      o.i64(width);
-      o.i64(height);
-      o.i64(minWidth);
-      o.i64(minHeight);
-      o.i64(maxHeight);
-    }, (i) => _readTileControls(i));
+TileControls tileControls(TileControlsInput input) => _door.call(4971, (o) => _putTileControlsInput(o, input), (i) => _readTileControls(i));
 
 DashboardSelection tileSelect({required DashboardSelection selection, required TileAction action, String? source, String? picked, bool? missed, required bool unread, required List<String> parts}) => _door.call(4972, (o) {
       _putDashboardSelection(o, selection);

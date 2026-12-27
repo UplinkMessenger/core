@@ -65,7 +65,7 @@ wire! {
 
 impl LiveRoom {
     pub(super) fn allowed(&self) -> bool {
-        !self.archived && !self.hidden && !(self.blend && self.outside)
+        !(self.archived || self.hidden || self.blend && self.outside)
     }
 }
 

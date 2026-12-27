@@ -7,6 +7,17 @@ use crate::{calls, wire};
 use std::collections::HashSet;
 
 wire! {
+    pub struct ScreenCardInput<'a> {
+        pub id: &'a str,
+        pub user: Option<&'a str>,
+        pub name: &'a str,
+        pub owner: Option<&'a str>,
+        pub room_owner: Option<&'a str>,
+        pub mine: ScreenCardPerson,
+        pub buddy: Option<ScreenCardPerson>,
+        pub present: Option<ScreenCardPerson>,
+        pub previous: Option<&'a str>,
+    }
     pub struct ScreenMention {pub name:String,pub id:String,pub username:String}
     pub struct ScreenAddress {pub network:String,pub id:String,pub merged:bool}
     pub struct ScreenCardPerson {pub id:String,pub name:String,pub username:Option<String>,pub status:String,pub dressed:bool}
@@ -96,8 +107,8 @@ calls! {
             let raw=user.strip_prefix('@').unwrap_or(user);
             (!raw.is_empty()).then(||handle_tidy(raw))
         }
-        pub fn screen_card(id:&str,user:Option<&str>,name:&str,owner:Option<&str>,room_owner:Option<&str>,mine:ScreenCardPerson,
-            buddy:Option<ScreenCardPerson>,present:Option<ScreenCardPerson>,previous:Option<&str>)->ScreenCard{
+        pub fn screen_card(input: ScreenCardInput) -> ScreenCard {
+            let ScreenCardInput { id, user, name, owner, room_owner, mine, buddy, present, previous } = input;
             let me=!id.is_empty()&&(owner==Some(id)||room_owner==Some(id))||user.is_some()&&user==mine.username.as_deref();
             let id_value=if id.is_empty(){buddy.as_ref().map_or("",|b|b.id.as_str())}else{id};
             let username=buddy.as_ref().and_then(|p|p.username.as_deref()).or_else(||present.as_ref().and_then(|p|p.username.as_deref()))

@@ -156,7 +156,7 @@ calls! {
             senders.into_iter().find(|s|s.mine&&!s.id.is_empty()).map(|s|s.id).unwrap_or_default()
         }
         pub fn panel_mention_delay(prefix:&str)->Option<u32> {
-            (prefix.matches('`').count()%2==0).then_some(180)
+            (prefix.matches('`').count().is_multiple_of(2)).then_some(180)
         }
         pub fn panel_channel_mention(network:&str,chat:&str,member:bool,archived:bool,thread:bool)->Option<String> {
             if !member||archived||thread {return None;}

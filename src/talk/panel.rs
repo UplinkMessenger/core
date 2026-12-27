@@ -4,6 +4,32 @@ use crate::{calls, wire};
 use std::collections::{HashMap, HashSet};
 
 wire! {
+    pub struct ControlsPersonInput<'a> {
+        pub me: bool,
+        pub present: bool,
+        pub username: bool,
+        pub state: Option<&'a str>,
+        pub pinnable: bool,
+        pub pinned: bool,
+        pub stage: bool,
+        pub manage: bool,
+        pub outranks: bool,
+        pub muted: bool,
+        pub may_mute: bool,
+        pub video: bool,
+        pub screen: bool,
+        pub camera: bool,
+    }
+    pub struct ControlsRecordingInput<'a> {
+        pub space: &'a str,
+        pub iso: &'a str,
+        pub video: bool,
+        pub people: u32,
+        pub words: bool,
+        pub scribe: bool,
+        pub working: bool,
+        pub writable: bool,
+    }
     pub struct ControlsTiming {
         pub sample: i64,
         pub readings: u32,
@@ -155,16 +181,8 @@ calls! {
         pub fn controls_same_request(destination: Option<&str>, current: Option<&str>, video: bool, now: bool) -> bool {
             destination == current && video == now
         }
-        pub fn controls_recording(
-            space: &str,
-            iso: &str,
-            video: bool,
-            people: u32,
-            words: bool,
-            scribe: bool,
-            working: bool,
-            writable: bool,
-        ) -> ControlsRecording {
+        pub fn controls_recording(input: ControlsRecordingInput) -> ControlsRecording {
+            let ControlsRecordingInput { space, iso, video, people, words, scribe, working, writable } = input;
             let date = iso.chars().take(16).collect::<String>().replace(':', ".");
             let label = if space.is_empty() { String::new() } else { format!("{space} ") };
             ControlsRecording {
@@ -189,22 +207,8 @@ calls! {
         pub fn controls_noise(browser: bool, mode: &str, available: bool) -> bool {
             if browser { matches!(mode, "off" | "webrtc") } else { mode != "deepfilter" || available }
         }
-        pub fn controls_person(
-            me: bool,
-            present: bool,
-            username: bool,
-            state: Option<&str>,
-            pinnable: bool,
-            pinned: bool,
-            stage: bool,
-            manage: bool,
-            outranks: bool,
-            muted: bool,
-            may_mute: bool,
-            video: bool,
-            screen: bool,
-            camera: bool,
-        ) -> ControlsPerson {
+        pub fn controls_person(input: ControlsPersonInput) -> ControlsPerson {
+            let ControlsPersonInput { me, present, username, state, pinnable, pinned, stage, manage, outranks, muted, may_mute, video, screen, camera } = input;
             ControlsPerson {
                 gone: !me && !present,
                 add: username && state != Some("yes"),

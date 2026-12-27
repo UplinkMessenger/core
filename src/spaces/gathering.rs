@@ -12,6 +12,16 @@ names! {
 }
 
 wire! {
+    pub struct GatheringMentionsInput<'a> {
+        pub me: &'a str,
+        pub username: Option<&'a str>,
+        pub members: Vec<String>,
+        pub writers: Vec<GatheringWriter>,
+        pub circle: Vec<String>,
+        pub banned: Vec<String>,
+        pub installs: Vec<GatheringInstall>,
+        pub assistants: Vec<GatheringAssistant>,
+    }
     pub struct GatheringFeed {
         pub welcome: bool,
         pub system: bool,
@@ -93,16 +103,8 @@ calls! {
     now {
         /// Preserve each identity's first slot. A present install beats a newer
         /// absent one, and an exact tie never displaces an existing candidate.
-        pub fn gathering_mentions(
-            me: &str,
-            username: Option<&str>,
-            members: Vec<String>,
-            writers: Vec<GatheringWriter>,
-            circle: Vec<String>,
-            banned: Vec<String>,
-            installs: Vec<GatheringInstall>,
-            assistants: Vec<GatheringAssistant>,
-        ) -> Vec<GatheringMention> {
+        pub fn gathering_mentions(input: GatheringMentionsInput) -> Vec<GatheringMention> {
+            let GatheringMentionsInput { me, username, members, writers, circle, banned, installs, assistants } = input;
             let mut ids = members;
             let mut last = HashMap::new();
             let mut written = HashMap::new();

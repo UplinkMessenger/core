@@ -38,7 +38,16 @@ fn spaces_and_thread_follow() {
     }
     for row in dart["follow"].as_array().unwrap() {
         let last = if row[1].as_bool().unwrap() { "me" } else { "peer" };
-        let plan = page_thread(0, row[0].as_u64().unwrap() as u32, 1, Some(last), "me", Some("gone"), vec!["reply"], row[2].as_bool().unwrap());
+        let plan = page_thread(PageThreadInput {
+            previous: 0,
+            going: row[0].as_u64().unwrap() as u32,
+            replies: 1,
+            last: Some(last),
+            me: "me",
+            editing: Some("gone"),
+            ids: vec!["reply"],
+            foot: row[2].as_bool().unwrap(),
+        });
         assert_eq!(row[3], plan.follow);
         assert!(plan.stop_editing);
     }
@@ -65,7 +74,18 @@ fn composer_and_menu_gates() {
         let s = row[0].as_str().unwrap();
         let input = page_input(s, b(1), true, false);
         assert_eq!((input.command, input.escaped), (b(4), b(5)));
-        let buttons = page_composer(s, b(1), b(2), b(2), b(3), input.command, true, false, false, false);
+        let buttons = page_composer(PageComposerInput {
+            text: s,
+            editing: b(1),
+            files: b(2),
+            picked: b(2),
+            waiting: b(3),
+            command: input.command,
+            later: true,
+            polls: false,
+            pick: false,
+            images: false,
+        });
         assert_eq!((buttons.send, buttons.something, buttons.later), (b(6), b(7), b(8)));
     }
     for row in v["message"].as_array().unwrap() {
@@ -86,7 +106,16 @@ fn launch_and_screen_priority() {
     let v: Value = serde_json::from_str(include_str!("../../../vectors/interface_gates_v1.json")).unwrap();
     for row in v["launch"].as_array().unwrap() {
         let b = |i: usize| row[i].as_bool().unwrap();
-        let next = page_intro(b(0), b(1), false, false, b(2), false, true, b(3));
+        let next = page_intro(PageIntroInput {
+            returning: b(0),
+            started: b(1),
+            ended: false,
+            phone: false,
+            locked: b(2),
+            calling: false,
+            current: true,
+            resumed: b(3),
+        });
         assert_eq!(
             row[4],
             match next {

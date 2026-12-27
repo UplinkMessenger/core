@@ -60,7 +60,7 @@ calls! {
             let mut picture=String::new();
             let mut custom=false;
             if let Some(kind)=Kind::ALL.into_iter().find(|it|it.key()==kind){
-                if kind==Kind::Banner{picture=banner.into();custom=!browser;}
+                if kind == Kind::Banner { picture = banner.into(); custom = !browser; }
                 let available=catalog.into_iter().collect::<HashSet<_>>();
                 panel=worn::find(kind,worn_id)
                     .filter(|p|p.is_open_to(&held)&&(!p.levels.is_empty()||!p.choices.is_empty())).map(|p|p.item());

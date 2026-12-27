@@ -138,7 +138,7 @@ calls! {
                     wait: times.fetch, read: times.read, drain: false,
                 });
             }
-            if !matches!(action, PictureAction::Post | PictureAction::Notify) || headers.len() % 2 != 0 {
+            if !matches!(action, PictureAction::Post | PictureAction::Notify) || !headers.len().is_multiple_of(2) {
                 return None;
             }
             let drain = action == PictureAction::Notify;
