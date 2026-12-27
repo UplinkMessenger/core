@@ -20,6 +20,15 @@ wire! {
     }
 }
 
+fn peers(ids: Vec<&str>, verified: impl Iterator<Item = bool>) -> Vec<String> {
+    let mut seen = HashSet::new();
+    ids.into_iter()
+        .zip(verified)
+        .filter(|&(id, ok)| seen.insert(id) && ok)
+        .map(|(id, _)| id.to_owned())
+        .collect()
+}
+
 calls! {
     now {
         pub fn vault_files(account: &str, web: bool, busy: bool) -> Option<VaultFiles> {
@@ -58,10 +67,12 @@ calls! {
         pub fn vault_recipients(states: Vec<&str>) -> Vec<u32> {
             states.into_iter().enumerate().filter_map(|(i,state)| (state == "yes").then_some(i as u32)).collect()
         }
-        /// Recheck previously seen peers as well as the sender of this packet.
+        /// Ask the device once per peer, in first-seen order, including retained peers.
+        pub fn vault_peer_candidates(ids: Vec<&str>) -> Vec<String> {
+            peers(ids, std::iter::repeat(true))
+        }
         pub fn vault_peers(ids: Vec<&str>, verified: Vec<bool>) -> Vec<String> {
-            let mut seen = HashSet::new();
-            ids.into_iter().zip(verified).filter_map(|(id,ok)| (seen.insert(id) && ok).then(|| id.to_owned())).collect()
+            peers(ids, verified.into_iter())
         }
         pub fn vault_destination(chat: bool, friend: bool, card: bool) -> bool {
             !chat || !friend && !card
@@ -138,6 +149,19 @@ mod tests {
         assert_eq!(expected["counts"], json!(counts));
         assert_eq!(expected["friends"], json!(vault_recipients(vec!["yes", "request", "no", "yes"])));
         assert_eq!(expected["peers"], json!(vault_peers(vec!["a", "b", "b", "c"], vec![true, false, false, true])));
+    }
+
+    #[test]
+    fn peer_checks_follow_the_order_of_the_dart_set() {
+        let tape: serde_json::Value = serde_json::from_str(include_str!("../../vectors/vault_checks_dart_v1.json")).unwrap();
+        let mut kept = Vec::<String>::new();
+        for (i, more) in [["one", "two", "two", "three"], ["two", "one", "one", "new"]].into_iter().enumerate() {
+            let checks = vault_peer_candidates(kept.iter().map(String::as_str).chain(more).collect());
+            assert_eq!(tape["checked"][i], json!(checks));
+            let verified = checks.iter().map(|id| id != "two").collect();
+            kept = vault_peers(checks.iter().map(String::as_str).collect(), verified);
+        }
+        assert_eq!(tape["retained"], json!(kept));
     }
 
     #[test]
