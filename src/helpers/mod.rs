@@ -13,6 +13,7 @@ pub mod matrix;
 pub mod phone;
 pub mod signal;
 mod spoken;
+pub mod store;
 pub mod telegram;
 pub mod whatsapp;
 

@@ -6,7 +6,7 @@ use crate::sign_ins::kept::SignIn;
 use std::collections::BTreeMap;
 
 /// What a sealed file begins with. The nonce comes next, and then what was sealed, bound to this and the file's name.
-const MARK: &str = "uplink-sealed-1\n";
+pub(super) const MARK: &str = "uplink-sealed-1\n";
 /// The longest a line of a log is kept.
 const LINE: usize = 300;
 

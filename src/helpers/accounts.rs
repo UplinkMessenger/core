@@ -49,6 +49,10 @@ impl Network for Accounts {
     }
 }
 
+pub(crate) fn valid_code(code: &str) -> bool {
+    code.len() == 4 && code.bytes().all(|it| it.is_ascii_digit())
+}
+
 /// Those a sign-in can't do without that are not among `cookies`.
 pub fn missing(service: LinkedService, cookies: &[(String, String)]) -> Vec<&'static str> {
     service.cookies().0.iter().filter(|name| !cookies.iter().any(|it| it.0 == **name)).copied().collect()
@@ -93,7 +97,7 @@ impl Helper<Accounts> {
         self.now = now;
         let (service, code) = (self.account.service, units::trim(passcode));
         let wants_code = service == LinkedService::Twitter;
-        if !missing(service, cookies).is_empty() || (wants_code && (code.len() != 4 || !code.bytes().all(|it| it.is_ascii_digit()))) {
+        if !missing(service, cookies).is_empty() || (wants_code && !valid_code(code)) {
             return Err(LinkedRefusal::Unfit);
         }
         let cookies = Json::Map(Map(cookies.iter().map(|(name, value)| (name.clone(), value.as_str().into())).collect()));

@@ -139,3 +139,79 @@ fn sealed_files_are_opened_as_before() {
         assert_eq!(or_null(kept::open(&file, it.says(1), key.as_deref()).map(|it| it.to_string())), *it.at(4), "{it}");
     }
 }
+
+use super::store::{HelperFault, HelperTask, Store};
+use crate::crypto::sha256;
+use crate::files::hex;
+use std::collections::BTreeMap;
+/// Does what the store asks for, with files that are words, and `served` at the other end.
+fn work(store: &mut Store, files: &mut BTreeMap<String, String>, served: Option<&str>) -> Vec<String> {
+    let mut asked = Vec::new();
+    while let Some(step) = store.steps.pop_front() {
+        let (name, part) = (step.name.as_str(), format!("{}.part", step.place));
+        let sums = |it: Option<&String>| it.map(|it| (it.len() as i64, hex(&sha256(it.as_bytes())))).unwrap_or_default();
+        match step.task {
+            HelperTask::Fetch => {
+                asked.push(format!("https://made.example/helpers/{}", step.place));
+                files.insert(part, served.unwrap_or("par").into());
+                store.fetched(name, served.is_some());
+            }
+            HelperTask::CheckPart | HelperTask::Check => {
+                let (size, sha) = sums(files.get(if step.task == HelperTask::Check { &step.place } else { &part }));
+                store.checked(name, size, &sha);
+            }
+            HelperTask::Place => {
+                let it = files.remove(&part).unwrap();
+                files.insert(step.place, it);
+                store.placed(name, true);
+            }
+            HelperTask::DropPart => _ = files.remove(&part),
+            HelperTask::Drop => _ = files.remove(&step.place),
+            HelperTask::DropOthers => {
+                let own = step.place.rsplit_once('/').unwrap().0.to_owned();
+                files.retain(|path, _| !path.starts_with(&format!("{name}/")) || path.starts_with(&own));
+            }
+            HelperTask::Clear => files.retain(|path, _| !path.starts_with(&format!("{}/", step.place))),
+        }
+    }
+    asked
+}
+
+#[test]
+fn helpers_are_fetched_as_before() {
+    for run in recorded().all("stores") {
+        let mut store = Store::new(run.get_str("pins").unwrap());
+        let mut files = BTreeMap::new();
+        for (at, step) in run.all("steps").iter().enumerate() {
+            let given = step.at(1);
+            let mut asked = Vec::new();
+            match step.says(0) {
+                "want" => {
+                    let name = given.says(0);
+                    let size = store.place(name).and_then(|it| files.get(&it).map(|it: &String| it.len() as i64));
+                    store.want(name, size);
+                    asked = work(&mut store, &mut files, given.at(1).str());
+                    let fault = store.fault(name).map(|it| it == HelperFault::WrongFile);
+                    let (_, place) = store.ready.pop().unwrap();
+                    assert_eq!(json!([or_null(place), or_null(fault)]), *step.at(3), "{at} {given}");
+                    assert!(!store.is_wanted(name) && store.part(name).is_none());
+                }
+                "change" => {
+                    let place = store.place("signal").unwrap();
+                    let is_whole = files.get(&place).is_some_and(|it| it.len() as i64 == store.pin("signal").unwrap().bytes);
+                    if is_whole {
+                        files.insert(place.clone(), step.at(4).get_str(&place).unwrap().into());
+                    }
+                }
+                "forget" => {
+                    store.forget("signal");
+                    work(&mut store, &mut files, None);
+                }
+                _ => store = Store::new(given.str().unwrap()),
+            }
+            assert_eq!(Json::from(asked), *step.at(2), "{at} {given}");
+            let files = Json::Map(Map(files.iter().map(|(path, it)| (path.clone(), it.as_str().into())).collect()));
+            assert_eq!(files, *step.at(4), "{at} {} {given}", step.says(0));
+        }
+    }
+}

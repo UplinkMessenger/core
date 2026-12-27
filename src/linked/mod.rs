@@ -15,13 +15,16 @@ mod heard;
 mod joined;
 mod layout;
 mod links;
+pub mod lists;
 mod message;
 #[cfg(test)]
 mod rules;
 #[cfg(test)]
 pub(crate) mod runs;
+pub mod shared;
 pub mod shelf;
 mod shown;
+pub mod start;
 #[cfg(test)]
 mod tests;
 mod workspaces;

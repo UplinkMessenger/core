@@ -347,10 +347,21 @@ fn level(it: &mut Seat, seed: u64, step: i64) {
 fn searching_unopened_chats_reads_their_messages_without_subscribing_to_them() {
     use crate::search::linked::{SearchLinked, messages};
     let network = LinkedService::Messenger;
+    // A new chat is streamed immediately. Only a chat from a previous run starts unopened.
+    let database = Database::open(None, NOW, false).unwrap();
+    let mut first = Seat::new(network);
+    first.turn(|core| core.database = Some(database.clone()));
+    first.begin(None);
+    first.signs_in();
+    first.says(message("t", "1", "first"));
+    first.says(message("t", "2", "second"));
+    first.turn(|core| linked_end(core, network));
+
     let mut it = Seat::new(network);
-    it.signs_in();
-    it.says(message("t", "1", "first"));
-    it.says(message("t", "2", "second"));
+    it.turn(|core| core.database = Some(database));
+    it.begin(None);
+    assert!(it.rows.contains_key("t"));
+    assert!(it.lines.is_empty() && it.opened.is_empty());
     let search = SearchLinked {
         place: "inbox:messenger:t".into(),
         network,
@@ -363,5 +374,7 @@ fn searching_unopened_chats_reads_their_messages_without_subscribing_to_them() {
     let got = it.turn(|core| messages(core, search, "Ann", false, ""));
     assert_eq!(got.len(), 1);
     assert_eq!((got[0].text.as_str(), got[0].unread), ("first", true));
-    assert!(it.lines.is_empty());
+    assert!(it.lines.is_empty() && it.opened.is_empty());
+    it.turn(|core| linked_open(core, network, vec!["t"]));
+    assert_eq!(it.texts("t"), ["first", "second"]);
 }

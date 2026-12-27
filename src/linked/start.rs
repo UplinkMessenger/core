@@ -1,0 +1,171 @@
+//! Starting the networks of a device and choosing where a message goes.
+use super::{LinkedRefusal, LinkedService};
+use crate::{calls, names, wire};
+
+names! {
+    pub enum LinkedAdapter { Telegram, Bluesky, Mastodon, Signal, WhatsApp, Matrix, Teams, GoogleChat, Messenger, Instagram, Discord, Twitter, Slack }
+    pub enum LinkedLaunch { Skip, Inspect, Start, KeepOff, KeepOn }
+}
+
+wire! {
+    pub struct LinkedSignOut {
+        pub key: String,
+        pub value: String,
+    }
+    /// The choices and features of an account helper.
+    pub struct LinkedOffer {
+        pub id: String,
+        pub url: String,
+        pub needed: Vec<String>,
+        pub optional: Vec<String>,
+        pub passcode: bool,
+        pub by_code: bool,
+        pub workspaces: bool,
+        pub threads: bool,
+        pub presence: bool,
+        pub features: Vec<String>,
+    }
+    /// What to write when a person switches a network on or off.
+    pub struct LinkedSwitch {
+        pub key: String,
+        pub on: String,
+        pub off_key: String,
+        pub hand: String,
+    }
+}
+
+pub(super) fn known(id: &str) -> bool {
+    !id.is_empty() && !id.starts_with("local-") && !id.starts_with("in-")
+}
+
+calls! {
+    now {
+        /// The order on the rail is also the order in which the app offers launch slots.
+        pub fn linked_adapters() -> Vec<LinkedAdapter> {
+            use LinkedAdapter::*;
+            vec![Telegram, Bluesky, Mastodon, Signal, WhatsApp, Matrix, Teams, GoogleChat, Messenger, Instagram, Discord, Twitter, Slack]
+        }
+        /// A device's first start may meet a session kept before switches existed. A newer choice always wins.
+        pub fn linked_launch(choice: &str, official: bool, helper: bool, kept: Option<bool>) -> LinkedLaunch {
+            use LinkedLaunch::*;
+            if official {
+                return Start;
+            }
+            if kept.is_some() && !choice.is_empty() || choice == "off" {
+                return Skip;
+            }
+            if !choice.is_empty() || !helper {
+                return Start;
+            }
+            match kept {
+                None => Inspect,
+                Some(true) => KeepOn,
+                Some(false) => KeepOff,
+            }
+        }
+        /// A delayed launch checks the switch again, after the previous network had its head start.
+        pub fn linked_start_after(slot: u32, delay: i64, spacing: i64) -> i64 {
+            delay.saturating_add(spacing.saturating_mul(i64::from(slot.min(4))))
+        }
+        pub fn linked_start_due(official: bool, choice: &str, stopping: bool, started: bool) -> bool {
+            !stopping && !started && (official || choice != "off")
+        }
+        /// Finishing an automatic start must never undo a manual switch or an account change.
+        pub fn linked_settled(unset: bool, same: bool, stopping: bool, choice: &str, started: bool) -> Option<String> {
+            (unset && same && !stopping && choice.is_empty()).then(|| if started { "on" } else { "off" }.into())
+        }
+        /// A helper may still have the old session. Keep this marker until it accepted the sign-out.
+        pub fn linked_sign_out_marker(id: &str, waits: bool) -> LinkedSignOut {
+            LinkedSignOut { key: format!("inbox_signout_{id}"), value: if waits { "waits" } else { "" }.into() }
+        }
+        pub fn linked_retired(id: &str, choice: &str) -> bool {
+            id == "linkedin" && !choice.is_empty()
+        }
+        pub fn linked_switch(id: &str, on: bool) -> LinkedSwitch {
+            LinkedSwitch {
+                key: format!("inbox_on_{id}"), on: if on { "on" } else { "off" }.into(),
+                off_key: format!("inbox_off_{id}"), hand: if on { "" } else { "hand" }.into(),
+            }
+        }
+        /// A place in the list of services. None for a network without a browser sign-in.
+        pub fn linked_offer(network: LinkedService) -> Option<LinkedOffer> {
+            use LinkedService::*;
+            let url = match network {
+                Messenger => "https://www.messenger.com/",
+                Instagram => "https://www.instagram.com/direct/inbox/",
+                Twitter => "https://x.com/messages",
+                Slack => "https://app.slack.com/client",
+                Discord => "https://discord.com/channels/@me",
+                _ => return None,
+            };
+            let features: &[&str] = match network {
+                Slack => &["search", "people", "browse", "newChannel", "topic", "purpose", "pins", "emoji", "dms", "signInEach"],
+                Discord => &["search", "people", "newChannel", "topic", "pins", "emoji", "chooseSynced"],
+                _ => &[],
+            };
+            let words = |all: &[&str]| all.iter().map(|s| s.to_string()).collect();
+            let (needed, optional) = network.cookies();
+            Some(LinkedOffer {
+                id: network.id().into(), url: url.into(), needed: words(needed), optional: words(optional),
+                passcode: network == Twitter, by_code: network == Discord, workspaces: network.has_workspaces(),
+                threads: network.has_threads(), presence: network == Slack, features: words(features),
+            })
+        }
+        pub fn linked_code_valid(code: &str) -> bool {
+            crate::helpers::accounts::valid_code(code)
+        }
+        /// A selection may no longer be the one that was on screen.
+        pub fn linked_destination(available: bool, writable: bool, target: Option<&str>, deleted: bool) -> Option<LinkedRefusal> {
+            if !available || !writable {
+                Some(LinkedRefusal::ChatGone)
+            } else if target.is_some_and(|id| !known(id) || deleted) {
+                Some(LinkedRefusal::MessageGone)
+            } else {
+                None
+            }
+        }
+        pub fn linked_reply_target(threads: bool, message: &str, root: Option<&str>) -> String {
+            root.filter(|_| threads).unwrap_or(message).into()
+        }
+        /// A cursor may not lead back to a page that was already read.
+        pub fn linked_more(next: &str, more: bool, repeated: bool) -> bool {
+            !repeated && (!next.is_empty() || !more)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn a_start_does_not_overwrite_a_choice_made_while_it_read_the_disk() {
+        assert_eq!(linked_adapters()[0], LinkedAdapter::Telegram);
+        assert_eq!(linked_adapters().last(), Some(&LinkedAdapter::Slack));
+        assert_eq!(linked_launch("", false, true, None), LinkedLaunch::Inspect);
+        for new in ["on", "off"] {
+            assert_eq!(linked_launch(new, false, true, Some(true)), LinkedLaunch::Skip);
+        }
+        assert_eq!(linked_launch("", false, true, Some(false)), LinkedLaunch::KeepOff);
+        assert_eq!(linked_launch("", false, true, Some(true)), LinkedLaunch::KeepOn);
+        assert_eq!(linked_start_after(7, 2, 10), 42);
+        assert!(!linked_start_due(false, "off", false, false));
+        assert!(!linked_start_due(true, "", true, false));
+        assert_eq!(linked_switch("slack", false).hand, "hand");
+        assert_eq!(linked_settled(true, true, false, "off", true), None);
+        assert_eq!(linked_settled(true, false, false, "", true), None);
+        assert_eq!(linked_settled(true, true, false, "", false).as_deref(), Some("off"));
+        assert_eq!(linked_sign_out_marker("twitter", true).value, "waits");
+        assert!(linked_retired("linkedin", "off"));
+    }
+    #[test]
+    fn messages_and_pages_known_only_on_this_device() {
+        for id in ["", "local-11", "in-a"] {
+            assert_eq!(linked_destination(true, true, Some(id), false), Some(LinkedRefusal::MessageGone));
+        }
+        assert!(!linked_more("", true, false));
+        assert!(!linked_more("abc", true, true));
+        assert!(linked_more("", false, false));
+        assert_eq!(linked_reply_target(true, "child", Some("parent")), "parent");
+        assert!(linked_offer(LinkedService::Discord).unwrap().by_code);
+    }
+}

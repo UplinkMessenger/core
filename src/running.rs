@@ -672,6 +672,7 @@ engines! {
     money: Money,
     /// Accounts at other apps.
     linked: Linked,
+    helper_files: crate::helpers::store::Store,
     /// The chats that are open in front of the person.
     open_chats: OpenChats,
     /// Messages that go later, and what is put away until then.

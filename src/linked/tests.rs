@@ -156,3 +156,35 @@ fn a_file_has_the_number_it_had_before() {
         assert_eq!(i64::from(file_number(it.at(0))), it.number(1), "{it}");
     }
 }
+
+use super::lists::{Blocked, list_with};
+#[test]
+fn lists_are_kept_as_before() {
+    for run in recorded().all("lists") {
+        let mut kept = [String::new(), String::new(), run.says(0).to_owned(), String::new()];
+        for step in run.at(1).list().unwrap() {
+            let what = step.at(0);
+            if what.says(0) == "put" {
+                kept[0] = list_with(&kept[0], what.says(1), what.is(2));
+            } else {
+                let mut blocked = Blocked::read(&kept[1], &kept[2], &kept[3]);
+                match (what.says(0), what.list().unwrap().last() == Some(&Json::Bool(true))) {
+                    ("block", true) => blocked.block(what.says(1), what.says(2)),
+                    ("block", false) => blocked.unblock(what.says(1)),
+                    (_, is_whole) => {
+                        let there: Vec<_> = what.at(1).list().unwrap().iter().map(|it| (it.says(0).to_owned(), it.says(1).to_owned())).collect();
+                        blocked.take(&there, is_whole);
+                    }
+                }
+                let [who, names, seen] = blocked.texts();
+                kept = [kept[0].clone(), who, names, seen];
+            }
+            let theirs = [1, 2, 3, 4].map(|at| step.says(at));
+            assert_eq!([&kept[0], &kept[1], &kept[3]], [theirs[0], theirs[1], theirs[3]], "{step}");
+            // Names that were never set, or make no sense, are none.
+            assert_eq!(Blocked::read("", &kept[2], "").texts(), Blocked::read("", theirs[2], "").texts(), "{step}");
+        }
+        let people = Blocked::read(&kept[1], &kept[2], "").people();
+        assert_eq!(texts(&people.into_iter().map(|it| it.1).collect::<Vec<_>>()), *run.at(2));
+    }
+}

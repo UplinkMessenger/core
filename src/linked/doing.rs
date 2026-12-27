@@ -37,7 +37,7 @@ impl Account {
         if !self.takes(chat) {
             return Err(LinkedRefusal::ChatGone);
         }
-        let is_gone = |id: &str| id.is_empty() || id.starts_with("local-") || id.starts_with("in-") || it.is_some_and(|it| it.deleted.contains(id));
+        let is_gone = |id: &str| !super::start::known(id) || it.is_some_and(|it| it.deleted.contains(id));
         if target.is_some_and(is_gone) { Err(LinkedRefusal::MessageGone) } else { Ok(()) }
     }
 

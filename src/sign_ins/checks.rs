@@ -395,3 +395,26 @@ impl Helper {
 fn wait(ends: u32) -> i64 {
     if ends > 10 { 10 * MINUTE } else { (SECOND << ends.saturating_sub(1).min(6)).min(MINUTE) }
 }
+
+crate::wire! {
+    pub struct HelperRetry {
+        pub ends: u32,
+        pub troubled: bool,
+        pub wait_ms: Option<i64>,
+    }
+}
+
+crate::calls! {
+    now {
+        /// How long before the next start of a helper that keeps ending.
+        pub fn helper_wait(ends: u32) -> i64 {
+            wait(ends)
+        }
+        /// What to do after a helper ends. Its host keeps the timer and the process.
+        pub fn helper_restart(ends: u32, ran: Option<i64>, on: bool) -> HelperRetry {
+            let mut helper = Helper { ends, up: ran.map(|ms| -ms.max(0)), ..Helper::default() };
+            helper.ended(on, 0);
+            HelperRetry { ends: helper.ends, troubled: helper.troubled(), wait_ms: helper.wake() }
+        }
+    }
+}

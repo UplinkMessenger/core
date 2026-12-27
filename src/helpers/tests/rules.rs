@@ -774,3 +774,63 @@ fn what_matrix_kept_before_is_read_as_its_helper_said_it() {
     on.it.settle();
     assert_eq!(on.does("redact", json!({})).get("event").and_then(Json::str), Some("$r"));
 }
+
+use super::store::{HelperFault, HelperTask, Store};
+fn store() -> Store {
+    Store::new(&format!("signal:signal-sidecar:0123456789ab:{}:10,Odd:x:0:0:5,,matrix:../matrix:0123456789ab:{}:5", "a".repeat(64), "b".repeat(64)))
+}
+fn tasks(it: &mut Store) -> Vec<HelperTask> {
+    std::mem::take(&mut it.steps).into_iter().map(|it| it.task).collect()
+}
+
+#[test]
+fn only_what_this_build_names_is_fetched() {
+    let mut it = store();
+    assert_eq!((it.pin("signal").unwrap().bytes, it.pin("matrix").is_none(), it.pin("Odd").is_none()), (10, true, true));
+    it.want("matrix", None);
+    assert_eq!((std::mem::take(&mut it.ready), it.steps.len()), (vec![("matrix".into(), None)], 0));
+    it.want("signal", None);
+    let step = it.steps.front().unwrap();
+    assert_eq!((step.place.clone(), step.bytes), (format!("signal/{}/signal-sidecar", "a".repeat(64)), 10));
+}
+
+#[test]
+fn a_helper_is_run_only_once_the_whole_of_it_was_checked() {
+    let (mut it, sha) = (store(), "a".repeat(64));
+    it.want("signal", Some(10));
+    assert_eq!((tasks(&mut it), it.part("signal"), it.ready.len()), (vec![HelperTask::Check], None, 0));
+    // One of the same size that is another is fetched anew, and then checked before it has its name.
+    it.checked("signal", 10, &"c".repeat(64));
+    assert_eq!(tasks(&mut it), [HelperTask::Drop, HelperTask::Fetch]);
+    it.came("signal", 5);
+    assert_eq!(it.part("signal"), Some(0.5));
+    it.placed("signal", true);
+    assert!(it.ready.is_empty(), "it is not there yet, whatever is said");
+    it.fetched("signal", true);
+    it.checked("signal", 9, &sha);
+    assert_eq!(tasks(&mut it), [HelperTask::CheckPart, HelperTask::DropPart]);
+    assert_eq!((it.fault("signal"), it.ready.pop()), (Some(HelperFault::WrongFile), Some(("signal".into(), None))));
+    it.want("signal", None);
+    assert_eq!(it.fault("signal"), None);
+    it.fetched("signal", true);
+    it.checked("signal", 10, &sha);
+    it.placed("signal", true);
+    assert_eq!(tasks(&mut it), [HelperTask::Fetch, HelperTask::CheckPart, HelperTask::Place, HelperTask::DropOthers]);
+    assert_eq!(it.ready.pop(), Some(("signal".into(), it.place("signal"))));
+}
+
+#[test]
+fn what_is_waited_for_no_longer_comes_to_nothing_and_may_be_wanted_again() {
+    let mut it = store();
+    it.want("signal", None);
+    it.want("signal", None);
+    assert_eq!((it.steps.len(), it.is_wanted("signal")), (1, true), "it is fetched once");
+    it.cancel("signal");
+    it.fetched("signal", true);
+    assert_eq!((it.ready.clone(), it.steps.len(), it.is_wanted("signal")), (vec![("signal".into(), None)], 0, false));
+    it.want("signal", None);
+    it.fetched("signal", false);
+    assert_eq!((it.fault("signal"), it.ready.len()), (Some(HelperFault::Unreached), 2));
+    it.forget("signal");
+    assert_eq!((it.fault("signal"), it.steps.pop_back().unwrap().place), (None, "signal".into()));
+}
