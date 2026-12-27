@@ -178,6 +178,7 @@ impl Usernames {
     }
 
     /// A relay took this device in, for the first time or again. What was asked before has no answer any more.
+    #[cfg(test)]
     pub fn greeted(&mut self, hub: &str, now: i64) {
         self.greeting(hub, now, true)
     }
@@ -196,6 +197,13 @@ impl Usernames {
         }
         if chain {
             self.begin(Step::Looking(true), now);
+        }
+    }
+
+    /// An account whose name isn't kept here asks the relay which one it holds.
+    pub fn find(&mut self, now: i64) {
+        if self.name().is_empty() && self.taken().is_none() {
+            self.begin(Step::Settling, now);
         }
     }
 

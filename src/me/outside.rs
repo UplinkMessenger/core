@@ -441,6 +441,16 @@ fn reuse_name(core: &mut Core, reply: &Json) {
     }
 }
 
+fn greeted(core: &mut Core, url: &str, chain: bool) {
+    let has_account = !core.kept("acct_address").is_empty();
+    if let Some(names) = core.own_profile.directory.names.as_mut().filter(|_| !url.is_empty()) {
+        names.greeting(url, core.now, chain);
+        if has_account {
+            names.find(core.now)
+        }
+    }
+}
+
 pub fn heard(core: &mut Core, link: u32, words: &str) -> bool {
     if core.own_profile.directory.link != Some(link) || !core.own_profile.directory.up {
         return false;
@@ -470,11 +480,7 @@ pub fn heard(core: &mut Core, link: u32, words: &str) -> bool {
                 badges::holdings(core, &said);
             }
             let url = core.net.links.link(link).map(|it| it.url.clone()).unwrap_or_default();
-            if !url.is_empty()
-                && let Some(names) = core.own_profile.directory.names.as_mut()
-            {
-                names.greeted(&url, core.now)
-            }
+            greeted(core, &url, true);
             pass = true;
         }
         "souls" | "souls-gifts" => {
@@ -787,10 +793,8 @@ calls! {
             work(core)
         }
         pub fn profile_greeted(core: &mut Core, url: &str, chain: bool) {
-            if let Some(names) = core.own_profile.directory.names.as_mut() {
-                names.greeting(url, core.now, chain);
-                work(core)
-            }
+            greeted(core, url, chain);
+            work(core)
         }
         pub fn handle_badges(core: &mut Core, number: u32, ids: Vec<String>, names: Vec<String>) {
             ask(core, json!({"dir":"badges","ids":ids,"names":names}), Action::Request(number))

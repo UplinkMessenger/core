@@ -735,3 +735,22 @@ fn sign_in_honors_an_explicit_wait() {
     device.wait(1, |_| {});
     assert_eq!(results(&device), [(3, Some("login_timeout".into()))]);
 }
+
+#[test]
+fn an_account_whose_username_is_not_kept_has_it_back_from_the_relay() {
+    let held = json!({"dir":"name","k":crate::account::profile::usernames::name_key("maya"),"n":"maya"}).to_string();
+    let after = |kept: &[(&'static str, &'static str)], answer: &str| {
+        let home = ("me_relay", crate::relays::choice::HOME);
+        let mut d = Device::new(kept.iter().copied().chain([home]));
+        observe(&mut d);
+        d.turn(start);
+        d.turn(|c| outside::profile_greeted(c, crate::relays::choice::HOME, true));
+        d.turn(|c| heard(c, 7, answer));
+        d.kept("me_username").to_owned()
+    };
+    let account = ("acct_address", "0x1111111111111111111111111111111111111111");
+    assert_eq!(after(&[account], &held), "maya");
+    assert_eq!(after(&[account], r#"{"dir":"name"}"#), "", "one given up stays so");
+    assert_eq!(after(&[account], r#"{"dir":"err","about":"name","err":"Offline"}"#), "");
+    assert_eq!(after(&[], &held), "", "no account, nothing asked");
+}
