@@ -18,6 +18,8 @@ use std::collections::BTreeMap;
 
 /// The longest a computer waits before it takes a task.
 pub(super) const CLAIM: i64 = 1500;
+/// How long a new task can wait for a computer without a word about its status.
+const RECENT: i64 = 5 * crate::time::MINUTE;
 /// How often it says that it works on a task still, how often at most it says what it does, and how often that it is ready.
 pub(super) const BEAT: i64 = 20_000;
 pub(super) const DOING: i64 = 2_500;
@@ -95,6 +97,14 @@ struct Work {
     is_yielded: bool,
 }
 
+/// The start of this wait. In the history of a chat the status can come after the task.
+fn waiting_since(chat: &Chat, task: &Message, now: i64) -> Option<i64> {
+    match chat.states.get(&task.id) {
+        Some(state) => (state.status == TaskStatus::Waiting).then_some(state.at),
+        None => (now.saturating_sub(task.at) <= RECENT).then_some(task.at),
+    }
+}
+
 impl Desk {
     pub fn new(device: &str, setup: Setup) -> Self {
         let (work, claims) = (BTreeMap::new(), BTreeMap::new());
@@ -163,13 +173,14 @@ impl Desk {
             self.look_at(&task, chat, now);
         }
         self.claim(chat, now);
-        for task in self.tasks(chat, TaskStatus::Waiting) {
+        for task in chat.tasks() {
+            let Some(at) = waiting_since(chat, task, now) else { continue };
             let is_full = self.work.len() + self.claims.len() >= self.setup.most;
             // A task goes to a computer that has a key, where there is one. Else it is taken, to say what is missing.
             let is_for_another = !self.has_key && chat.ready(now).iter().any(|it| *it != self.device);
-            if self.setup.runs_here && !is_full && !is_for_another && !self.work.contains_key(&task) {
+            if self.setup.runs_here && !is_full && !is_for_another && !self.work.contains_key(&task.id) {
                 let wait = i64::from(u16::from_le_bytes(crate::crypto::random())) * self.claim_wait / 65_536;
-                self.claims.entry(task).or_insert_with_key(|task| (now.saturating_add(wait), chat.state(task).at));
+                self.claims.entry(task.id.clone()).or_insert((now.saturating_add(wait), at));
             }
         }
         if self.claim_wait == 0 {
@@ -260,14 +271,12 @@ impl Desk {
     fn claim(&mut self, chat: &mut Chat, now: i64) {
         let due: Vec<_> = self.claims.extract_if(.., |_, it| it.0 <= now).collect();
         for (task, (_, at)) in due {
-            let mut state = chat.state(&task);
             // Another computer took it meanwhile, or it was stopped.
             if self.setup.runs_here
-                && state.status == TaskStatus::Waiting
-                && state.at == at
-                && chat.message(&task).is_some()
+                && chat.message(&task).and_then(|it| waiting_since(chat, it, now)) == Some(at)
                 && (self.has_key || !chat.ready(now).iter().any(|it| *it != self.device))
             {
+                let mut state = chat.state(&task);
                 (state.status, state.runner, state.doing) = (TaskStatus::Running, self.device.clone(), "Starting".into());
                 chat.say(state, now);
                 let mut work = Work { said_at: now, ..Work::default() };
@@ -692,6 +701,64 @@ mod tests {
         it.wait(BEAT);
         assert_eq!(told(&mut it), [(TaskWay::Line, "Running two".into())], "and again on a beat");
         assert!(it.chat.commit().iter().all(|it| !it.read::<String>().unwrap_or_default().contains("Running two")), "it is kept nowhere");
+    }
+
+    fn message(task: &str, at: i64) -> Json {
+        json!({"m": json!({"i": task, "b": "me", "t": "Read my notes", "at": at})})
+    }
+
+    #[test]
+    fn a_completed_task_arrives_with_its_status_first() {
+        let mut it = Bench::new();
+        let at = it.now - 10 * crate::time::MINUTE;
+        it.hears(&state("notes", "done", "other", at + 1));
+        it.wait(2 * CLAIM);
+        it.hears(&message("notes", at));
+        it.wait(2 * CLAIM);
+        assert!(it.chat.message("notes").is_some());
+        assert_eq!(it.status("notes"), TaskStatus::Done);
+        assert!(it.jobs("notes").is_empty());
+    }
+
+    #[test]
+    fn a_completed_task_arrives_with_its_message_first() {
+        let mut it = Bench::new();
+        let at = it.now - 10 * crate::time::MINUTE;
+        it.hears(&message("notes", at));
+        it.wait(2 * CLAIM);
+        assert!(it.chat.message("notes").is_some());
+        assert!(it.jobs("notes").is_empty());
+        it.hears(&state("notes", "done", "other", at + 1));
+        it.wait(2 * CLAIM);
+        assert_eq!(it.status("notes"), TaskStatus::Done);
+        assert!(it.jobs("notes").is_empty());
+    }
+
+    #[test]
+    fn a_recent_task_can_begin_on_arrival() {
+        let mut it = Bench::new();
+        it.hears(&message("notes", it.now - crate::time::SECOND));
+        it.wait(2 * CLAIM);
+        assert_eq!(it.jobs("notes"), [Job::Begin]);
+        assert_eq!(it.status("notes"), TaskStatus::Running);
+    }
+
+    #[test]
+    fn a_waiting_task_can_begin_after_a_long_break() {
+        for status_first in [true, false] {
+            let mut it = Bench::new();
+            let at = it.now - 10 * crate::time::MINUTE;
+            let words = message("notes", at);
+            let waiting = state("notes", "waiting", "", at);
+            let (first, second) = if status_first { (&waiting, &words) } else { (&words, &waiting) };
+            it.hears(first);
+            it.wait(2 * CLAIM);
+            assert!(it.jobs("notes").is_empty());
+            it.hears(second);
+            it.wait(2 * CLAIM);
+            assert_eq!(it.jobs("notes"), [Job::Begin]);
+            assert_eq!(it.status("notes"), TaskStatus::Running);
+        }
     }
 
     #[test]

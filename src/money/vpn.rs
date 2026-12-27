@@ -472,23 +472,13 @@ calls! {
         pub fn vpn_spent(core: &mut Core, id: &str, problem: Option<VpnProblem>) {
             let Some(order) = core.vpn.spend.take_if(|order| order.id == id) else { return };
             finish_order(core, &order.scope, &order.id, problem.as_ref().map(|e| e.code.as_str()));
-            if let Some(mut e) = problem {
+            if let Some(mut e) = problem.filter(|e| e.code != "id_used") {
                 if !matches!(e.code.as_str(), "pack" | "buy_cap" | "not_enough") {
                     e.code = "stardust".into();
                 }
                 return bought(core, order.number, Err(e));
             }
-            signed(
-                core,
-                "usage",
-                json!({}),
-                Box::new(move |core, result| {
-                    if let Ok(body) = result {
-                        core.vpn.usage(&body);
-                    }
-                    bought(core, order.number, Ok(()));
-                }),
-            );
+            order.refresh(core);
         }
         pub fn vpn_off(core: &mut Core, number: u32, why: Option<VpnProblem>) {
             off(core, number, why, false);
@@ -944,6 +934,20 @@ struct Order {
 }
 
 impl Order {
+    fn refresh(self, core: &mut Core) {
+        signed(
+            core,
+            "usage",
+            json!({}),
+            Box::new(move |core, result| {
+                if let Ok(body) = result {
+                    core.vpn.usage(&body);
+                }
+                bought(core, self.number, Ok(()));
+            }),
+        );
+    }
+
     fn buy(self, core: &mut Core, retry: bool) {
         let account = core.me.clone();
         let body = json!({"gb":self.gb,"id":self.id.as_str()});
@@ -967,6 +971,10 @@ impl Order {
                     bought(core, self.number, Ok(()));
                 }
                 Err(e) if e.code == "chain" && retry => self.spend(core),
+                Err(e) if e.code == "id_used" => {
+                    finish_order(core, &self.scope, &self.id, Some(&e.code));
+                    self.refresh(core);
+                }
                 Err(e) if e.code == "unreachable" && retry => self.buy(core, false),
                 Err(e) => {
                     finish_order(core, &self.scope, &self.id, Some(&e.code));
@@ -1151,7 +1159,23 @@ mod tests {
         assert_ne!(order(2, 3, 8, "not_enough"), original);
         assert_ne!(order(3, 2, 9, "not_enough"), original);
         assert_eq!(order(4, 2, 8, "not_enough"), original);
-        assert_ne!(order(5, 2, 8, "not_enough"), original);
+        assert_eq!(order(5, 2, 8, "failed"), original);
+        assert_ne!(order(6, 2, 8, "not_enough"), original);
+    }
+
+    #[test]
+    fn a_completed_data_order_refreshes_usage() {
+        use crate::running::{QUESTIONS, tests::Device};
+        let mut d = Device::new([]);
+        d.turn(|c| {
+            vpn_begin(c, "https://unit.test/vpn", true, "", MINUTE);
+            c.vpn.packs = vec![VpnPack { gb: 2, price: 8 }];
+            vpn_buy(c, 1, 2, 8, true);
+            let id = c.vpn.spend.as_ref().unwrap().id.clone();
+            vpn_spent(c, &id, Some(no("id_used")));
+        });
+        let last = d.asked.last().unwrap();
+        assert_eq!(QUESTIONS[last.question as usize].name, "vpn_sign");
     }
 
     #[test]

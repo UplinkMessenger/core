@@ -29,7 +29,7 @@ fn setup() -> (Device, Vec<u8>, Json) {
                 drafts: true,
                 services: true,
                 developer: true,
-                team: texts("team"),
+                team: Some(texts("team")),
                 keys: texts("keys"),
                 revoked: String::new(),
                 unverified: String::new(),
@@ -63,7 +63,7 @@ fn a_copy_appears_only_after_its_files_are_written() {
                     replaces: None,
                     floor: String::new(),
                 },
-                vec![],
+                Some(vec![]),
             )
         })
     };

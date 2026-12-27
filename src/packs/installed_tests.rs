@@ -146,7 +146,7 @@ fn packs_come_and_go_as_in_the_app() {
     let icon = recorded.get_str("icon").unwrap();
     let packages: Vec<Vec<u8>> = of("packages").iter().map(|one| text(one).replace("$icon", icon).into_bytes()).collect();
     let texts = |name: &str| of(name).iter().map(|one| text(one).to_owned()).collect::<Vec<_>>();
-    let trusted = Trusted { keys: texts("keys"), team: texts("team"), ..Trusted::default() };
+    let trusted = Trusted { keys: texts("keys"), team: Some(texts("team")), ..Trusted::default() };
     for (at, run) in of("runs").iter().enumerate() {
         let [start, steps] = list(run) else { panic!() };
         let mut host = Host::default();
@@ -229,7 +229,7 @@ fn withdrawals_are_kept_across_restarts() {
     let id = text(signed.get("plugin").unwrap());
     let list = crate::json!({"revoked": vec![signed.clone()]});
     let mut host = Host::default();
-    let mut all = Installed::open(here("0.16.6"), Trusted { team, ..Trusted::default() }, Kept::default());
+    let mut all = Installed::open(here("0.16.6"), Trusted { team: Some(team), ..Trusted::default() }, Kept::default());
     all.withdraw(&list, 1);
     assert!(all.is_revoked(id, sha));
     for now in 2..=3 {
@@ -243,6 +243,116 @@ fn withdrawals_are_kept_across_restarts() {
         assert!(!all.is_revoked(id, &"cd".repeat(32)));
         all.withdraw(&Json::Null, now);
     }
+}
+
+fn recorded_withdrawal() -> (Json, Trusted) {
+    let recorded = Json::read(include_str!("../../vectors/packs_run_v1.json").trim()).unwrap();
+    let review = recorded.get("review").unwrap();
+    let team = list(review.get("team").unwrap()).iter().map(|one| text(one).to_owned()).collect();
+    let mut rows = list(review.get("revocations").unwrap()).iter().map(list);
+    let row = rows.find(|row| super::review::is_teams(&row[0]) && is_so(&row[1])).unwrap();
+    (row[0].clone(), Trusted { team: Some(team), ..Trusted::default() })
+}
+
+fn reopen_plugins(host: &Host, shipped: &str, trusted: Trusted) -> Installed {
+    let mut kept = host.kept(false);
+    let saved = kept.revoked.take().unwrap_or_default().to_string();
+    let folder = super::device::plugin_folder(&saved, shipped, true, false, Some(true));
+    kept.revoked = Json::read(&folder.withdrawn);
+    Installed::open(here("0.16.6"), trusted, kept)
+}
+
+fn another_team() -> Trusted {
+    Trusted { team: Some(vec![format!("0x{}", "cd".repeat(20))]), ..Trusted::default() }
+}
+
+#[test]
+fn plugin_history_from_an_earlier_version() {
+    let (signed, team) = recorded_withdrawal();
+    let id = text(signed.get("plugin").unwrap());
+    let sha = text(signed.get("sha256").unwrap());
+    let released = crate::json!({"v": 1, "at": 1, "revoked": vec![signed.clone()], "retired": Json::List(vec![])});
+    for (roster, confirmed) in [(team, true), (another_team(), false), (Trusted { team: Some(vec![]), ..Trusted::default() }, false)] {
+        let mut host = Host::default();
+        host.files.insert("revoked.json".into(), released.to_string().into_bytes());
+        let mut all = reopen_plugins(&host, "{}", Trusted::default());
+        assert!(all.is_revoked(id, sha));
+        assert!(all.revocation(id, sha).is_none());
+        assert!(!all.is_revoked(id, &"cd".repeat(32)));
+        assert!(!all.is_revoked("other", sha));
+        all.withdraw(&Json::Null, 2);
+        host.did(all.to_do);
+        let mut all = reopen_plugins(&host, "{}", Trusted::default());
+        assert!(all.is_revoked(id, sha));
+        assert!(all.revocation(id, sha).is_none());
+        all.trusted = roster;
+        all.withdraw(&Json::Null, 3);
+        assert_eq!(all.is_revoked(id, sha), confirmed);
+        assert_eq!(all.revocation(id, sha).is_some(), confirmed);
+        host.did(all.to_do);
+        let all = reopen_plugins(&host, "{}", Trusted::default());
+        assert_eq!(all.is_revoked(id, sha), confirmed);
+        assert_eq!(all.revocation(id, sha).is_some(), confirmed);
+    }
+}
+
+#[test]
+fn plugin_history_after_the_first_write() {
+    let (signed, team) = recorded_withdrawal();
+    let id = text(signed.get("plugin").unwrap());
+    let sha = text(signed.get("sha256").unwrap());
+    let mut host = Host::default();
+    let mut all = reopen_plugins(&host, "{}", team);
+    all.withdraw(&crate::json!({"revoked": vec![signed.clone()]}), 1);
+    let first = all.to_do.into_iter().find(|one| matches!(one, Do::Write(..))).unwrap();
+    host.did(vec![first]);
+    let all = reopen_plugins(&host, "{}", Trusted::default());
+    assert!(all.is_revoked(id, sha));
+    assert_eq!(all.revocation(id, sha).unwrap().json(), signed);
+}
+
+#[test]
+fn plugin_history_follows_the_current_team() {
+    let (signed, team) = recorded_withdrawal();
+    let id = text(signed.get("plugin").unwrap());
+    let sha = text(signed.get("sha256").unwrap());
+    let saved = crate::json!({"revoked": vec![signed.clone()]});
+    for at_start in [true, false] {
+        let mut host = Host::default();
+        let mut all = reopen_plugins(&host, "{}", team.clone());
+        all.withdraw(&saved, 1);
+        host.did(all.to_do);
+        let mut all = reopen_plugins(&host, "{}", if at_start { another_team() } else { Trusted::default() });
+        if !at_start {
+            assert!(all.is_revoked(id, sha));
+            all.trusted = another_team();
+            all.withdraw(&saved, 2);
+        }
+        assert!(!all.is_revoked(id, sha));
+        assert!(all.revocation(id, sha).is_none());
+        host.did(all.to_do);
+        assert!(!reopen_plugins(&host, "{}", Trusted::default()).is_revoked(id, sha));
+    }
+}
+
+#[test]
+fn plugin_history_keeps_only_applicable_entries() {
+    let (signed, _) = recorded_withdrawal();
+    let id = text(signed.get("plugin").unwrap());
+    let sha = text(signed.get("sha256").unwrap());
+    let supplied = crate::json!({"revoked": vec![signed.clone()]});
+    let mut host = Host::default();
+    let mut all = reopen_plugins(&host, &supplied.to_string(), Trusted::default());
+    assert!(!all.is_revoked(id, sha));
+    all.withdraw(&supplied, 1);
+    assert!(!all.is_revoked(id, sha));
+    host.did(all.to_do);
+    assert!(!reopen_plugins(&host, "{}", Trusted::default()).is_revoked(id, sha));
+    let mut other = signed.clone().into_map();
+    other.set("why", format!("{}!", text(signed.get("why").unwrap())));
+    let changed = crate::json!({"v": 1, "at": 2, "revoked": vec![Json::Map(other)], "retired": Json::List(vec![])});
+    host.files.insert("revoked.json".into(), changed.to_string().into_bytes());
+    assert!(!reopen_plugins(&host, "{}", Trusted::default()).is_revoked(id, sha));
 }
 
 #[test]
@@ -277,7 +387,7 @@ fn a_reviewed_copy_stays_off_after_its_withdrawal() {
     let received = json!({"revoked": vec![record.clone()]});
     all.withdraw(&received, 3);
     assert!(all.store[0].is_running);
-    all.trusted.team.push(address);
+    all.trusted.team = Some(vec![address]);
     all.withdraw(&received, 4);
     assert!(!all.store[0].is_running);
     host.did(all.to_do);
@@ -285,7 +395,7 @@ fn a_reviewed_copy_stays_off_after_its_withdrawal() {
     let again = Installed::open(here("0.16.6"), trusted.clone(), host.kept(false));
     assert!(!again.store[0].is_running);
     assert_eq!(again.store[0].problem, Some("revoked"));
-    assert!(again.trusted.team.is_empty());
+    assert!(again.trusted.team.is_none());
     let mut other = record.into_map();
     other.set("why", "Replaced");
     let kept = Kept { revoked: Some(json!({"revoked": vec![Json::Map(other)]})), ..host.kept(false) };

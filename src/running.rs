@@ -133,6 +133,7 @@ calls! {
                 crate::start::account_changed(core);
             }
             core.me = me.into();
+            crate::agents::circles_ready(core);
         }
     }
 }

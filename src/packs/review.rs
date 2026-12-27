@@ -27,7 +27,8 @@ struct Seal {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Trusted {
     pub keys: Vec<String>,
-    pub team: Vec<String>,
+    /// No current answer is distinct from an answer naming nobody.
+    pub team: Option<Vec<String>>,
     pub retired: HashSet<String>,
 }
 
@@ -37,7 +38,7 @@ impl Seal {
         Some(Self { v: it.get("v")?.int()?, key: text("key")?, sig: text("sig")? })
     }
     fn is_by(&self, trusted: &Trusted) -> bool {
-        let keys = if self.v == 2 { &trusted.team } else { &trusted.keys };
+        let keys = if self.v == 2 { trusted.team.as_deref().unwrap_or_default() } else { &trusted.keys };
         keys.contains(&self.key)
     }
     /// Whether it signed these words: `one` with a key, `two` with a wallet.
@@ -182,6 +183,9 @@ impl Revocation {
     }
     pub fn is_by(&self, trusted: &Trusted) -> bool {
         self.seal.is_by(trusted)
+    }
+    pub(super) fn mark(&self) -> String {
+        super::installed::hash(format!("revoke\n{}", self.json().sorted()).as_bytes())
     }
     pub(super) fn by_wallet(&self) -> bool {
         self.seal.v == 2

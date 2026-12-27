@@ -117,10 +117,13 @@ pub(super) fn reserve(core: &mut Core, kind: &str, destination: &str, units: i64
     SpendReference { scope, id }
 }
 
-/// Only finish the particular order that got an answer. Local interruptions
-/// and an unavailable service leave its reference in place for the next try.
+/// Only a final answer settles an order. All other replies can precede a lookup.
+pub(super) fn final_answer(code: &str) -> bool {
+    matches!(code, "failed" | "id_used")
+}
+
 pub(super) fn finish_order(core: &mut Core, scope: &str, id: &str, problem: Option<&str>) {
-    if matches!(problem, Some("unreachable" | "stardust" | "no_identity")) {
+    if problem.is_some_and(|code| !final_answer(code)) {
         return;
     }
     let mut pending = orders(core);
@@ -194,8 +197,13 @@ calls! {
         pub fn first_message_order(core: &mut Core, to: &str, price: i64, proposed: &str) -> SpendReference {
             reserve(core, "dm", to, 1, price, proposed)
         }
-        pub fn first_message_result(core: &mut Core, order: SpendReference, problem: Option<&str>) {
+        /// A used receipt can go on the request. The host reports success only after keeping the request.
+        pub fn first_message_result(core: &mut Core, order: SpendReference, problem: Option<&str>) -> bool {
+            if problem == Some("id_used") {
+                return orders(core).get(&order.scope).and_then(Json::str) == Some(order.id.as_str());
+            }
             finish_order(core, &order.scope, &order.id, problem);
+            false
         }
         /// What the relay says of the account's Stardust, as JSON; empty where it counts that itself.
         pub fn stardust_said(core: &mut Core, said: &str) {
@@ -521,8 +529,32 @@ mod tests {
         assert_eq!(next.id, "f".repeat(32));
         host.turn(|core| first_message_result(core, first, None));
         assert_eq!(start(&mut host, "maya", 25, "e"), next);
-        host.turn(|core| first_message_result(core, next, Some("not_enough")));
+        host.turn(|core| first_message_result(core, next.clone(), Some("not_enough")));
+        assert_eq!(start(&mut host, "maya", 25, "e"), next);
+        assert!(host.turn(|core| first_message_result(core, next.clone(), Some("id_used"))));
+        assert_eq!(start(&mut host, "maya", 25, "e"), next);
+        host.turn(|core| first_message_result(core, next.clone(), None));
+        assert!(!host.turn(|core| first_message_result(core, next, Some("id_used"))));
         assert_eq!(start(&mut host, "maya", 25, "e").id, "e".repeat(32));
+    }
+
+    #[test]
+    fn order_references_follow_the_final_answer() {
+        use crate::running::tests::Device;
+        for terms in ["dm", "vpn"] {
+            for code in ["paused", "rate_limited", "off", "no_wallet", "not_enough", "not_here", "unreachable"] {
+                let mut d = Device::new([]);
+                let start = |d: &mut Device| d.turn(|core| reserve(core, terms, "here", 1, 7, ""));
+                let first = start(&mut d);
+                for reason in ["unreachable", code] {
+                    d.turn(|core| finish_order(core, &first.scope, &first.id, Some(reason)));
+                    d.open_again();
+                    assert_eq!(start(&mut d), first, "{terms} {reason}");
+                }
+                d.turn(|core| finish_order(core, &first.scope, &first.id, Some("failed")));
+                assert_ne!(start(&mut d), first);
+            }
+        }
     }
 
     #[test]

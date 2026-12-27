@@ -44,7 +44,8 @@ wire! {
         pub extras:bool,pub from:String,pub plugin:Option<String>,pub name:String,pub text:String,pub summary:String,pub cards:Vec<String>,
     }
     pub struct CircleFixPolicy {
-        pub computer:bool,pub space:String,pub me:String,pub owner:String,pub from:String,pub name:String,pub working:bool,
+        pub computer:bool,pub space:String,pub me:String,pub owner:String,pub from:String,pub name:String,
+        pub current_circle:String,pub active_circle:Option<String>,
     }
     pub struct CircleFixPlan {pub action:String,pub setup:Option<String>}
     pub struct CircleWork {pub branch:String,pub dir:String,pub title:String,pub timeout:i64}
@@ -120,7 +121,7 @@ fn setup(who: Assistant, raw: &str) -> Json {
            "space":old.get_str("space").unwrap_or_default(),"budget":old.get("budget").and_then(Json::real).unwrap_or(10.0),"allowed":allowed,"asked":asked})
 }
 
-fn plan(who: Assistant, q: &CirclePrompt, p: CircleFixPolicy, raw: &str) -> CircleFixPlan {
+fn plan(who: Assistant, q: &CirclePrompt, p: CircleFixPolicy, raw: Option<&str>) -> CircleFixPlan {
     let result = |action: &str| CircleFixPlan { action: action.into(), setup: None };
     if !q.stop && !q.land && q.release.is_none() && q.fix.is_none() {
         return result("question");
@@ -128,6 +129,11 @@ fn plan(who: Assistant, q: &CirclePrompt, p: CircleFixPolicy, raw: &str) -> Circ
     if !p.computer {
         return result("computer");
     }
+    let here = p.active_circle.as_ref() == Some(&p.current_circle);
+    let in_charge = !p.from.is_empty() && (p.from == p.me || p.from == p.owner);
+    let Some(raw) = raw else {
+        return result(if q.stop && here && in_charge { "stop" } else { "off" });
+    };
     let saved = setup(who, raw);
     if saved.get("on") != Some(&Json::Bool(true)) || (who == Assistant::Codex && p.me != p.owner) {
         return result("off");
@@ -136,7 +142,7 @@ fn plan(who: Assistant, q: &CirclePrompt, p: CircleFixPolicy, raw: &str) -> Circ
         return result("space");
     }
     let allowed = saved.get("allowed").and_then(Json::list).is_some_and(|ids| ids.iter().any(|v| v.str() == Some(&p.from)));
-    if p.from != p.me && p.from != p.owner && !allowed {
+    if !in_charge && !allowed {
         let mut asked = saved.get("asked").cloned().unwrap_or_default().into_map();
         asked.remove(&p.from);
         let name = units::trim(&p.name);
@@ -145,8 +151,8 @@ fn plan(who: Assistant, q: &CirclePrompt, p: CircleFixPolicy, raw: &str) -> Circ
         return CircleFixPlan { action: "ask".into(), setup: Some(saved.and("asked", Some(asked)).to_string()) };
     }
     result(if q.stop {
-        if p.working { "stop" } else { "idle" }
-    } else if p.working {
+        if here { "stop" } else { "idle" }
+    } else if p.active_circle.is_some() {
         "busy"
     } else if q.land {
         "land"
@@ -236,7 +242,7 @@ calls! {
         /// The kept setup, including the separate opt-in for Codex.
         pub fn circle_fix_setup(who:Assistant,raw:&str)->String {setup(who,raw).to_string()}
         /// Check device, space and person before acting on any command, including a stop.
-        pub fn circle_fix_plan(who:Assistant,prompt:CirclePrompt,policy:CircleFixPolicy,raw:&str)->CircleFixPlan {
+        pub fn circle_fix_plan(who:Assistant,prompt:CirclePrompt,policy:CircleFixPolicy,raw:Option<&str>)->CircleFixPlan {
             plan(who,&prompt,policy,raw)
         }
         /// Which people the person at the answering computer has allowed.
@@ -365,15 +371,47 @@ mod tests {
             owner: "me".into(),
             from: "other".into(),
             name: "Alex".into(),
-            working: true,
+            current_circle: "one".into(),
+            active_circle: Some("one".into()),
         };
-        assert_eq!(plan(Assistant::Codex, &q, policy.clone(), "{}").action, "off");
-        assert_eq!(plan(Assistant::Codex, &q, policy.clone(), r#"{"on":true}"#).action, "ask");
+        assert_eq!(plan(Assistant::Codex, &q, policy.clone(), Some("{}")).action, "off");
+        assert_eq!(plan(Assistant::Codex, &q, policy.clone(), Some(r#"{"on":true}"#)).action, "ask");
         policy.from = "me".into();
-        assert_eq!(plan(Assistant::Codex, &q, policy, r#"{"on":true}"#).action, "stop");
+        assert_eq!(plan(Assistant::Codex, &q, policy, Some(r#"{"on":true}"#)).action, "stop");
         assert!(!circle_quota(vec![0; 15], HOUR, true).allowed);
         assert!(circle_quota(vec![0; 15], HOUR + 1, true).allowed);
     }
+    #[test]
+    fn the_host_and_owner_can_stop_the_current_fix() {
+        let who = Assistant::Claude;
+        let mut policy = CircleFixPolicy {
+            computer: true,
+            current_circle: "one".into(),
+            active_circle: Some("one".into()),
+            space: "general".into(),
+            me: "host".into(),
+            owner: "owner".into(),
+            from: "other".into(),
+            name: "Alex".into(),
+        };
+        let stop = prompt(who, "@claude stop", None, vec![], "other", false, false);
+        assert_eq!(plan(who, &stop, policy.clone(), None).action, "off");
+        for by in ["host", "owner"] {
+            policy.from = by.into();
+            assert_eq!(plan(who, &stop, policy.clone(), None).action, "stop");
+            assert_eq!(plan(who, &stop, policy.clone(), Some(r#"{"on":false}"#)).action, "off");
+            for text in ["@claude fix the dock", "@claude land", "@claude release"] {
+                let request = prompt(who, text, None, vec![], by, false, false);
+                assert_eq!(plan(who, &request, policy.clone(), None).action, "off");
+            }
+        }
+        policy.active_circle = Some("two".into());
+        assert_eq!(plan(who, &stop, policy.clone(), None).action, "off");
+        assert_eq!(plan(who, &stop, policy.clone(), Some("{}")).action, "idle");
+        policy.active_circle = None;
+        assert_eq!(plan(who, &stop, policy, None).action, "off");
+    }
+
     #[test]
     fn tool_rounds_need_a_reader() {
         let body = r#"{"stop_reason":"tool_use","content":[{"type":"tool_use","name":"notion_read","input":"{}","id":"a"}]}"#;

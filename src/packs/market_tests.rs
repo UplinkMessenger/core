@@ -225,7 +225,7 @@ fn the_shelf_is_what_checked_out_as_in_the_app() {
     let texts = |name: &str| of(name).iter().map(|one| text(one).to_owned()).collect::<Vec<_>>();
     let packages: BTreeMap<_, _> =
         of("packages").iter().map(|one| text(one).replace("$icon", icon).into_bytes()).map(|one| (hash(&one), one)).collect();
-    let trusted = Trusted { keys: texts("keys"), team: texts("team"), ..Trusted::default() };
+    let trusted = Trusted { keys: texts("keys"), team: Some(texts("team")), ..Trusted::default() };
     for (run, it) in of("runs").iter().enumerate() {
         let [has_store, steps] = list(it) else { panic!() };
         let here = Here { app: "0.16.6".into(), on_phone: true, has_store: is_so(has_store), has_drafts: true, has_services: true };

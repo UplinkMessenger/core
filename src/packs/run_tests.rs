@@ -229,7 +229,7 @@ fn a_pack_asks_again_where_the_app_did() {
 fn signatures_hold_as_in_the_app() {
     let review = RECORDED.get("review").unwrap();
     let texts = |name: &str| list(review.get(name).unwrap()).iter().map(|one| text(one).to_owned());
-    let trusted = Trusted { keys: texts("keys").collect(), team: texts("team").collect(), retired: texts("retired").collect() };
+    let trusted = Trusted { keys: texts("keys").collect(), team: Some(texts("team").collect()), retired: texts("retired").collect() };
     let sha = "ab".repeat(32);
     let approved = |it: &Json| Approval::read(it).is_some_and(|it| it.is_for("bills", "1.0.0", &sha) && it.is_by(&trusted) && it.is_signed());
     let revoked = |it: &Json| Revocation::read(it).is_some_and(|it| it.holds(&trusted));

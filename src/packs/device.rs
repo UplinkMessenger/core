@@ -126,8 +126,16 @@ fn inspect(saved: &str, shipped: &str, copies: bool, signed: bool, kept: Option<
     // pack. Only a known empty store can defer wallet withdrawals.
     let later = withdrawn && kept == Some(false) && !copies;
     let refresh = u32::from(withdrawn && !later) + u32::from(signed);
+    let mut history = json!({"revoked":Json::List(revoked),"retired":Json::List(merge("retired"))}).into_map();
+    history.set("shipped", records(&shipped, "revoked").len() as i64);
+    if let Some(marks) = saved.get("withdrawals") {
+        history.set("withdrawals", marks.clone());
+    }
+    if let Some(at) = saved.get("at").and_then(Json::int) {
+        history.set("at", at);
+    }
     PluginFolder {
-        withdrawn: json!({"revoked":Json::List(revoked),"retired":Json::List(merge("retired"))}).to_string(),
+        withdrawn: Json::Map(history).to_string(),
         ask: refresh != 0 && copies,
         refresh,
         later,

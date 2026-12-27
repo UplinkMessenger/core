@@ -473,8 +473,12 @@ calls! {
         }
         pub fn agent_hear(core: &mut Core, text: &str, mine: bool) -> bool {
             let Some(it) = Json::read(text).and_then(|j| Revocation::check(&j)) else { return false };
-            let known = |id: &str| id == core.me || core.circles.knows_person(id);
-            let news = if mine { core.agents.notice(it, known) } else { core.agents.hear(it, known) };
+            let mut me = owner(core);
+            if mine && me.is_empty() {
+                me.clone_from(&it.person);
+            }
+            let known = |id: &str| core.circles.knows_person(id);
+            let news = if mine { core.agents.notice(it, &me, known) } else { core.agents.hear(it, &me, known) };
             run(core);
             news
         }
@@ -504,10 +508,17 @@ calls! {
     }
 }
 
-/// Agents and circles may start in either order.
+fn owner(core: &Core) -> String {
+    if core.me.is_empty() { crate::circles::my_id(core) } else { core.me.clone() }
+}
+
+/// The book, the account and the circles may be ready in any order.
 pub(crate) fn circles_ready(core: &mut Core) {
     if core.agents.needs_room() && core.circles.people_loaded() {
-        core.agents.make_room(|id| id == core.me || core.circles.knows_person(id));
+        let me = owner(core);
+        if core.agents.keep_for(&me, |id| core.circles.knows_person(id)) {
+            run(core);
+        }
     }
 }
 

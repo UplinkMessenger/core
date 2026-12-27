@@ -466,9 +466,13 @@ impl Sending {
             return tell(core, Err((MoneyNo::Changed, String::new())));
         }
         core.money.gifts.busy = None;
-        let unknown =
-            matches!(&did, Err((MoneyNo::Silent | MoneyNo::Unsure, _))) || matches!(&did, Err((MoneyNo::Stardust, code)) if code == "unreachable");
-        if !unknown {
+        // An accepted transfer already has its card even while the receipt is pending.
+        let finished = match &did {
+            Ok(_) | Err((MoneyNo::Underway, _)) => true,
+            Err((MoneyNo::Stardust, code)) => spending::final_answer(code),
+            _ => false,
+        };
+        if finished {
             core.money.gifts.pending.retain(|it| it.id != self.id);
             keep_pending(core);
         }
@@ -570,7 +574,7 @@ mod tests {
     }
 
     #[test]
-    fn a_lost_answer_keeps_the_id_over_a_restart_but_a_refusal_ends_the_try() {
+    fn a_gift_keeps_the_id_over_a_restart_until_a_final_answer() {
         let mut it = Device::new([("me_souls", "9")]);
         start(&mut it);
         it.turn(|core| gift_send(core, 1, offer(), offer(), "hello"));
@@ -590,9 +594,37 @@ mod tests {
         it.turn(|core| {
             Sending { number: 2, shown: offer(), id: id.clone(), note: String::new() }.heard(core, Err(Fault::Refused("not_enough".into())), true)
         });
-        assert_eq!(it.kept(PENDING), "[]");
+        assert!(it.kept(PENDING).contains(&id));
         it.turn(|core| gift_send(core, 3, offer(), offer(), ""));
+        assert_eq!(it.core.money.gifts.busy.as_ref(), Some(&id));
+        it.turn(|core| {
+            Sending { number: 3, shown: offer(), id: id.clone(), note: String::new() }.heard(core, Err(Fault::Refused("failed".into())), true)
+        });
+        assert_eq!(it.kept(PENDING), "[]");
+        it.turn(|core| gift_send(core, 4, offer(), offer(), ""));
         assert_ne!(it.core.money.gifts.busy.as_ref(), Some(&id));
+    }
+
+    #[test]
+    fn gift_reference_follows_the_final_answer() {
+        for code in ["paused", "off", "rate_limited", "no_wallet", "not_enough"] {
+            let mut it = Device::new([("me_souls", "20")]);
+            start(&mut it);
+            let send = |it: &mut Device, number| {
+                it.turn(|core| gift_send(core, number, offer(), offer(), "hello"));
+                it.core.money.gifts.busy.clone().unwrap()
+            };
+            let id = send(&mut it, 1);
+            for (number, why) in [(1, "unreachable"), (2, code), (3, "id_used")] {
+                it.turn(|core| {
+                    let one = Sending { number, shown: offer(), id: id.clone(), note: String::new() };
+                    one.end(core, Err((MoneyNo::Stardust, why.into())));
+                });
+                it.open_again();
+                start(&mut it);
+                assert_eq!(send(&mut it, number + 1) == id, why != "id_used", "{why}");
+            }
+        }
     }
 
     #[test]

@@ -53,7 +53,7 @@ wire! {
         pub services: bool,
         pub developer: bool,
         pub keys: Vec<String>,
-        pub team: Vec<String>,
+        pub team: Option<Vec<String>>,
         pub revoked: String,
         pub unverified: String,
         pub floor: String,
@@ -125,6 +125,22 @@ fn restore_pauses(core: &mut Core) {
     core.packs.installed.paused = paused;
 }
 
+pub(super) fn reviewers(core: &mut Core, team: Option<Vec<String>>, list: Option<&Json>) -> u32 {
+    let all = &mut core.packs.installed;
+    if list.is_none() && all.trusted.team == team {
+        return 0;
+    }
+    all.trusted.team = team;
+    let reset = all.update_history(list, core.now);
+    if !reset && list.is_none() {
+        return 0;
+    }
+    let stopped = all.to_do.iter().filter(|one| matches!(one, Do::Tell("withdrawn", _))).count();
+    core.packs.reset |= reset;
+    finish(core);
+    stopped as u32
+}
+
 fn finish(core: &mut Core) {
     core.packs.changed = true;
     for one in std::mem::take(&mut core.packs.installed.to_do) {
@@ -156,7 +172,7 @@ calls! {
             keys: Vec<String>,
             retired: Vec<String>,
         ) -> bool {
-            let trust = Trusted { team: keys.clone(), keys, retired: retired.into_iter().collect() };
+            let trust = Trusted { team: Some(keys.clone()), keys, retired: retired.into_iter().collect() };
             Json::read(approval)
                 .as_ref()
                 .and_then(review::Approval::read)
@@ -164,7 +180,7 @@ calls! {
         }
         /// An individual withdrawal.
         pub fn pack_withdrawn(revocation: &str, keys: Vec<String>) -> bool {
-            let trust = Trusted { team: keys.clone(), keys, ..Default::default() };
+            let trust = Trusted { team: Some(keys.clone()), keys, ..Default::default() };
             Json::read(revocation).as_ref().and_then(review::Revocation::read).is_some_and(|r| r.holds(&trust))
         }
         /// Who may review packages, as the contract answered.
@@ -238,10 +254,10 @@ calls! {
             finish(core);
         }
         /// Checks a reviewed copy and returns the files to put in place, or the first reason to refuse.
-        pub fn pack_want(core: &mut Core, wanted: PackWanted, team: Vec<String>) -> PackWrite {
+        pub fn pack_want(core: &mut Core, wanted: PackWanted, team: Option<Vec<String>>) -> PackWrite {
             restore_pauses(core);
+            reviewers(core, team, None);
             let all = &mut *core.packs;
-            all.installed.trusted.team = team;
             let PackWanted { package, approval, listed_at, on, agreed, replaces, floor } = wanted;
             // App choices may have been restored since this registry was opened.
             all.installed.floor = Json::read(&floor).map(Json::into_map).unwrap_or_default();
@@ -323,14 +339,8 @@ calls! {
             finish(core);
         }
         /// Takes the signed withdrawals and retirements. How many packs stopped running.
-        pub fn packs_withdraw(core: &mut Core, list: &str, team: Vec<String>) -> u32 {
-            let all = &mut core.packs.installed;
-            all.trusted.team = team;
-            let before = all.store.iter().filter(|one| one.is_running).count();
-            all.withdraw(&Json::read(list).unwrap_or_default(), core.now);
-            let stopped = before - all.store.iter().filter(|one| one.is_running).count();
-            finish(core);
-            stopped as u32
+        pub fn packs_withdraw(core: &mut Core, list: Option<&str>, team: Option<Vec<String>>) -> u32 {
+            reviewers(core, team, list.and_then(Json::read).as_ref())
         }
     }
     feed {
@@ -356,7 +366,10 @@ calls! {
                     effects: it.pack.as_ref().is_some_and(super::drafts::has_effects),
                     running: it.is_running,
                     paused: it.is_paused,
-                    problem: it.problem.or((it.is_running && it.is_paused).then_some("paused")).map(Into::into),
+                    problem: match it.problem {
+                        Some("revoked") => all.review_problem(&it.id, &it.sha256),
+                        problem => problem.or((it.is_running && it.is_paused).then_some("paused")),
+                    }.map(Into::into),
                 })
                 .collect();
             let drafts = all

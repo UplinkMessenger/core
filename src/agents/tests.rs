@@ -187,6 +187,7 @@ impl Device {
 
 #[test]
 fn a_devices_agents_are_kept_as_ever() {
+    let me = name_of(&public("person")).unwrap();
     for day in rows("days") {
         let mut it = Device::default();
         for step in row(day.get("steps").unwrap()) {
@@ -204,11 +205,11 @@ fn a_devices_agents_are_kept_as_ever() {
                     gave = notice.is_some().into();
                     if let Some(mut notice) = notice {
                         notice.signature = hex(&sign(&own("person"), &notice.words_to_sign()).unwrap());
-                        assert!(it.agents.notice(notice, |_| true));
+                        assert!(it.agents.notice(notice, &me, |_| true));
                     }
                 }
                 "remove" => gave = it.agents.remove(op[1].str().unwrap(), now).into(),
-                "hear" => gave = Revocation::check(&op[1]).is_some_and(|notice| it.agents.hear(notice, |_| true)).into(),
+                "hear" => gave = Revocation::check(&op[1]).is_some_and(|notice| it.agents.hear(notice, &me, |_| true)).into(),
                 "start" => it.start(),
                 _ => gave = it.agents.by_token(op[1].str().unwrap(), now).map(|it| it.paper.agent.clone()).into(),
             }
@@ -391,17 +392,17 @@ fn an_agent_is_stopped_at_once_and_for_what_it_says_from_then_on() {
     assert!(it.agents.add(paper.clone(), &agent, NOW));
     it.work();
     // A stranger's word on it says nothing of its person's.
-    assert!(it.agents.hear(notice(&stranger, NOW + 5), |_| true));
+    assert!(it.agents.hear(notice(&stranger, NOW + 5), &paper.person, |_| true));
     assert!(!it.agents.is_revoked(&paper.agent, &paper.person, None) && it.agents.all()[0].is_active(NOW));
-    assert!(it.agents.hear(notice(&person, NOW + 5), |_| true));
-    assert!(!it.agents.hear(notice(&person, NOW + 5), |_| true), "it is no news");
+    assert!(it.agents.hear(notice(&person, NOW + 5), &paper.person, |_| true));
+    assert!(!it.agents.hear(notice(&person, NOW + 5), &paper.person, |_| true), "it is no news");
     it.work();
     let is_revoked = |at| it.agents.is_revoked(&paper.agent, &paper.person, at);
     assert!(is_revoked(None) && is_revoked(Some(NOW + 5)) && !is_revoked(Some(NOW + 4)));
     assert!(it.secrets.is_empty() && it.agents.all()[0].token().is_empty());
     assert!(
         !Revocation { at: NOW + 9, ..notice(&person, NOW) }.holds()
-            && !it.agents.notice(Revocation { at: NOW + 9, ..notice(&person, NOW) }, |_| true)
+            && !it.agents.notice(Revocation { at: NOW + 9, ..notice(&person, NOW) }, &paper.person, |_| true)
     );
 
     // One revoked here is told of in every space, once its person has signed that.
@@ -411,7 +412,7 @@ fn an_agent_is_stopped_at_once_and_for_what_it_says_from_then_on() {
     let unsigned = it.agents.revoke(&paper.agent, NOW + 1).unwrap();
     assert!(it.agents.is_revoked(&paper.agent, &paper.person, None), "at once, signed or not");
     assert_eq!((unsigned.at, &unsigned.person), (NOW + 1, &paper.person));
-    assert!(it.agents.notice(notice(&person, NOW + 1), |_| true));
+    assert!(it.agents.notice(notice(&person, NOW + 1), &paper.person, |_| true));
     it.work();
     assert_eq!(it.told, [notice(&person, NOW + 1).to_json()]);
     it.start();
@@ -422,9 +423,9 @@ fn an_agent_is_stopped_at_once_and_for_what_it_says_from_then_on() {
 #[test]
 fn what_is_heard_of_strangers_makes_way() {
     let mut agents = Agents::default();
-    assert!(agents.hear(record_for(0, "ann"), |_| true));
+    assert!(agents.hear(record_for(0, "ann"), "ann", |_| true));
     for i in 1..4500 {
-        assert!(agents.hear(record_for(i, &format!("stranger {i}")), |it| it == "ann"));
+        assert!(agents.hear(record_for(i, &format!("stranger {i}")), "ann", |it| it == "ann"));
     }
     assert_eq!(agents.todo().len(), 1, "it is kept once for all that came together");
     assert!(agents.is_revoked(&format!("{:032x}", 0), "ann", None));
@@ -759,9 +760,9 @@ fn records_keep_circle_members() {
     let mut book = Agents::default();
     let known = |who: &str| who == "ann";
     for i in 0..4096 {
-        assert!(book.hear(record_for(i, "ann"), known));
+        assert!(book.hear(record_for(i, "ann"), "ann", known));
     }
-    assert!(!book.hear(record_for(4096, "sam"), known));
+    assert!(!book.hear(record_for(4096, "sam"), "ann", known));
     assert_eq!(book.revoked().count(), 4096);
     assert!(book.is_revoked(&record_for(0, "ann").agent, "ann", None));
     assert!(!book.is_revoked(&record_for(4096, "sam").agent, "sam", None));
@@ -772,7 +773,7 @@ fn records_follow_book_order() {
     let mut book = Agents::default();
     let known = |who: &str| who == "ann";
     for i in 0..101 {
-        assert!(book.hear(record_for(i, "ann"), known));
+        assert!(book.hear(record_for(i, "ann"), "ann", known));
     }
     let sent = book.told(known);
     assert_eq!(sent.len(), 100);
@@ -816,8 +817,118 @@ fn records_from_an_earlier_book_keep_their_places() {
     let records = (0..4100).map(|i| record_for(i, if i % 2 == 0 { "ann" } else { "sam" }));
     let mut book = Agents::from_records(vec![], records);
     assert!(book.needs_room());
-    book.make_room(|who| who == "ann");
+    book.make_room("ann", |who| who == "ann");
     assert_eq!(book.revoked().count(), 4096);
     assert_eq!(book.revoked().next(), Some(&record_for(0, "ann")));
     assert_eq!(book.revoked().nth(5), Some(&record_for(9, "sam")));
+}
+
+#[test]
+fn record_limits_apply_to_new_entries() {
+    use super::agent_hear;
+    use crate::circles::circles_begin;
+    use crate::running::tests::Device;
+
+    let owner = hex(&public("person"));
+    let record = Record::blank(&owner, "Book club", "blue");
+    let circles = json!([json!({"s": "ab".repeat(32), "o": owner, "m": record.write()})]).to_string();
+    let mut device = Device::new([("circles", circles.as_str())]);
+    device.turn(|core| circles_begin(core, None, "test", false));
+    device.core.me = "ann".into();
+    let member = name_of(&public("person")).unwrap();
+    *device.core.agents = Agents::from_records(vec![], (0..100).map(|i| record_for(i, &member)));
+    let signed = |i| {
+        let mut one = Revocation::unsigned(&record_for(i, &member).agent, &public("person"), NOW + 1).unwrap();
+        one.signature = hex(&sign(&own("person"), &one.words_to_sign()).unwrap());
+        one.to_json().to_string()
+    };
+    assert!(device.turn(|core| agent_hear(core, &signed(0), false)));
+    assert!(!device.turn(|core| agent_hear(core, &signed(100), false)));
+    assert_eq!(device.core.agents.revoked().count(), 100);
+    assert_eq!(device.core.agents.revoked().next().unwrap().at, NOW + 1);
+}
+
+#[test]
+fn record_limits_apply_when_opening_an_earlier_book() {
+    use crate::circles::circles_begin;
+    use crate::running::tests::Device;
+
+    let mut device = Device::new([]);
+    device.core.me = "ann".into();
+    let entries = (0..202).map(|i| record_for(i, if i % 2 == 0 { "ann" } else { "sam" }));
+    *device.core.agents = Agents::from_records(vec![], entries);
+    device.turn(|core| circles_begin(core, None, "test", false));
+    assert_eq!(device.core.agents.revoked().filter(|one| one.person == "ann").count(), 101);
+    assert_eq!(device.core.agents.revoked().filter(|one| one.person == "sam").count(), 100);
+    assert_eq!(device.core.agents.revoked().last(), Some(&record_for(200, "ann")));
+}
+
+#[test]
+fn record_limits_keep_this_accounts_whole_book() {
+    use crate::circles::circles_begin;
+    use crate::running::tests::Device;
+
+    let mut device = Device::new([]);
+    device.core.me = "ann".into();
+    *device.core.agents = Agents::from_records(vec![], (0..4097).map(|i| record_for(i, "ann")));
+    device.turn(|core| circles_begin(core, None, "test", false));
+    assert_eq!(device.core.agents.revoked().count(), 4097);
+    assert!(device.core.agents.hear(record_for(4097, "ann"), "ann", |_| true));
+    assert!(!device.core.agents.hear(record_for(4098, "sam"), "ann", |_| true));
+    assert_eq!(device.core.agents.revoked().count(), 4098);
+    assert_eq!(device.core.agents.revoked().next(), Some(&record_for(0, "ann")));
+}
+
+#[test]
+fn record_limits_share_room_among_people() {
+    let records = (0..4096).map(|i| match i {
+        0 => record_for(i, "ann"),
+        2..=4 => record_for(i, "sue"),
+        _ => record_for(i, &format!("member {i}")),
+    });
+    let mut book = Agents::from_records(vec![], records);
+    let known = |id: &str| id != "outsider";
+    assert!(!book.hear(record_for(4096, "outsider"), "ann", known));
+    assert!(book.hear(record_for(4096, "pat"), "ann", known));
+    assert_eq!(book.revoked().count(), 4096);
+    assert_eq!(book.revoked().next(), Some(&record_for(0, "ann")));
+    assert_eq!(book.revoked().nth(1), Some(&record_for(1, "member 1")));
+    assert_eq!(book.revoked().nth(2), Some(&record_for(3, "sue")));
+    assert!(book.hear(record_for(4097, "ann"), "ann", known));
+    assert_eq!(book.revoked().nth(2), Some(&record_for(4, "sue")));
+    assert_eq!(book.revoked().last(), Some(&record_for(4097, "ann")));
+}
+
+#[test]
+fn record_limits_wait_for_the_account_and_circles() {
+    use super::{REVOKED, agents_begin};
+    use crate::circles::circles_begin;
+    use crate::running::{signed_in, tests::Device};
+
+    let private = own("person");
+    let key = public("person");
+    let records = (0..101).map(|i| {
+        let mut one = Revocation::unsigned(&format!("{i:032x}"), &key, NOW).unwrap();
+        one.signature = hex(&sign(&private, &one.words_to_sign()).unwrap());
+        one.to_json()
+    });
+    let saved = Json::List(records.collect()).to_string();
+    let mut device = Device::new([(REVOKED, saved.as_str())]);
+    device.turn(|core| circles_begin(core, None, "test", false));
+    device.turn(agents_begin);
+    assert_eq!(device.core.agents.revoked().count(), 101);
+    device.turn(|core| signed_in(core, &name_of(&key).unwrap()));
+    assert_eq!(device.core.agents.revoked().count(), 101);
+
+    let mut device = Device::new([(REVOKED, saved.as_str())]);
+    device.turn(|core| signed_in(core, "ann"));
+    device.turn(|core| circles_begin(core, None, "test", false));
+    device.turn(agents_begin);
+    assert_eq!(device.core.agents.revoked().count(), 100);
+    assert_eq!(Json::read(device.kept(REVOKED)).unwrap().list().unwrap().len(), 100);
+    device.open_again();
+    device.turn(agents_begin);
+    device.turn(|core| signed_in(core, "ann"));
+    device.turn(|core| circles_begin(core, None, "test", false));
+    assert_eq!(device.core.agents.revoked().count(), 100);
 }

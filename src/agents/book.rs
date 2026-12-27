@@ -13,6 +13,7 @@ use crate::json::{Json, Map};
 use crate::spaces::put;
 use crate::text::units;
 use crate::time::MINUTE;
+use std::cmp::Reverse;
 use std::collections::HashMap;
 use zeroize::Zeroizing;
 
@@ -20,6 +21,7 @@ use zeroize::Zeroizing;
 pub(super) const MOST_A_MINUTE: usize = 30;
 /// The most of others' revocations that are kept, and that a newcomer is told.
 const MOST_REVOKED: usize = 4096;
+const PER_PERSON: usize = 100;
 const MOST_TOLD: usize = 100;
 /// The most messages an agent reads at once.
 const MOST_READ: usize = 200;
@@ -158,19 +160,74 @@ impl Agents {
     }
 
     pub(super) fn needs_room(&self) -> bool {
-        self.revoked.len() > MOST_REVOKED
+        self.revoked.len() > PER_PERSON
     }
 
-    pub(super) fn make_room(&mut self, knows: impl Fn(&str) -> bool) {
-        let mut extra = self.revoked.len().saturating_sub(MOST_REVOKED);
+    /// Keep earlier entries in book order. Records for this account have no limit.
+    pub(super) fn keep_for(&mut self, me: &str, knows: impl Fn(&str) -> bool) -> bool {
+        if me.is_empty() {
+            return false;
+        }
+        let had = self.revoked.len();
+        let mut counts = HashMap::new();
         self.revoked.retain(|one| {
-            if extra == 0 || knows(&one.person) {
+            if one.person == me {
                 return true;
             }
-            extra -= 1;
-            false
+            let n = counts.entry(one.person.clone()).or_insert(0);
+            *n += 1;
+            *n <= PER_PERSON
         });
-        self.revoked.drain(..extra);
+        self.make_room(me, knows);
+        let changed = self.revoked.len() != had;
+        self.changed[1] |= changed;
+        changed
+    }
+
+    pub(super) fn make_room(&mut self, me: &str, knows: impl Fn(&str) -> bool) {
+        let extra = self.revoked.len().saturating_sub(MOST_REVOKED);
+        if extra > 0 {
+            self.remove_earlier(me, knows, true, extra);
+        }
+    }
+
+    /// Strangers first, then the most represented person, oldest first on a tie. Counting backwards
+    /// gives each entry the number its person would still have after the earlier ones went.
+    fn remove_earlier(&mut self, me: &str, knows: impl Fn(&str) -> bool, allow_known: bool, count: usize) -> bool {
+        if me.is_empty() {
+            return false;
+        }
+        let mut counts = HashMap::new();
+        let mut choices = Vec::new();
+        for (i, one) in self.revoked.iter().enumerate().rev() {
+            if one.person == me {
+                continue;
+            }
+            let (known, n) = counts.entry(one.person.as_str()).or_insert_with(|| (knows(&one.person), 0usize));
+            if allow_known || !*known {
+                *n += 1;
+                choices.push((*known, Reverse(*n), i));
+            }
+        }
+        if choices.is_empty() {
+            return false;
+        }
+        if count == 1 {
+            let (_, _, i) = choices.into_iter().min().unwrap();
+            self.revoked.remove(i);
+        } else {
+            if count < choices.len() {
+                choices.select_nth_unstable(count);
+                choices.truncate(count);
+            }
+            let mut keep = vec![true; self.revoked.len()];
+            for (_, _, i) in choices {
+                keep[i] = false;
+            }
+            let mut keep = keep.into_iter();
+            self.revoked.retain(|_| keep.next().unwrap());
+        }
+        true
     }
 
     pub fn without_token(&self) -> impl Iterator<Item = &str> {
@@ -246,11 +303,11 @@ impl Agents {
         self.out.push(Do::Forget(agent.into()));
         Revocation::unsigned(agent, &key, now)
     }
-    pub fn notice(&mut self, notice: Revocation, knows: impl Fn(&str) -> bool) -> bool {
+    pub fn notice(&mut self, notice: Revocation, me: &str, knows: impl Fn(&str) -> bool) -> bool {
         let holds = notice.holds();
         if holds {
             self.out.push(Do::Tell(notice.to_json()));
-            self.hear(notice, knows);
+            self.hear(notice, me, knows);
         }
         holds
     }
@@ -268,9 +325,9 @@ impl Agents {
 
     /// What was heard of an agent, already [checked](Revocation::check): whether it is news. `knows` says whether a person
     /// is one of this device's circles: when there are too many, those of strangers are let go of first.
-    pub fn hear(&mut self, notice: Revocation, knows: impl Fn(&str) -> bool) -> bool {
+    pub fn hear(&mut self, notice: Revocation, me: &str, knows: impl Fn(&str) -> bool) -> bool {
         let (agent, person, at) = (notice.agent.clone(), notice.person.clone(), notice.at);
-        if !self.put(notice, knows) {
+        if !self.put(notice, me, knows) {
             return false;
         }
         if let Some(it) = self.find(&agent).filter(|it| it.paper.person == person && !it.revoked) {
@@ -282,7 +339,7 @@ impl Agents {
         true
     }
 
-    fn put(&mut self, notice: Revocation, knows: impl Fn(&str) -> bool) -> bool {
+    fn put(&mut self, notice: Revocation, me: &str, knows: impl Fn(&str) -> bool) -> bool {
         if let Some(had) = self.revoked.iter_mut().find(|it| it.agent == notice.agent && it.person == notice.person) {
             let is_news = notice.at > had.at;
             if is_news {
@@ -290,10 +347,15 @@ impl Agents {
             }
             return is_news;
         }
+        let mine = notice.person == me;
+        if !mine && self.revoked.iter().filter(|it| it.person == notice.person).nth(PER_PERSON - 1).is_some() {
+            return false;
+        }
         if self.revoked.len() >= MOST_REVOKED {
-            let at = self.revoked.iter().position(|it| !knows(&it.person));
-            let Some(at) = at.or_else(|| knows(&notice.person).then_some(0)) else { return false };
-            self.revoked.remove(at);
+            let eligible = mine || knows(&notice.person);
+            if !self.remove_earlier(me, knows, eligible, 1) && !mine {
+                return false;
+            }
         }
         self.revoked.push(notice);
         true

@@ -171,9 +171,9 @@ calls! {
             }
         }
         /// Checks approvals, skipping only signatures this device has checked itself.
-        pub fn market_look(core: &mut Core, catalog: &str, verified: Vec<String>, team: Vec<String>) -> MarketPlan {
+        pub fn market_look(core: &mut Core, catalog: &str, verified: Vec<String>, team: Option<Vec<String>>) -> MarketPlan {
+            super::turns::reviewers(core, team, None);
             let packs = &mut *core.packs;
-            packs.installed.trusted.team = team;
             let list = Json::read(catalog).unwrap_or_default().into_map();
             let mut market = Market::default();
             market.listed(Ok(Some((list, None))), core.now);

@@ -2,7 +2,7 @@
 // ignore_for_file: type=lint
 part of '../uplink_core.dart';
 
-const _contract = 0x2159f635;
+const _contract = 0xa49376d5;
 
 enum AccessPrice { free, once, period }
 
@@ -3712,7 +3712,8 @@ typedef CircleFixPolicy = ({
   String owner,
   String from,
   String name,
-  bool working,
+  String currentCircle,
+  String? activeCircle,
 });
 void _putCircleFixPolicy(Out o, CircleFixPolicy v) {
   o.flag(v.computer);
@@ -3721,7 +3722,8 @@ void _putCircleFixPolicy(Out o, CircleFixPolicy v) {
   o.text(v.owner);
   o.text(v.from);
   o.text(v.name);
-  o.flag(v.working);
+  o.text(v.currentCircle);
+  o.maybe(v.activeCircle, (v) => o.text(v));
 }
 
 typedef CircleFixRead = ({
@@ -20462,7 +20464,7 @@ typedef PackStart = ({
   bool services,
   bool developer,
   List<String> keys,
-  List<String> team,
+  List<String>? team,
   String revoked,
   String unverified,
   String floor,
@@ -20478,7 +20480,7 @@ void _putPackStart(Out o, PackStart v) {
   o.flag(v.services);
   o.flag(v.developer);
   o.list(v.keys, (v) => o.text(v));
-  o.list(v.team, (v) => o.text(v));
+  o.maybe(v.team, (v) => o.list(v, (v) => o.text(v)));
   o.text(v.revoked);
   o.text(v.unverified);
   o.text(v.floor);
@@ -56145,11 +56147,11 @@ String circleFixSetup(Assistant who, String raw) => _door.call(3775, (o) {
     }, (i) => i.text());
 
 /// Check device, space and person before acting on any command, including a stop.
-CircleFixPlan circleFixPlan({required Assistant who, required CirclePrompt prompt, required CircleFixPolicy policy, required String raw}) => _door.call(3776, (o) {
+CircleFixPlan circleFixPlan({required Assistant who, required CirclePrompt prompt, required CircleFixPolicy policy, String? raw}) => _door.call(3776, (o) {
       o.u8(who.index);
       _putCirclePrompt(o, prompt);
       _putCircleFixPolicy(o, policy);
-      o.text(raw);
+      o.maybe(raw, (v) => o.text(v));
     }, (i) => _readCircleFixPlan(i));
 
 /// Which people the person at the answering computer has allowed.
@@ -71180,10 +71182,11 @@ Future<SpendReference> firstMessageOrder({required String to, required int price
       o.text(proposed);
     }, (i) => _readSpendReference(i));
 
-Future<void> firstMessageResult(SpendReference order, String? problem) => _turn(4169, (o) {
+/// A used receipt can go on the request. The host reports success only after keeping the request.
+Future<bool> firstMessageResult(SpendReference order, String? problem) => _turn(4169, (o) {
       _putSpendReference(o, order);
       o.maybe(problem, (v) => o.text(v));
-    }, (i) {});
+    }, (i) => i.flag());
 
 /// What the relay says of the account's Stardust, as JSON; empty where it counts that itself.
 Future<void> stardustSaid(String said) => _turn(4170, (o) => o.text(said), (i) {});
@@ -72765,9 +72768,9 @@ Future<void> folderEnd(int handle) => _turn(5321, (o) => o.u32(handle), (i) {});
 Future<void> packsBegin(PackStart start) => _turn(5367, (o) => _putPackStart(o, start), (i) {});
 
 /// Checks a reviewed copy and returns the files to put in place, or the first reason to refuse.
-Future<PackWrite> packWant(PackWanted wanted, List<String> team) => _turn(5368, (o) {
+Future<PackWrite> packWant(PackWanted wanted, List<String>? team) => _turn(5368, (o) {
       _putPackWanted(o, wanted);
-      o.list(team, (v) => o.text(v));
+      o.maybe(team, (v) => o.list(v, (v) => o.text(v)));
     }, (i) => _readPackWrite(i));
 
 /// Whether every file was written. None when the pack is running.
@@ -72806,9 +72809,9 @@ Future<void> packPause(String id, bool paused) => _turn(5375, (o) {
     }, (i) {});
 
 /// Takes the signed withdrawals and retirements. How many packs stopped running.
-Future<int> packsWithdraw(String list, List<String> team) => _turn(5376, (o) {
-      o.text(list);
-      o.list(team, (v) => o.text(v));
+Future<int> packsWithdraw(String? list, List<String>? team) => _turn(5376, (o) {
+      o.maybe(list, (v) => o.text(v));
+      o.maybe(team, (v) => o.list(v, (v) => o.text(v)));
     }, (i) => i.u32());
 
 /// The plugin registry, with only new withdrawals after the first view.
@@ -72818,10 +72821,10 @@ Stream<PacksShown> packsShown() => _watch(5377, (o) {}, (i) => _readPacksShown(i
 Future<void> marketFollow(bool enabled) => _turn(5412, (o) => o.flag(enabled), (i) {});
 
 /// Checks approvals, skipping only signatures this device has checked itself.
-Future<MarketPlan> marketLook({required String catalog, required List<String> verified, required List<String> team}) => _turn(5413, (o) {
+Future<MarketPlan> marketLook({required String catalog, required List<String> verified, List<String>? team}) => _turn(5413, (o) {
       o.text(catalog);
       o.list(verified, (v) => o.text(v));
-      o.list(team, (v) => o.text(v));
+      o.maybe(team, (v) => o.list(v, (v) => o.text(v)));
     }, (i) => _readMarketPlan(i));
 
 /// Whether this package belongs on the shelf and in the cache.

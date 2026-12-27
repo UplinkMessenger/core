@@ -346,6 +346,7 @@ calls! {
         pub fn circles_sign_in(core: &mut Core, key: Option<&[u8]>, name: &str) {
             let me = key.and_then(|key| Some(Signer { id: name_of(key)?, key: key.into() }));
             engine::signed_in(core, me, name);
+            crate::agents::circles_ready(core);
             finish(core);
         }
         /// Keeps at once what past words changed: before the place reached in the room of `seed` is noted, for what came

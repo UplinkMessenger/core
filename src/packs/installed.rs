@@ -11,7 +11,7 @@ use crate::crypto::sha256;
 use crate::files::{hex, is_hex};
 use crate::json;
 use crate::json::{Json, Map};
-use std::collections::{HashSet, VecDeque};
+use std::collections::{BTreeMap, HashSet, VecDeque};
 
 /// How many packs run at once, and how many phrases they may look for in all.
 const PACKS: usize = 16;
@@ -75,6 +75,8 @@ pub struct One {
     pub is_paused: bool,
     /// Why it doesn't run.
     pub problem: Option<&'static str>,
+    /// A problem with the file itself still applies when the reviewers change.
+    file_problem: Option<&'static str>,
     /// Settings recoverable from old files when the selected copy cannot be read.
     switches: Option<Vec<String>>,
 }
@@ -154,8 +156,8 @@ pub struct Installed {
     failed: HashSet<String>,
     /// The same, oldest first.
     failed_since: VecDeque<String>,
-    /// Exact wallet withdrawals the team confirmed on this device. The signature is checked again on opening.
-    wallet_withdrawals: Vec<String>,
+    /// Signed entries from an earlier installation, awaiting the team before they can be shown.
+    pending: BTreeMap<(String, String), Revocation>,
     /// The highest version of each pack that was ever here, and the hash of that copy.
     pub(super) floor: Map,
     /// The hash of the copy of each pack that was paused, so that another version starts afresh.
@@ -251,9 +253,18 @@ impl Installed {
         }
         let (floor, paused, is_developer) = (object(kept.floor), object(kept.paused), kept.is_developer);
         let mut all = Self { here, trusted, failed, failed_since, floor, paused, is_developer, ..Self::default() };
-        let saved = kept.unverified.as_ref().and_then(|it| it.get("withdrawals")?.list()).unwrap_or_default();
-        let withdrawals = saved.iter().take(REVOCATIONS).filter_map(Json::str).filter(|mark| is_hex(mark, 64)).collect();
-        all.check(kept.revoked.as_ref().unwrap_or(&Json::Null), &withdrawals);
+        let history = kept.revoked.as_ref().unwrap_or(&Json::Null);
+        let saved = history.get("withdrawals").or_else(|| kept.unverified.as_ref()?.get("withdrawals"));
+        let marks = saved.and_then(Json::list).unwrap_or_default();
+        let withdrawals: HashSet<_> = marks.iter().take(REVOCATIONS).filter_map(Json::str).filter(|mark| is_hex(mark, 64)).collect();
+        let had = all.failed.len();
+        let separate = !withdrawals.is_empty() && history.get("withdrawals").is_none();
+        if all.check(history, Some(&withdrawals)) || separate {
+            all.save_history(history.get("at").and_then(Json::int).unwrap_or_default());
+        }
+        if separate || all.failed.len() > had {
+            all.save_failures();
+        }
         if all.here.has_store {
             all.open_store(kept.copies);
         }
@@ -313,18 +324,23 @@ impl Installed {
             is_running: false,
             is_paused: false,
             problem: Some("io"),
+            file_problem: Some("io"),
             switches: copy.package.as_deref().and_then(switches),
         };
         let (Some(package), Some(approval)) = (&copy.package, &one.approval) else { return one };
         let consent = one.listing.get("effectConsent").and_then(Json::str);
         let (hash, pack, problem) = check_copy(package, &approval.sha256, consent, &self.here.app);
-        one.problem = match &pack {
-            _ if self.is_revoked(&copy.id, &hash) => Some("revoked"),
+        one.file_problem = match &pack {
             _ if problem.is_some() => problem,
             None => Some("invalid"),
             Some(pack) if (&pack.id, &pack.version) != (&copy.id, &copy.version) => Some("bad_approval"),
             Some(_) if !approval.is_for(&copy.id, &copy.version, &hash) || !approval.is_signed() => Some("bad_approval"),
-            Some(_) => (!approval.is_by(&self.trusted)).then_some("untrusted_key"),
+            Some(_) => None,
+        };
+        one.problem = if self.is_revoked(&copy.id, &hash) {
+            Some("revoked")
+        } else {
+            one.file_problem.or_else(|| (!approval.is_by(&self.trusted)).then_some("untrusted_key"))
         };
         one.pack = pack;
         one.developer = super::device::plugin_developer(one.pack.as_ref().and_then(|pack| pack.developer.clone()), one.developer, None);
@@ -334,7 +350,16 @@ impl Installed {
     }
 
     pub fn is_revoked(&self, id: &str, sha256: &str) -> bool {
-        self.revoked.contains(&(id.into(), sha256.into()))
+        self.review_problem(id, sha256).is_some()
+    }
+
+    pub(super) fn review_problem(&self, id: &str, sha256: &str) -> Option<&'static str> {
+        let key = (id.into(), sha256.into());
+        if self.revoked.contains(&key) {
+            Some("revoked")
+        } else {
+            self.pending.contains_key(&key).then_some("untrusted_key")
+        }
     }
     /// Why a copy may not be used, in the reviewer's words.
     pub fn revocation(&self, id: &str, sha256: &str) -> Option<&Revocation> {
@@ -369,8 +394,8 @@ impl Installed {
         if hash != approval.sha256 {
             return Err("sha_mismatch");
         }
-        if self.is_revoked(&approval.plugin, &hash) {
-            return Err("revoked");
+        if let Some(problem) = self.review_problem(&approval.plugin, &hash) {
+            return Err(problem);
         }
         let checked = read(package, Asked { app: &self.here.app, to_send: false });
         let Some(pack) = checked.pack else {
@@ -480,6 +505,7 @@ impl Installed {
             pack: Some(pack),
             is_running: true,
             problem: None,
+            file_problem: None,
             id,
             sha256,
             since,
@@ -604,52 +630,121 @@ impl Installed {
     /// Takes the marketplace's list of what was withdrawn. The packs that go are told, and their files stay, so that their
     /// page can say what happened.
     pub fn withdraw(&mut self, list: &Json, now: i64) {
-        self.check(list, &HashSet::new());
-        let revocations = self.revocations.iter().map(Revocation::json).collect::<Vec<_>>();
-        let retirements = self.retirements.iter().map(Retirement::json).collect::<Vec<_>>();
-        let kept = json!({ "v": 1, "at": now, "revoked": revocations, "retired": retirements });
-        self.to_do.push(Do::Write(REVOKED.into(), kept.to_string().into_bytes()));
+        self.update_history(Some(list), now);
+    }
+
+    /// A new roster can change a saved answer even if no new list arrived.
+    pub(super) fn update_history(&mut self, list: Option<&Json>, now: i64) -> bool {
+        let changed = self.recheck();
+        if !changed && list.is_none() {
+            return false;
+        }
+        let had = self.failed.len();
+        if let Some(list) = list {
+            self.check(list, None);
+        }
+        self.save_history(now);
+        if self.failed.len() > had {
+            self.save_failures();
+        }
         for at in 0..self.store.len() {
             let one = &self.store[at];
-            let is_retired = one.approval.as_ref().is_some_and(|approval| approval.is_retired(&self.trusted));
-            let problem = if self.is_revoked(&one.id, &one.sha256) { "revoked" } else { "untrusted_key" };
-            if problem == "untrusted_key" && !is_retired {
+            let problem = if self.is_revoked(&one.id, &one.sha256) {
+                "revoked"
+            } else if one.approval.as_ref().is_some_and(|approval| approval.is_retired(&self.trusted)) {
+                "untrusted_key"
+            } else {
                 continue;
-            }
+            };
             let one = &mut self.store[at];
             one.problem = Some(problem);
             if std::mem::take(&mut one.is_running) {
                 self.to_do.push(Do::Tell("withdrawn", one.id.clone()));
             }
         }
+        if changed {
+            for at in 0..self.store.len() {
+                let one = &self.store[at];
+                if one.problem != Some("revoked") || self.is_revoked(&one.id, &one.sha256) {
+                    continue;
+                }
+                let issue = one.file_problem
+                    .or_else(|| (!one.approval.as_ref().is_some_and(|it| it.is_by(&self.trusted))).then_some("untrusted_key"))
+                    .or_else(|| self.room(one.pack.as_ref()?, "").err());
+                self.store[at].problem = issue;
+                self.store[at].is_running = issue.is_none();
+            }
+        }
         self.index();
+        changed
     }
 
-    /// Takes in what of a list holds. Each is checked once, however often it is sent.
-    fn check(&mut self, list: &Json, saved: &HashSet<&str>) {
+    fn recheck(&mut self) -> bool {
+        if self.trusted.team.is_none() {
+            return false;
+        }
+        let mut changed = !self.pending.is_empty();
+        self.revocations.retain(|one| {
+            if !one.by_wallet() || one.is_by(&self.trusted) {
+                return true;
+            }
+            self.revoked.remove(&(one.plugin.clone(), one.sha256.clone()));
+            changed = true;
+            false
+        });
+        for (key, one) in std::mem::take(&mut self.pending) {
+            if one.is_by(&self.trusted) && self.revoked.insert(key) {
+                self.revocations.push(one);
+            }
+        }
+        changed
+    }
+
+    fn save_history(&mut self, now: i64) {
+        let revocations = self.revocations.iter().chain(self.pending.values()).map(Revocation::json).collect::<Vec<_>>();
+        let retirements = self.retirements.iter().map(Retirement::json).collect::<Vec<_>>();
+        let mut kept = json!({ "v": 1, "at": now, "revoked": revocations, "retired": retirements }).into_map();
+        let marks: Vec<_> = self.revocations.iter().filter(|one| one.by_wallet()).map(Revocation::mark).collect();
+        if !marks.is_empty() || !self.pending.is_empty() {
+            kept.set("withdrawals", marks);
+        }
+        self.to_do.push(Do::Write(REVOKED.into(), Json::Map(kept).to_string().into_bytes()));
+    }
+
+    /// Only a local record can carry an earlier decision. A fresh answer takes precedence.
+    fn check(&mut self, list: &Json, saved: Option<&HashSet<&str>>) -> bool {
         let part = |name| list.get(name).and_then(Json::list).unwrap_or_default();
-        let had = self.failed.len();
+        let shipped = list.get("shipped").and_then(Json::int).unwrap_or_default();
         let mut changed = false;
-        for one in part("revoked").iter().take(REVOCATIONS).filter_map(Revocation::read) {
+        for (at, entry) in part("revoked").iter().take(REVOCATIONS).enumerate() {
+            let Some(one) = Revocation::read(entry) else { continue };
             let reviewer = one.is_by(&self.trusted);
-            if (!reviewer && (saved.is_empty() || !one.by_wallet())) || self.is_revoked(&one.plugin, &one.sha256) {
+            let local = one.by_wallet() && saved.is_some() && at as i64 >= shipped;
+            if !reviewer && (!local || self.trusted.team.is_some()) {
+                changed |= local;
                 continue;
             }
-            let mark = hash(format!("revoke\n{}", one.json().sorted()).as_bytes());
-            let known = one.by_wallet() && saved.contains(mark.as_str());
-            if (!reviewer && !known) || self.failed.contains(&mark) {
+            let key = (one.plugin.clone(), one.sha256.clone());
+            if self.revoked.contains(&key) || (!reviewer && self.pending.contains_key(&key)) {
+                continue;
+            }
+            let mark = one.mark();
+            if self.failed.contains(&mark) {
                 continue;
             }
             self.signatures += 1;
-            if one.is_signed() {
-                if one.by_wallet() {
-                    changed |= !known;
-                    self.wallet_withdrawals.push(mark);
-                }
-                self.revoked.insert((one.plugin.clone(), one.sha256.clone()));
+            if !one.is_signed() {
+                self.fail(mark);
+                continue;
+            }
+            let known = local && saved.is_some_and(|marks| marks.contains(mark.as_str()));
+            if reviewer || known {
+                changed |= one.by_wallet() && !known;
+                self.pending.remove(&key);
+                self.revoked.insert(key);
                 self.revocations.push(one);
             } else {
-                self.fail(mark);
+                self.pending.insert(key, one);
             }
         }
         for it in part("retired").iter().take(RETIREMENTS) {
@@ -666,17 +761,16 @@ impl Installed {
                 self.fail(mark);
             }
         }
-        if changed || self.failed.len() > had {
-            while let Some(oldest) = self.failed_since.pop_front_if(|_| self.failed.len() > FAILED) {
-                self.failed.remove(&oldest);
-            }
-            let marks: Vec<_> = self.failed_since.iter().cloned().collect();
-            let mut cache = json!({ "v": 1, "marks": marks }).into_map();
-            if !self.wallet_withdrawals.is_empty() {
-                cache.set("withdrawals", self.wallet_withdrawals.clone());
-            }
-            self.to_do.push(Do::Write(UNVERIFIED.into(), Json::Map(cache).to_string().into_bytes()));
+        changed
+    }
+
+    fn save_failures(&mut self) {
+        while let Some(oldest) = self.failed_since.pop_front_if(|_| self.failed.len() > FAILED) {
+            self.failed.remove(&oldest);
         }
+        let marks: Vec<_> = self.failed_since.iter().cloned().collect();
+        let cache = json!({ "v": 1, "marks": marks });
+        self.to_do.push(Do::Write(UNVERIFIED.into(), cache.to_string().into_bytes()));
     }
     fn fail(&mut self, mark: String) {
         self.failed.insert(mark.clone());
