@@ -139,6 +139,52 @@ fn settle(space: &mut Space, relay: &mut Relay, private: &[u8], with: With) -> V
 }
 
 #[test]
+fn the_first_file_in_a_new_circle_needs_no_other_device() {
+    use crate::shared_files::device::{DeferredFiles, files_begin_space, files_circles_ready};
+    use crate::shared_files::list::Listed;
+    use crate::shared_files::store::{FileWatchEvent, files_watch};
+
+    // Opening Files can race startup. The pending read needs to run when this
+    // device's circles register, even if no peer ever sends a key.
+    let seed = "3686fd7567124fdd77e4f14bdf1006429f504c6da535c15960bf0c6baabdcd07";
+    let start = |ready| files_begin_space(false, Some(seed), true, ready, false, 0);
+    let early = start(false);
+    let watch = files_watch(None, FileWatchEvent::Open, 1000);
+    let watch = files_watch(Some(watch), FileWatchEvent::Keys, 1000);
+    let work = files_circles_ready(vec![DeferredFiles { deferred: early.defer, circle: early.group.is_some(), waiting: watch.waiting }]);
+    assert_eq!(work.len(), 1);
+    assert!(work[0].refresh);
+    let ready = start(true);
+    assert!(!ready.defer);
+    assert_eq!(ready.group.as_deref(), Some(seed));
+
+    let (private, owner) = owner();
+    let by = public_key(&private).unwrap();
+    let mut relay = Relay::new(&name_of(&by).unwrap(), &Place::of(SEED).unwrap().key);
+    let fresh = |key| Space::new(Place::of(SEED).unwrap(), &owner, key, Some("ab".into()), own(), None);
+    let keys = CircleKeys::read("", "aa", 1000).unwrap();
+    let with = With { now: 1000, circle: Some((seed, Some(&keys))) };
+    let mut space = fresh(by);
+    space.read(with);
+    assert!(!settle(&mut space, &mut relay, &private, with).contains(&Do::NeedsKey));
+    let (file, ..) = sealed(10, 4096);
+    let entry = Listed { file: file.clone(), by: space.me.clone(), by_name: "Sam".into(), at: 1000, verified: true };
+    space.write(Op::Add(entry.into()), with);
+    assert!(!settle(&mut space, &mut relay, &private, with).contains(&Do::NeedsKey));
+    assert_eq!((space.seq(), relay.log.len()), (1, 1));
+
+    // At epoch zero a new reader with just the link can open that same log.
+    let other = CircleKeys::read("", "bb", 1001).unwrap();
+    let member = [2; 32];
+    let mut reader = fresh(public_key(&member).unwrap());
+    let with = With { now: 1001, circle: Some((seed, Some(&other))) };
+    reader.read(with);
+    settle(&mut reader, &mut relay, &member, with);
+    assert_eq!((reader.seq(), reader.needs_key), (1, false));
+    assert_eq!(reader.list.files().next().unwrap().file, file);
+}
+
+#[test]
 fn reading_stops_before_an_entry_whose_key_is_on_its_way() {
     let (private, owner) = owner();
     let by = public_key(&private).unwrap();
