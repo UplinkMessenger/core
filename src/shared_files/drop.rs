@@ -339,7 +339,7 @@ pub struct Parcel {
     pub peer: String,
     pub body: Json,
     pub location: bool,
-    until: i64,
+    pub(super) until: i64,
 }
 
 /// What has arrived, newest first: thirty-two things at most, each for a quarter of an hour, and never written down.

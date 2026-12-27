@@ -1,0 +1,568 @@
+//! The files that a page shows, what can be done with them, and the choices that last across folder passes.
+use super::drop::{Arrived, Pin};
+use super::kinds::{self, Kind};
+use super::list::{self, List, Look, Rules, Sort};
+use super::sync::{self, Folder, Report, Said};
+use crate::crypto::sha256;
+use crate::files::hex;
+use crate::json::Json;
+use crate::running::Core;
+use crate::spaces::file;
+use crate::text::units;
+use crate::time::{Ahead, Calendar, DAY, HOUR, MINUTE};
+use crate::{calls, json, wire};
+use std::collections::{HashMap, HashSet};
+
+pub(crate) mod cache;
+#[cfg(test)]
+mod tests;
+
+#[derive(Default)]
+pub(super) struct Screen {
+    folders: HashMap<u32, Review>,
+    arrived: Arrived,
+    armed: Option<(u32, i64)>,
+    token: u32,
+}
+
+#[derive(Default)]
+struct Review {
+    folder: Folder,
+    running: Option<Said>,
+}
+
+wire! {
+    /// Paths, counts and the folder actions the person may take.
+    pub struct FilesFolder {
+        pub path:String,
+        pub files:u32,
+        pub folders:u32,
+        pub create:bool,
+        pub change:bool,
+        pub contents:bool,
+    }
+    /// Consecutive uploads share a heading, two files at most.
+    pub struct FilesEvent {
+        pub first:String,
+        pub second:Option<String>,
+        pub day:bool,
+    }
+    /// The existing list owns every file. Only their ids cross when someone sorts or searches.
+    pub struct FilesPage {
+        pub here:Option<String>,
+        pub view:String,
+        pub order:Vec<String>,
+        pub folders:Vec<FilesFolder>,
+        pub neighbors:Vec<String>,
+        pub activity:Vec<FilesEvent>,
+        pub add:bool,
+        pub create:bool,
+        pub empty:bool,
+    }
+    /// A read-only page is available before the relay and device signer are.
+    pub struct FilesHeld {
+        pub entries:Vec<String>,
+        pub owner:String,
+        pub id:Option<String>,
+        pub roster:Option<String>,
+        pub strict:Option<i64>,
+        pub me:String,
+        pub own:bool,
+    }
+    pub struct FilesLook {
+        pub folder:Option<String>,
+        pub kind:Option<u32>,
+        pub words:String,
+        pub view:String,
+        pub sort:String,
+        pub calendar:Vec<Ahead>,
+        pub allowed:bool,
+        pub transfers:bool,
+    }
+    /// What is still taking room on the relay without a transfer here.
+    pub struct FilesUnfinished {
+        pub id:String,
+        pub mine:bool,
+        pub author:Option<String>,
+        pub remove:bool,
+    }
+    pub struct FilesMenu {
+        pub actions:Vec<String>,
+        pub top:bool,
+        pub destinations:Vec<String>,
+        pub share:Vec<String>,
+        pub contents:bool,
+    }
+    pub struct FilesDevice {
+        pub browser:bool,
+        pub open:bool,
+        pub watch:bool,
+        pub reveal:bool,
+        pub save:bool,
+        pub share:bool,
+    }
+    /// A pick may still be a content URI, in which case the host supplies its name and size.
+    pub struct FilesPick {
+        pub path:String,
+        pub copy:bool,
+        pub name:String,
+        pub mime:String,
+    }
+    pub struct FilesPicks {
+        pub picks:Vec<FilesPick>,
+        pub thumb:u32,
+        pub problem:Option<String>,
+    }
+    pub struct FilesDestination {
+        pub id:String,
+        pub circle:Option<String>,
+        pub name:String,
+        pub allowed:bool,
+        pub remote:bool,
+    }
+    /// What the person decided about the preceding folder pass.
+    pub struct FolderDecision {
+        pub allow:Vec<String>,
+        pub keep:Vec<String>,
+    }
+    pub struct FolderReview {
+        pub here:Vec<String>,
+        pub there:Vec<String>,
+        pub wake:Option<i64>,
+    }
+    pub struct DropItem {
+        pub until:i64,
+        pub peer:String,
+        pub body:String,
+    }
+}
+
+/// Compute the restricted ancestors once per list, not once per visible folder.
+fn restricted<'a>(list: &'a List, rules: &Rules, me: &str) -> HashSet<&'a str> {
+    let mut denied = HashSet::new();
+    for f in list.files().filter(|f| !rules.may_change(me, &f.by)) {
+        for path in std::iter::successors(f.file.folder.as_deref(), |p| list::parent(p)) {
+            if !denied.insert(path) {
+                break;
+            }
+        }
+    }
+    denied
+}
+
+fn folder(list: &List, path: &str, rules: &Rules, me: &str, denied: &HashSet<&str>) -> FilesFolder {
+    let (files, folders) = list.count_in(path);
+    let change = !me.is_empty() && rules.may_add(me);
+    let contents = change && !denied.contains(path);
+    FilesFolder {
+        path: path.into(),
+        files: files as u32,
+        folders: folders as u32,
+        change,
+        contents,
+        create: change && list::names(Some(path)).count() < list::DEEPEST,
+    }
+}
+
+fn page(list: &List, rules: &Rules, me: &str, own: bool, look: FilesLook) -> FilesPage {
+    let view = match look.view.as_str() {
+        "grid" => "grid",
+        "activity" => "activity",
+        _ => "columns",
+    };
+    let here = std::iter::successors(look.folder.as_deref(), |p| list::parent(p)).find(|p| list.folders.contains(*p));
+    let sort = match look.sort.as_str() {
+        _ if view == "activity" => Sort::Newest,
+        "oldest" => Sort::Oldest,
+        "name" => Sort::Name,
+        "type" => Sort::Type,
+        "size" => Sort::Size,
+        _ => Sort::Newest,
+    };
+    let kind = look.kind.and_then(|n| Kind::ALL.get(n as usize).copied());
+    let deep = view == "activity" || (here.is_none() && (own || view == "grid"));
+    let (files, folders) = list.look(&Look { folder: here, kind, words: &look.words, deep, sort });
+    let neighbors = match here {
+        Some(d) if units::trim(&look.words).is_empty() => list.folders_in(list::parent(d)),
+        _ => folders.clone(),
+    };
+    let calendar = Calendar(look.calendar);
+    let mut activity = vec![];
+    if view == "activity" {
+        let mut at = 0;
+        while let Some(first) = files.get(at) {
+            let day = calendar.day(first.at);
+            let second =
+                files.get(at + 1).filter(|next| first.by == next.by && first.file.folder == next.file.folder && day == calendar.day(next.at));
+            activity.push(FilesEvent {
+                first: first.file.id.clone(),
+                second: second.map(|f| f.file.id.clone()),
+                day: at == 0 || calendar.day(files[at - 1].at) != day,
+            });
+            at += 1 + usize::from(second.is_some());
+        }
+    }
+    let can = rules.may_add(me);
+    let denied = if can && !folders.is_empty() { restricted(list, rules, me) } else { HashSet::new() };
+    FilesPage {
+        here: here.map(str::to_owned),
+        view: view.into(),
+        order: files.iter().map(|it| it.file.id.clone()).collect(),
+        folders: folders.iter().map(|d| folder(list, d, rules, me, &denied)).collect(),
+        neighbors: neighbors.into_iter().map(str::to_owned).collect(),
+        activity,
+        add: look.allowed && (me.is_empty() || can),
+        create: !me.is_empty() && can && list::names(here).count() < list::DEEPEST,
+        empty: kind.is_none() && list.folders.is_empty() && list.files().next().is_none() && !look.transfers,
+    }
+}
+
+fn offline(held: &FilesHeld) -> Option<(List, Rules)> {
+    let rules = super::book::opening(held.id.as_deref(), held.roster.as_deref());
+    let log = held.entries.iter().map(|it| list::Entry::from_json(&Json::read(it)?, None)).collect::<Option<Vec<_>>>()?;
+    Some((List::read(&log, &held.owner, &rules, held.strict), rules))
+}
+
+fn menu(list: &List, rules: &Rules, me: &str, own: bool, target: &str, is_folder: bool, device: FilesDevice) -> Option<FilesMenu> {
+    let mut actions = vec![];
+    let mut share = vec![];
+    if device.open {
+        actions.push("open")
+    }
+    let (parent, change, contents) = if is_folder {
+        if !list.folders.contains(target) {
+            return None;
+        }
+        let f = folder(list, target, rules, me, &restricted(list, rules, me));
+        actions.push("link");
+        if f.create {
+            actions.push("create")
+        }
+        share.extend(list.files().filter(|f| f.file.folder.as_deref().is_some_and(|d| list::is_in(d, target))).map(|v| v.file.id.clone()));
+        (list::parent(target), f.change, f.contents)
+    } else {
+        let item = list.get(target)?;
+        if own && !device.browser {
+            actions.push("send")
+        }
+        if matches!(item.kind(), Kind::Audio | Kind::Video) && device.watch {
+            actions.push("watch")
+        }
+        actions.push("link");
+        share.push(target.into());
+        if device.reveal {
+            actions.push("reveal")
+        }
+        if device.save {
+            actions.push("save")
+        }
+        if device.share {
+            actions.push("share")
+        }
+        let change = !me.is_empty() && rules.may_change(me, &item.by);
+        (item.file.folder.as_deref(), change, change)
+    };
+    let mut destinations = vec![];
+    if change {
+        actions.extend(["rename", "move", "delete"]);
+        destinations.extend(list.folders.iter().filter(|d| Some(d.as_str()) != parent && (!is_folder || !list::is_in(d, target))).cloned());
+        destinations.sort_by_cached_key(|s| super::lower(s).encode_utf16().collect::<Vec<_>>());
+    }
+    Some(FilesMenu { actions: actions.into_iter().map(str::to_owned).collect(), top: change && parent.is_some(), destinations, share, contents })
+}
+
+fn picks(paths: Vec<String>, sizes: Vec<i64>, windows: bool, assistant: bool, drop: bool) -> FilesPicks {
+    let problem = |why: &str| FilesPicks { picks: vec![], thumb: 0, problem: Some(why.into()) };
+    if paths.is_empty() {
+        return problem("empty");
+    }
+    if paths.len() > 5 && (!assistant || drop) {
+        return problem("many");
+    }
+    if drop && paths.len() != sizes.len() {
+        return problem("size");
+    }
+    let mut picks = vec![];
+    for (i, path) in paths.into_iter().take(5).enumerate() {
+        let copy = !drop && path.starts_with("content:");
+        let name = path.rsplit(|c| c == '/' || windows && c == '\\').next().unwrap_or_default();
+        let mut name = file::clean_name(name);
+        if drop && (name.is_empty() || !(0..=512 << 20).contains(&sizes[i])) {
+            return problem("size");
+        }
+        if name.is_empty() {
+            name = "File".into()
+        }
+        let mime = file::mime_of(&name).into();
+        picks.push(FilesPick { path, copy, name, mime });
+    }
+    FilesPicks { thumb: if drop { 1024 } else { crate::signed::files_sent_picture_room(picks.len() as u32) }, picks, problem: None }
+}
+
+fn tile(url: &str) -> Option<String> {
+    let path = url.strip_prefix("https://tile.openstreetmap.org/")?.strip_suffix(".png")?;
+    let mut segments = path.split('/');
+    for i in 0..3 {
+        let number = segments.next()?;
+        if number.is_empty() || i == 0 && number.len() > 2 || !number.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+    }
+    segments.next().is_none().then(|| hex(&sha256(url.as_bytes())))
+}
+
+calls! {
+    now {
+        /// What the browser can read whole into the tab for a preview.
+        pub fn files_preview(name: &str, mime: &str, size: i64) -> bool {
+            if size < 0 {
+                return false;
+            }
+            match Kind::of(name, mime) {
+                Kind::Image => size <= 8 << 20,
+                Kind::Text | Kind::Code => size <= 16 << 20,
+                Kind::Audio | Kind::Video => size <= 512 << 20,
+                _ => false,
+            }
+        }
+        /// What must stay in the app instead of being handed to a system opener.
+        pub fn files_runs(path: &str, name: Option<&str>, real: Option<&str>, head: &[u8]) -> bool {
+            [Some(path), name, real].into_iter().flatten().any(|n| kinds::program_ending(n).is_some())
+                || kinds::starts_as_program(head, kinds::is_known(real.unwrap_or(path).rsplit(['/', '\\']).next().unwrap_or_default()))
+        }
+        /// The files that can be drawn before their download mark has been written.
+        pub fn files_drawn(path: &str) -> bool {
+            matches!(
+                path.rsplit('.').next().unwrap_or_default().to_ascii_lowercase().as_str(),
+                "jpg"
+                    | "jpeg"
+                    | "png"
+                    | "webp"
+                    | "gif"
+                    | "heic"
+                    | "heif"
+                    | "bmp"
+                    | "mp4"
+                    | "m4v"
+                    | "mov"
+                    | "webm"
+                    | "mkv"
+                    | "3gp"
+                    | "ogg"
+                    | "oga"
+                    | "opus"
+                    | "mp3"
+                    | "m4a"
+                    | "aac"
+                    | "wav"
+            )
+        }
+        /// Follow the open folder when an ancestor moves.
+        pub fn files_follow(here: Option<&str>, from: &str, to: Option<&str>) -> Option<String> {
+            let here = here?;
+            if !list::is_in(here, from) {
+                return Some(here.into());
+            }
+            let rest = here[from.len()..].trim_start_matches('/');
+            if rest.is_empty() {
+                return to.map(str::to_owned);
+            }
+            Some(to.map_or_else(|| rest.into(), |p| format!("{p}/{rest}")))
+        }
+        /// One attachment plan before the first local copy or upload.
+        pub fn files_picks(paths: Vec<String>, sizes: Vec<i64>, windows: bool, assistant: bool, drop: bool) -> FilesPicks {
+            picks(paths, sizes, windows, assistant, drop)
+        }
+        /// Recheck the account and destination after a picker or a transfer returns.
+        pub fn files_same_target(sender: Option<&str>, recipient: Option<&str>, now_sender: Option<&str>, now_recipient: Option<&str>) -> bool {
+            sender == now_sender && recipient == now_recipient
+        }
+        /// A selected folder after the device has resolved links and dots.
+        pub fn files_folder_problem(path: &str, home: Option<&str>, own: Vec<&str>, others: Vec<&str>, folds: bool) -> Option<String> {
+            sync::why_not(path, home, &own, &others, folds).map(|why| format!("{why:?}"))
+        }
+        /// Whether an entry counts when walking a folder. None means to include it.
+        pub fn files_walk(name: &str, deep: u32, link: bool, modified: Option<i64>, now: i64) -> Option<String> {
+            let found = if link {
+                sync::Found::Link
+            } else if let Some(modified) = modified {
+                sync::Found::File(sync::Stamp { size: 0, modified })
+            } else {
+                sync::Found::Folder
+            };
+            sync::counts(name, found, deep as usize, now.max(sync::QUIET)).err().map(|why| why.map_or_else(|| "hidden".into(), |why| format!("{why:?}")))
+        }
+        /// A place the recipient can read. An area is rounded before a packet can be made.
+        pub fn drop_place(lat: f64, lon: f64, area: bool) -> Option<String> {
+            Some(Pin::new(lat, lon, area)?.write().to_string())
+        }
+        /// The map can fetch only tiles at this address, with a fresh permission.
+        pub fn drop_tile(url: &str, method: &str, allowed: bool) -> Option<String> {
+            if !allowed || method != "GET" {
+                return None;
+            }
+            tile(url)
+        }
+        /// A map tile stays a week. Old tiles are looked for twice a day.
+        pub fn drop_tile_due(now: i64, modified: Option<i64>, last_sweep: Option<i64>) -> String {
+            let age = modified.map(|at| now.saturating_sub(at));
+            json!({"read":age.is_some_and(|n|n<7*DAY),"remove":age.is_some_and(|n|n>7*DAY),"sweep":last_sweep.is_none_or(|at|now.saturating_sub(at)>12*HOUR)})
+                .to_string()
+        }
+        /// Both ends check again when a device call comes back.
+        pub fn drop_allowed(own: bool, location: bool, signed_in: bool, verified: bool, has_key: bool) -> bool {
+            if own { !location && signed_in } else { verified && has_key }
+        }
+        /// Friends by name, or spaces in circle order. Equal names remain in their original order.
+        pub fn files_targets(targets: Vec<FilesDestination>, friends: bool) -> Vec<String> {
+            let mut targets = targets;
+            targets.retain(|t| t.allowed && (!friends || !t.remote));
+            targets.sort_by_cached_key(|t| {
+                let key = if friends {
+                    super::lower(&t.name)
+                } else if let Some(circle) = &t.circle {
+                    format!("1{}\0{circle}", super::lower(&t.name))
+                } else {
+                    String::new()
+                };
+                key.encode_utf16().collect::<Vec<_>>()
+            });
+            targets.into_iter().map(|t| t.id).collect()
+        }
+    }
+    aside {
+        /// A folder before a connection is available. Apply the same roster and strict boundary as live files.
+        pub fn files_offline_page(held: FilesHeld, look: FilesLook) -> Option<FilesPage> {
+            let (list, rules) = offline(&held)?;
+            Some(page(&list, &rules, &held.me, held.own, look))
+        }
+        /// The same choices for the log kept on disk.
+        pub fn files_offline_menu(held: FilesHeld, target: &str, is_folder: bool, device: FilesDevice) -> Option<FilesMenu> {
+            let (list, rules) = offline(&held)?;
+            menu(&list, &rules, &held.me, held.own, target, is_folder, device)
+        }
+    }
+    turn {
+        /// Which ids appear on a page, in order, from the book the core already holds.
+        pub fn files_page(core: &mut Core, space: u32, look: FilesLook) -> Option<FilesPage> {
+            let book = core.files.books.get(&space)?;
+            let log = &book.space;
+            Some(page(&log.list, &log.rules, &log.me, book.own, look))
+        }
+        /// The actions for this file or folder, and the files a link to it would contain.
+        pub fn files_menu(core: &mut Core, space: u32, target: &str, is_folder: bool, device: FilesDevice) -> Option<FilesMenu> {
+            let book = core.files.books.get(&space)?;
+            let log = &book.space;
+            menu(&log.list, &log.rules, &log.me, book.own, target, is_folder, device)
+        }
+        /// The transfers only the relay knows of, with their authors and removal rights.
+        pub fn files_unfinished(core: &mut Core, space: u32, going: Vec<&str>) -> Vec<FilesUnfinished> {
+            let Some(book) = core.files.books.get(&space) else { return vec![] };
+            let log = &book.space;
+            let going = going.into_iter().collect();
+            log.unfinished(&going)
+                .into_iter()
+                .map(|p| {
+                    let mine = log.me == p.by;
+                    let author = log.list.files().find(|f| f.by == p.by && !f.by_name.is_empty()).map(|f| f.by_name.clone());
+                    FilesUnfinished { id: p.id.clone(), mine, author, remove: !log.me.is_empty() && log.rules.may_change(&log.me, &p.by) }
+                })
+                .collect()
+        }
+        /// A single pass may begin. As long as removals are held nothing is sent for removal.
+        pub fn files_sync_start(core: &mut Core, handle: u32) -> Option<FolderDecision> {
+            let state = core.files.page.folders.entry(handle).or_default();
+            if !state.folder.held_here.is_empty() || !state.folder.held_there.is_empty() {
+                return None;
+            }
+            let said = state.folder.begin(core.now)?;
+            let mut allow = said.allow.iter().cloned().collect::<Vec<_>>();
+            let mut keep = said.keep.iter().cloned().collect::<Vec<_>>();
+            allow.sort();
+            keep.sort();
+            state.running = Some(said);
+            Some(FolderDecision { allow, keep })
+        }
+        /// A completed scan or a stopped one. Pending choices apply to this pass alone.
+        pub fn files_sync_over(core: &mut Core, handle: u32, here: Vec<String>, there: Vec<String>, stopped: bool) {
+            let Some(state) = core.files.page.folders.get_mut(&handle) else { return };
+            let Some(said) = state.running.take() else { return };
+            let report = Report { held_here: here, held_there: there, stopped, ..Report::default() };
+            state.folder.over(&said, Some(&report), core.now);
+        }
+        /// A folder changed on this device or elsewhere.
+        pub fn files_sync_changed(core: &mut Core, handle: u32) {
+            if let Some(state) = core.files.page.folders.get_mut(&handle) {
+                state.folder.changed(core.now)
+            }
+        }
+        /// A response to the exact list on screen. Old confirmations cannot release new removals.
+        pub fn files_sync_decide(core: &mut Core, handle: u32, here: Vec<String>, there: Vec<String>, remove: bool) -> bool {
+            let Some(state) = core.files.page.folders.get_mut(&handle) else { return false };
+            if state.running.is_some() || (here.is_empty() && there.is_empty()) || state.folder.held_here != here || state.folder.held_there != there {
+                return false;
+            }
+            state.folder.answer(remove, core.now);
+            true
+        }
+        /// The chosen folder or account is no longer in use.
+        pub fn files_sync_leave(core: &mut Core, handle: u32) {
+            core.files.page.folders.remove(&handle);
+        }
+        /// A delivery still permitted after its last device check.
+        pub fn drop_arrived(core: &mut Core, peer: &str, body: &str, location: bool) {
+            if let Some(m) = Json::read(body).filter(|v| super::drop::fits(v, location)) {
+                core.files.page.arrived.add(peer, m, location, core.now)
+            }
+        }
+        /// Forget expired and revoked deliveries. An empty set revokes them all.
+        pub fn drop_clean(core: &mut Core, peers: Vec<String>, pins: Vec<String>, locked: bool) {
+            let (peers, pins) = (peers.into_iter().collect::<HashSet<_>>(), pins.into_iter().collect::<HashSet<_>>());
+            let page = &mut core.files.page;
+            page.arrived.pass(core.now, |m| !locked && if m.location { pins.contains(&m.peer) } else { peers.contains(&m.peer) });
+            if locked || page.armed.is_some_and(|(_, at)| at <= core.now) {
+                page.armed = None
+            }
+        }
+        /// Removes a single parcel from the in-memory inbox.
+        pub fn drop_forget(core: &mut Core, location: bool, item: DropItem) {
+            let items = &mut core.files.page.arrived;
+            let found = items.all(location).find(|p| p.peer == item.peer && p.until == item.until && p.body.to_string() == item.body).cloned();
+            if let Some(p) = found {
+                items.forget(&p)
+            }
+        }
+        /// Allows one visible foreground clipboard request for two minutes, or disarms it.
+        pub fn drop_arm(core: &mut Core, visible: bool) -> Option<u32> {
+            let page = &mut core.files.page;
+            page.token = page.token.wrapping_add(1);
+            page.armed = visible.then_some((page.token, core.now.saturating_add(2 * MINUTE)));
+            page.armed.map(|it| it.0)
+        }
+        /// Call before and after the clipboard read. A stale answer never disarms a later grant.
+        pub fn drop_armed(core: &mut Core, token: u32, visible: bool, resumed: bool, done: bool) -> bool {
+            let page = &mut core.files.page;
+            let Some((active, until)) = page.armed else { return false };
+            if active != token {
+                return false;
+            }
+            let allowed = visible && resumed && core.now < until;
+            if done || !allowed {
+                page.armed = None
+            }
+            allowed
+        }
+    }
+    watch {
+        /// The removals still awaiting a confirmation, and the time of the next pass.
+        pub fn files_sync_review(core: &Core, handle: u32) -> Option<FolderReview> {
+            let state = &core.files.page.folders.get(&handle)?.folder;
+            let wake = if state.held_here.is_empty() && state.held_there.is_empty() { state.wake() } else { None };
+            Some(FolderReview { here: state.held_here.clone(), there: state.held_there.clone(), wake })
+        }
+        /// The newest 32 deliveries, for as long as access remains granted.
+        pub fn drop_inbox(core: &Core, location: bool) -> Vec<DropItem> {
+            core.files.page.arrived.all(location).map(|it| DropItem { peer: it.peer.clone(), body: it.body.to_string(), until: it.until }).collect()
+        }
+    }
+}

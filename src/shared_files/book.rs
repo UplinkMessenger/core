@@ -112,7 +112,7 @@ pub(super) struct Book {
     pub(super) space: Space,
     uploading: Vec<(u32, String)>,
     listing: HashMap<u64, (u32, u64)>,
-    own: bool,
+    pub(super) own: bool,
     circle: Option<String>,
     reads: Vec<u32>,
     opens: Vec<u32>,
@@ -194,7 +194,7 @@ fn view(list: &List, before: &List, after: usize, strict: Option<i64>) -> FileCh
     }
 }
 
-fn opening(id: Option<&str>, roster: Option<&str>) -> Rules {
+pub(super) fn opening(id: Option<&str>, roster: Option<&str>) -> Rules {
     roster.and_then(read_rules).map_or_else(|| Rules::Own(id.map(String::from)), |it| Rules::Roster(it.into()))
 }
 

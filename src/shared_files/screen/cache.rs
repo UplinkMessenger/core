@@ -1,0 +1,103 @@
+//! The disk limits stay in cache-limits.json. Only the host may open the directory, inspect without
+//! following links, recheck busy entries and subtract bytes actually removed.
+use crate::json::Json;
+use crate::{calls, json, wire};
+use std::collections::HashSet;
+
+wire! {
+    pub struct FilesLimits {
+        pub mib:Option<i64>,
+        pub days:Option<i64>,
+    }
+    pub struct FilesCacheEntry {
+        pub id:String,
+        pub stream:bool,
+        pub parts:u32,
+        pub modified:i64,
+        pub busy:bool,
+    }
+}
+
+impl FilesLimits {
+    fn valid(&self) -> bool {
+        matches!(self.mib, None | Some(256 | 1024 | 2048 | 5120)) && matches!(self.days, None | Some(7 | 14 | 30 | 90))
+    }
+    fn read(j: &Json) -> Option<Self> {
+        if !j.get("version")?.is_one() {
+            return None;
+        }
+        let number = |key: &str| match j.get(key)? {
+            Json::Null => Some(None),
+            v => Some(Some(v.int()?)),
+        };
+        let limits = Self { mib: number("limitMiB")?, days: number("days")? };
+        limits.valid().then_some(limits)
+    }
+}
+
+fn proper(id: &str) -> bool {
+    id.len() == 32 && id.bytes().all(|b| matches!(b,b'0'..=b'9'|b'a'..=b'f'))
+}
+
+impl FilesCacheEntry {
+    fn orphan(&self) -> bool {
+        self.parts < if self.stream { 2 } else { 1 }
+    }
+}
+
+calls! {
+    now {
+        /// The paths eligible for inspection, once per entry. Inspect both stream siblings together.
+        pub fn files_cache_names(names: Vec<&str>, streams_only: bool) -> Vec<String> {
+            let mut seen = HashSet::new();
+            names
+                .into_iter()
+                .filter_map(|name| {
+                    let id = name.strip_suffix(".stream").or_else(|| name.strip_suffix(".chunks"));
+                    match id {
+                        Some(id) if proper(id) && seen.insert(id) => Some(format!("{id}.stream")),
+                        None if !streams_only && proper(name) => Some(name.to_owned()),
+                        _ => None,
+                    }
+                })
+                .collect()
+        }
+        /// A broken policy must be reported, never replaced with a smaller one.
+        pub fn files_cache_read(text: &str) -> Option<FilesLimits> {
+            FilesLimits::read(&Json::read(text)?)
+        }
+        /// Encode the two choices in the order kept since version one.
+        pub fn files_cache_write(limits: FilesLimits) -> Option<String> {
+            limits.valid().then(|| json!({"version":1,"limitMiB":limits.mib,"days":limits.days}).to_string())
+        }
+        /// Tightening either bound calls for a sweep immediately after the new policy is durable.
+        pub fn files_cache_tighter(current: FilesLimits, next: FilesLimits) -> bool {
+            let lower = |a: Option<i64>, b: Option<i64>| b.is_some_and(|b| a.is_none_or(|a| b < a));
+            next.valid() && (lower(current.mib, next.mib) || lower(current.days, next.days))
+        }
+        /// A candidate's turn. The host passes live byte counts, including failed removals and replacements.
+        pub fn files_cache_remove(stream: bool, parts: u32, modified: i64, clear: Option<bool>, cutoff: Option<i64>, limit: Option<i64>, total: i64) -> bool {
+            if let Some(group) = clear {
+                return group == stream;
+            }
+            if cutoff.is_none() && limit.is_none() {
+                return false;
+            }
+            parts < (if stream { 2 } else { 1 }) || cutoff.is_some_and(|at| modified < at) || limit.is_some_and(|max| total > max)
+        }
+    }
+    aside {
+        /// Indices in deletion order. A stream's modified time is the later of its parts' times.
+        pub fn files_cache_order(entries: Vec<FilesCacheEntry>, clear: Option<bool>) -> Vec<u32> {
+            let mut order: Vec<_> = entries
+                .iter()
+                .enumerate()
+                .filter(|(_, e)| {
+                    !e.busy && proper(&e.id) && clear.is_none_or(|v| v == e.stream) && if e.stream { (1..=2).contains(&e.parts) } else { e.parts <= 1 }
+                })
+                .collect();
+            order.sort_by_key(|(_, e)| (!e.orphan(), if e.orphan() { 0 } else { e.modified }, e.id.as_str(), e.stream));
+            order.into_iter().map(|(i, _)| i as u32).collect()
+        }
+    }
+}

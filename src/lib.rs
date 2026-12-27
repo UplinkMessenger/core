@@ -215,6 +215,8 @@ static PARTS: &[&[&[calls::Call]]] = &[
     signed::CALLS,
     shared_files::engine::CALLS,
     shared_files::book::CALLS,
+    shared_files::screen::CALLS,
+    shared_files::screen::cache::CALLS,
     shared_files::send::CALLS,
     shared_files::receive::CALLS,
     shared_files::folder::CALLS,
