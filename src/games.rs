@@ -199,6 +199,31 @@ impl Running {
 }
 
 wire! {
+    pub struct GameTiming {
+        pub opening: i64,
+        pub interval: i64,
+        pub repeat: i64,
+    }
+    pub struct GameElapsed {
+        pub hours: i64,
+        pub minutes: i64,
+    }
+    pub struct GameObservation {
+        pub game: Option<String>,
+        pub title: Option<String>,
+        pub artist: Option<String>,
+        pub length: Option<i64>,
+        pub position: Option<i64>,
+    }
+    pub struct GameTurn {
+        pub plan: GamePlan,
+        pub current: String,
+        pub found: GameObservation,
+        pub previous: Option<GamePlaying>,
+        pub last: Option<GameNotice>,
+        pub again: i64,
+        pub now: i64,
+    }
     pub struct GameNoticeInput {
         pub found: Option<GamePlaying>,
         pub previous: Option<GamePlaying>,
@@ -316,6 +341,35 @@ fn words(text: &str) -> Vec<String> {
 
 calls! {
     now {
+        pub fn game_timing() -> GameTiming {
+            GameTiming { opening: 20 * SECOND, interval: 30 * SECOND, repeat: 5 * 60 * SECOND }
+        }
+        pub fn game_since(now: i64, position: i64) -> i64 { now.saturating_sub(position) }
+        /// Preserve sub-millisecond boundary cases for the local display.
+        pub fn game_elapsed(now: i64, since: i64) -> GameElapsed {
+            let minutes = now.saturating_sub(since).max(0) / 60_000_000;
+            GameElapsed { hours: minutes / 60, minutes: minutes % 60 }
+        }
+        pub fn game_current(peer: Option<GamePeer>, now: i64) -> Option<GamePlaying> {
+            peer.filter(|it| game_fresh(it.heard, now)).map(|it|it.game)
+        }
+        pub fn game_listen(enabled: bool, game: Option<&str>) -> bool {
+            enabled && game.is_none()
+        }
+        pub fn game_switch(previous: &str, current: &str) -> bool { previous != current }
+        /// A setting can change while waiting on either desktop sensor. Retry
+        /// that reading without publishing the old audience's result.
+        pub fn game_observe(turn: GameTurn) -> Option<GameNotice> {
+            let GameTurn {plan,current,found,previous,last,again,now}=turn;
+            if game_switch(&plan.key,&current) { return None }
+            let activity = game_activity_now(found.game.as_deref(),found.title.as_deref(),found.artist.as_deref().unwrap_or_default(),
+                found.length.unwrap_or_default(),found.position.unwrap_or_default(),now);
+            Some(game_notice(GameNoticeInput {
+                found: activity,previous,game_friends:plan.game_friends,game_spaces:plan.game_spaces,
+                music_friends:plan.music_friends,music_spaces:plan.music_spaces,was_friends:last.as_ref().is_some_and(|n|n.friends),
+                was_spaces:last.as_ref().is_some_and(|n|n.spaces),told:last.and_then(|n|n.told),again,now,
+            }))
+        }
         pub fn game_read(text: &str, now: i64) -> Option<GamePlaying> {
             received(&Json::read(text)?, now)
         }
@@ -532,6 +586,26 @@ mod tests {
 #[cfg(test)]
 mod activity_tests {
     use super::*;
+    #[test]
+    fn device_poll_and_elapsed_time() {
+        let cases = Json::read(include_str!("../vectors/market_host_v1.json")).unwrap();
+        for row in cases.list().unwrap() {
+            let r = row.list().unwrap();
+            match r[0].str().unwrap() {
+                "look" => {
+                    assert_eq!(Some(game_listen(r[1].bool().unwrap(), r[2].str())), r[4].bool());
+                    assert_eq!(Some(game_switch("first", if r[3].bool().unwrap() { "next" } else { "first" })), r[5].bool());
+                }
+                "song" => assert_eq!(Some(game_since(r[1].int().unwrap(), r[2].int().unwrap())), r[3].int()),
+                "elapsed" => {
+                    let it = game_elapsed(r[1].int().unwrap(), 0);
+                    assert_eq!(Some(it.hours), r[2].int());
+                    assert_eq!(Some(it.minutes), r[3].int());
+                }
+                _ => {}
+            }
+        }
+    }
     #[test]
     fn recorded_plugin_words() {
         let all = Json::read(include_str!("../vectors/api_games_v1.json")).unwrap();

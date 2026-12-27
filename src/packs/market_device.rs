@@ -1,10 +1,11 @@
 //! Marketplace decisions shared by the installed registry, submission form and catalog.
+use super::shop::MarketListing;
 use super::{asks, format, installed::hash, market::Market, names::is_id, png};
 use crate::json::{Json, Map};
 use crate::running::Core;
 use crate::text::{base64, units};
 use crate::{calls, json, wire};
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 const MEMORY: usize = 64 << 20;
 const SHOTS: usize = 24;
@@ -70,6 +71,24 @@ wire! {
         pub team: bool,
         pub check: bool,
         pub clear: bool,
+    }
+    pub struct MarketCopy {
+        pub sha256: String,
+        pub valid: bool,
+    }
+    pub struct MarketDisplay {
+        pub entry: u32,
+        pub pack: u32,
+        pub newer: bool,
+        pub first: bool,
+    }
+    pub struct MarketPaths {
+        pub packages: String,
+        pub drafts: String,
+        pub draft_name: String,
+        pub mine: String,
+        pub catalog: String,
+        pub verified: String,
     }
     pub struct MarketFile {
         pub path: String,
@@ -160,6 +179,45 @@ pub(super) fn draft_fields(input: &Json, dir: Option<&str>, separator: &str, fre
 
 calls! {
     now {
+        pub fn market_paths(cache: &str, separator: &str) -> MarketPaths {
+            let inside = |name| format!("{cache}{separator}{name}");
+            MarketPaths {
+                packages: inside("packages"), drafts: inside("drafts"), draft_name: "draft.json".into(),
+                mine: inside("mine.json"), catalog: inside("catalog.json"), verified: inside("verified.json"),
+            }
+        }
+        pub fn market_restore(keep: Option<&str>, path: Option<&str>, available: bool) -> String {
+            if keep.is_some() { "keep" } else if path.is_some() && available { "read" } else { "skip" }.into()
+        }
+        pub fn market_add(busy: bool, present: Option<bool>, current: Option<bool>) -> String {
+            match (busy,present,current) {
+                (true,_,_) => "busy",
+                (_,None,_) => "fetch",
+                (_,Some(false),_) => "fetch_failed",
+                (_,_,Some(true)) => "install",
+                _ => "changed",
+            }.into()
+        }
+        pub fn market_updates(ids: Vec<&str>, changed: Vec<&str>, listed: Vec<&str>) -> Vec<u32> {
+            let changed: HashSet<_> = changed.into_iter().collect();
+            let listed: HashSet<_> = listed.into_iter().collect();
+            ids.into_iter().enumerate().filter_map(|(i,id)| (changed.contains(id) && listed.contains(id)).then_some(i as u32)).collect()
+        }
+        pub fn market_developer(id: &str, changed: Vec<&str>) -> Option<String> {
+            changed.contains(&id).then(|| id.to_owned())
+        }
+        // Catalog entries and completed fetches use their last value for a repeated key.
+        // The first displayed version wins the update lookup.
+        pub fn market_display(shelf: Vec<MarketListing>, entries: Vec<MarketListing>, fetched: Vec<MarketCopy>) -> Vec<MarketDisplay> {
+            let entries: HashMap<_,_> = entries.into_iter().enumerate().map(|(i,e)| ((e.id,e.version,e.sha256),i as u32)).collect();
+            let packs: HashMap<_,_> = fetched.into_iter().enumerate().map(|(i,f)| (f.sha256, f.valid.then_some(i as u32))).collect();
+            let mut shown = HashSet::new();
+            shelf.into_iter().filter_map(|row| {
+                let pack = (*packs.get(&row.sha256)?)?;
+                let entry = *entries.get(&(row.id.clone(), row.version, row.sha256))?;
+                Some(MarketDisplay {entry, pack, newer: row.newer, first: shown.insert(row.id)})
+            }).collect()
+        }
         pub fn market_live(hub: &str) -> String {
             asks::market_of(hub).into()
         }
@@ -379,5 +437,55 @@ mod tests {
         assert_eq!(s.get(&hash(&[1]), true), None);
         let file = |path: &str, modified| MarketFile { path: path.into(), size: 40 << 20, modified };
         assert_eq!(market_trim(vec![file("new", 2), file("a", 0), file("b", 1)], "new"), ["a", "b"]);
+    }
+}
+
+#[cfg(test)]
+mod host_tests {
+    use super::super::models::{MarketModel, MarketRole, market_listing_time, market_model, market_payload, market_role, market_upload};
+    use super::*;
+    use asks::MarketOp;
+
+    fn strings(row: &Json) -> Vec<&str> {
+        row.list().unwrap().iter().map(|s| s.str().unwrap()).collect()
+    }
+
+    #[test]
+    fn released_market_state_and_requests() {
+        let cases = Json::read(include_str!("../../vectors/market_state_v2.json")).unwrap();
+        for case in cases.list().unwrap() {
+            let row = case.list().unwrap();
+            let flag = |i: usize| row[i].bool().unwrap();
+            let got = match row[0].str().unwrap() {
+                "updates" => {
+                    Json::from(market_updates(strings(&row[1]), strings(&row[2]), strings(&row[3])).into_iter().map(i64::from).collect::<Vec<_>>())
+                }
+                "add" => Json::from(market_add(flag(1), Some(flag(2)), Some(flag(3)))),
+                "restore" => Json::from(market_restore(row[1].str(), row[2].str(), flag(3))),
+                "shot" => Json::read(&market_upload(row[1].str(), Some(vec![1, 2]))).unwrap(),
+                "draftShot" => Json::read(&market_model(MarketModel::DraftShot, &row[1].to_string()).unwrap()).unwrap(),
+                "submit" => {
+                    let mut submission = row[1].clone().into_map();
+                    submission.set("list", market_listing_time(row[1].get("list").unwrap().bool().unwrap()));
+                    Json::Map(submission)
+                }
+                "show" => {
+                    let item = |id: &str, v: &str, h: &str, newer| MarketListing { id: id.into(), version: v.into(), sha256: h.into(), newer };
+                    let copy = |h: &str, valid| MarketCopy { sha256: h.into(), valid };
+                    let view = market_display(
+                        vec![item("x", "1", "a", false), item("x", "2", "b", true), item("x", "3", "c", false), item("missing", "4", "b", true)],
+                        vec![item("x", "1", "a", false), item("x", "2", "b", false), item("x", "1", "a", false), item("x", "3", "c", false)],
+                        vec![copy("a", true), copy("b", true), copy("c", true), copy("c", false)],
+                    );
+                    Json::List(view.into_iter().map(|r| json!([i64::from(r.pack), i64::from(r.entry), r.newer, r.first])).collect())
+                }
+                name => Json::read(&market_payload(MarketOp::named(name).unwrap(), &row[1].to_string())).unwrap(),
+            };
+            assert_eq!(&got, row.last().unwrap(), "{case}");
+        }
+        assert_eq!(market_role(MarketOp::SubmissionPackage), MarketRole::Submitting);
+        assert_eq!(market_role(MarketOp::ReportPerson), MarketRole::Reporting);
+        assert_eq!(market_role(MarketOp::Catalog), MarketRole::Open);
+        assert_eq!(market_role(MarketOp::Decide), MarketRole::Reviewing);
     }
 }

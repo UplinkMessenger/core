@@ -13,6 +13,8 @@ const ADDRESSES: usize = 8;
 const FRAME: i64 = 1 << 20;
 
 names! {
+    pub enum NodeInstall { Ready, Install, Failed, Another }
+    pub enum NodeShow { None, Up, Down, Lost }
     pub enum NodeChange { Allow, Disallow, Public }
     pub enum NodeStartAction { Gone, Ready, Waiting, Resume, Begin }
     pub enum NodeStopAction { Gone, Send, Awaiting, Nothing }
@@ -42,6 +44,7 @@ wire! {
         pub at: i64,
     }
     pub struct NodeStartPlan {
+        pub node: Option<String>,
         pub action: NodeStartAction,
         pub stop: bool,
         pub show_off: bool,
@@ -104,7 +107,16 @@ wire! {
         pub helper: Option<String>,
         pub addresses: Vec<String>,
     }
+    pub struct NodePacket {
+        pub consume: bool,
+        pub event: Option<NodeEvent>,
+    }
+    pub struct NodeOpening {
+        pub request: u32,
+        pub node: String,
+    }
     pub struct NodeAnswer {
+        pub show: NodeShow,
         pub pop: bool,
         pub clear: bool,
         pub publish: bool,
@@ -122,6 +134,27 @@ impl Drop for NodeStartPlan {
 
 calls! {
     now {
+        pub fn node_install(ready: i32, attempted: bool, installed: Option<bool>) -> NodeInstall {
+            if ready == 1 { NodeInstall::Ready }
+            else if !attempted { NodeInstall::Install }
+            else if installed == Some(true) { NodeInstall::Another }
+            else { NodeInstall::Failed }
+        }
+        /// A disallow also withdraws all unfinished opens to that same device, on every channel.
+        pub fn node_withdraw(cancel: &str, opening: Vec<NodeOpening>) -> Vec<u32> {
+            opening.into_iter().filter_map(|it| (it.node == cancel).then_some(it.request)).collect()
+        }
+        /// A stream that has no consumer must be closed without ever delivering a frame.
+        pub fn node_accept(access: NodeAccess, node: &str, channel: i64, up: bool, listening: bool) -> bool {
+            listening && node_permits(access, node, channel, up)
+        }
+        /// Only the headers cross the bindings. The next port slot after a frame is its payload,
+        /// even for a malformed header. Never interpret bytes from a payload as the next command.
+        pub fn node_packet(header: &[u8], up: bool, payload: bool) -> NodePacket {
+            let event = read_event(header, up);
+            let consume = event.as_ref().is_some_and(|e| e.kind == NodeEventKind::Frame);
+            NodePacket { consume, event: event.filter(|e| !consume || payload && e.why.is_none()) }
+        }
         pub fn node_install_wait() -> i64 {
             10_000
         }
@@ -198,11 +231,14 @@ calls! {
             } else {
                 Begin
             };
-            let mut plan = NodeStartPlan { action, stop: false, show_off: up || starting, wrong: None, command: vec![], wait_ms: 30_000 };
+            let mut plan = NodeStartPlan { node: None, action, stop: false, show_off: up || starting, wrong: None, command: vec![], wait_ms: 30_000 };
             if action != Begin {
                 return plan;
             }
             plan.wrong = config_error(secret, &helpers, only).or(problem);
+            if plan.wrong.is_none() {
+                plan.node = super::direct::direct_node_id(secret);
+            }
             if plan.wrong.is_none() && same && last {
                 plan.action = Resume;
             } else {
@@ -248,7 +284,8 @@ calls! {
             let lost = kind == Down && pending == 0 && wanted;
             let clear = kind == Down && (pending == 0 || (pop && pending == 1));
             let publish = pop && pending == 1 && same && matches!(kind, Up | Down);
-            NodeAnswer { pop, clear, publish, lost }
+            let show = if lost { NodeShow::Lost } else if !publish { NodeShow::None } else if kind == Up { NodeShow::Up } else { NodeShow::Down };
+            NodeAnswer { pop, clear, publish, lost, show }
         }
         pub fn node_start_late(done: bool, last: bool, wanted: bool, starting: bool) -> bool {
             !done && last && wanted && starting

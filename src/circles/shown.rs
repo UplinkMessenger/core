@@ -118,7 +118,9 @@ wire! {
         /// People with a part in it, those who stand alike together, and then anyone else.
         pub stands: Vec<CircleStand>,
         pub rest: CircleStand,
-        /// Its owner, then its admins.
+        pub anonymous: CircleStand,
+        pub may_create_role: bool,
+        /// Admins other than its owner.
         pub admins: Vec<String>,
         pub banned: Vec<String>,
         pub kicked: Vec<CirclePutOut>,
@@ -167,6 +169,7 @@ wire! {
         pub shared: bool,
         /// Since when it is open to the web, 0 once it was closed; and whether it can be.
         pub web: Option<i64>,
+        pub web_open: bool,
         pub may_be_on_web: bool,
         /// The rooms the relay guards for it.
         pub chat: Option<CircleGuard>,
@@ -205,6 +208,7 @@ wire! {
         /// The less the higher.
         pub rank: i32,
         pub admin: bool,
+        pub granted: bool,
         pub moderates: bool,
         /// What they may do in the circle, and in each of its spaces in order.
         pub rights: u32,
@@ -600,7 +604,9 @@ fn record(record: &Record, circle: &Circle, me: &str) -> CircleRecord {
         everyone: record.everyone().bits(),
         stands: stands(record, me, &ordered),
         rest: stand(record, me, EVERYONE, &ordered, vec![]),
-        admins: record.signers(),
+        anonymous: stand(record, me, "", &ordered, vec![]),
+        may_create_role: !me.is_empty() && record.rights_of(me).has(super::CircleRight::Roles),
+        admins: record.signers().into_iter().filter(|id| *id != record.owner_id).collect(),
         banned: record.banned.iter().cloned().collect(),
         kicked: record.kicked.iter().map(|(id, at)| CirclePutOut { id: id.clone(), at: *at }).collect(),
         comped: record.comped().into_iter().map(Into::into).collect(),
@@ -648,6 +654,7 @@ fn shown_space(record: &Record, circle: &Circle, space: &Space) -> CircleSpace {
         blend: channel.blend,
         shared: space.is_shared(),
         web: channel.web,
+        web_open: channel.web.is_some_and(|at| at > 0),
         may_be_on_web: space.may_be_on_web() && record.rest.get("pay").is_none_or(Json::is_null),
         chat: guard(read_only_room(record, space).filter(|_| !channel.blend)),
         call: guard(admins_only_room(record, space)),
@@ -680,14 +687,15 @@ fn stand(record: &Record, me: &str, id: &str, spaces: &[&Space], ids: Vec<String
         roles: record.roles_of(id).map(|role| role.id.clone()).collect(),
         hue: record.hue_of(id).map(Into::into),
         rank: record.rank(id),
-        admin: record.can_sign(id),
+        admin: !id.is_empty() && record.can_sign(id),
+        granted: !id.is_empty() && id != record.owner_id && record.can_sign(id),
         moderates: !id.is_empty() && (id == record.owner_id || record.rights_of(id).has(super::CircleRight::Circle)),
-        rights: record.rights_of(id).bits(),
-        in_spaces: spaces.iter().map(|space| record.rights_in(id, &space.seed).bits()).collect(),
+        rights: if id.is_empty() { 0 } else { record.rights_of(id).bits() },
+        in_spaces: spaces.iter().map(|space| if id.is_empty() { 0 } else { record.rights_in(id, &space.seed).bits() }).collect(),
         direct: spaces.iter().map(|space| record.direct(id, space).bits()).collect(),
-        removable: record.may_remove(me, id),
-        editable: record.may_edit(me, id),
-        quickly: record.may_edit_quickly(me, id),
+        removable: !me.is_empty() && record.may_remove(me, id),
+        editable: !me.is_empty() && record.may_edit(me, id),
+        quickly: !me.is_empty() && record.may_edit_quickly(me, id),
     }
 }
 

@@ -41,7 +41,7 @@ wire! {
     pub struct CircleQuota {pub allowed:bool,pub times:Vec<i64>}
     pub struct CircleContextLine {
         pub id:String,pub at:i64,pub date:String,pub thread:Option<String>,pub asks:bool,pub private:bool,
-        pub empty:bool,pub answer:bool,pub name:String,pub text:String,
+        pub extras:bool,pub from:String,pub plugin:Option<String>,pub name:String,pub text:String,pub summary:String,pub cards:Vec<String>,
     }
     pub struct CircleFixPolicy {
         pub computer:bool,pub space:String,pub me:String,pub owner:String,pub from:String,pub name:String,pub working:bool,
@@ -53,6 +53,20 @@ wire! {
     }
     pub struct CircleTool {pub id:String,pub name:String,pub input:String}
     pub struct CircleResponse {pub outcome:String,pub words:String,pub content:String,pub tools:Vec<CircleTool>}
+}
+
+impl CircleContextLine {
+    fn empty(&self) -> bool {
+        units::trim(&self.text).is_empty() && !self.extras
+    }
+
+    fn words(&self) -> String {
+        if self.cards.is_empty() { self.summary.clone() } else { format!("{}\n{}", self.cards.join("\n"), self.text) }
+    }
+}
+
+fn spoke(who: Assistant, config: &CircleAnswerer, from: &str, plugin: Option<&str>) -> bool {
+    config.speaker.as_deref() == Some(from) || (plugin == Some(who.name()) && config.host.as_deref() == Some(from))
 }
 
 fn cut(text: &str, most: usize) -> String {
@@ -161,7 +175,7 @@ calls! {
         }
         /// Recognizes both a separate speaker and a note written by the named host.
         pub fn circle_spoke(who:Assistant,config:CircleAnswerer,from:&str,plugin:Option<&str>)->bool {
-            config.speaker.as_deref()==Some(from) || (plugin==Some(who.name()) && config.host.as_deref()==Some(from))
+            spoke(who,&config,from,plugin)
         }
         /// Typed names and mentions, followed by any command in the question.
         pub fn circle_prompt(who:Assistant,text:&str,speaker:Option<&str>,mentions:Vec<CircleMention>,from:&str,note:bool,reply:bool)->CirclePrompt {
@@ -182,16 +196,17 @@ calls! {
             CircleQuota{allowed,times}
         }
         /// Select the visible history first, then keep its newest complete lines.
-        pub fn circle_context(who:Assistant,items:Vec<CircleContextLine>,id:&str,at:i64,thread:Option<&str>,private:bool)->Vec<String> {
+        pub fn circle_context(who:Assistant,reader:Option<CircleAnswerer>,items:Vec<CircleContextLine>,id:&str,at:i64,thread:Option<&str>,private:bool)->Vec<String> {
             let asked:HashSet<_>=items.iter().filter(|it|it.thread.is_none() && it.asks).map(|it|it.id.as_str()).collect();
             let mut out=vec![];
             let mut size=0;
             for it in items.iter().rev() {
-                if it.empty || it.at>at || it.id==id || (it.private && !private) {continue;}
+                if it.empty() || it.at>at || it.id==id || (it.private && !private) {continue;}
                 if let Some(t)=it.thread.as_deref() && Some(t)!=thread && !asked.contains(t){continue;}
-                let name=match (it.answer,units::trim(&it.name)){(true,_)=>who.label(),(_,"")=>"Someone",(_,s)=>s};
+                let answer=reader.as_ref().is_some_and(|c|spoke(who,c,&it.from,it.plugin.as_deref()));
+                let name=match (answer,units::trim(&it.name)){(true,_)=>who.label(),(_,"")=>"Someone",(_,s)=>s};
                 let suffix=if it.thread.is_some() {" (in the thread)"} else {""};
-                let line=format!("[{}] {name}{suffix}: {}",it.date,cut(&it.text,1500));
+                let line=format!("[{}] {name}{suffix}: {}",it.date,cut(&it.words(),1500));
                 size+=units::length(&line);
                 if size>HISTORY {break;}
                 size+=1;

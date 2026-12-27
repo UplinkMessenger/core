@@ -207,6 +207,32 @@ crate::names! {
     }
 }
 
+pub(super) fn upload(keep: Option<&str>, bytes: &[u8]) -> Json {
+    match keep {
+        Some(hash) => json!({"keep":hash}),
+        None => json!({"mime":"image/png","data":base64::encode(bytes)}),
+    }
+}
+
+pub(super) fn listing_time(listed: bool) -> &'static str {
+    if listed { "now" } else { "later" }
+}
+
+pub(super) fn decision_body(decision: &str, note: &str, approval: Option<Json>, revokes: Vec<Json>) -> Json {
+    let mut fields = Map::default();
+    fields.set("decision", decision);
+    if !note.is_empty() {
+        fields.set("note", note);
+    }
+    if let Some(approval) = approval {
+        fields.set("approval", approval);
+    }
+    if !revokes.is_empty() {
+        fields.set("revokes", revokes);
+    }
+    Json::Map(fields)
+}
+
 impl Ask {
     fn operation(&self) -> (MarketOp, &str, u32) {
         match self {
@@ -248,7 +274,7 @@ impl Ask {
         self.operation().0.read(status, body, is_review)
     }
 
-    fn body(&self) -> Option<Json> {
+    pub(super) fn body(&self) -> Option<Json> {
         let with = |mut it: Json, more: Vec<(&str, Option<Json>)>| {
             let Json::Map(map) = &mut it else { return it };
             more.into_iter().for_each(|(name, value)| map.0.extend(value.map(|value| (name.into(), value))));
@@ -263,19 +289,16 @@ impl Ask {
             Self::ReportPerson(sealed) => json!({ "sealed": sealed.clone() }),
             Self::Submit { package, shots, notes, is_listed, agrees } => {
                 let shot = |shot: &Shot| match shot {
-                    Shot::New(png) => json!({ "mime": "image/png", "data": file(png) }),
-                    Shot::Kept(sha256) => json!({ "keep": sha256.clone() }),
+                    Shot::New(png) => upload(None, png),
+                    Shot::Kept(sha256) => upload(Some(sha256), &[]),
                 };
                 json!({ "package": file(package), "shots": shots.iter().map(shot).collect::<Vec<_>>(), "notes": notes.clone(),
-                    "list": if *is_listed { "now" } else { "later" }, "agree": *agrees })
+                    "list": listing_time(*is_listed), "agree": *agrees })
             }
             Self::Check(package) => json!({ "package": file(package), "check": true }),
             Self::Code => json!({}),
             Self::Decide { decision, note, approval, revokes, .. } => {
-                let revokes = (!revokes.is_empty()).then(|| Json::List(revokes.iter().map(Revocation::json).collect()));
-                let note = (!note.is_empty()).then(|| note.clone().into());
-                let approval = approval.as_ref().map(Approval::json);
-                with(json!({ "decision": decision.clone() }), vec![("note", note), ("approval", approval), ("revokes", revokes)])
+                decision_body(decision, note, approval.as_ref().map(Approval::json), revokes.iter().map(Revocation::json).collect())
             }
             Self::List { is_listed, note, .. } => with(json!({ "listed": *is_listed }), vec![("note", note.clone().map(Json::from))]),
             Self::Revoke(one) => one.json(),
@@ -332,7 +355,7 @@ impl MarketOp {
         }
     }
     /// Whether anybody may ask it. All else is signed.
-    fn is_open(&self) -> bool {
+    pub(super) fn is_open(&self) -> bool {
         matches!(self, Self::Info | Self::Catalog | Self::Revoked | Self::Package | Self::Shot)
     }
 

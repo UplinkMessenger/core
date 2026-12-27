@@ -108,7 +108,7 @@ calls! {
         /// The part of the host response that belongs on the wire.
         pub fn api_result(method: &str, params: &str, raw: &str) -> String {
             let params = Json::read(params).unwrap_or_default();
-            let data = Json::read(raw).unwrap_or_default();
+            let data = device::rows(method, Json::read(raw).unwrap_or_default());
             let number = |k: &str| params.get(k).and_then(Json::int);
             match method {
                 "networks.list" => device::networks(data),
@@ -368,6 +368,7 @@ fn checked(spec: &Json, params: &mut Map) -> Result<(), String> {
         }
     };
     match name {
+        "app.prefs.get" => fallback("prefix", "".into()),
         "conversations.list" => {
             fallback("offset", Json::Int(0));
             fallback("archived", Json::Bool(false));
@@ -409,6 +410,8 @@ fn checked(spec: &Json, params: &mut Map) -> Result<(), String> {
                     if items.iter().any(|it| it.str().is_none()) {
                         return Err(format!("Every entry in \"{key}\" must be a string."));
                     }
+                } else if params.get(key).is_none_or(Json::is_null) {
+                    params.set(key, Json::List(vec![]));
                 }
             }
         }

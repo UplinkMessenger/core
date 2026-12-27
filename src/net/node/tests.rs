@@ -214,3 +214,74 @@ fn direct_settings_and_page_devices_match_dart() {
         assert_eq!(row[1], page_http_accept(row[0].as_str().unwrap(), 5));
     }
 }
+
+#[test]
+fn host_decisions_match_the_dart_bridge() {
+    use crate::net::direct::{DirectLink, direct_handle, direct_incoming, direct_mode, direct_now, direct_redraw};
+    let dart: Value = serde_json::from_str(include_str!("../../../vectors/direct_adapter_v1.json")).unwrap();
+    for row in dart["serial"].as_array().unwrap() {
+        assert_eq!(direct_handle(row[0].as_u64().unwrap() as u32), row[1]);
+    }
+    for row in dart["receive"].as_array().unwrap() {
+        let action = direct_incoming(row[0].as_i64().unwrap(), row[1].as_bool().unwrap() && !row[2].as_bool().unwrap());
+        assert_eq!(format!("{action:?}").to_lowercase(), row[3]);
+    }
+    for row in dart["cancel"].as_array().unwrap() {
+        let opens = ["a", "b", "a"].into_iter().zip(1..).map(|(id, request)| NodeOpening { node: id.into(), request }).collect();
+        assert_eq!(json!(node_withdraw(row[0].as_str().unwrap(), opens)), row[1]);
+    }
+    let mut mode = None;
+    for row in dart["mode"].as_array().unwrap() {
+        let m = direct_mode(mode, row[1].as_bool(), row[2].as_bool(), row[0].as_str());
+        assert_eq!(json!([m.invisible, m.wanted, m.away]), json!([row[3], row[4], row[5]]));
+        mode = Some(m);
+    }
+    let was = direct_now(&crate::running::Core::default());
+    for (i, expected) in dart["draw"].as_array().unwrap().iter().enumerate() {
+        let mut now = was.clone();
+        match i {
+            2 => now.loaded = !now.loaded,
+            3 => now.on = !now.on,
+            4 => now.up = !now.up,
+            5 => now.failed = !now.failed,
+            6 => now.node.push('a'),
+            7 => now.helpers_only = !now.helpers_only,
+            8 => now.friend_devices += 1,
+            9 => now.own_devices += 1,
+            10 => now.helpers.push("a".into()),
+            11 => now.links.push(DirectLink { node: "n".into(), account: "a".into(), line: 1 }),
+            12 => now.dropped += 1,
+            _ => {}
+        }
+        assert_eq!(direct_redraw((i != 0).then(|| was.clone()), now), expected.as_bool().unwrap());
+    }
+}
+
+#[test]
+fn only_headers_are_interpreted_and_only_listened_streams_are_accepted() {
+    use crate::net::direct::{DirectStep::*, direct_erase, direct_now, direct_step};
+    let bad = node_packet(&[9], true, true);
+    assert!(bad.consume && bad.event.is_none());
+    let good = node_packet(&[9, 0, 0, 0, 0, 0, 0, 0, 1], true, true);
+    assert!(good.consume && good.event.unwrap().id == 1);
+    assert!(node_packet(&[9, 0, 0, 0, 0, 0, 0, 0, 1], true, false).event.is_none());
+    assert!(!node_packet(&[3], true, true).consume);
+    let access = NodeAccess { grants: vec![], public_channels: vec![1] };
+    assert!(!node_accept(access.clone(), "n", 1, true, false));
+    assert!(node_accept(access, "n", 1, true, true));
+    assert_eq!(node_install(0, false, None), NodeInstall::Install);
+    assert_eq!(node_install(0, true, Some(true)), NodeInstall::Another);
+    assert_eq!(node_install(1, true, None), NodeInstall::Ready);
+    assert_eq!(node_install(0, true, None), NodeInstall::Failed);
+    assert!(!direct_erase(Some(true)) && direct_erase(Some(false)) && direct_erase(None));
+    assert_eq!(direct_step(None, None), Read);
+    assert_eq!(direct_step(None, Some(Read)), Off);
+    let mut d = direct_now(&crate::running::Core::default());
+    d.loaded = true;
+    d.on = true;
+    assert_eq!(direct_step(Some(d.clone()), None), Need);
+    assert_eq!(direct_step(Some(d.clone()), Some(Need)), Waiting);
+    assert_eq!(direct_step(Some(d.clone()), Some(Waiting)), Failed);
+    d.up = true;
+    assert_eq!(direct_step(Some(d), Some(Waiting)), Ready);
+}

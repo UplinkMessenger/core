@@ -24,7 +24,7 @@ wire! {
         pub seed:String,pub newest:u32,pub newest_at:i64,pub epochs:Vec<u32>,pub keys:Vec<Vec<u8>>,pub text:String,
     }
     pub struct BlendUpdated {
-        pub text:String,pub rows:Vec<BlendRing>,pub taken:Vec<String>,pub replaced:Vec<String>,pub changed:bool,
+        pub text:String,pub rows:Vec<BlendRing>,pub taken:Vec<String>,pub replaced:Vec<String>,pub changed:bool,pub settled:bool,
     }
 }
 
@@ -87,7 +87,7 @@ calls! {
             }
             let saved=keys.json();
             let rows=saved.members().iter().filter(|(name,_)|name!="settled").map(|(name,v)|row(&keys,name,v)).collect();
-            BlendUpdated{text:saved.to_string(),rows,taken,replaced,changed}
+            BlendUpdated{text:saved.to_string(),rows,taken,replaced,changed,settled:changed&&edit==BlendEdit::Settled}
         }
         /// A socket sees only its own space.
         pub fn blend_epoch_stale(kept:&str,seed:&str,epoch:i64,now:i64,newest_at:i64)->bool{

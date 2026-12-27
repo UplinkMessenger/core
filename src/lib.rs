@@ -262,6 +262,7 @@ static PARTS: &[&[&[calls::Call]]] = &[
     account::invites::turns::CALLS,
     circles::CALLS,
     circles::pages::CALLS,
+    circles::presentation::CALLS,
     circles::choices::CALLS,
     circles::forms::CALLS,
     circles::offers::CALLS,

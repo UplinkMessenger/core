@@ -3,7 +3,7 @@
 use super::relays::{CircleRelayState, room_hash};
 use crate::files::hex;
 use crate::hosting::{HostingLimits, hosting_budget};
-use crate::relays::address::canonical;
+use crate::relays::address::{Hosted, canonical, relay_hosted};
 use crate::talk::Channel;
 use crate::{calls, names, wire};
 use std::collections::{BTreeMap, BTreeSet};
@@ -47,6 +47,21 @@ wire! {
         pub disk: i64,
         pub chosen: bool,
     }
+    pub struct CircleRelayMember<'a> {
+        pub room: &'a str,
+        pub removed: bool,
+    }
+    pub struct CircleRelayTargets {
+        pub served: Vec<u32>,
+        pub left: Vec<u32>,
+    }
+    pub struct CircleRelayPosting {
+        pub direct: Option<String>,
+        pub chosen: bool,
+        pub disk: i64,
+        pub up: i64,
+        pub down: i64,
+    }
     pub struct CircleAlarm {
         pub delay: Option<i64>,
         pub remotes: bool,
@@ -63,6 +78,43 @@ wire! {
 
 calls! {
     now {
+        pub fn circle_relay_current(saved: Option<&str>, signer: Option<&str>, member: bool) -> bool {
+            member && signer == saved
+        }
+        pub fn circle_relay_find(room: &str, rooms: Vec<&str>) -> Option<u32> {
+            rooms.iter().position(|candidate| *candidate == room).map(|i|i as u32)
+        }
+        pub fn circle_relay_targets(members: Vec<CircleRelayMember>, chosen: Vec<&str>) -> CircleRelayTargets {
+            let chosen: BTreeSet<_> = chosen.into_iter().collect();
+            let mut targets = CircleRelayTargets {served: vec![], left:vec![]};
+            for (i,member) in members.into_iter().enumerate() {
+                if chosen.contains(member.room) {
+                    targets.served.push(i as u32);
+                    if member.removed { targets.left.push(i as u32); }
+                }
+            }
+            targets
+        }
+        pub fn circle_relay_address(relay: Option<&str>, via: &str) -> Option<Hosted> {
+            Some(Hosted {relay: relay?.to_owned(), via:Some(circle_relay_hub(via)?), node:None})
+        }
+        pub fn circle_relay_ready(address: bool, limits: bool, me: Option<&str>) -> bool {
+            address && limits && me.is_some()
+        }
+        /// The sweep chooses rooms once, but every post uses the current disk
+        /// weights and sharing list, including changes during earlier posts.
+        pub fn circle_relay_post(room: String, open: bool, limits: Option<HostingLimits>, chosen: Vec<&str>, sharing: Vec<&str>, direct: Option<&str>) -> Option<CircleRelayPosting> {
+            if !open { return None; }
+            let limits=limits?;
+            let direct = direct.filter(|_| limits.direct_when_down).and_then(relay_hosted).and_then(|a| a.node);
+            let (up,down)=(limits.up,limits.down);
+            let chosen=chosen.contains(&room.as_str());
+            let share=circle_offer_shares(limits,sharing,vec![room]).pop()?;
+            Some(CircleRelayPosting {direct, chosen, disk:share.disk, up, down})
+        }
+        pub fn circle_relay_posted(results: Vec<bool>) -> i64 {
+            results.into_iter().filter(|v|*v).count() as i64
+        }
         pub fn circle_relay_timing() -> CircleRelayTiming {
             CircleRelayTiming { every: 10 * crate::time::MINUTE, delay: 2000 }
         }
@@ -149,4 +201,45 @@ calls! {
             CircleGrantList {keeper: paid && !grants.is_empty(), grants}
         }
     }
+}
+
+#[test]
+fn circle_phone_relay_updates_only_the_chosen_rooms() {
+    let old = crate::json::Json::read(include_str!("../../vectors/circle_phone_v3.json")).unwrap();
+    let rooms = ["d", "a", "b", "c", "e"];
+    let members = rooms.map(|room| CircleRelayMember { room, removed: ["a", "d", "e"].contains(&room) });
+    let targets = circle_relay_targets(members.to_vec(), vec!["c", "b", "d"]);
+    let ids = |v: Vec<u32>| crate::json::Json::from(v.into_iter().map(i64::from).collect::<Vec<_>>());
+    assert_eq!(ids(targets.left), *old.get("parted").unwrap());
+    assert_eq!(ids(targets.served), *old.get("offered").unwrap());
+    assert_eq!(circle_relay_find("b", rooms.to_vec()), Some(2));
+    assert_eq!(circle_relay_posted(vec![false, true, true]), 2);
+    assert!(!circle_relay_current(Some("a"), Some("b"), true));
+    assert!(!circle_relay_ready(true, true, None));
+    assert!(circle_relay_ready(true, true, Some("a")));
+    assert!(circle_relay_address(Some("host"), "wss://example.org/other").is_none());
+}
+
+#[test]
+fn circle_phone_relay_uses_live_disk_shares_with_the_sweep_selection() {
+    let limits = HostingLimits {
+        disk: 120,
+        up: 3,
+        down: 4,
+        month: 0,
+        reset_day: 1,
+        wifi_only: false,
+        drive: String::new(),
+        direct_when_down: false,
+        public: false,
+        storage_pay: false,
+        shares: vec![],
+    };
+    let post = |room: &str, sharing| circle_relay_post(room.into(), true, Some(limits.clone()), vec!["a", "b"], sharing, None).unwrap();
+    let first = post("a", vec!["a", "b"]);
+    assert_eq!((first.chosen, first.disk), (true, 60));
+    let removed = post("b", vec!["a"]);
+    assert_eq!((removed.chosen, removed.disk), (true, 0));
+    let added = post("c", vec!["a", "b", "c"]);
+    assert_eq!((added.chosen, added.disk), (false, 40));
 }

@@ -58,6 +58,8 @@ struct Owed {
 
 #[derive(Default)]
 pub(super) struct Room {
+    /// The join future and the carrier's roster event can answer the same request.
+    pub roster_delivered: bool,
     /// Since when this device is in it; none while it is not.
     pub in_at: Option<i64>,
     /// Who else is.
@@ -82,6 +84,10 @@ pub(super) struct Room {
 }
 
 impl Room {
+    pub(super) fn roster(&mut self, entered: bool) -> bool {
+        std::mem::replace(&mut self.roster_delivered, entered) != entered
+    }
+
     fn read_later(&mut self, from: &str, sealed: &[u8]) {
         self.unread.push_back((from.into(), sealed.to_vec()));
         self.unread.drain(..self.unread.len().saturating_sub(MOST_UNREAD));

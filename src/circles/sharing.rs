@@ -362,9 +362,19 @@ wire! {
         pub circle: String,
         pub space: String,
     }
+    pub struct BlendHistory {
+        pub seed: String,
+        pub notes: Vec<super::shown::CircleNote>,
+    }
+    pub struct BlendInvitation {
+        pub offer: super::blend::display::BlendWaiting,
+        pub fresh: bool,
+    }
     pub struct BlendView {
-        pub text: String,
-        pub fresh: Vec<String>,
+        pub keys: String,
+        pub rosters: Vec<super::blend::display::BlendListRow>,
+        pub histories: Vec<BlendHistory>,
+        pub offers: Vec<BlendInvitation>,
         pub came: Vec<BlendArrival>,
         pub outside: Vec<String>,
         pub speaking: Vec<BlendSpeaker>,
@@ -453,8 +463,14 @@ fn view(core: &Core, first: bool) -> BlendView {
     let offered = s.offers.iter().find(|o| !o.later && s.fresh.contains(&o.invite.guest().id())).map(|o| o.invite.guest().id());
     BlendView {
         offered,
-        text: s.write(),
-        fresh: s.fresh.iter().cloned().collect(),
+        keys: s.keys.json().to_string(),
+        rosters: s.rosters.values().cloned().map(Into::into).collect(),
+        histories: s
+            .notes
+            .iter()
+            .map(|(seed, notes)| BlendHistory { seed: seed.clone(), notes: notes.iter().map(super::shown::note).collect() })
+            .collect(),
+        offers: s.offers.iter().map(|o| BlendInvitation { offer: o.clone().into(), fresh: s.fresh.contains(&o.invite.guest().id()) }).collect(),
         came: if first { vec![] } else { s.came.clone() },
         outside,
         speaking,
@@ -573,8 +589,8 @@ calls! {
             }
         }
         /// A friend's offer on the direct connection.
-        pub fn blend_incoming(core: &mut Core, friend: bool, by: &str, envelope: &str) {
-            let Some(body) = Json::read(envelope).filter(|j| friend && j.get_str("t") == Some("blend-invite")) else { return };
+        pub fn blend_incoming(core: &mut Core, state: Option<&str>, by: &str, envelope: &str) {
+            let Some(body) = Json::read(envelope).filter(|j| state==Some("yes") && j.get_str("t") == Some("blend-invite")) else { return };
             if let Some(link) = body.get_str("l").filter(|l| units::length(l) <= 2000) {
                 blend_offer(core, link, by);
             }
@@ -701,6 +717,11 @@ mod tests {
         let link = invite.link(Some("example.org"));
         let id = blend_offer(&mut core, &link, "Ava").unwrap();
         assert_eq!(blend_offer(&mut core, &link, ""), Some(id.clone()));
+        let page = view(&core, false);
+        assert_eq!(page.offers.len(), 1);
+        assert!(page.offers[0].fresh);
+        assert_eq!(page.offered.as_ref(), Some(&id));
+        assert_eq!(page.offers[0].offer.from, "Ava");
         assert_eq!(core.circle_pages.sharing.offers.len(), 1);
         assert!(core.circle_pages.sharing.fresh.contains(&id));
         blend_answer(&mut core, &id, InviteAnswer::Later);

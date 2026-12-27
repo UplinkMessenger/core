@@ -27,6 +27,7 @@ pub(crate) mod pages;
 mod paired;
 pub mod pay;
 mod people;
+pub(crate) mod presentation;
 pub(crate) mod record;
 #[cfg(test)]
 pub mod record_tests;

@@ -1,6 +1,9 @@
 //! Marketplace reply shapes used both for fresh responses and for records on disk.
 //! Unknown fields are ignored. Malformed optional rows never hide their neighbours.
-use super::{asks::MarketOp, shop::market_place};
+use super::{
+    asks::{self, Ask, MarketOp},
+    shop::market_place,
+};
 use crate::{
     calls, json,
     json::{Json, Map},
@@ -9,6 +12,7 @@ use crate::{
 use std::fmt::Write;
 
 names! {
+    pub enum MarketRole { Open, Submitting, Reporting, Reviewing }
     pub enum MarketModel {
         Info, Entry, Catalog, Note, Submission, Plugin, Mine, Review, Queue, Previous, Asked, Developer,
         Item, Report, SealedReport, Draft, DraftShot, Withdrawals
@@ -110,7 +114,15 @@ fn model(kind: MarketModel, v: &Json) -> Option<Json> {
             json!({"rid":maybe("rid")?,"sealed":maybe("sealed")?,"at":field("at").int()?,"done":flag("done"),"doneAt":field("doneAt").int()})
         }
         Draft => super::market_device::draft_fields(v, None, "/", &[]).0,
-        DraftShot => json!({"keep":maybe("keep"),"path":maybe("path")}),
+        DraftShot => {
+            let mut fields = Map::default();
+            for key in ["keep", "path"] {
+                if let Some(value) = maybe(key) {
+                    fields.set(key, value);
+                }
+            }
+            Json::Map(fields)
+        }
         Withdrawals => json!({"revoked":maps(v,"revoked").cloned().collect::<Vec<_>>(),"retired":maps(v,"retired").cloned().collect::<Vec<_>>()}),
     })
 }
@@ -169,8 +181,58 @@ fn path(place: &str, segments: Vec<&str>) -> Option<String> {
     Some(format!("{scheme}://{host}/{}", parts.join("/")))
 }
 
+// The caller already has the reviewed package and approvals in their wire forms.
+// In particular, do not decode and re-encode a package supplied for checking.
+fn payload(op: MarketOp, fields: &Json) -> Json {
+    let text = |name| fields.get_str(name).unwrap_or_default().to_owned();
+    let flag = |name| fields.get(name).and_then(Json::bool) == Some(true);
+    let note = fields.get_str("note").map(str::to_owned);
+    let ask = match op {
+        MarketOp::Report => Ask::Report {
+            plugin: text("plugin"),
+            version: text("version"),
+            reason: text("reason"),
+            text: text("text"),
+            username: fields.get_str("username").map(str::to_owned),
+        },
+        MarketOp::ReportPerson => Ask::ReportPerson(text("sealed")),
+        MarketOp::List => Ask::List { plugin: String::new(), is_listed: flag("listed"), note },
+        MarketOp::Block => Ask::Block { developer: String::new(), is_blocked: flag("blocked"), note, unlist: flag("unlist") },
+        MarketOp::Settle => Ask::Settle(String::new()),
+        MarketOp::SettlePerson => Ask::SettlePerson(String::new()),
+        MarketOp::Code => Ask::Code,
+        MarketOp::Decide => {
+            return asks::decision_body(
+                &text("decision"),
+                &text("note"),
+                fields.get("approval").filter(|v| v.map().is_some()).cloned(),
+                fields.get("revokes").and_then(Json::list).unwrap_or_default().to_vec(),
+            );
+        }
+        _ => return Json::Null,
+    };
+    ask.body().unwrap_or_default()
+}
+
 calls! {
     now {
+        pub fn market_role(op: MarketOp) -> MarketRole {
+            use MarketOp::*;
+            match op {
+                _ if op.is_open() => MarketRole::Open,
+                Report | ReportPerson => MarketRole::Reporting,
+                Code | Submit | Check | Mine | Submission | SubmissionPackage | SubmissionShot | Withdraw => MarketRole::Submitting,
+                _ => MarketRole::Reviewing,
+            }
+        }
+        pub fn market_upload(keep: Option<&str>, bytes: Option<Vec<u8>>) -> String {
+            asks::upload(keep, &bytes.unwrap_or_default()).to_string()
+        }
+        // A package may be many megabytes. Only its publication choice needs a round trip.
+        pub fn market_listing_time(listed: bool) -> String { asks::listing_time(listed).into() }
+        pub fn market_payload(op: MarketOp, fields: &str) -> String {
+            payload(op, &Json::read(fields).unwrap_or_default()).to_string()
+        }
         pub fn market_path(hub: &str, segments: Vec<&str>) -> Option<String> {
             path(&market_place(hub)?, segments)
         }

@@ -38,6 +38,24 @@ wire! {
         pub read_at: i64,
         pub fresh: Vec<MentionLine<'a>>,
     }
+    pub struct LiveAlias<'a> {
+        pub id: &'a str,
+        pub name: &'a str,
+    }
+    pub struct LivePresence<'a> {
+        pub me: &'a str,
+        pub voice: bool,
+        pub in_call: bool,
+        pub here: Vec<&'a str>,
+        pub nearby: Vec<&'a str>,
+        pub members: Vec<&'a str>,
+        pub mentioned: Vec<&'a str>,
+    }
+    pub struct LiveAttendees {
+        pub ids: Vec<String>,
+        pub present: Vec<String>,
+        pub speaking: Vec<String>,
+    }
     pub struct LiveChatInput<'a> {
         pub space: LiveSpace<'a>,
         pub now: i64,
@@ -50,6 +68,11 @@ wire! {
     }
     pub struct LiveSpace<'a> {
         pub joined: bool,
+        pub me_now: &'a str,
+        pub username: Option<&'a str>,
+        pub account: Option<&'a str>,
+        pub channel_blend: bool,
+        pub channel_web: bool,
         pub blend: bool,
         pub kind_matches: bool,
         pub odd: bool,
@@ -74,7 +97,11 @@ wire! {
     pub struct LivePerson<'a> {
         pub id: &'a str,
         pub moved_to: &'a str,
-        pub username: &'a str,
+        pub buddy_username: Option<&'a str>,
+        pub room_username: Option<&'a str>,
+        pub blocked_now: bool,
+        pub blocked_name: bool,
+        pub known_as: Option<&'a str>,
         pub out: bool,
         pub blocked: bool,
         pub banned: bool,
@@ -86,8 +113,8 @@ wire! {
         pub may_invite: bool,
         pub silenced: bool,
         pub guest: bool,
-        pub friend: bool,
-        pub unavailable: bool,
+        pub friend_state: Option<&'a str>,
+        pub beyond: bool,
         pub present_name: &'a str,
         pub seen_name: &'a str,
         pub friend_name: &'a str,
@@ -156,6 +183,7 @@ wire! {
         pub since: i64,
     }
     pub struct LiveChatView {
+        pub mine: Vec<String>,
         pub goals: Vec<u32>,
         pub connected: bool,
         pub may_invite: bool,
@@ -195,7 +223,9 @@ impl LiveSpace<'_> {
     fn allows(&self) -> bool {
         self.joined
             && self.kind_matches
-            && !(self.blend
+            && !(self.channel_blend
+                || self.channel_web
+                || self.blend
                 || self.odd
                 || self.files
                 || self.web
@@ -207,9 +237,18 @@ impl LiveSpace<'_> {
                 || self.archived)
     }
 }
+fn hidden(blocked: bool, moved: bool, name: Option<&str>, by_name: bool) -> bool {
+    blocked || moved || (name.is_some_and(|n| !n.is_empty()) && by_name)
+}
+fn unavailable(state: Option<&str>, beyond: bool) -> bool {
+    state.is_some_and(|s| s != "yes" || beyond)
+}
 impl LivePerson<'_> {
     fn allowed(&self, voice: bool) -> bool {
-        !(self.id.is_empty() || self.out || self.blocked || self.banned) && self.write && self.chat && (!voice || (self.voice && self.audible))
+        !(self.id.is_empty() || self.out || hidden(self.blocked, self.blocked_now, self.known_as, self.blocked_name) || self.banned)
+            && self.write
+            && self.chat
+            && (!voice || (self.voice && self.audible))
     }
     fn invites(&self) -> bool {
         self.invite && self.may_invite
@@ -224,7 +263,14 @@ fn view(input: LiveChatInput) -> Option<LiveChatView> {
     let by_id: HashMap<_, _> = people.iter().map(|p| (p.id, p)).collect();
     let identities: HashMap<_, _> = people
         .iter()
-        .map(|p| (p.id, if p.username.is_empty() { p.moved_to.to_owned() } else { format!("u:{}", p.username.to_lowercase()) }))
+        .map(|p| {
+            let name = if p.moved_to == space.me_now { space.username.or(space.account) } else { p.buddy_username.or(p.room_username) };
+            let id = match name {
+                Some(n) if !n.is_empty() => format!("u:{}", n.to_lowercase()),
+                _ => p.moved_to.to_owned(),
+            };
+            (p.id, id)
+        })
         .collect();
     let person = |id: &str| identities.get(id).cloned().unwrap_or_else(|| id.to_owned());
     let allowed = |id: &str| by_id.get(id).is_some_and(|p| p.allowed(space.voice));
@@ -270,7 +316,7 @@ fn view(input: LiveChatInput) -> Option<LiveChatView> {
         }
         for id in friends.into_iter().chain(previous).chain(present) {
             let Some(p) = by_id.get(id) else { continue };
-            if !here.contains(id) || exclude.contains(&person(id)) || !allowed(id) || p.silenced || p.guest || p.unavailable {
+            if !here.contains(id) || exclude.contains(&person(id)) || !allowed(id) || p.silenced || p.guest || unavailable(p.friend_state, p.beyond) {
                 continue;
             }
             let was = earlier.get(id);
@@ -282,7 +328,7 @@ fn view(input: LiveChatInput) -> Option<LiveChatView> {
             if name.contains(['\n', '\r']) || units::length(name) >= 81 {
                 continue;
             }
-            let reason = match (p.friend, was.is_some()) {
+            let reason = match (p.friend_state.is_some(), was.is_some()) {
                 (true, true) => "Friend who chats here",
                 (true, false) => "Friend in this Circle",
                 (false, true) => "Chatted here before",
@@ -324,6 +370,7 @@ fn view(input: LiveChatInput) -> Option<LiveChatView> {
     }
     let goals = gatherings.iter().enumerate().filter(|(_, g)| connected && !g.ended).map(|(i, _)| i as u32).collect();
     Some(LiveChatView {
+        mine: people.iter().filter(|p| p.moved_to == space.me_now).map(|p| p.id.to_owned()).collect(),
         goals,
         connected,
         may_invite,
@@ -343,6 +390,25 @@ fn view(input: LiveChatInput) -> Option<LiveChatView> {
 
 calls! {
     now {
+        /// Preserve insertion order across room, circle and call. Only the active call includes this device.
+        pub fn live_attendees(input: LivePresence) -> LiveAttendees {
+            let LivePresence { me, voice, in_call, here, nearby, members, mentioned } = input;
+            let mut seen = HashSet::new();
+            let present: Vec<_> = here.into_iter().chain(nearby).filter(|id|seen.insert(*id)).collect();
+            let speaking = match (voice, in_call) {
+                (false, _) => vec![],
+                (true, true) => std::iter::once(me).chain(members).collect(),
+                (true, false) => members,
+            };
+            seen.clear();
+            let ids = std::iter::once(me).chain(present.iter().copied()).chain(speaking.iter().copied()).chain(mentioned)
+                .filter(|id| seen.insert(*id)).map(str::to_owned).collect();
+            LiveAttendees { ids, present:present.into_iter().map(str::to_owned).collect(), speaking:speaking.into_iter().map(str::to_owned).collect() }
+        }
+        pub fn live_name(id: &str, mine: bool, present: Option<&str>, past: Vec<LiveAlias>) -> Option<String> {
+            if mine {return Some("You".into());}
+            present.filter(|n| !n.is_empty()).or_else(||past.iter().rev().find(|s| s.id == id && !s.name.is_empty()).map(|s|s.name)).map(str::to_owned)
+        }
         /// A poster can already show the new deadline while the room still holds the previous message.
         pub fn live_goal(now: i64, until: i64, needed: i64, count: Option<i64>) -> LiveGoal {
             if now >= until {
@@ -482,4 +548,36 @@ mod tests {
         assert_eq!(got.mentions[1].start, 5);
         assert!(live_preview(true, false, true, guests, vec!["one"], Some(&got.text)).is_none());
     }
+}
+
+#[test]
+fn circle_phone_uses_current_names_and_friendships() {
+    let old = Json::read(include_str!("../../vectors/circle_phone_v3.json")).unwrap();
+    let past = [("x", "X1"), ("x", "X2"), ("x", ""), ("y", "Y1")].map(|(id, name)| LiveAlias { id, name });
+    let names = [("me", true, Some("My name")), ("old", true, None), ("x", false, Some("")), ("y", false, Some("Y2")), ("z", false, None)]
+        .map(|(id, mine, here)| live_name(id, mine, here, past.to_vec()).unwrap_or_else(|| "Fallback".into()));
+    assert_eq!(Json::from(names.to_vec()), *old.get("names").unwrap());
+    for mask in 0..64 {
+        let flag = |i: usize| mask & (1usize << i) != 0;
+        let name = if flag(0) { "name" } else { "" };
+        let block = hidden(flag(1), flag(2), Some(name), flag(3));
+        let gone = unavailable(flag(4).then_some(if flag(5) { "yes" } else { "no" }), flag(2));
+        assert_eq!(Some(block), old.get("blocked").unwrap().list().unwrap()[mask].bool());
+        assert_eq!(Some(gone), old.get("unavailable").unwrap().list().unwrap()[mask].bool());
+    }
+    let mut input = LivePresence {
+        me: "me",
+        voice: true,
+        in_call: true,
+        here: vec!["a"],
+        nearby: vec!["a", "b"],
+        members: vec!["b", "c"],
+        mentioned: vec!["c", "d"],
+    };
+    let page = live_attendees(input.clone());
+    assert_eq!(page.ids, ["me", "a", "b", "c", "d"]);
+    assert_eq!(page.speaking, ["me", "b", "c"]);
+    assert_eq!(page.present, ["a", "b"]);
+    input.voice = false;
+    assert!(live_attendees(input).speaking.is_empty());
 }

@@ -15,17 +15,24 @@ use std::collections::HashSet;
 
 names! {
     pub enum CircleAsk { Allowed, Role, Limit }
+    pub enum CircleSetup { Role, Browser, Ready }
     pub enum CircleCheck { Accepted, Refused, Failed }
 }
 wire! {
+    pub struct CirclePastReply<'a> {
+        pub reply: Option<&'a str>,
+        pub from: &'a str,
+        pub plugin: Option<&'a str>,
+    }
     pub struct CircleInboxInput<'a> {
+        pub who: Assistant,
         pub now: i64,
         pub config: CircleAnswerer,
         pub me: Option<&'a str>,
         pub agents: bool,
         pub store: bool,
         pub seen: Vec<String>,
-        pub replied: Vec<String>,
+        pub replied: Vec<CirclePastReply<'a>>,
         pub items: Vec<CircleIncoming>,
     }
     pub struct CircleAsked {pub by:String,pub times:Vec<i64>}
@@ -49,6 +56,29 @@ fn asker(s: &str) -> &str {
 
 calls! {
     now{
+        pub fn circle_setup_access(me:Option<&str>, permitted:bool, web:bool) -> CircleSetup {
+            if me.is_none() || !permitted {CircleSetup::Role} else if web {CircleSetup::Browser} else {CircleSetup::Ready}
+        }
+        /// A legacy manifest only named the account. Don't create or read a device identity for an unrelated account.
+        pub fn circle_needs_device(config: CircleAnswerer, me: Option<&str>) -> bool {
+            me.is_some() && me==config.host.as_deref() && config.device.is_some()
+        }
+        pub fn circle_speaker_update(config: CircleAnswerer, speaker: &str) -> Option<String> {
+            (config.speaker.as_deref()!=Some(speaker)).then(||json!({"ci":speaker}).to_string())
+        }
+        pub fn circle_key_check(who:Assistant, key:&str) -> Option<String> {
+            let key=units::trim(key);
+            who.accepts(key).then(||key.to_owned())
+        }
+        pub fn circle_board_choice(link:&str, id:Option<&str>) -> Option<String> {
+            let id = if units::trim(link).is_empty() {""} else {id?};
+            Some(json!({"fb":id}).to_string())
+        }
+        pub fn circle_model_choice(id:&str) -> String {
+            json!({"m":id}).to_string()
+        }
+        /// A website visitor may have written a prompt in an open room.
+        pub fn circle_private_tools(web:bool) -> bool { !web }
         /// Published limits, including the native transport deadlines.
         pub fn circle_assistant_limits()->CircleLimits{
             CircleLimits{rounds:ROUNDS,per_hour:super::PER_HOUR as u32,history:super::HISTORY as u32,fresh:super::FRESH,
@@ -88,12 +118,15 @@ calls! {
         }
         pub fn circle_plugin_clear()->String{json!({"h":"","hd":"","hn":""}).to_string()}
         pub fn circle_inbox(input: CircleInboxInput) -> CircleInbox {
-            let CircleInboxInput { now, config, me, agents, store, seen, replied, items } = input;
+            let CircleInboxInput { who, now, config, me, agents, store, seen, replied, items } = input;
             if !agents || store || me.is_none() || config.host.as_deref()!=me{return CircleInbox{seen,answer:vec![]}}
-            let replies:HashSet<_>=replied.into_iter().collect();
+            let replies:HashSet<_>=replied.into_iter().filter_map(|row| {
+                let id=row.reply?;
+                super::spoke(who,&config,row.from,row.plugin).then_some(id)
+            }).collect();
             let mut marked:HashSet<_>=seen.into_iter().collect();
             let choices=circle_candidates(now,true,agents,store,items.iter().map(|it|CircleCandidate{
-                asks:it.asks,at:it.at,answered:marked.contains(&it.id),replied:replies.contains(&it.id),from_circle:it.from_circle
+                asks:it.asks,at:it.at,answered:marked.contains(&it.id),replied:replies.contains(it.id.as_str()),from_circle:it.from_circle
             }).collect());
             let mut answer=vec![];
             for (i,(item,choice)) in items.into_iter().zip(choices).enumerate(){
@@ -138,6 +171,53 @@ calls! {
 #[cfg(test)]
 mod second_pass_blends {
     use super::*;
+    #[test]
+    fn circle_phone_assistant_setup_history_and_desktop_match_dart() {
+        let old = Json::read(include_str!("../../../vectors/circle_assist_v3.json")).unwrap();
+        let rows = |key| old.get(key).unwrap().list().unwrap();
+        for mask in 0usize..16 {
+            let f = |i: usize| mask & (1usize << i) != 0;
+            let me = f(0).then_some("me");
+            let host = if f(1) { "me" } else { "other" };
+            let device = if f(2) { "abc" } else { "" };
+            let config = super::super::circle_answerer(Assistant::Claude, true, &json!({"h":host,"hd":device}).to_string());
+            let row = rows("access")[mask].list().unwrap();
+            assert_eq!(Some(circle_needs_device(config, me)), row[0].bool());
+            assert_eq!(format!("{:?}", circle_setup_access(me, f(1), f(3))).to_lowercase(), row[1].str().unwrap());
+            assert_eq!(Some(super::super::fixes::circle_fix_here(f(3), f(0), f(1), f(2))), row[2].bool());
+            let mut cards = vec![];
+            if f(2) {
+                cards.push("Title".into())
+            }
+            if f(3) {
+                cards.push("Card".into())
+            }
+            let line = super::super::CircleContextLine {
+                id: "id".into(),
+                at: 0,
+                date: "".into(),
+                thread: None,
+                asks: false,
+                private: false,
+                extras: f(1),
+                from: "me".into(),
+                plugin: None,
+                name: "".into(),
+                text: if f(0) { " Hi ".into() } else { " ".into() },
+                summary: "Line".into(),
+                cards,
+            };
+            let row = rows("history")[mask].list().unwrap();
+            assert_eq!(Some(line.empty()), row[0].bool());
+            assert_eq!(line.words(), row[1].str().unwrap());
+        }
+        for ((out, err), row) in [("ok", ""), ("", "hi"), (" stdout ", " stderr ")].into_iter().zip(rows("reports")) {
+            assert_eq!(super::super::fixes::circle_fix_output(out, err), row.str().unwrap());
+        }
+        assert!(!circle_private_tools(true));
+        assert_eq!(circle_board_choice("bad", None), None);
+        assert_eq!(circle_board_choice(" ", None).as_deref(), Some(r#"{"fb":""}"#));
+    }
     #[test]
     fn questions_match_the_dart_transcript() {
         let rows = Json::read(include_str!("../../../vectors/circle_questions_old_dart.json")).unwrap();

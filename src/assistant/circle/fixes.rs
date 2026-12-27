@@ -18,6 +18,13 @@ names! {
 }
 
 wire! {
+    pub struct FixWaiting {pub id:String, pub name:String}
+    pub struct FixSettings {
+        pub on:bool, pub repo:String, pub space:String, pub budget:f64, pub allowed:Vec<String>, pub asked:Vec<FixWaiting>,
+    }
+    pub struct FixEnvironment {
+        pub home:String, pub shell:String, pub wait:i64, pub program:String,
+    }
     pub struct FixInput {
         pub who:Assistant, pub request:FixRequest, pub home:String, pub repo:String, pub message:String,
         pub asked:String, pub quote:Option<String>, pub budget:f64, pub now:i64,
@@ -510,6 +517,26 @@ impl Fixes {
 
 calls! {
     now{
+        pub fn circle_fix_here(web:bool, linux:bool, windows:bool, mac:bool) -> bool {
+            !web && (linux || windows || mac)
+        }
+        pub fn circle_fix_environment(home:Option<&str>, profile:Option<&str>, shell:Option<&str>) -> FixEnvironment {
+            FixEnvironment {home:home.or(profile).unwrap_or_default().into(), shell:shell.unwrap_or("/bin/zsh").into(), wait:10000, program:"claude".into()}
+        }
+        pub fn circle_fix_output(out:&str,err:&str)->String {
+            crate::text::units::trim(&format!("{out}\n{err}")).to_owned()
+        }
+        pub fn circle_fix_settings(who:Assistant, raw:&str)->FixSettings {
+            let value=super::setup(who,raw);
+            FixSettings {
+                on:value.get("on").and_then(Json::bool).unwrap_or_default(),
+                repo:value.get_text("repo").unwrap_or_default(),
+                space:value.get_text("space").unwrap_or_default(),
+                budget:value.get("budget").and_then(Json::real).unwrap_or(10.),
+                allowed:value.get("allowed").and_then(Json::list).unwrap_or_default().iter().filter_map(Json::str).map(str::to_owned).collect(),
+                asked:value.get("asked").map(Json::members).unwrap_or_default().iter().filter_map(|(id,v)|Some(FixWaiting{id:id.clone(),name:v.str()?.into()})).collect(),
+            }
+        }
         /// Storage name shared with older installations.
         pub fn circle_fix_name(who:Assistant,seed:&str)->String{format!("{}_fix_{seed}",who.name())}
         /// Choices, in the same order and format on disk.

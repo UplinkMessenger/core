@@ -33,9 +33,17 @@ const FIRST_HINT: &str = "direct: first address";
 
 names! {
     pub enum DirectStatus { Off, Connecting, Down, Up }
+    pub enum DirectIncoming { Ignore, Close, Accept }
+    pub enum DirectStep { Read, Off, Need, Waiting, Ready, Failed }
 }
 wire! {
+    pub struct DirectMode {
+        pub wanted: bool,
+        pub away: bool,
+        pub invisible: bool,
+    }
     pub struct DirectRules {
+        pub read: Vec<String>,
         pub card_ms: i64, pub renew_ms: i64, pub ahead_ms: i64, pub fields: u32,
         pub wait_ms: i64, pub ack_ms: i64, pub kept: Vec<String>, pub secret: Vec<String>,
     }
@@ -61,6 +69,7 @@ wire! {
         pub line: u32,
     }
     pub struct DirectNow {
+        pub visible_node: Option<String>,
         pub loaded: bool,
         pub on: bool,
         pub up: bool,
@@ -80,9 +89,47 @@ calls! {
     now {
         pub fn direct_rules() -> DirectRules {
             DirectRules {
+                read: KEPT.into_iter().chain(["p2p_helpers_only"]).map(String::from).collect(),
                 card_ms: cards::VALID, renew_ms: cards::RENEW, ahead_ms: DAY, fields: cards::FIELDS as u32,
                 wait_ms: DIAL, ack_ms: ACK, kept: KEPT.map(String::from).into(), secret: SECRETS.map(String::from).into(),
             }
+        }
+        /// Settings may arrive even before the host finishes reading the key store.
+        pub fn direct_mode(previous: Option<DirectMode>, wanted: Option<bool>, away: Option<bool>, mode: Option<&str>) -> DirectMode {
+            let old = previous.unwrap_or(DirectMode { wanted: false, away: false, invisible: false });
+            DirectMode {
+                wanted: wanted.unwrap_or(old.wanted),
+                away: away.unwrap_or(old.away),
+                invisible: mode.map_or(old.invisible, |m| m == "invisible"),
+            }
+        }
+        /// A read error is not proof that the key is absent. Never send key material to decide an erase.
+        pub fn direct_erase(empty: Option<bool>) -> bool {
+            empty != Some(true)
+        }
+        pub fn direct_incoming(channel: i64, attached: bool) -> DirectIncoming {
+            if channel != 0 { DirectIncoming::Ignore } else if attached { DirectIncoming::Accept } else { DirectIncoming::Close }
+        }
+        pub fn direct_handle(previous: u32) -> u32 {
+            previous.checked_add(1).unwrap_or(1)
+        }
+        /// A demand always reaches the engine, including for a link already up, so it can renew the idle time.
+        pub fn direct_step(state: Option<DirectNow>, previous: Option<DirectStep>) -> DirectStep {
+            use DirectStep::*;
+            match previous {
+                None if !state.as_ref().is_some_and(|s| s.loaded) => Read,
+                None | Some(Read) => if state.is_some_and(|s| s.on) { Need } else { Off },
+                Some(Need) => if state.is_some_and(|s| s.up) { Ready } else { Waiting },
+                Some(Waiting) => if state.is_some_and(|s| s.up) { Ready } else { Failed },
+                Some(done) => done,
+            }
+        }
+        /// Reachability, admission and drop counters are used by the carrier and do not by themselves redraw the route.
+        pub fn direct_redraw(previous: Option<DirectNow>, now: DirectNow) -> bool {
+            let Some(was) = previous else { return true };
+            was.loaded != now.loaded || was.on != now.on || was.up != now.up || was.failed != now.failed || was.node != now.node
+                || was.helpers_only != now.helpers_only || was.friend_devices != now.friend_devices || was.own_devices != now.own_devices
+                || was.helpers != now.helpers || was.links != now.links
         }
         pub fn direct_status(wanted: bool, loaded: bool, failed: bool) -> DirectStatus {
             if !wanted { DirectStatus::Off } else if !loaded { DirectStatus::Connecting }
@@ -288,6 +335,7 @@ calls! {
             let allowed: Vec<_> = core.net.board.keys.keys().map(|k| hex(k)).filter(|id| may_link(core, id)).collect();
             let reachable = allowed.iter().filter(|id| devices(core, id).next().is_some()).cloned().collect();
             DirectNow {
+                visible_node: d.key.is_some().then(|| d.node.clone()),
                 allowed,
                 reachable,
                 loaded: d.key.is_some(),

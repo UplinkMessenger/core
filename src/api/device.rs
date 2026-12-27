@@ -1,11 +1,22 @@
 //! The HTTP host owns its sockets, pack loader and agent records. Everything
 //! needed to decide what can run, and the replies on either transport, lives here.
+use super::link::ApiPhase;
 use super::{ApiAccess, ApiRoute, api_access, error};
 use crate::json::Json;
 use crate::text::units;
 use crate::{calls, json, wire};
 
 wire! {
+    pub struct ApiDialPlan {
+        pub close: bool,
+        pub dial: bool,
+        pub wait_seconds: i64,
+        pub ping_seconds: i64,
+    }
+    pub struct ApiTarget {
+        pub space: Option<String>,
+        pub refusal: Option<ApiRoute>,
+    }
     pub struct ApiIndex {
         pub methods: Vec<String>,
         pub groups: Vec<String>,
@@ -22,6 +33,36 @@ wire! {
 
 calls! {
     now {
+        pub fn api_dial_plan(phase: ApiPhase, same: bool) -> ApiDialPlan {
+            ApiDialPlan {
+                close: matches!(phase,ApiPhase::Off | ApiPhase::Retry),
+                dial: phase == ApiPhase::Connecting && !same,
+                wait_seconds: 15,
+                ping_seconds: 25,
+            }
+        }
+        pub fn api_poll_target(id: Option<&str>, available: bool) -> ApiTarget {
+            let space = id.filter(|it| !it.is_empty()).map(String::from);
+            let refusal = (space.is_some() && !available).then(|| error(None,"unauthorized","Space is not accessible to this agent."));
+            ApiTarget { space, refusal }
+        }
+        pub fn api_send_result(why: Option<&str>, sent: bool) -> Option<ApiRoute> {
+            match (why,sent) {
+                (None,true) => None,
+                _ => Some(error(None,&super::api_agent_error(why.unwrap_or_default()),why.unwrap_or("Failed to send agent message."))),
+            }
+        }
+        pub fn api_host_refusal(operation: &str, ok: bool) -> Option<ApiRoute> {
+            if ok { return None }
+            let (code,why) = match operation {
+                "space" => ("unauthorized","Space is not accessible to this agent (it may be human-only, read-only, paid, or outside delegation scope)."),
+                "circle" => ("not_found","Circle not found."),
+                "mode" => ("failed","Could not update space participation mode."),
+                _ => ("failed","The app's screens are not open."),
+            };
+            Some(error(None,code,why))
+        }
+
         pub fn api_group(method: &str) -> String {
             method.split_once('.').map_or(method, |(name, _)| name).into()
         }
@@ -145,6 +186,51 @@ pub(super) fn installed(params: &Json, data: Json) -> Json {
     Json::Map(value)
 }
 
+/// Fields that were absent in the published API stay absent. Other nullable
+/// fields (for example an agent's principal name) are copied unmodified.
+pub(super) fn rows(method: &str, mut data: Json) -> Json {
+    let (optional, nested): (&[&str], bool) = match method {
+        "conversations.messages" => (&["why", "via"], false),
+        "networks.messages" => (&["replyTo"], false),
+        "agent.me" | "agents.list" | "agents.create" => (&["expiresAt", "revokedAt", "lastUsedAt"], false),
+        "agent.spaces.messages" | "agent.spaces.poll" | "agent.spaces.send" => (&["thread", "replyTo", "edited"], false),
+        "agent.spaces.list" => (&["section"], false),
+        "circles.list" => (&["section"], true),
+        _ => return data,
+    };
+    let clean = |row: &mut Json| {
+        if let Json::Map(map) = row {
+            map.0.retain(|(key, value)| {
+                if optional.contains(&key.as_str()) && value.is_null() {
+                    return false;
+                }
+                if method == "conversations.messages" && key == "reactions" {
+                    return !matches!(value,Json::List(v) if v.is_empty()) && !matches!(value,Json::Map(m) if m.0.is_empty());
+                }
+                !matches!(method, "agent.me" | "agents.list") || key != "token"
+            });
+        }
+    };
+    match &mut data {
+        Json::List(list) if nested => {
+            for circle in list {
+                if let Json::Map(m) = circle {
+                    for (key, value) in &mut m.0 {
+                        if key == "spaces"
+                            && let Json::List(list) = value
+                        {
+                            list.iter_mut().for_each(clean);
+                        }
+                    }
+                }
+            }
+        }
+        Json::List(list) => list.iter_mut().for_each(clean),
+        row => clean(row),
+    }
+    data
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -204,5 +290,41 @@ mod tests {
         assert_eq!(gate.bearer.as_deref(), Some("agt_name"));
         assert_eq!(gate.refusal.unwrap().status, 401);
         assert_eq!(api_addresses(1, true, vec!["127.0.0.1".into(), "192.0.2.1".into()]), ["127.0.0.1:1", "192.0.2.1:1"]);
+    }
+}
+
+#[cfg(test)]
+mod host_tests {
+    use super::*;
+    #[test]
+    fn answers_before_the_switch() {
+        let data = Json::read(include_str!("../../vectors/market_host_v1.json")).unwrap();
+        for row in data.list().unwrap() {
+            let r = row.list().unwrap();
+            match r[0].str().unwrap() {
+                "link" => {
+                    let it = api_dial_plan(ApiPhase::named(r[1].str().unwrap()).unwrap(), r[2].bool().unwrap());
+                    assert_eq!(json!([it.close, it.dial, it.wait_seconds, it.ping_seconds]), Json::List(r[3..].to_vec()));
+                }
+                "target" => {
+                    let it = api_poll_target(r[1].str(), r[2].bool().unwrap());
+                    assert_eq!(json!([it.space.is_some(), it.refusal.is_some()]), Json::List(r[3..].to_vec()));
+                }
+                "sent" => {
+                    let result = api_send_result(r[1].str(), r[2].bool().unwrap());
+                    let why = result.and_then(|it| Json::read(it.answer.as_deref()?)).and_then(|it| it.get("error")?.get_text("message"));
+                    assert_eq!(Json::from(why), r[3]);
+                }
+                "message" => assert_eq!(rows("conversations.messages", r[1].clone()), r[2]),
+                _ => {}
+            }
+        }
+    }
+
+    #[test]
+    fn agent_record_has_a_token_only_when_made() {
+        let row = json!({"id":"a","token":"fixture","lastUsedAt":Json::Null});
+        assert_eq!(rows("agent.me", row.clone()), json!({"id":"a"}));
+        assert_eq!(rows("agents.create", row), json!({"id":"a","token":"fixture"}));
     }
 }

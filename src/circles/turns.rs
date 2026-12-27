@@ -61,6 +61,8 @@ wire! {
     }
     /// A device drawing circles, members and blends together applies the whole turn before it redraws.
     pub struct CircleUpdates {
+        pub notify: bool,
+        pub refresh_names: bool,
         pub shown: Option<CirclesShown>,
         pub members: Vec<CircleMembers>,
         pub blends: Option<BlendView>,
@@ -333,6 +335,17 @@ calls! {
             finish(core);
         }
 
+        /// The carrier may deliver the roster both with its join answer and as an event.
+        pub fn circle_route_event(core: &mut Core, seed: &str, closed: bool, members: Option<Vec<&str>>, came: Option<&str>, went: Option<&str>) {
+            let Some(room) = core.circles.rooms.get_mut(seed) else { return };
+            if closed {
+                if room.roster(false) { circle_room_out(core, seed); }
+            } else if let Some(here) = members {
+                if room.roster(true) { circle_room_in(core, seed, here); }
+            } else if let Some(id) = came.or(went) {
+                circle_room_moved(core, seed, id, came.is_some());
+            }
+        }
         /// This device is in a circle's room, or in it again, with who else is.
         pub fn circle_room_in(core: &mut Core, seed: &str, here: Vec<&str>) {
             room::came_in(core, seed, here);
@@ -358,6 +371,7 @@ calls! {
             let open = core.circles.rooms.get(seed).is_some_and(|room| room.in_at.is_some());
             if open && core.circles.held(seed).is_some_and(|circle| !core.circles.is_loading(circle)) {
                 core.circles.load(seed, engine::FIRST_ANSWER, Some(work), now);
+                if let Some(room) = core.circles.rooms.get_mut(seed) { room.roster_delivered = false; }
                 circle_room_again(core, seed);
             } else {
                 circle_done(core, work, CircleDid::Refused, "");
@@ -864,7 +878,9 @@ calls! {
             let shown = circles(core, first);
             let members = circle_members(core, first).unwrap_or_default();
             let blends = blends_shown(core, first);
-            (shown.is_some() || !members.is_empty() || blends.is_some()).then_some(CircleUpdates { shown, members, blends })
+            let notify = shown.as_ref().is_some_and(|updates| updates.notify) || !members.is_empty() || blends.is_some();
+            let refresh_names = members.iter().any(|change| change.order.is_some());
+            (shown.is_some() || notify).then_some(CircleUpdates { shown, members, blends, notify, refresh_names })
         }
         /// The circles, for as long as they are looked at.
         pub fn circles(core: &Core, first: bool) -> Option<CirclesShown> {

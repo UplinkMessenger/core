@@ -31,6 +31,18 @@ wire! {
         pub people: Vec<TextMember>,
         pub stopped: Vec<String>,
     }
+    pub struct TextLink<'a> {
+        pub seed: &'a str,
+        pub texter: Option<&'a str>,
+    }
+    pub struct TextRoomHolds {
+        pub open: Vec<u32>,
+        pub release: Vec<String>,
+    }
+    pub struct TextKeys {
+        pub people: String,
+        pub stopped: String,
+    }
     pub struct TextSpace<'a> {
         pub seed: &'a str,
         pub name: &'a str,
@@ -221,6 +233,27 @@ fn outward(m: &TextLine) -> bool {
 
 calls! {
     now {
+        pub fn space_text_mine(me: Option<&str>, spaces: Vec<TextLink>) -> Vec<u32> {
+            let Some(me) = me else { return vec![] };
+            spaces.into_iter().enumerate().filter(|(_,s)| s.texter == Some(me)).map(|(i,_)| i as u32).collect()
+        }
+        /// Decide while the manifest is current. A queued turn could return after
+        /// someone else was named texter and open a room the phone has left.
+        pub fn space_text_hold(held: Vec<&str>, seeds: Vec<&str>) -> TextRoomHolds {
+            let prior: HashSet<_> = held.iter().copied().collect();
+            let mut wanted = HashSet::new();
+            let open = seeds.into_iter().enumerate().filter_map(|(i, seed)| {
+                (wanted.insert(seed) && !prior.contains(seed)).then_some(i as u32)
+            }).collect();
+            let release = held.into_iter().filter(|seed| !wanted.contains(*seed)).map(str::to_owned).collect();
+            TextRoomHolds { open, release }
+        }
+        pub fn space_text_keys(seed: &str) -> TextKeys {
+            TextKeys { people: people_key(seed), stopped: stop_key(seed) }
+        }
+        pub fn space_text_can_take(asked: bool, answered: bool) -> bool {
+            asked && !answered
+        }
         pub fn space_text_member(text: &str) -> Option<TextMember> {member(&Json::read(text)?)}
         pub fn space_text_entry(person: TextMember) -> String {write(&person).to_string()}
         pub fn space_text_inbox(thread: i64, received: i64) -> Option<u32> {
@@ -310,11 +343,9 @@ calls! {
                 }
                 "sms#" if texter == space.me => {
                     let texts = &mut *core.text_spaces;
-                    if !texts.asked.get(space.seed)?.contains(from) {
-                        return None;
-                    }
+                    let asked = texts.asked.get(space.seed)?.contains(from);
                     let answered = texts.answered.entry(space.seed.into()).or_default();
-                    if answered.contains(from) {
+                    if !space_text_can_take(asked, answered.contains(from)) {
                         return None;
                     }
                     let (n, who) = open(texts.key.as_ref()?, &said)?;
@@ -364,6 +395,33 @@ calls! {
             Some(actions)
         }
     }
+}
+
+#[test]
+fn circle_phone_keeps_only_its_own_spaces_once_per_run() {
+    let old = Json::read(include_str!("../../vectors/circle_phone_v3.json")).unwrap();
+    let links =
+        [("b", Some("me")), ("c", Some("sam")), ("d", None), ("e", Some("me")), ("e", Some("me"))].map(|(seed, texter)| TextLink { seed, texter });
+    assert!(space_text_mine(None, links.to_vec()).is_empty());
+    let mine = space_text_mine(Some("me"), links.to_vec());
+    let ids = |v: &[u32]| Json::from(v.iter().copied().map(i64::from).collect::<Vec<_>>());
+    assert_eq!(ids(&mine), *old.get("mine").unwrap());
+    let seeds: Vec<_> = mine.iter().map(|i| links[*i as usize].seed).collect();
+    let plan = space_text_hold(vec!["b"], seeds.clone());
+    let first: Vec<_> = plan.open.into_iter().map(|i| mine[i as usize]).collect();
+    assert_eq!(ids(&first), *old.get("heldNow").unwrap());
+    assert!(plan.release.is_empty());
+    assert!(space_text_hold(vec!["b", "e"], seeds).open.is_empty());
+    // A new manifest takes b off this phone and adds c. Keep e open just once.
+    let change = space_text_hold(vec!["b", "e"], vec!["e", "c", "e", "c"]);
+    assert_eq!(change.release, ["b"]);
+    assert_eq!(change.open, [1]);
+    let reset = space_text_hold(vec!["e", "c"], vec![]);
+    assert!(reset.open.is_empty());
+    assert_eq!(reset.release, ["e", "c"]);
+    assert!(space_text_can_take(true, false));
+    assert!(!space_text_can_take(false, false));
+    assert!(!space_text_can_take(true, true));
 }
 
 #[cfg(test)]

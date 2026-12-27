@@ -6,7 +6,11 @@ use crate::circles::{
     links::{Invite, Offer},
     sharing::BlendLink,
 };
-use crate::{calls, json, json::Json, wire};
+use crate::{calls, json, json::Json, names, wire};
+
+names! {
+    pub enum BlendDelivery { Skip, Invite, Send, Keep, Remove }
+}
 
 wire! {
     pub struct BlendSeat {
@@ -23,6 +27,28 @@ wire! {
     pub struct BlendWaiting {pub link:String,pub invite:BlendLink,pub from:String,pub at:i64,pub later:bool}
 }
 
+impl From<Roster> for BlendListRow {
+    fn from(r: Roster) -> Self {
+        Self {
+            seed: r.seed,
+            epoch: r.epoch,
+            at: r.at,
+            version: r.version,
+            members: r.places.into_iter().map(Into::into).collect(),
+            boxes: r.boxes.into_iter().map(|(id, sealed)| BlendBox { id, sealed }).collect(),
+            raw: r.text,
+            by: r.by,
+            key: r.key,
+            grant: r.grant,
+            sig: r.signature,
+        }
+    }
+}
+impl From<Offer> for BlendWaiting {
+    fn from(o: Offer) -> Self {
+        Self { link: o.link, invite: o.invite.into(), from: o.from, at: o.at, later: o.later }
+    }
+}
 impl From<Invited> for BlendSeat {
     fn from(i: Invited) -> Self {
         Self { secret: i.secret, name: i.name, hue: i.hue, owner: i.owner, joined: i.joined, mods: i.moderators, made: i.made, to: i.to }
@@ -69,6 +95,29 @@ impl From<BlendLink> for Invite {
 
 calls! {
     now{
+        pub fn blend_pending(joined: i64) -> bool { joined == 0 }
+        pub fn blend_row(id:&str, rows: Vec<&str>) -> Option<u32> {
+            rows.iter().position(|s| *s==id).map(|n|n as u32)
+        }
+        pub fn blend_seat_at(id:&str, secrets: Vec<&str>) -> Option<u32> {
+            secrets.iter().position(|s| super::blend_id(s)==id).map(|n|n as u32)
+        }
+        pub fn blend_delivery(reachable:bool, made:Option<bool>, sent:Option<bool>) -> BlendDelivery {
+            use BlendDelivery::*;
+            match (reachable,made,sent) {
+                (false,_,_)|(_,Some(false),_) => Skip,
+                (_,None,_) => Invite,
+                (_,_,None) => Send,
+                (_,_,Some(true)) => Keep,
+                (_,_,Some(false)) => Remove,
+            }
+        }
+        pub fn blend_notice(kind:&str, notice:Option<&str>, state:Option<&str>) -> bool {
+            kind=="voice" && notice==Some("blend-invite") && state==Some("yes")
+        }
+        pub fn blend_switch_room(blend: bool, speaking: Option<&str>) -> Option<String> {
+            speaking.filter(|_|blend).map(str::to_owned)
+        }
         /// The invitation recorded in a manifest.
         pub fn blend_seat_read(raw:&str)->Option<BlendSeat>{Some(Invited::read(&Json::read(raw)?)?.into())}
         pub fn blend_seat_write(row:BlendSeat)->String{Invited::from(row).write().to_string()}
@@ -98,16 +147,13 @@ calls! {
         }
         /// Preserve the original signed text, including spaces and unknown fields.
         pub fn blend_roster_read(raw:&str)->Option<BlendListRow>{
-            let r=Roster::read(&Json::read(raw)?)?;
-            Some(BlendListRow{seed:r.seed,epoch:r.epoch,at:r.at,version:r.version,members:r.places.into_iter().map(Into::into).collect(),
-                boxes:r.boxes.into_iter().map(|(id,sealed)|BlendBox{id,sealed}).collect(),raw:r.text,by:r.by,key:r.key,grant:r.grant,sig:r.signature})
+            Roster::read(&Json::read(raw)?).map(Into::into)
         }
         pub fn blend_roster_write(raw:&str,by:Option<&str>,key:Option<&str>,grant:Option<&str>,sig:Option<&str>)->String{
             super::roster_envelope(raw,by,key,grant,sig).to_string()
         }
         pub fn blend_waiting_read(raw:&str)->Option<BlendWaiting>{
-            let o=Offer::read(&Json::read(raw)?)?;
-            Some(BlendWaiting{link:o.link,invite:o.invite.into(),from:o.from,at:o.at,later:o.later})
+            Offer::read(&Json::read(raw)?).map(Into::into)
         }
         pub fn blend_waiting_write(offer: BlendWaiting) -> String {
             Offer { link: offer.link, invite: offer.invite.into(), from: offer.from, at: offer.at, later: offer.later }.write().to_string()
@@ -131,6 +177,27 @@ calls! {
 #[cfg(test)]
 mod second_pass_blends {
     use super::*;
+    #[test]
+    fn circle_phone_invites_check_the_envelope_and_withdraw_only_an_unsent_invite() {
+        let old = Json::read(include_str!("../../../vectors/blend_choices_v3.json")).unwrap();
+        for (mask, row) in old.get("state").unwrap().list().unwrap().iter().enumerate() {
+            let answer = blend_delivery(mask & 3 != 0, Some(mask & 4 != 0), Some(mask & 8 != 0));
+            assert_eq!(format!("{answer:?}").to_lowercase(), row.str().unwrap());
+        }
+        let offsets = old.get("offsets").unwrap().list().unwrap();
+        for (id, val) in ["a", "b", "c"].iter().zip(offsets) {
+            assert_eq!(blend_row(id, vec!["a", "b", "a"]).map(i64::from), val.int());
+        }
+        let mut got = vec![];
+        for kind in ["voice", "text"] {
+            for t in ["blend-invite", "blend"] {
+                for state in ["yes", "no"] {
+                    got.push(blend_notice(kind, Some(t), Some(state)))
+                }
+            }
+        }
+        assert_eq!(got, old.get("incoming").unwrap().list().unwrap().iter().map(|v| v.bool().unwrap()).collect::<Vec<_>>());
+    }
     #[test]
     fn manifest_and_roster_records_match_dart() {
         let old = Json::read(include_str!("../../../vectors/blends_old_dart.json")).unwrap();
