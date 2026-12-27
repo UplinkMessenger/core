@@ -58,6 +58,7 @@ impl Host {
         });
         let drafts = folders("dev/").into_iter().map(|id| Source {
             package: self.files[&format!("dev/{id}/{PACKAGE}")].clone(),
+            shown: None,
             source: self.json(&format!("dev/{id}/source.json")),
             changed: 0,
             id,

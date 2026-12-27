@@ -167,37 +167,85 @@ pub fn cut(words: &str, most: usize) -> &str {
     units::trim(units::cut(words, most))
 }
 
+crate::wire! {
+    /// The device that will sign the request, the instant, and the wallet proof for a review.
+    pub struct MarketSigner {
+        pub key: Vec<u8>,
+        pub time: i64,
+        pub proof: Option<String>,
+    }
+}
+
+crate::names! {
+    /// An operation on the marketplace. The core owns its route, signature and limits.
+    pub enum MarketOp {
+        Info,
+        Catalog,
+        Revoked,
+        Package,
+        Shot,
+        Report,
+        ReportPerson,
+        Submit,
+        Check,
+        Code,
+        Mine,
+        Submission,
+        SubmissionPackage,
+        SubmissionShot,
+        Withdraw,
+        Queue,
+        Review,
+        Decide,
+        List,
+        Revoke,
+        Reports,
+        Settle,
+        Block,
+        PeopleReports,
+        SettlePerson,
+    }
+}
+
 impl Ask {
-    /// The method and the address after the marketplace's own; none where a name in it has not the form such names have.
-    fn route(&self) -> Option<(&'static str, String)> {
-        let one = |of: &str, id: &str, length| is_hex(id, length).then(|| format!("/{of}/{id}"));
-        let plugin = |id: &str, what: &str| is_id(id).then(|| format!("/plugins/{id}/{what}"));
-        Some(match self {
-            Self::Info => ("GET", String::new()),
-            Self::Catalog(_) => ("GET", "/catalog".into()),
-            Self::Revoked => ("GET", "/revoked".into()),
-            Self::Package(sha256) => ("GET", one("packages", sha256, 64)?),
-            Self::Shot(sha256) => ("GET", one("shots", sha256, 64)?),
-            Self::Report { .. } => ("POST", "/report".into()),
-            Self::ReportPerson(_) => ("POST", "/abuse".into()),
-            Self::Submit { .. } | Self::Check(_) => ("POST", "/submissions".into()),
-            Self::Code => ("POST", "/web-code".into()),
-            Self::Mine => ("GET", "/mine".into()),
-            Self::Submission(id) => ("GET", one("submissions", id, 24)?),
-            Self::SubmissionPackage(id) => ("GET", one("submissions", id, 24)? + "/package"),
-            Self::SubmissionShot(id, n) => ("GET", format!("{}/shots/{n}", one("submissions", id, 24)?)),
-            Self::Withdraw(id) => ("DELETE", one("submissions", id, 24)?),
-            Self::Queue => ("GET", "/review".into()),
-            Self::Review(id) => ("GET", one("review", id, 24)?),
-            Self::Decide { submission, .. } => ("POST", one("review", submission, 24)?),
-            Self::List { plugin: id, .. } => ("POST", plugin(id, "listing")?),
-            Self::Revoke(one) => ("POST", plugin(&one.plugin, "revoke")?),
-            Self::Reports => ("GET", "/reports".into()),
-            Self::Settle(id) => ("POST", one("reports", id, 16)?),
-            Self::Block { developer, .. } => ("POST", one("developers", developer, 32)? + "/block"),
-            Self::PeopleReports => ("GET", "/abuse".into()),
-            Self::SettlePerson(id) => ("POST", one("abuse", id, 16)?),
-        })
+    fn operation(&self) -> (MarketOp, &str, u32) {
+        match self {
+            Self::Info => (MarketOp::Info, "", 0),
+            Self::Catalog(_) => (MarketOp::Catalog, "", 0),
+            Self::Revoked => (MarketOp::Revoked, "", 0),
+            Self::Package(sha256) => (MarketOp::Package, sha256, 0),
+            Self::Shot(sha256) => (MarketOp::Shot, sha256, 0),
+            Self::Report { .. } => (MarketOp::Report, "", 0),
+            Self::ReportPerson(_) => (MarketOp::ReportPerson, "", 0),
+            Self::Submit { .. } => (MarketOp::Submit, "", 0),
+            Self::Check(_) => (MarketOp::Check, "", 0),
+            Self::Code => (MarketOp::Code, "", 0),
+            Self::Mine => (MarketOp::Mine, "", 0),
+            Self::Submission(id) => (MarketOp::Submission, id, 0),
+            Self::SubmissionPackage(id) => (MarketOp::SubmissionPackage, id, 0),
+            Self::SubmissionShot(id, n) => (MarketOp::SubmissionShot, id, *n),
+            Self::Withdraw(id) => (MarketOp::Withdraw, id, 0),
+            Self::Queue => (MarketOp::Queue, "", 0),
+            Self::Review(id) => (MarketOp::Review, id, 0),
+            Self::Decide { submission, .. } => (MarketOp::Decide, submission, 0),
+            Self::List { plugin: id, .. } => (MarketOp::List, id, 0),
+            Self::Revoke(one) => (MarketOp::Revoke, &one.plugin, 0),
+            Self::Reports => (MarketOp::Reports, "", 0),
+            Self::Settle(id) => (MarketOp::Settle, id, 0),
+            Self::Block { developer, .. } => (MarketOp::Block, developer, 0),
+            Self::PeopleReports => (MarketOp::PeopleReports, "", 0),
+            Self::SettlePerson(id) => (MarketOp::SettlePerson, id, 0),
+        }
+    }
+    pub fn request(&self, hub: &str, key: &[u8], time: i64, proof: Option<&str>) -> Option<Request> {
+        let (op, id, n) = self.operation();
+        let mark = if let Self::Catalog(mark) = self { mark.as_deref() } else { None };
+        let body = self.body().map(|body| body.to_string().into_bytes());
+        op.request(hub, id, n, body, mark, MarketSigner { key: key.to_vec(), time, proof: proof.map(Into::into) })
+    }
+
+    pub fn read(&self, status: u16, body: Vec<u8>, is_review: bool) -> Result<Answer, No> {
+        self.operation().0.read(status, body, is_review)
     }
 
     fn body(&self) -> Option<Json> {
@@ -239,48 +287,83 @@ impl Ask {
             _ => return None,
         })
     }
+}
+
+impl MarketOp {
+    /// The method and the address after the marketplace's own; none where a name in it has not the form such names have.
+    fn route(self, id: &str, n: u32) -> Option<(&'static str, String)> {
+        let one = |of: &str, id: &str, length| is_hex(id, length).then(|| format!("/{of}/{id}"));
+        let plugin = |id: &str, what: &str| is_id(id).then(|| format!("/plugins/{id}/{what}"));
+        Some(match self {
+            Self::Info => ("GET", String::new()),
+            Self::Catalog => ("GET", "/catalog".into()),
+            Self::Revoked => ("GET", "/revoked".into()),
+            Self::Package => ("GET", one("packages", id, 64)?),
+            Self::Shot => ("GET", one("shots", id, 64)?),
+            Self::Report => ("POST", "/report".into()),
+            Self::ReportPerson => ("POST", "/abuse".into()),
+            Self::Submit | Self::Check => ("POST", "/submissions".into()),
+            Self::Code => ("POST", "/web-code".into()),
+            Self::Mine => ("GET", "/mine".into()),
+            Self::Submission => ("GET", one("submissions", id, 24)?),
+            Self::SubmissionPackage => ("GET", one("submissions", id, 24)? + "/package"),
+            Self::SubmissionShot => ("GET", format!("{}/shots/{n}", one("submissions", id, 24)?)),
+            Self::Withdraw => ("DELETE", one("submissions", id, 24)?),
+            Self::Queue => ("GET", "/review".into()),
+            Self::Review => ("GET", one("review", id, 24)?),
+            Self::Decide => ("POST", one("review", id, 24)?),
+            Self::List => ("POST", plugin(id, "listing")?),
+            Self::Revoke => ("POST", plugin(id, "revoke")?),
+            Self::Reports => ("GET", "/reports".into()),
+            Self::Settle => ("POST", one("reports", id, 16)?),
+            Self::Block => ("POST", one("developers", id, 32)? + "/block"),
+            Self::PeopleReports => ("GET", "/abuse".into()),
+            Self::SettlePerson => ("POST", one("abuse", id, 16)?),
+        })
+    }
 
     fn most(&self) -> usize {
         match self {
-            Self::Catalog(_) | Self::Revoked => LIST,
-            Self::Package(_) | Self::SubmissionPackage(_) => PACKAGE,
-            Self::Shot(_) | Self::SubmissionShot(..) => SHOT,
+            Self::Catalog | Self::Revoked => LIST,
+            Self::Package | Self::SubmissionPackage => PACKAGE,
+            Self::Shot | Self::SubmissionShot => SHOT,
             Self::PeopleReports => PEOPLE_REPORTS,
             _ => OTHER,
         }
     }
     /// Whether anybody may ask it. All else is signed.
     fn is_open(&self) -> bool {
-        matches!(self, Self::Info | Self::Catalog(_) | Self::Revoked | Self::Package(_) | Self::Shot(_))
+        matches!(self, Self::Info | Self::Catalog | Self::Revoked | Self::Package | Self::Shot)
     }
 
     /// The question to the relay at `hub`. `key` is this device's, `time` later than that of any before, and `proof` the
     /// wallet's word for a reviewer's visit ([`super::review::visit_words`]). None where it can't be asked.
-    pub fn request(&self, hub: &str, key: &[u8], time: i64, proof: Option<&str>) -> Option<Request> {
-        let (method, path) = self.route()?;
+    pub(super) fn request(self, hub: &str, id: &str, n: u32, body: Option<Vec<u8>>, mark: Option<&str>, signer: MarketSigner) -> Option<Request> {
+        let MarketSigner { key, time, proof } = signer;
+        let (method, path) = self.route(id, n)?;
         let url = place(hub)? + &path;
         let path = &url[url.find("://")? + 3..];
         let path = &path[path.find('/')?..];
-        let body = self.body().map(|body| body.to_string().into_bytes());
+
         let (has_body, body) = (body.is_some(), body.unwrap_or_default());
         let sha256 = hash(&body);
         let mut headers = Vec::new();
-        if let Self::Catalog(Some(mark)) = self {
-            headers.push(("if-none-match", mark.clone()));
+        if let Some(mark) = mark {
+            headers.push(("if-none-match", mark.into()));
         }
         if has_body {
             headers.push(("content-type", "application/json; charset=utf-8".into()));
         }
         let to_sign = (!self.is_open()).then(|| format!("ghost-market v1\n{method}\n{path}\n{time}\n{sha256}"));
         if to_sign.is_some() {
-            headers.extend(proof.map(|proof| ("x-uplink-review", proof.into())));
-            headers.extend([("x-ghost-key", base64::encode(key)), ("x-ghost-time", time.to_string())]);
+            headers.extend(proof.map(|proof| ("x-uplink-review", proof)));
+            headers.extend([("x-ghost-key", base64::encode(&key)), ("x-ghost-time", time.to_string())]);
             // Said ahead of the body, so that the relay checks the signature before it reads any of that.
             if has_body {
                 headers.extend([("x-ghost-body-sha256", sha256), ("x-ghost-body-length", body.len().to_string())]);
             }
         }
-        let wait = if matches!(self, Self::Submit { .. }) { 60 } else { 20 };
+        let wait = if matches!(self, Self::Submit) { 60 } else { 20 };
         Some(Request { method, url, headers, body, to_sign, most: self.most(), wait })
     }
 
@@ -289,9 +372,9 @@ impl Ask {
         if body.len() > self.most() {
             return Err(no("too_large"));
         }
-        let is_file = matches!(self, Self::Package(_) | Self::Shot(_) | Self::SubmissionPackage(_) | Self::SubmissionShot(..));
+        let is_file = matches!(self, Self::Package | Self::Shot | Self::SubmissionPackage | Self::SubmissionShot);
         match (self, status) {
-            (Self::Catalog(_), 304) => return Ok(Answer::Same),
+            (Self::Catalog | Self::Revoked, 304) => return Ok(Answer::Same),
             (_, 200) if is_file => return Ok(Answer::File(body)),
             _ => {}
         }
@@ -300,7 +383,7 @@ impl Ask {
         if said.get("ok") != Some(&Json::Bool(true)) {
             let text = |name| said.get(name).and_then(Json::text).unwrap_or_default().into_owned();
             // Reports of people are opened with another sign-in, which the app asks for by this code.
-            let is_persons = matches!(self, Self::ReportPerson(_) | Self::PeopleReports | Self::SettlePerson(_));
+            let is_persons = matches!(self, Self::ReportPerson | Self::PeopleReports | Self::SettlePerson);
             return Err(match text("error") {
                 code if code == "not_admin" && is_review && !is_persons => no("review_denied"),
                 code => No {
@@ -312,7 +395,7 @@ impl Ask {
         }
         let is_over = |name, most| said.get(name).and_then(Json::list).is_some_and(|all| all.len() > most);
         let is_too_long = match self {
-            Self::Catalog(_) => is_over("plugins", LISTINGS),
+            Self::Catalog => is_over("plugins", LISTINGS),
             Self::Revoked => is_over("revoked", REVOCATIONS) || is_over("retired", RETIREMENTS),
             _ => false,
         };

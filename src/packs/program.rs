@@ -52,7 +52,7 @@ impl Value {
         }
     }
     /// The same within what a value may be.
-    fn held(self) -> Self {
+    pub(super) fn held(self) -> Self {
         match self {
             Self::Number(it) => Self::Number(it.clamp(-NUMBER, NUMBER)),
             Self::Text(it) if units::length(&it) > TEXT => Self::Text(units::cut(&it, TEXT).into()),

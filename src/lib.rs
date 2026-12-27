@@ -110,4 +110,7 @@ static PARTS: &[&[&[calls::Call]]] = &[
     shared_files::receive::CALLS,
     shared_files::folder::CALLS,
     shared_files::deals::CALLS,
+    packs::turns::CALLS,
+    packs::messages::CALLS,
+    packs::shop::CALLS,
 ];

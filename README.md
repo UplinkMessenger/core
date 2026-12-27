@@ -63,7 +63,7 @@ Eight things live in one so far: the order of the app's rail ([src/rail.rs](src/
 | [src/assistant](src/assistant/) | The chats with Claude, Codex and a model on the computer: their messages and tasks, what is asked of a model's service, and how a computer works on a task |
 | [src/talk](src/talk/) | Calls: who is in one and connected to whom, what rings, whispers, and the music played to it |
 | [src/shared_files](src/shared_files/) | The running core keeps the lists for spaces and My files, orders uploads and downloads, plans each folder sync pass and runs Drop. The host carries out HTTP and disk requests and keeps the list, transfer queue and folder journal. |
-| [src/packs](src/packs/) | Plugin packs that others made: reading and running them, which are installed, the marketplace they come from, and which plugins are on, the same on every device |
+| [src/packs](src/packs/) | Runs plugin rules in batches, keeps the installed and development copies, and checks reviews, withdrawals and marketplace listings. The device handles storage, networking and wallet signatures |
 | [src/recaps](src/recaps/) | What a model on the device is asked about chats and what it said, the topics a person follows, and their day, their week and the widgets made of it |
 | [src/money](src/money/) | A wallet's payments and what they cost, a wallet connected over WalletConnect, Stardust, the cards that chats show of these, and usernames on the chain |
 | [src/locks](src/locks/) | The app's lock and what opens it, and a person's vault of logins and notes, which friends may be let into |

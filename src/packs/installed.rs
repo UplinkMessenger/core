@@ -146,7 +146,8 @@ pub struct Installed {
     pub drafts: Vec<Draft>,
     pub is_developer: bool,
     pub to_do: Vec<Do>,
-    revocations: Vec<Revocation>,
+    pub(super) revocations: Vec<Revocation>,
+    pub(super) signatures: u32,
     revoked: HashSet<(String, String)>,
     retirements: Vec<Retirement>,
     /// Marks of what a review key was said to have signed, and had not: it is not checked twice.
@@ -154,9 +155,9 @@ pub struct Installed {
     /// The same, oldest first.
     failed_since: VecDeque<String>,
     /// The highest version of each pack that was ever here, and the hash of that copy.
-    floor: Map,
+    pub(super) floor: Map,
     /// The hash of the copy of each pack that was paused, so that another version starts afresh.
-    paused: Map,
+    pub(super) paused: Map,
 }
 
 pub fn hash(bytes: &[u8]) -> String {
@@ -595,6 +596,7 @@ impl Installed {
             if self.failed.contains(&mark) {
                 continue;
             }
+            self.signatures += 1;
             if one.holds(&self.trusted) {
                 self.revoked.insert((one.plugin.clone(), one.sha256.clone()));
                 self.revocations.push(one);
@@ -608,6 +610,7 @@ impl Installed {
             if it.get_str("key").filter(is_ours).is_none() || self.failed.contains(&mark) {
                 continue;
             }
+            self.signatures += 1;
             if let Some(one) = Retirement::read(it) {
                 self.trusted.retired.insert(one.key.clone());
                 self.retirements.push(one);

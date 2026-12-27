@@ -2,7 +2,7 @@
 // ignore_for_file: type=lint
 part of '../uplink_core.dart';
 
-const _contract = 0xb147f813;
+const _contract = 0xd211ee3a;
 
 /// An account, and its key in base64.
 typedef AccountKey = ({
@@ -1835,6 +1835,81 @@ void _putLocalWord(Out o, LocalWord v) {
   o.text(v.content);
 }
 
+typedef MarketFailure = ({
+  String code,
+  String words,
+  String issues,
+});
+MarketFailure _readMarketFailure(In i) => (code: i.text(), words: i.text(), issues: i.text());
+
+typedef MarketHeader = ({
+  String key,
+  String value,
+});
+MarketHeader _readMarketHeader(In i) => (key: i.text(), value: i.text());
+
+typedef MarketHeard = ({
+  String kept,
+  List<MarketNews> news,
+});
+MarketHeard _readMarketHeard(In i) => (kept: i.text(), news: i.list(() => _readMarketNews(i)));
+
+typedef MarketListing = ({
+  String id,
+  String sha256,
+  String version,
+  bool newer,
+});
+MarketListing _readMarketListing(In i) => (id: i.text(), sha256: i.text(), version: i.text(), newer: i.flag());
+
+typedef MarketNews = ({
+  String what,
+  String plugin,
+  String name,
+  String version,
+});
+MarketNews _readMarketNews(In i) => (what: i.text(), plugin: i.text(), name: i.text(), version: i.text());
+
+typedef MarketOmitted = ({
+  String id,
+  String reason,
+});
+MarketOmitted _readMarketOmitted(In i) => (id: i.text(), reason: i.text());
+
+/// An operation on the marketplace. The core owns its route, signature and limits.
+enum MarketOp { info, catalog, revoked, package, shot, report, reportPerson, submit, check, code, mine, submission, submissionPackage, submissionShot, withdraw, queue, review, decide, list, revoke, reports, settle, block, peopleReports, settlePerson }
+
+typedef MarketPlan = ({
+  List<String> hashes,
+  List<MarketOmitted> omitted,
+  List<String> verified,
+  int checked,
+  String? problem,
+});
+MarketPlan _readMarketPlan(In i) => (hashes: i.list(() => i.text()), omitted: i.list(() => _readMarketOmitted(i)), verified: i.list(() => i.text()), checked: i.u32(), problem: i.maybe(() => i.text()));
+
+typedef MarketRequest = ({
+  String method,
+  String url,
+  List<MarketHeader> headers,
+  String? sign,
+  int most,
+  int wait,
+});
+MarketRequest _readMarketRequest(In i) => (method: i.text(), url: i.text(), headers: i.list(() => _readMarketHeader(i)), sign: i.maybe(() => i.text()), most: i.u32(), wait: i.i64());
+
+/// The device that will sign the request, the instant, and the wallet proof for a review.
+typedef MarketSigner = ({
+  Uint8List key,
+  int time,
+  String? proof,
+});
+void _putMarketSigner(Out o, MarketSigner v) {
+  o.bytes(v.key);
+  o.i64(v.time);
+  o.maybe(v.proof, (v) => o.text(v));
+}
+
 /// Which rows are found, and in what order.
 enum Matching { ranked, every, phrase, words, menu, choices, exact, chats }
 
@@ -2298,6 +2373,298 @@ void _putOwnSend(Out o, OwnSend v) {
   o.maybe(v.room, (v) => o.u8(v.index));
   o.flag(v.roomOnly);
 }
+
+typedef PackCopy = ({
+  String id,
+  String version,
+  Uint8List? package,
+  String approval,
+  String listing,
+  int changed,
+});
+void _putPackCopy(Out o, PackCopy v) {
+  o.text(v.id);
+  o.text(v.version);
+  o.maybe(v.package, (v) => o.bytes(v));
+  o.text(v.approval);
+  o.text(v.listing);
+  o.i64(v.changed);
+}
+
+/// A pack's recent cost, in microseconds.
+typedef PackCost = ({
+  int? second,
+  int spent,
+  int texts,
+  bool struck,
+  List<int> strikes,
+  bool again,
+  bool pause,
+});
+PackCost _readPackCost(In i) => (second: i.maybe(() => i.i64()), spent: i.i64(), texts: i.i64(), struck: i.flag(), strikes: i.i64s(), again: i.flag(), pause: i.flag());
+void _putPackCost(Out o, PackCost v) {
+  o.maybe(v.second, (v) => o.i64(v));
+  o.i64(v.spent);
+  o.i64(v.texts);
+  o.flag(v.struck);
+  o.i64s(v.strikes);
+  o.flag(v.again);
+  o.flag(v.pause);
+}
+
+typedef PackDraft = ({
+  String id,
+  String source,
+  int since,
+  String? sha256,
+  String? runs,
+  List<String>? agreed,
+  bool consent,
+  bool running,
+  bool paused,
+  String? problem,
+});
+PackDraft _readPackDraft(In i) => (id: i.text(), source: i.text(), since: i.i64(), sha256: i.maybe(() => i.text()), runs: i.maybe(() => i.text()), agreed: i.maybe(() => i.list(() => i.text())), consent: i.flag(), running: i.flag(), paused: i.flag(), problem: i.maybe(() => i.text()));
+
+typedef PackField = ({
+  String name,
+  String value,
+});
+PackField _readPackField(In i) => (name: i.text(), value: i.text());
+void _putPackField(Out o, PackField v) {
+  o.text(v.name);
+  o.text(v.value);
+}
+
+typedef PackFile = ({
+  String path,
+  Uint8List bytes,
+});
+PackFile _readPackFile(In i) => (path: i.text(), bytes: i.bytes());
+
+typedef PackLook = ({
+  String section,
+  String? value,
+  String? caption,
+  String? face,
+  int? color,
+  PackOffer? end,
+  PackOffer? word,
+  PackOffer? tap,
+});
+PackLook _readPackLook(In i) => (section: i.text(), value: i.maybe(() => i.text()), caption: i.maybe(() => i.text()), face: i.maybe(() => i.text()), color: i.maybe(() => i.u32()), end: i.maybe(() => _readPackOffer(i)), word: i.maybe(() => _readPackOffer(i)), tap: i.maybe(() => _readPackOffer(i)));
+
+typedef PackOffer = ({
+  String action,
+  String? copies,
+});
+PackOffer _readPackOffer(In i) => (action: i.text(), copies: i.maybe(() => i.text()));
+void _putPackOffer(Out o, PackOffer v) {
+  o.text(v.action);
+  o.maybe(v.copies, (v) => o.text(v));
+}
+
+typedef PackPage = ({
+  List<PackField> kept,
+  List<PackField> lines,
+  List<String> previews,
+  String? copy,
+});
+PackPage _readPackPage(In i) => (kept: i.list(() => _readPackField(i)), lines: i.list(() => _readPackField(i)), previews: i.list(() => i.text()), copy: i.maybe(() => i.text()));
+
+/// An already classified text, for a particular menu or row.
+typedef PackPlace = ({
+  List<PackTag> tags,
+  String? menu,
+  String? place,
+});
+void _putPackPlace(Out o, PackPlace v) {
+  o.list(v.tags, (v) => _putPackTag(o, v));
+  o.maybe(v.menu, (v) => o.text(v));
+  o.maybe(v.place, (v) => o.text(v));
+}
+
+typedef PackPlayer = ({
+  String title,
+  String artist,
+  bool playing,
+  bool live,
+  int waiting,
+});
+void _putPackPlayer(Out o, PackPlayer v) {
+  o.text(v.title);
+  o.text(v.artist);
+  o.flag(v.playing);
+  o.flag(v.live);
+  o.i64(v.waiting);
+}
+
+typedef PackPress = ({
+  PackVerb verb,
+  String value,
+  String? say,
+});
+PackPress _readPackPress(In i) => (verb: PackVerb.values[i.u8()], value: i.text(), say: i.maybe(() => i.text()));
+
+typedef PackRecent = ({
+  int? said,
+  List<int> copied,
+});
+PackRecent _readPackRecent(In i) => (said: i.maybe(() => i.i64()), copied: i.i64s());
+void _putPackRecent(Out o, PackRecent v) {
+  o.maybe(v.said, (v) => o.i64(v));
+  o.i64s(v.copied);
+}
+
+typedef PackResult = ({
+  bool seen,
+  List<PackTag> tags,
+  List<String> sections,
+  String? card,
+  List<PackOffer> offers,
+  List<PackLook> rows,
+  bool read,
+  bool mute,
+});
+PackResult _readPackResult(In i) => (seen: i.flag(), tags: i.list(() => _readPackTag(i)), sections: i.list(() => i.text()), card: i.maybe(() => i.text()), offers: i.list(() => _readPackOffer(i)), rows: i.list(() => _readPackLook(i)), read: i.flag(), mute: i.flag());
+
+typedef PackSource = ({
+  String id,
+  Uint8List package,
+  String source,
+  int changed,
+  List<String>? shown,
+});
+void _putPackSource(Out o, PackSource v) {
+  o.text(v.id);
+  o.bytes(v.package);
+  o.text(v.source);
+  o.i64(v.changed);
+  o.maybe(v.shown, (v) => o.list(v, (v) => o.text(v)));
+}
+
+typedef PackStart = ({
+  String app,
+  bool phone,
+  bool store,
+  bool drafts,
+  bool services,
+  bool developer,
+  List<String> keys,
+  List<String> team,
+  String revoked,
+  String unverified,
+  String floor,
+  String paused,
+  List<PackCopy> copies,
+  List<PackSource> sources,
+});
+void _putPackStart(Out o, PackStart v) {
+  o.text(v.app);
+  o.flag(v.phone);
+  o.flag(v.store);
+  o.flag(v.drafts);
+  o.flag(v.services);
+  o.flag(v.developer);
+  o.list(v.keys, (v) => o.text(v));
+  o.list(v.team, (v) => o.text(v));
+  o.text(v.revoked);
+  o.text(v.unverified);
+  o.text(v.floor);
+  o.text(v.paused);
+  o.list(v.copies, (v) => _putPackCopy(o, v));
+  o.list(v.sources, (v) => _putPackSource(o, v));
+}
+
+typedef PackStored = ({
+  String id,
+  String version,
+  String sha256,
+  int since,
+  String? approval,
+  String listing,
+  String? developer,
+  bool readable,
+  bool running,
+  bool paused,
+  String? problem,
+});
+PackStored _readPackStored(In i) => (id: i.text(), version: i.text(), sha256: i.text(), since: i.i64(), approval: i.maybe(() => i.text()), listing: i.text(), developer: i.maybe(() => i.text()), readable: i.flag(), running: i.flag(), paused: i.flag(), problem: i.maybe(() => i.text()));
+
+typedef PackTag = ({
+  String name,
+  String? detail,
+});
+PackTag _readPackTag(In i) => (name: i.text(), detail: i.maybe(() => i.text()));
+void _putPackTag(Out o, PackTag v) {
+  o.text(v.name);
+  o.maybe(v.detail, (v) => o.text(v));
+}
+
+typedef PackText = ({
+  int thread,
+  List<String> senders,
+  String text,
+  bool contact,
+  bool contacts,
+  bool? own,
+  bool group,
+  bool encrypted,
+  String? network,
+  bool waiting,
+});
+void _putPackText(Out o, PackText v) {
+  o.i64(v.thread);
+  o.list(v.senders, (v) => o.text(v));
+  o.text(v.text);
+  o.flag(v.contact);
+  o.flag(v.contacts);
+  o.maybe(v.own, (v) => o.flag(v));
+  o.flag(v.group);
+  o.flag(v.encrypted);
+  o.maybe(v.network, (v) => o.text(v));
+  o.flag(v.waiting);
+}
+
+enum PackVerb { say, copy, write, read, move, link }
+
+typedef PackWanted = ({
+  Uint8List package,
+  String approval,
+  int? listedAt,
+  bool on,
+  String? agreed,
+  String? replaces,
+  String floor,
+});
+void _putPackWanted(Out o, PackWanted v) {
+  o.bytes(v.package);
+  o.text(v.approval);
+  o.maybe(v.listedAt, (v) => o.i64(v));
+  o.flag(v.on);
+  o.maybe(v.agreed, (v) => o.text(v));
+  o.maybe(v.replaces, (v) => o.text(v));
+  o.text(v.floor);
+}
+
+typedef PackWrite = ({
+  String? problem,
+  List<PackFile> files,
+  String? undo,
+});
+PackWrite _readPackWrite(In i) => (problem: i.maybe(() => i.text()), files: i.list(() => _readPackFile(i)), undo: i.maybe(() => i.text()));
+
+typedef PacksShown = ({
+  bool reset,
+  List<PackStored> store,
+  List<PackDraft> drafts,
+  List<String> revoked,
+  List<String> retired,
+  int signatures,
+  List<String> updates,
+  List<String> changed,
+});
+PacksShown _readPacksShown(In i) => (reset: i.flag(), store: i.list(() => _readPackStored(i)), drafts: i.list(() => _readPackDraft(i)), revoked: i.list(() => i.text()), retired: i.list(() => i.text()), signatures: i.u32(), updates: i.list(() => i.text()), changed: i.list(() => i.text()));
 
 /// Until when someone paid for a circle, in seconds since 1970, or -1 for always.
 typedef PaidUntil = ({
@@ -5552,6 +5919,167 @@ Future<List<LinkVisit>> dealViews(String answer, Uint8List key) => _door.ask(723
       o.bytes(key);
     }, (i) => i.list(() => _readLinkVisit(i)));
 
+/// Whether the wallet signed the words put to it.
+bool packSigned({required String key, required String words, required String signature}) => _door.call(724, (o) {
+      o.text(key);
+      o.text(words);
+      o.text(signature);
+    }, (i) => i.flag());
+
+/// A package and its approval outside the registry.
+bool packApproved({required String approval, required String id, required String version, required String sha256, required List<String> keys, required List<String> retired}) => _door.call(725, (o) {
+      o.text(approval);
+      o.text(id);
+      o.text(version);
+      o.text(sha256);
+      o.list(keys, (v) => o.text(v));
+      o.list(retired, (v) => o.text(v));
+    }, (i) => i.flag());
+
+/// An individual withdrawal.
+bool packWithdrawn(String revocation, List<String> keys) => _door.call(726, (o) {
+      o.text(revocation);
+      o.list(keys, (v) => o.text(v));
+    }, (i) => i.flag());
+
+/// Who may review packages, as the contract answered.
+List<String>? packTeam(String answer) => _door.call(727, (o) => o.text(answer), (i) => i.maybe(() => i.list(() => i.text())));
+
+/// What a reviewer signs for one visit to the queue.
+String packVisit(String key, int at) => _door.call(728, (o) {
+      o.text(key);
+      o.i64(at);
+    }, (i) => i.text());
+
+/// What a reviewer signs to approve one package.
+String packApprove({required String id, required String version, required String sha256}) => _door.call(729, (o) {
+      o.text(id);
+      o.text(version);
+      o.text(sha256);
+    }, (i) => i.text());
+
+/// What a reviewer signs to withdraw one package.
+String packRevoke({required String id, required String sha256, required int at, required String why}) => _door.call(730, (o) {
+      o.text(id);
+      o.text(sha256);
+      o.i64(at);
+      o.text(why);
+    }, (i) => i.text());
+
+/// A development copy's id, even where its rules have errors.
+String? packId(Uint8List bytes) => _door.call(731, (o) => o.bytes(bytes), (i) => i.maybe(() => i.text()));
+
+/// What this copy can do here, in the order to show it before consent.
+List<String>? packLines({required String digest, Uint8List? package, required bool phone}) => _door.call(743, (o) {
+      o.text(digest);
+      o.maybe(package, (v) => o.bytes(v));
+      o.flag(phone);
+    }, (i) => i.maybe(() => i.list(() => i.text())));
+
+/// The command for an offered button. Check the text again at the moment of the press.
+PackPress? packButton({required String digest, Uint8List? package, required PackOffer offer, required PackText text}) => _door.call(744, (o) {
+      o.text(digest);
+      o.maybe(package, (v) => o.bytes(v));
+      _putPackOffer(o, offer);
+      _putPackText(o, text);
+    }, (i) => i.maybe(() => _readPackPress(i)));
+
+/// Copy and toast limits are shared across a pack's buttons and its open pages.
+PackRecent? packSpoke({PackRecent? had, required bool copy, required int now}) => _door.call(745, (o) {
+      o.maybe(had, (v) => _putPackRecent(o, v));
+      o.flag(copy);
+      o.i64(now);
+    }, (i) => i.maybe(() => _readPackRecent(i)));
+
+/// A tool's values live only as long as its page. Its named fields and what a press may do are checked here.
+PackPage? packPage({required String digest, Uint8List? package, required List<PackField> kept, PackField? edit, int? press, PackPlayer? player}) => _door.call(746, (o) {
+      o.text(digest);
+      o.maybe(package, (v) => o.bytes(v));
+      o.list(kept, (v) => _putPackField(o, v));
+      o.maybe(edit, (v) => _putPackField(o, v));
+      o.maybe(press, (v) => o.u32(v));
+      o.maybe(player, (v) => _putPackPlayer(o, v));
+    }, (i) => i.maybe(() => _readPackPage(i)));
+
+/// Whether packs may see this text and, if asked, act on it.
+bool packAllows(PackText text, bool act) => _door.call(747, (o) {
+      _putPackText(o, text);
+      o.flag(act);
+    }, (i) => i.flag());
+
+/// A batch for one checked program. A menu or row uses tags already held by the list.
+List<PackResult>? packRun({required String digest, Uint8List? package, required List<PackTag> choices, required List<PackText> texts, PackPlace? at}) => _door.call(748, (o) {
+      o.text(digest);
+      o.maybe(package, (v) => o.bytes(v));
+      o.list(choices, (v) => _putPackTag(o, v));
+      o.list(texts, (v) => _putPackText(o, v));
+      o.maybe(at, (v) => _putPackPlace(o, v));
+    }, (i) => i.maybe(() => i.list(() => _readPackResult(i))));
+
+/// Accounts for time spent on a pack after its first run. A slow text is tried twice before it counts.
+PackCost packCost({PackCost? had, required int at, required int took, required int count, int? again}) => _door.call(749, (o) {
+      o.maybe(had, (v) => _putPackCost(o, v));
+      o.i64(at);
+      o.i64(took);
+      o.u32(count);
+      o.maybe(again, (v) => o.i64(v));
+    }, (i) => _readPackCost(i));
+
+/// The same host over HTTPS, or HTTP on this device only.
+String? marketPlace(String hub) => _door.call(750, (o) => o.text(hub), (i) => i.maybe(() => i.text()));
+
+bool marketHome(String hub) => _door.call(751, (o) => o.text(hub), (i) => i.flag());
+
+bool marketCode(String code) => _door.call(752, (o) => o.text(code), (i) => i.flag());
+
+/// The words of a submission, report, or decision.
+String marketWords(String typed) => _door.call(753, (o) => o.text(typed), (i) => i.text());
+
+String? marketProblem(String words, int most) => _door.call(754, (o) {
+      o.text(words);
+      o.u32(most);
+    }, (i) => i.maybe(() => i.text()));
+
+String marketCut(String words, int most) => _door.call(755, (o) {
+      o.text(words);
+      o.u32(most);
+    }, (i) => i.text());
+
+/// Does the developer have any submissions or listings to ask about?
+bool marketWanted(String kept) => _door.call(756, (o) => o.text(kept), (i) => i.flag());
+
+/// The developer sent a submission just now.
+String marketSubmitted({required String kept, required String id, required String status}) => _door.call(757, (o) {
+      o.text(kept);
+      o.text(id);
+      o.text(status);
+    }, (i) => i.text());
+
+/// What became of the developer's own submissions and listings.
+MarketHeard marketHeard(String kept, String said) => _door.call(758, (o) {
+      o.text(kept);
+      o.text(said);
+    }, (i) => _readMarketHeard(i));
+
+/// Sign the exact bytes passed to the transport, including the path of a relay mounted below the root.
+Future<MarketRequest?> marketRequest({required MarketOp op, required String hub, required String id, required int number, Uint8List? body, String? mark, required MarketSigner signer}) => _door.ask(759, (o) {
+      o.u8(op.index);
+      o.text(hub);
+      o.text(id);
+      o.u32(number);
+      o.maybe(body, (v) => o.bytes(v));
+      o.maybe(mark, (v) => o.text(v));
+      _putMarketSigner(o, signer);
+    }, (i) => i.maybe(() => _readMarketRequest(i)));
+
+/// A successful reply may be drawn directly from the bytes. Keep the relay's reasons for a refusal.
+Future<MarketFailure?> marketAnswer({required MarketOp op, required int status, required Uint8List body, required bool review}) => _door.ask(760, (o) {
+      o.u8(op.index);
+      o.u32(status);
+      o.bytes(body);
+      o.flag(review);
+    }, (i) => i.maybe(() => _readMarketFailure(i)));
+
 /// What can be asked of a core that is running. Each is a turn of its own, in the order they are asked.
 extension Turns on Core {
 /// Begins, with nothing in it yet.
@@ -8059,6 +8587,78 @@ Future<FolderJob?> folderNext(int handle, FolderResult answer) => _turn(711, (o)
 Future<RecordWrite?> folderWhole(int handle) => _turn(712, (o) => o.u32(handle), (i) => i.maybe(() => _readRecordWrite(i)));
 
 Future<void> folderEnd(int handle) => _turn(713, (o) => o.u32(handle), (i) {});
+
+/// Begins from the folders of this device and the choices it kept.
+Future<void> packsBegin(PackStart start) => _turn(732, (o) => _putPackStart(o, start), (i) {});
+
+/// Checks a reviewed copy and returns the files to put in place, or the first reason to refuse.
+Future<PackWrite> packWant(PackWanted wanted, List<String> team) => _turn(733, (o) {
+      _putPackWanted(o, wanted);
+      o.list(team, (v) => o.text(v));
+    }, (i) => _readPackWrite(i));
+
+/// Whether every file was written. None when the pack is running.
+Future<String?> packWritten(bool written) => _turn(734, (o) => o.flag(written), (i) => i.maybe(() => i.text()));
+
+/// Removes one installed copy and clears its switches.
+Future<bool> packRemove(String id, bool forget) => _turn(735, (o) {
+      o.text(id);
+      o.flag(forget);
+    }, (i) => i.flag());
+
+/// Developer mode was switched on or off.
+Future<void> packDevelop(bool on) => _turn(736, (o) => o.flag(on), (i) {});
+
+/// A new development copy and the permission lines shown here.
+Future<String?> packLoad({required Uint8List package, required String source, required bool on, List<String>? shown}) => _turn(737, (o) {
+      o.bytes(package);
+      o.text(source);
+      o.flag(on);
+      o.maybe(shown, (v) => o.list(v, (v) => o.text(v)));
+    }, (i) => i.maybe(() => i.text()));
+
+/// The person has agreed to this exact copy.
+Future<String?> packAgree(String id, String sha256) => _turn(738, (o) {
+      o.text(id);
+      o.text(sha256);
+    }, (i) => i.maybe(() => i.text()));
+
+/// Removes a development copy, including its old switches.
+Future<bool> packDrop(String id) => _turn(739, (o) => o.text(id), (i) => i.flag());
+
+/// Pauses a slow pack, or lets it run again.
+Future<void> packPause(String id, bool paused) => _turn(740, (o) {
+      o.text(id);
+      o.flag(paused);
+    }, (i) {});
+
+/// Takes the signed withdrawals and retirements. How many packs stopped running.
+Future<int> packsWithdraw(String list, List<String> team) => _turn(741, (o) {
+      o.text(list);
+      o.list(team, (v) => o.text(v));
+    }, (i) => i.u32());
+
+/// The plugin registry, with only new withdrawals after the first view.
+Stream<PacksShown> packsShown() => _watch(742, (o) {}, (i) => _readPacksShown(i));
+
+/// After startup, and again every six hours, ask the host to fetch the marketplace.
+Future<void> marketFollow(bool enabled) => _turn(761, (o) => o.flag(enabled), (i) {});
+
+/// Checks approvals, skipping only signatures this device has checked itself.
+Future<MarketPlan> marketLook({required String catalog, required List<String> verified, required List<String> team}) => _turn(762, (o) {
+      o.text(catalog);
+      o.list(verified, (v) => o.text(v));
+      o.list(team, (v) => o.text(v));
+    }, (i) => _readMarketPlan(i));
+
+/// Whether this package belongs on the shelf and in the cache.
+Future<bool> marketTake(String sha256, Uint8List? package) => _turn(763, (o) {
+      o.text(sha256);
+      o.maybe(package, (v) => o.bytes(v));
+    }, (i) => i.flag());
+
+/// Only listings whose package was checked. The app draws them from the same bytes.
+Future<List<MarketListing>> marketListings(String app) => _turn(764, (o) => o.text(app), (i) => i.list(() => _readMarketListing(i)));
 }
 
 /// What a core that is running asks of whoever runs it. What throws an [Exception] could not be done.
@@ -8149,6 +8749,23 @@ Future<bool> whisperPlayer(int call, bool listen);
 Future<Uint8List> whisperRead(int call);
 
 Future<bool> whisperPlay({required int call, required String from, required Uint8List pcm});
+
+/// What a change of packs asks of the device, in order.
+void packWrite(String path, Uint8List bytes);
+
+void packDelete(String folder);
+
+void packKeep(String name, String value);
+
+void packClear(String prefix, bool onlyOn);
+
+void packSwitch(String id, bool on);
+
+void packTell(String what, String id);
+
+void packSort();
+
+void marketDue();
 
 /// Sends `body`, a JSON object, to the account's own devices as a `kind` of envelope: kept for those that are away,
 /// or for those that are there alone. Whether it went.
@@ -8541,210 +9158,226 @@ Future<void> _ask(Host host, int question, In i, Out o) async {
     case 37:
       o.flag((await host.whisperPlay(call: i.u32(), from: i.text(), pcm: i.bytes())));
     case 38:
-      o.flag((await host.sendMine(kind: i.text(), body: i.text(), keep: i.flag())));
+      host.packWrite(i.text(), i.bytes());
     case 39:
-      o.bytes((await host.roomSign(room: i.u32(), by: i.text(), words: i.bytes())));
+      host.packDelete(i.text());
     case 40:
-      o.u8((await host.roomSend(room: i.u32(), packet: i.text(), key: RoomKey.values[i.u8()], to: i.maybe(() => i.text()), way: RoomWay.values[i.u8()])).index);
+      host.packKeep(i.text(), i.text());
     case 41:
-      o.list((await host.roomJoin(i.u32(), i.flag())), (v) => o.text(v));
+      host.packClear(i.text(), i.flag());
     case 42:
-      host.roomLeave(i.u32());
+      host.packSwitch(i.text(), i.flag());
     case 43:
-      o.list((await host.roomAdmits(room: i.u32(), messages: i.list(() => _readRoomMessage(i)), past: i.flag())), (v) => o.flag(v));
+      host.packTell(i.text(), i.text());
     case 44:
-      host.roomPass(room: i.u32(), from: i.text(), packet: i.text());
+      host.packSort();
     case 45:
-      host.roomKept(room: i.u32(), mark: i.i64(), all: i.flag());
+      host.marketDue();
     case 46:
-      host.roomDone(room: i.u32(), task: i.u32(), went: i.flag());
+      o.flag((await host.sendMine(kind: i.text(), body: i.text(), keep: i.flag())));
     case 47:
-      o.bytes((await host.sign(i.text(), i.bytes())));
+      o.bytes((await host.roomSign(room: i.u32(), by: i.text(), words: i.bytes())));
     case 48:
-      host.keepCircleKeys(i.text());
+      o.u8((await host.roomSend(room: i.u32(), packet: i.text(), key: RoomKey.values[i.u8()], to: i.maybe(() => i.text()), way: RoomWay.values[i.u8()])).index);
     case 49:
-      host.circleRoomOpen(seed: i.text(), room: i.text(), token: i.text());
+      o.list((await host.roomJoin(i.u32(), i.flag())), (v) => o.text(v));
     case 50:
-      host.circleRoomClose(i.text());
+      host.roomLeave(i.u32());
     case 51:
-      host.circleRoomSend(seed: i.text(), sealed: i.bytes(), keep: i.flag());
+      o.list((await host.roomAdmits(room: i.u32(), messages: i.list(() => _readRoomMessage(i)), past: i.flag())), (v) => o.flag(v));
     case 52:
-      host.circleRoomAgain(i.text());
+      host.roomPass(room: i.u32(), from: i.text(), packet: i.text());
     case 53:
-      host.circleKey(i.text());
+      host.roomKept(room: i.u32(), mark: i.i64(), all: i.flag());
     case 54:
-      host.tellPair(i.text());
+      host.roomDone(room: i.u32(), task: i.u32(), went: i.flag());
     case 55:
-      o.text((await host.askInviteWord(i.text())));
+      o.bytes((await host.sign(i.text(), i.bytes())));
     case 56:
-      host.readAccess(i.text(), i.list(() => i.text()));
+      host.keepCircleKeys(i.text());
     case 57:
-      host.circleJoined(seed: i.text(), id: i.text(), name: i.text());
+      host.circleRoomOpen(seed: i.text(), room: i.text(), token: i.text());
     case 58:
-      host.circlePutOut(i.text());
+      host.circleRoomClose(i.text());
     case 59:
-      host.circleDone(work: i.u32(), did: CircleDid.values[i.u8()], said: i.text());
+      host.circleRoomSend(seed: i.text(), sealed: i.bytes(), keep: i.flag());
     case 60:
-      host.linkDial(link: i.u32(), line: i.u32(), url: i.text());
+      host.circleRoomAgain(i.text());
     case 61:
-      host.linkSay(link: i.u32(), line: i.u32(), words: i.text());
+      host.circleKey(i.text());
     case 62:
-      host.linkSayBytes(link: i.u32(), line: i.u32(), bytes: i.bytes());
+      host.tellPair(i.text());
     case 63:
-      host.linkClose(i.u32(), i.u32());
+      o.text((await host.askInviteWord(i.text())));
     case 64:
-      o.i64((await host.linkGiven(i.text(), i.i64())));
+      host.readAccess(i.text(), i.list(() => i.text()));
     case 65:
-      o.bytes((await host.linkSign(i.u32(), i.bytes())));
+      host.circleJoined(seed: i.text(), id: i.text(), name: i.text());
     case 66:
-      host.linkPacket(link: i.u32(), from: i.text(), device: i.maybe(() => i.text()), packet: i.bytes());
+      host.circlePutOut(i.text());
     case 67:
-      host.linkSent(i.u32(), _readLinkSent(i));
+      host.circleDone(work: i.u32(), did: CircleDid.values[i.u8()], said: i.text());
     case 68:
-      host.linkYes(i.u32(), i.flag());
+      host.linkDial(link: i.u32(), line: i.u32(), url: i.text());
     case 69:
-      host.linkNames(i.u32(), i.text());
+      host.linkSay(link: i.u32(), line: i.u32(), words: i.text());
     case 70:
-      host.linkRoomNews(link: i.u32(), room: i.text(), news: _readRoomNews(i));
+      host.linkSayBytes(link: i.u32(), line: i.u32(), bytes: i.bytes());
     case 71:
-      host.linkRoomPacket(link: i.u32(), room: i.text(), from: i.text(), reaction: i.flag(), packet: i.bytes());
+      host.linkClose(i.u32(), i.u32());
     case 72:
-      host.linkLooked(link: i.u32(), room: i.text(), members: i.list(() => i.text()));
+      o.i64((await host.linkGiven(i.text(), i.i64())));
     case 73:
-      host.relaysMeasure(i.list(() => i.text()));
+      o.bytes((await host.linkSign(i.u32(), i.bytes())));
     case 74:
-      host.relayAdded(number: i.u32(), no: i.maybe(() => RelayNotAdded.values[i.u8()]), why: i.maybe(() => RelayWhy.values[i.u8()]), said: i.maybe(() => i.text()));
+      host.linkPacket(link: i.u32(), from: i.text(), device: i.maybe(() => i.text()), packet: i.bytes());
     case 75:
-      _putMayMove(o, (await host.mayMove()));
+      host.linkSent(i.u32(), _readLinkSent(i));
     case 76:
-      o.flag((await host.relayUse(hub: i.text(), why: RelayUse.values[i.u8()], circle: i.text())));
+      host.linkYes(i.u32(), i.flag());
     case 77:
-      _putCirclesReach(o, (await host.circleRelays()));
+      host.linkNames(i.u32(), i.text());
     case 78:
-      host.circleAsk(i.text());
+      host.linkRoomNews(link: i.u32(), room: i.text(), news: _readRoomNews(i));
     case 79:
-      host.circleHop(i.maybe(() => _readCircleHop(i)));
+      host.linkRoomPacket(link: i.u32(), room: i.text(), from: i.text(), reaction: i.flag(), packet: i.bytes());
     case 80:
-      host.relayMet(i.u32(), _readRelayMet(i));
+      host.linkLooked(link: i.u32(), room: i.text(), members: i.list(() => i.text()));
     case 81:
-      host.homesDone(i.u32());
+      host.relaysMeasure(i.list(() => i.text()));
     case 82:
-      host.whoisSaid(i.u32(), _readWhois(i));
+      host.relayAdded(number: i.u32(), no: i.maybe(() => RelayNotAdded.values[i.u8()]), why: i.maybe(() => RelayWhy.values[i.u8()]), said: i.maybe(() => i.text()));
     case 83:
-      o.flag((await host.ownKept()));
+      _putMayMove(o, (await host.mayMove()));
     case 84:
-      o.list((await host.routeReaches(i.text())), (v) => _putRouteTo(o, v));
+      o.flag((await host.relayUse(hub: i.text(), why: RelayUse.values[i.u8()], circle: i.text())));
     case 85:
-      _putRouteTook(o, (await host.routeSend(route: i.text(), to: i.text(), packet: i.bytes(), by: RouteBy.values[i.u8()], line: i.u32())));
+      _putCirclesReach(o, (await host.circleRelays()));
     case 86:
-      o.flag((await host.keepSecret(i.text(), i.text())));
+      host.circleAsk(i.text());
     case 87:
-      host.netSent(i.u32(), _readNetWent(i));
+      host.circleHop(i.maybe(() => _readCircleHop(i)));
     case 88:
-      host.netHanded(to: i.text(), id: i.text(), kind: i.text(), route: i.text(), held: i.flag());
+      host.relayMet(i.u32(), _readRelayMet(i));
     case 89:
-      host.netAnswered(i.text(), i.text());
+      host.homesDone(i.u32());
     case 90:
-      host.netCame(_readNetCame(i));
+      host.whoisSaid(i.u32(), _readWhois(i));
     case 91:
-      host.netGreeting(_readNetCame(i));
+      o.flag((await host.ownKept()));
     case 92:
-      host.netUnopened(i.text(), i.text());
+      o.list((await host.routeReaches(i.text())), (v) => _putRouteTo(o, v));
     case 93:
-      host.netDevice(who: i.text(), device: i.text(), replaces: i.maybe(() => i.text()), unnamedOld: i.flag());
+      _putRouteTook(o, (await host.routeSend(route: i.text(), to: i.text(), packet: i.bytes(), by: RouteBy.values[i.u8()], line: i.u32())));
     case 94:
-      host.netOldDevice(i.text());
+      o.flag((await host.keepSecret(i.text(), i.text())));
     case 95:
-      _putWent(o, (await host.say(to: i.text(), kind: i.text(), body: i.text(), way: Way.values[i.u8()])));
+      host.netSent(i.u32(), _readNetWent(i));
     case 96:
-      _putWhoIs(o, (await host.whoIs(name: i.text(), host: i.text(), dial: i.flag())));
+      host.netHanded(to: i.text(), id: i.text(), kind: i.text(), route: i.text(), held: i.flag());
     case 97:
-      o.text((await host.heldName()));
+      host.netAnswered(i.text(), i.text());
     case 98:
-      o.flag((await host.mayIntroduce()));
+      host.netCame(_readNetCame(i));
     case 99:
-      o.list((await host.friendsHere(i.list(() => i.text()))), (v) => o.text(v));
+      host.netGreeting(_readNetCame(i));
     case 100:
-      o.flag((await host.handingOver()));
+      host.netUnopened(i.text(), i.text());
     case 101:
-      o.list((await host.myPart(i.text())), (v) => o.text(v));
+      host.netDevice(who: i.text(), device: i.text(), replaces: i.maybe(() => i.text()), unnamedOld: i.flag());
     case 102:
-      host.takeMyPart(part: i.text(), at: i.i64(), said: i.text());
+      host.netOldDevice(i.text());
     case 103:
-      host.myWordsDue();
+      _putWent(o, (await host.say(to: i.text(), kind: i.text(), body: i.text(), way: Way.values[i.u8()])));
     case 104:
-      host.friendNews(id: i.text(), news: FriendNews.values[i.u8()], what: i.text());
+      _putWhoIs(o, (await host.whoIs(name: i.text(), host: i.text(), dial: i.flag())));
     case 105:
-      host.nameNotice(_readNameChange(i));
+      o.text((await host.heldName()));
     case 106:
-      host.friendDid(i.u32(), _readDid(i));
+      o.flag((await host.mayIntroduce()));
     case 107:
-      host.friendsHearAgain();
+      o.list((await host.friendsHere(i.list(() => i.text()))), (v) => o.text(v));
     case 108:
-      _putFriendRecords(o, (await host.friendRecords()));
+      o.flag((await host.handingOver()));
     case 109:
-      host.friendSet(i.text(), Stands.values[i.u8()]);
+      o.list((await host.myPart(i.text())), (v) => o.text(v));
     case 110:
-      o.flag((await host.friendOfferKeys(i.text())));
+      host.takeMyPart(part: i.text(), at: i.i64(), said: i.text());
     case 111:
-      o.flag((await host.relayAnswers()));
+      host.myWordsDue();
     case 112:
-      _putNetSent(o, (await host.netSend(to: i.text(), envelope: i.bytes(), metered: i.flag())));
+      host.friendNews(id: i.text(), news: FriendNews.values[i.u8()], what: i.text());
     case 113:
-      host.netSendNow(i.text(), i.bytes());
+      host.nameNotice(_readNameChange(i));
     case 114:
-      _putNetSent(o, (await host.netSendOwn(envelope: i.bytes(), hub: i.flag(), room: i.maybe(() => i.text()), relay: i.flag())));
+      host.friendDid(i.u32(), _readDid(i));
     case 115:
-      host.friendWake(i.text(), i.text());
+      host.friendsHearAgain();
     case 116:
-      o.maybe((await host.deviceVouch(i.text(), i.text())), (v) => o.text(v));
+      _putFriendRecords(o, (await host.friendRecords()));
     case 117:
-      o.maybe((await host.devicesListed()), (v) => o.list(v, (v) => o.text(v)));
+      host.friendSet(i.text(), Stands.values[i.u8()]);
     case 118:
-      host.historySent(i.text());
+      o.flag((await host.friendOfferKeys(i.text())));
     case 119:
-      o.list((await host.spacesReadMarks()), (v) => _putSpaceRead(o, v));
+      o.flag((await host.relayAnswers()));
     case 120:
-      o.flag((await host.spaceRead(i.text(), i.i64())));
+      _putNetSent(o, (await host.netSend(to: i.text(), envelope: i.bytes(), metered: i.flag())));
     case 121:
-      o.i64((await host.phoneTextOut(address: i.text(), words: i.text(), at: i.i64(), id: i.text())));
+      host.netSendNow(i.text(), i.bytes());
     case 122:
-      host.phoneTextState(i.i64(), ChatState.values[i.u8()]);
+      _putNetSent(o, (await host.netSendOwn(envelope: i.bytes(), hub: i.flag(), room: i.maybe(() => i.text()), relay: i.flag())));
     case 123:
-      host.phoneTextDrop(i.i64());
+      host.friendWake(i.text(), i.text());
     case 124:
-      o.flag((await host.phoneTextIn(address: i.text(), words: i.text(), at: i.i64(), id: i.text(), tune: i.maybe(() => i.text()))));
+      o.maybe((await host.deviceVouch(i.text(), i.text())), (v) => o.text(v));
     case 125:
-      host.friendNotice(thread: i.i64(), words: i.text(), tune: i.maybe(() => i.text()));
+      o.maybe((await host.devicesListed()), (v) => o.list(v, (v) => o.text(v)));
     case 126:
-      host.friendNoticeGone(i.i64());
+      host.historySent(i.text());
     case 127:
-      host.friendSound();
+      o.list((await host.spacesReadMarks()), (v) => _putSpaceRead(o, v));
     case 128:
-      host.friendTyping(address: i.text(), id: i.text(), on: i.flag(), here: i.maybe(() => i.flag()), at: i.i64());
+      o.flag((await host.spaceRead(i.text(), i.i64())));
     case 129:
-      host.friendsDid(ticket: i.u32(), went: i.flag(), said: i.maybe(() => i.text()));
+      o.i64((await host.phoneTextOut(address: i.text(), words: i.text(), at: i.i64(), id: i.text())));
     case 130:
-      o.list((await host.groupsKept()), (v) => _putGroupRecord(o, v));
+      host.phoneTextState(i.i64(), ChatState.values[i.u8()]);
     case 131:
-      _putGroupRecord(o, (await host.groupDraft(id: i.text(), name: i.text(), addresses: i.list(() => i.text()))));
+      host.phoneTextDrop(i.i64());
     case 132:
-      _putGroupMember(o, (await host.groupMember(i.text())));
+      o.flag((await host.phoneTextIn(address: i.text(), words: i.text(), at: i.i64(), id: i.text(), tune: i.maybe(() => i.text()))));
     case 133:
-      _putGroupRecord(o, (await host.groupSave(_readGroupRecord(i))));
+      host.friendNotice(thread: i.i64(), words: i.text(), tune: i.maybe(() => i.text()));
     case 134:
-      o.i64((await host.groupTextOut(group: i.text(), words: i.text(), id: i.text())));
+      host.friendNoticeGone(i.i64());
     case 135:
-      host.groupTextState(i.i64(), ChatState.values[i.u8()]);
+      host.friendSound();
     case 136:
-      host.groupTextIn(group: i.text(), from: i.text(), words: i.text(), at: i.i64());
+      host.friendTyping(address: i.text(), id: i.text(), on: i.flag(), here: i.maybe(() => i.flag()), at: i.i64());
     case 137:
-      host.groupNote(i.text(), i.text());
+      host.friendsDid(ticket: i.u32(), went: i.flag(), said: i.maybe(() => i.text()));
     case 138:
-      host.groupTyping(group: i.text(), id: i.text(), on: i.flag(), at: i.i64());
+      o.list((await host.groupsKept()), (v) => _putGroupRecord(o, v));
     case 139:
-      host.plannedDue(_readScheduledMessage(i));
+      _putGroupRecord(o, (await host.groupDraft(id: i.text(), name: i.text(), addresses: i.list(() => i.text()))));
     case 140:
+      _putGroupMember(o, (await host.groupMember(i.text())));
+    case 141:
+      _putGroupRecord(o, (await host.groupSave(_readGroupRecord(i))));
+    case 142:
+      o.i64((await host.groupTextOut(group: i.text(), words: i.text(), id: i.text())));
+    case 143:
+      host.groupTextState(i.i64(), ChatState.values[i.u8()]);
+    case 144:
+      host.groupTextIn(group: i.text(), from: i.text(), words: i.text(), at: i.i64());
+    case 145:
+      host.groupNote(i.text(), i.text());
+    case 146:
+      host.groupTyping(group: i.text(), id: i.text(), on: i.flag(), at: i.i64());
+    case 147:
+      host.plannedDue(_readScheduledMessage(i));
+    case 148:
       host.snoozeOver(chat: i.text(), id: i.maybe(() => i.text()), title: i.text(), words: i.text());
   }
 }

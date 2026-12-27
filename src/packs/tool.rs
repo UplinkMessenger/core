@@ -7,8 +7,8 @@ use crate::text::units;
 /// The most that is typed in a field, and that a button copies.
 const TYPED: usize = 200;
 
-pub struct Open {
-    tool: Tool,
+pub struct Open<'a> {
+    tool: &'a Tool,
     values: Vec<(String, Value)>,
 }
 
@@ -32,8 +32,8 @@ pub enum Pressed {
     Queue(String),
 }
 
-impl Open {
-    pub fn new(tool: Tool) -> Self {
+impl<'a> Open<'a> {
+    pub fn new(tool: &'a Tool) -> Self {
         let mut values = tool.first.clone();
         values.extend(tool.inputs.iter().map(|(name, _)| (name.clone(), Value::Text(String::new()))));
         let mut open = Self { tool, values };
@@ -55,6 +55,37 @@ impl Open {
         if self.tool.inputs.iter().any(|(name, _)| name == field) {
             self.set(field, Value::Text(text.chars().take(TYPED).collect()));
         }
+    }
+
+    /// Restores the page's values in the types declared by the tool. Playback always comes from the host.
+    pub(super) fn restore(&mut self, kept: impl IntoIterator<Item = (String, String)>) {
+        for (name, text) in kept {
+            let Some((_, value)) = self.values.iter_mut().find(|(key, _)| *key == name) else { continue };
+            *value = match value {
+                Value::Number(_) => Value::Number(text.parse().unwrap_or_default()),
+                Value::Flag(_) => Value::Flag(text == "true"),
+                Value::Text(_) => Value::Text(text),
+            }
+            .held();
+        }
+    }
+    pub(super) fn kept(&self) -> impl Iterator<Item = (String, String)> + '_ {
+        self.values.iter().filter(|(key, _)| !key.starts_with("music.")).map(|(key, value)| (key.clone(), value.said()))
+    }
+
+    /// What each button displays. Never run a change of state to draw a page.
+    pub(super) fn previews(&mut self) -> Vec<String> {
+        (0..self.tool.buttons.len())
+            .map(|index| {
+                if matches!(self.tool.buttons[index].does, Press::Keep(_)) {
+                    return String::new();
+                }
+                match self.press(index) {
+                    Some(Pressed::Copy(text) | Pressed::Queue(text)) => text,
+                    _ => String::new(),
+                }
+            })
+            .collect()
     }
 
     fn set(&mut self, name: &str, value: Value) {

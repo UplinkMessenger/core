@@ -178,7 +178,7 @@ fn tidy(detail: &str) -> Option<String> {
 /// The section of the list something is in: the id of one, or nothing for the list of all. None for what is in no list.
 pub type Place<'a> = Option<&'a str>;
 
-fn holds(pack: &Pack, when: Option<&When>, facts: &Facts, tags: &Tags, chosen: &Chosen, place: Place) -> bool {
+pub(super) fn holds(pack: &Pack, when: Option<&When>, facts: &Facts, tags: &Tags, chosen: &Chosen, place: Place) -> bool {
     let Some(when) = when else { return true };
     let is_from = |address: &String| {
         let address = sender(address);
@@ -249,7 +249,7 @@ impl Template {
 /// What a pack shows under a text.
 pub fn card<'a>(pack: &Pack, facts: &Facts, tags: &'a Tags) -> Option<&'a str> {
     let tag = pack.rules().filter(|_| facts.may_be_moved())?.card.as_ref()?;
-    tags.detail(tag).filter(|text| is_plain(text, false))
+    tags.detail(tag).filter(|text| !text.is_empty() && is_plain(text, false))
 }
 
 /// The buttons a pack has for a text in one of the app's menus.
@@ -285,29 +285,44 @@ pub enum Press {
 /// How often a pack has spoken and copied lately.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Lately {
-    said: Option<i64>,
-    copied: Vec<i64>,
+    pub(super) said: Option<i64>,
+    pub(super) copied: Vec<i64>,
+}
+
+impl Lately {
+    pub(super) fn allow(&mut self, now: i64, copy: bool) -> bool {
+        if copy {
+            self.copied.retain(|copied| now - copied < crate::time::MINUTE);
+            if self.copied.len() >= 10 {
+                return false;
+            }
+            self.copied.push(now);
+        } else {
+            if self.said.is_some_and(|said| now - said < 1500) {
+                return false;
+            }
+            self.said = Some(now);
+        }
+        true
+    }
 }
 
 /// Presses a button. None where the pack may not do it to that text, or does it too often.
 pub fn press(pack: &Pack, offer: &Offer, facts: &Facts, lately: &mut Lately, now: i64) -> Option<Press> {
+    let action = button(pack, offer, facts)?;
+    match &action {
+        Press::Say(_) if !lately.allow(now, false) => None,
+        Press::Copy(..) if !lately.allow(now, true) => None,
+        _ => Some(action),
+    }
+}
+
+/// The action for this text. The host accounts for it beside the same tool's presses.
+pub(super) fn button(pack: &Pack, offer: &Offer, facts: &Facts) -> Option<Press> {
     let action = pack.rules().filter(|_| facts.is_for_packs())?.actions.iter().find(|action| action.id == offer.action)?;
     Some(match &action.does {
-        Verb::Say(text) => {
-            if lately.said.is_some_and(|said| now - said < 1500) {
-                return None;
-            }
-            lately.said = Some(now);
-            Press::Say(text.clone())
-        }
-        Verb::Copy(_, say) => {
-            lately.copied.retain(|copied| now - copied < crate::time::MINUTE);
-            if lately.copied.len() >= 10 {
-                return None;
-            }
-            lately.copied.push(now);
-            Press::Copy(offer.copies.clone()?, say.clone())
-        }
+        Verb::Say(text) => Press::Say(text.clone()),
+        Verb::Copy(_, say) => Press::Copy(offer.copies.clone()?, say.clone()),
         Verb::Write(text) => Press::Write(text.clone()),
         Verb::Link(url) => Press::Open(url.clone()),
         Verb::MarkRead | Verb::Move(_) if !facts.may_be_moved() => return None,
@@ -339,11 +354,11 @@ pub fn coming(pack: &Pack, facts: &Facts, tags: &Tags, section: &str, chosen: &C
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Strain {
     /// When the second began that is being counted, how much was spent in it and on how many texts.
-    second: Option<i64>,
-    spent: i64,
-    texts: i64,
-    is_struck: bool,
-    strikes: Vec<i64>,
+    pub(super) second: Option<i64>,
+    pub(super) spent: i64,
+    pub(super) texts: i64,
+    pub(super) is_struck: bool,
+    pub(super) strikes: Vec<i64>,
 }
 
 const SECOND: i64 = 1_000_000;
@@ -351,23 +366,29 @@ const SECOND: i64 = 1_000_000;
 impl Strain {
     /// A text took `took` from `at` on. Whether it is to be done again, to tell a slow pack from a slow moment.
     pub fn took(&mut self, at: i64, took: i64) -> bool {
+        self.took_many(at, took, 1)
+    }
+    pub fn took_many(&mut self, at: i64, took: i64, count: i64) -> bool {
         if self.second.is_none_or(|second| at - second >= SECOND) {
             *self = Self { second: Some(at), strikes: std::mem::take(&mut self.strikes), ..Self::default() };
         }
         self.spent += took;
-        self.texts += 1;
+        self.texts += count;
         // Many texts that took little each are the app's doing, up to half a second of them.
         let is_much = self.spent > SECOND / 10 && (self.spent >= self.texts * 1000 || self.spent > SECOND / 2);
         if is_much && !self.is_struck {
             self.is_struck = true;
             self.strike(at);
         }
-        Self::is_slow(took) && !self.is_too_much()
+        Self::is_slow(took / count) && !self.is_too_much()
     }
     /// The same text again, from `again` on.
     pub fn took_again(&mut self, at: i64, again: i64, took: i64) {
-        self.took(again, took);
-        if Self::is_slow(took) {
+        self.took_many_again(at, again, took, 1);
+    }
+    pub fn took_many_again(&mut self, at: i64, again: i64, took: i64, count: i64) {
+        self.took_many(again, took, count);
+        if Self::is_slow(took / count) {
             self.strike(at);
         }
     }
