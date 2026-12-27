@@ -65,6 +65,7 @@ calls! {
         /// The link to the relay the account uses; none where it lets go of it.
         pub fn homes_at(core: &mut Core, link: Option<u32>) {
             core.net.homes.link = link;
+            crate::me::outside::attached(core);
             let url = link.and_then(|link| core.net.links.link(link)).map(|it| it.url.clone());
             using::is(core, url.as_deref());
             people::relay_is(core);

@@ -12,7 +12,7 @@ use crate::relays::choice::{is_home, official};
 use crate::relays::here::relay_names;
 use crate::relays::link::{Link, LinkPhase};
 use crate::running::{Core, net_key, whois_here};
-pub use crate::running::{friend_did, friend_news, held_name, my_part, my_words_due, name_notice, sign, take_my_part};
+pub use crate::running::{friend_did, friend_news, my_words_due, name_notice, sign};
 use crate::{names, wire};
 use std::vec::IntoIter;
 
@@ -225,6 +225,7 @@ pub fn who_is(core: &mut Core, name: &str, host: &str, dial: bool, then: impl Fn
     }
     let names = || link(core).and_then(|it| relay_names(it.here()));
     let Some(at) = Some(host.to_owned()).filter(|it| !it.is_empty()).or_else(names) else {
+        if me::active(core) { return me::outside::lookup(core, name, then); }
         return whois_here(core, name, |core, said| {
             let who = |WhoHere { who, trouble }| WhoIs { who, home: String::new(), here: true, talks: true, ..WhoIs::no(trouble) };
             then(core, said.map(who));
@@ -299,4 +300,22 @@ impl RelayHere {
     pub fn is_near_host(&self, host: &str) -> bool {
         hub_of_host(host).is_some_and(|hub| self.is_near(&hub))
     }
+}
+
+use crate::{me, running};
+
+pub fn my_part(core: &mut Core, part: &str, then: impl FnOnce(&mut Core, Option<Vec<String>>) + Send + 'static) {
+    if me::active(core) { then(core, me::pieces(core, part)) } else { running::my_part(core, part, then) }
+}
+
+pub fn take_my_part(core: &mut Core, part: &str, at: i64, said: &str) {
+    if me::active(core) {
+        me::profile_take(core, part, at, said);
+    } else {
+        running::take_my_part(core, part, at, said)
+    }
+}
+
+pub fn held_name(core: &mut Core, then: impl FnOnce(&mut Core, Option<String>) + Send + 'static) {
+    if me::active(core) { me::outside::held_name(core, then) } else { running::held_name(core, then) }
 }

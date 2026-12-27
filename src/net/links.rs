@@ -508,6 +508,7 @@ fn act(core: &mut Core, link: u32, what: Do) {
             own::state(core, link, now);
             homes::state(core, link, now);
             super::direct::presence(core, link, false);
+            crate::me::outside::state(core, link, now);
         }
         Do::Greeted => super::direct::presence(core, link, true),
         Do::Presence => super::direct::presence(core, link, false),
@@ -546,7 +547,7 @@ fn act(core: &mut Core, link: u32, what: Do) {
         Do::Receipt(tag, kept) => answered(core, link, Asked::Receipt(tag), kept),
         Do::There(name, there) => answered(core, link, Asked::There(name), there),
         Do::Directory(words) => {
-            if !homes::named(core, link, &words) {
+            if !homes::named(core, link, &words) && !crate::me::outside::heard(core, link, &words) {
                 link_names(core, link, &words);
             }
         }

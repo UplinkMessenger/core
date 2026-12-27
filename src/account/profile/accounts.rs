@@ -5,30 +5,38 @@ use crate::files::hex;
 use crate::signed::tidy_username;
 use crate::text::units;
 
-/// A phone number as it was typed, with its country: ten digits, or eleven after a 1, are read as a North American one. None
-/// where it can't be a whole number.
-pub fn number(typed: &str) -> Option<String> {
+/// A number as the relay reads it, including a number the person is still typing.
+pub fn tidy_number(typed: &str) -> String {
     let typed = units::trim(typed);
-    let (has_plus, rest) = typed.strip_prefix('+').map_or((false, typed), |rest| (true, rest));
-    rest.bytes().all(|c| c.is_ascii_digit() || b" ().-".contains(&c)).then_some(())?;
+    let (plus, rest) = typed.strip_prefix('+').map_or((false, typed), |rest| (true, rest));
+    if rest.is_empty() || !rest.bytes().all(|c| c.is_ascii_digit() || b" ().-".contains(&c)) {
+        return String::new();
+    }
     let digits: String = rest.chars().filter(char::is_ascii_digit).collect();
-    let digits = match digits.len() {
-        10 if !has_plus => format!("1{digits}"),
-        11 if !has_plus && digits.starts_with('1') => digits,
-        _ if has_plus => digits,
-        _ => return None,
-    };
+    if plus || digits.len() == 11 && digits.starts_with('1') {
+        format!("+{digits}")
+    } else if digits.len() == 10 {
+        format!("+1{digits}")
+    } else {
+        digits
+    }
+}
+
+/// A whole number, including the country.
+pub fn number(typed: &str) -> Option<String> {
+    let number = tidy_number(typed);
+    let digits = number.strip_prefix('+')?;
     let is_whole = match digits.as_bytes() {
         [b'1', area, ..] => digits.len() == 11 && matches!(area, b'2'..=b'9'),
         [first, ..] => *first != b'0' && (8..=15).contains(&digits.len()),
         [] => false,
     };
-    is_whole.then(|| format!("+{digits}"))
+    is_whole.then_some(number)
 }
 
 /// A number as it is shown.
 pub fn shown(number: &str) -> String {
-    match number.strip_prefix("+1").filter(|it| it.len() == 10 && it.is_ascii()) {
+    match number.strip_prefix("+1").filter(|it| it.len() == 10 && matches!(it.as_bytes()[0], b'2'..=b'9') && it.bytes().all(|c| c.is_ascii_digit())) {
         Some(it) => format!("+1 ({}) {}-{}", &it[..3], &it[3..6], &it[6..]),
         None => number.into(),
     }

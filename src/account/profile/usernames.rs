@@ -23,6 +23,8 @@ const TAKEN: &str = "me_name_taken";
 const GIVEN_UP: &str = "me_names_none";
 const CHAIN: &str = "me_name_chain";
 
+pub const KEYS: [&str; 6] = [NAME, RELAY, NAMES, TAKEN, GIVEN_UP, CHAIN];
+
 /// While a name is on its way to the chain the relay is asked again, so often and so many times.
 const LOOKS_EVERY: i64 = 30_000;
 const LOOKS: u8 = 20;
@@ -94,7 +96,7 @@ impl Usernames {
     /// `key`: the public one of this device's identity. `hub`: the relay it is to use. `choice`: what the device keeps under a
     /// name, or nothing.
     pub fn new(key: [u8; 33], hub: &str, choice: impl Fn(&str) -> String) -> Self {
-        let kept = [NAME, RELAY, NAMES, TAKEN, GIVEN_UP, CHAIN].map(|name| (name, choice(name)));
+        let kept = KEYS.map(|name| (name, choice(name)));
         Self { key, kept: kept.into(), hub: hub.into(), steps: VecDeque::new(), look: None, out: vec![] }
     }
 
@@ -174,6 +176,11 @@ impl Usernames {
         self.begin(Step::Looking(true), now);
     }
 
+    /// Checks the current name again when the person opens its chain page.
+    pub fn check_chain(&mut self, now: i64) {
+        self.begin(Step::Looking(true), now);
+    }
+
     /// The person wants this name.
     pub fn claim(&mut self, name: &str, now: i64) {
         let name = tidy_username(name);
@@ -228,6 +235,17 @@ impl Usernames {
     }
     fn ask(&mut self, what: Json) {
         self.out.push(Do::Ask(what));
+    }
+
+    /// Settling and checking the chain on the same greeting use one answer.
+    pub fn reuse_greeting(&mut self) -> bool {
+        let looking = matches!(self.steps.front(), Some(Step::Looking(true)));
+        let asking = matches!(self.out.last(), Some(Do::Ask(what)) if what.get_str("dir")==Some("name"));
+        if looking && asking {
+            self.out.pop();
+            return true;
+        }
+        false
     }
 
     /// The relay's answer to what was asked last.

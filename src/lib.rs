@@ -35,6 +35,7 @@ mod locks;
 mod look;
 #[path = "settings/shortcuts.rs"]
 mod shortcuts;
+mod me;
 mod money;
 mod net;
 mod notes;
@@ -247,6 +248,9 @@ static PARTS: &[&[&[calls::Call]]] = &[
     relays::address::CALLS,
     relays::choice::CALLS,
     relays::here::CALLS,
+    me::CALLS,
+    me::rules::CALLS,
+    me::outside::CALLS,
     people::CALLS,
     people::choices::CALLS,
     signed::CALLS,

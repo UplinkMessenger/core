@@ -135,7 +135,7 @@ fn trim(line: &str) -> &str {
     line.trim_matches([' ', '\t'])
 }
 /// Without the gaps around each line, and the empty lines around all: what an app on the way may change.
-fn tidy(text: &str) -> String {
+pub fn tidy(text: &str) -> String {
     let text = lines(text).split('\n').map(trim).collect::<Vec<_>>().join("\n");
     text.trim_matches('\n').into()
 }

@@ -35,12 +35,16 @@ pub enum Problem {
 impl Link {
     /// One as it was typed, made tidy.
     pub fn new(name: &str, address: &str) -> Result<Self, Problem> {
-        let address = units::trim(address);
-        let bare = !address.is_empty() && !address.contains("://");
-        Self::checked(one_line(name), if bare { format!("https://{address}") } else { address.into() })
+        Self::checked(one_line(name), Self::tidy_address(address))
     }
 
-    fn checked(name: String, address: String) -> Result<Self, Problem> {
+    pub fn tidy_address(address: &str) -> String {
+        let address = units::trim(address);
+        let bare = !address.is_empty() && !address.contains("://");
+        if bare { format!("https://{address}") } else { address.into() }
+    }
+
+    pub fn checked(name: String, address: String) -> Result<Self, Problem> {
         let problem = if name.is_empty() {
             Problem::NoName
         } else if name.chars().count() > MOST_NAME {

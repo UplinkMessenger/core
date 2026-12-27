@@ -726,6 +726,8 @@ engines! {
     net: Net,
     /// The VPN lease on this device.
     vpn: Vpn,
+    /// The profile, usernames and linked accounts.
+    own_profile: crate::me::Me,
     /// Friends by username.
     people: People,
     /// Friends, and their messages on their way.

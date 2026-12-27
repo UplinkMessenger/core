@@ -230,6 +230,7 @@ calls! {
             moves::tell_soon(core);
             spending::tell_friends(core);
             relay_is(core);
+            crate::me::mine(core, true);
         }
         /// Has what waits be said, in a moment and then every few minutes: the app runs with this account from now on.
         pub fn people_start(core: &mut Core) {
@@ -474,4 +475,8 @@ fn numbers(all: &[(String, Json)]) -> impl Iterator<Item = (String, i64)> {
 
 fn write_numbers<'a>(all: impl IntoIterator<Item = (&'a String, &'a i64)>) -> Json {
     Json::Map(Map(all.into_iter().map(|(name, it)| (name.clone(), (*it).into())).collect()))
+}
+
+pub fn profile_ready(core: &Core) -> bool {
+    core.people.ready && !core.people.nobodys
 }

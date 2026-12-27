@@ -94,6 +94,14 @@ impl Profile {
         it
     }
 
+    pub fn owner(&self) -> &str {
+        &self.owner
+    }
+
+    pub fn kept_names(&self) -> Vec<String> {
+        self.kept.keys().cloned().collect()
+    }
+
     /// What is to be kept since this was last asked, each under its name.
     pub fn changes(&mut self) -> Vec<(String, String)> {
         take(&mut self.out)
@@ -247,6 +255,17 @@ impl Profile {
     pub fn set_picked(&mut self, piece: &Piece, picked: &[String], now: i64) {
         if self.set(&choice_name(piece), &picked.join(",")) {
             self.changed(Part::Words, now);
+        }
+    }
+
+    /// A picture brought in with the words of a profile, in its old size only.
+    pub fn set_small(&mut self, picture: &str, now: i64) {
+        let was = self.large().to_string();
+        self.set(PICTURE, if units::length(picture) <= MOST_SMALL {picture} else {""});
+        self.set(SHARP, "");
+        self.set(LARGE, "");
+        if self.large() != was {
+            self.changed(Part::Picture, now);
         }
     }
 
@@ -518,6 +537,6 @@ pub fn bare_name(name: &str) -> &str {
 }
 
 /// A text without gaps around it, and one space for each in it.
-pub(super) fn one_line(text: &str) -> String {
+pub(crate) fn one_line(text: &str) -> String {
     units::trim(text).split(is_gap).filter(|it| !it.is_empty()).collect::<Vec<_>>().join(" ")
 }

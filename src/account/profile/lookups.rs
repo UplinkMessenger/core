@@ -94,11 +94,19 @@ impl Badges {
         }
         let may_ask = self.failed.is_none_or(|at| !(0..BACK_OFF).contains(&(now - at)));
         for (n, one) in who.iter().enumerate().filter(|(n, one)| known[*n].is_none() && !one.is_empty()) {
-            if may_ask && self.wanted[n].len() < MOST_KNOWN && !self.wanted[n].contains(one) {
+            if may_ask
+                && self.asked.as_ref().is_none_or(|asked| !asked[n].contains(one))
+                && self.wanted[n].len() < MOST_KNOWN
+                && !self.wanted[n].contains(one)
+            {
                 self.wanted[n].push(one.clone());
             }
         }
         (known[0].is_some() && (known[1].is_some() || username.is_empty())).then_some(false)
+    }
+
+    pub fn requested(&self) -> Option<&[Vec<String>; 2]> {
+        self.asked.as_ref()
     }
 
     /// What to ask the relay, one asking at a time. Its answer goes to `heard`: none where it said nothing in time.
@@ -123,8 +131,12 @@ impl Badges {
         for (n, all) in asked.into_iter().enumerate() {
             let yes = said.get(["ids", "names"][n]).and_then(Json::list).unwrap_or_default();
             let yes: Vec<String> = yes.iter().filter_map(Json::str).map(|it| if n == 0 { it.into() } else { fold(it).collect() }).collect();
-            if self.known[n].len() > MOST_KNOWN {
+            if self.known[n].len() + all.len() > MOST_KNOWN {
                 self.known[n].retain(|_, it| (0..=BADGE_LASTS).contains(&(now - it.1)));
+            }
+            while self.known[n].len() + all.len() > MOST_KNOWN {
+                let Some(old) = self.known[n].iter().min_by_key(|(key, (_, at))| (*at, *key)).map(|(key, _)| key.clone()) else { break };
+                self.known[n].remove(&old);
             }
             self.known[n].extend(all.into_iter().map(|one| (one.clone(), (yes.contains(&one), now))));
         }
@@ -197,6 +209,9 @@ impl Lookups {
     }
 
     pub fn heard(&mut self, answer: Option<&Json>, now: i64) {
+        self.heard_with(answer, now, |_| false);
+    }
+    pub fn heard_with(&mut self, answer: Option<&Json>, now: i64, retired: impl Fn(&str) -> bool) {
         let Some(name) = self.names.front().filter(|_| self.found.is_none()) else { return };
         // One that says another name is no answer to this, nor is one that came from another relay.
         let Some(said) = answer.filter(|it| it.get_str("name") == Some(name) && it.get("at").is_none()) else { return self.found(None) };
@@ -222,7 +237,7 @@ impl Lookups {
         match self.chain.get(name).filter(is_kept) {
             Some((verdict, _)) => {
                 let verdict = verdict.clone();
-                self.decide(&verdict);
+                self.decide(&verdict, retired);
             }
             None => {
                 let moved = said.get("move").cloned().unwrap_or(Json::Null);
@@ -232,17 +247,20 @@ impl Lookups {
     }
 
     pub fn compared(&mut self, verdict: Verdict, now: i64) {
+        self.compared_with(verdict, now, |_| false);
+    }
+    pub fn compared_with(&mut self, verdict: Verdict, now: i64, retired: impl Fn(&str) -> bool) {
         let Some(name) = self.names.front().filter(|_| self.found.is_some()) else { return };
         if self.chain.len() >= MOST_COMPARED {
             self.chain.clear();
         }
         self.chain.insert(name.clone(), (verdict.clone(), now));
-        self.decide(&verdict);
+        self.decide(&verdict, retired);
     }
     /// Where the relay and the chain don't agree, the chain is right.
-    fn decide(&mut self, verdict: &Verdict) {
+    fn decide(&mut self, verdict: &Verdict, retired: impl Fn(&str) -> bool) {
         let who = match verdict {
-            Verdict::Differs(holder) => Some(Who { id: holder.id.clone(), key: base64::encode(&holder.key) }),
+            Verdict::Differs(holder) if !retired(&holder.id) => Some(Who { id: holder.id.clone(), key: base64::encode(&holder.key) }),
             _ => self.found.take().flatten(),
         };
         self.found(Some(who));
