@@ -1339,7 +1339,9 @@ fn a_long_first_list_reaches_disk_and_the_screen_only_when_whole() {
     assert_eq!(device.space.seq(), 521);
     let (saved, _) = kept::read(&saved.unwrap(), None, "").unwrap();
     assert_eq!(saved.log.len(), shown.len());
-    for (entry, text) in saved.log.iter().zip(shown) {
+    let lines = super::super::model::files_log_lines(shown).unwrap();
+    assert_eq!(saved.log.len(), lines.len());
+    for (entry, text) in saved.log.iter().zip(lines) {
         assert_eq!(entry.write().to_string(), text);
     }
 }

@@ -3,10 +3,32 @@
 use super::outside::{mode, pair_label};
 use crate::json::Json;
 use crate::text::units;
+use crate::time::{MINUTE, SECOND};
 use crate::{calls, json, wire};
 use std::collections::HashSet;
 
+pub(super) const OFFER_LIFE: i64 = 10 * MINUTE;
+pub(super) const HEARTBEAT: i64 = 20 * SECOND;
+pub(super) const HELLO: i64 = 8 * SECOND;
+
 wire! {
+    /// Milliseconds for the host's socket and cache timers. The normal
+    /// heartbeat belongs to pair_due, including its response deadline.
+    pub struct PairTimers {
+        pub offer: i64,
+        pub look: i64,
+        pub upgrade: i64,
+        pub ping: i64,
+        pub connect: i64,
+        pub hello: i64,
+        pub retry: i64,
+        pub switch_over: i64,
+        pub forget: i64,
+        pub flush: i64,
+        pub save_list: i64,
+        pub request: i64,
+    }
+
     pub struct PairPeer {
         pub host: String,
         pub port: u32,
@@ -82,6 +104,13 @@ fn relay_url(key: &[u8], how: &str, relay: &str) -> Option<String> {
 
 calls! {
     now {
+        pub fn pair_timers() -> PairTimers {
+            PairTimers {
+                offer:OFFER_LIFE,look:3*SECOND,upgrade:15*SECOND,ping:HEARTBEAT,
+                connect:1500,hello:HELLO,retry:200,switch_over:250,forget:150,
+                flush:2*SECOND,save_list:300,request:20*SECOND,
+            }
+        }
         /// The last colon separates the port even for unbracketed IPv6.
         pub fn pair_peer(text: &str) -> Option<PairPeer> {
             let (host, port) = units::trim(text).rsplit_once(':')?;
@@ -170,6 +199,16 @@ calls! {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn paired_host_timeouts() {
+        let t = pair_timers();
+        assert_eq!(
+            [t.offer, t.look, t.upgrade, t.ping, t.connect, t.hello, t.retry, t.switch_over, t.forget, t.flush, t.save_list],
+            [600_000, 3000, 15_000, 20_000, 1500, 8000, 200, 250, 150, 2000, 300]
+        );
+        assert_eq!(t.request, 20_000);
+    }
 
     #[test]
     fn remembered_peers() {

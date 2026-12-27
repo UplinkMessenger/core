@@ -9,6 +9,29 @@ wire! {
         pub mib:Option<i64>,
         pub days:Option<i64>,
     }
+    pub struct FileCacheRoot {
+        pub path: String,
+        pub errors: u32,
+        pub sweep: bool,
+        pub batch: u32,
+    }
+    pub struct FileCacheSlot {
+        pub id: String,
+        pub stream: bool,
+    }
+    pub struct FileCachePart {
+        pub path: String,
+        pub bytes: i64,
+        pub modified: i64,
+    }
+    pub struct FileCacheSize {
+        pub bytes: i64,
+        pub modified: i64,
+    }
+    pub struct FileCacheCheck {
+        pub delta: i64,
+        pub unchanged: bool,
+    }
     pub struct FilesCacheEntry {
         pub id:String,
         pub stream:bool,
@@ -35,6 +58,13 @@ impl FilesLimits {
     }
 }
 
+fn size(parts: &[FileCachePart]) -> FileCacheSize {
+    FileCacheSize {
+        bytes: parts.iter().fold(0i64, |sum, part| sum.wrapping_add(part.bytes)),
+        modified: parts.iter().map(|part| part.modified).max().unwrap_or_default(),
+    }
+}
+
 fn proper(id: &str) -> bool {
     id.len() == 32 && id.bytes().all(|b| matches!(b,b'0'..=b'9'|b'a'..=b'f'))
 }
@@ -47,16 +77,33 @@ impl FilesCacheEntry {
 
 calls! {
     now {
+        /// A trailing separator can make an lstat follow a link. An initially empty root means no cache.
+        pub fn files_cache_root(path: &str, windows: bool, clear: Option<bool>, limit: Option<i64>, age: Option<i64>) -> FileCacheRoot {
+            let clean = path.trim_end_matches(|c| c == '/' || windows && c == '\\');
+            FileCacheRoot {
+                path: clean.into(), errors: u32::from(clean.is_empty() && !path.is_empty()),
+                sweep: clear.is_some() || limit.is_some() || age.is_some(), batch: 16,
+            }
+        }
+        /// A stream is as fresh as its most recently touched sibling.
+        pub fn files_cache_size(parts: Vec<FileCachePart>) -> FileCacheSize {
+            size(&parts)
+        }
+        /// Account for a replacement, even though it must not be removed on this pass.
+        pub fn files_cache_check(before: Vec<FileCachePart>, fresh: Option<Vec<FileCachePart>>) -> FileCacheCheck {
+            let delta = fresh.as_deref().map_or(0, |parts| size(parts).bytes).wrapping_sub(size(&before).bytes);
+            FileCacheCheck { delta, unchanged: fresh.as_ref() == Some(&before) }
+        }
         /// The paths eligible for inspection, once per entry. Inspect both stream siblings together.
-        pub fn files_cache_names(names: Vec<&str>, streams_only: bool) -> Vec<String> {
+        pub fn files_cache_slots(names: Vec<&str>, streams_only: bool) -> Vec<FileCacheSlot> {
             let mut seen = HashSet::new();
             names
                 .into_iter()
                 .filter_map(|name| {
                     let id = name.strip_suffix(".stream").or_else(|| name.strip_suffix(".chunks"));
                     match id {
-                        Some(id) if proper(id) && seen.insert(id) => Some(format!("{id}.stream")),
-                        None if !streams_only && proper(name) => Some(name.to_owned()),
+                        Some(id) if proper(id) && seen.insert(id) => Some(FileCacheSlot { id: id.into(), stream: true }),
+                        None if !streams_only && proper(name) => Some(FileCacheSlot { id: name.into(), stream: false }),
                         _ => None,
                     }
                 })

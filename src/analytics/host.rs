@@ -3,9 +3,15 @@
 use super::SOON;
 use crate::files::{hex, is_hex};
 use crate::json::Json;
-use crate::{calls, json, patterns, wire};
+use crate::{calls, json, names, patterns, wire};
 
+names! {
+    pub enum UsageDelivery { Local, Skip, Sent, Failed }
+}
 wire! {
+    pub struct UsageRoute {pub first:bool,pub active:bool,pub popup:bool,pub transparent:bool}
+    pub struct UsageLayers {pub page:Option<u32>,pub sheet:Option<u32>}
+
     pub struct UsageStart<'a> {
         pub ran: &'a str,
         pub version: &'a str,
@@ -25,7 +31,7 @@ wire! {
     }
     pub struct UsageOptions {
         pub key:String,pub default_on:bool,pub keep:i64,pub soon:i64,pub heartbeat:i64,
-        pub timeout:i64,pub connect:i64,pub response:u32,pub controls:Vec<String>,
+        pub timeout:i64,pub connect:i64,pub response:u32,pub label:u32,pub parents:u32,pub widgets:u32,pub extra:u32,
     }
 }
 
@@ -152,10 +158,37 @@ fn stamp(mut ms: i64, entropy: &[u8]) -> String {
 
 calls! {
     now{
+        /// The first route is the frame. Its visible page reports independently.
+        pub fn usage_layers(routes:Vec<UsageRoute>)->UsageLayers {
+            let mut page=None;
+            let mut sheet=None;
+            for (index,route) in routes.iter().enumerate().filter(|(_,r)|r.active) {
+                if route.first {page=None}
+                else if route.popup || route.transparent {sheet=Some(index as u32)}
+                else {page=Some(index as u32)}
+            }
+            UsageLayers{page,sheet}
+        }
+        pub fn usage_widget(runtime:&str)->Option<String>{
+            let name=runtime.split('<').next()?;
+            if name.starts_with("minified:") || name.starts_with("Glacier") || name.starts_with("_Glacier") || PLUMBING.contains(&name){
+                return None
+            }
+            Some(name.to_string())
+        }
+        pub fn usage_elapsed(ms:i64)->bool{(0..600_000).contains(&ms)}
+        /// After a sign-out or revocation a successful send can still count
+        /// for local feedback but must not enter the next account's queue.
+        pub fn usage_delivery(tracking:bool,current:bool,owner:bool,accepted:bool)->UsageDelivery{
+            use UsageDelivery::*;
+            match (tracking && current && owner,accepted) {
+                (false,true)=>Local,(false,false)=>Skip,(true,true)=>Sent,(true,false)=>Failed,
+            }
+        }
         pub fn usage_options(store:bool)->UsageOptions {
             UsageOptions {key:if store {"analytics_store_opt_in"}else{"analytics_share"}.into(),default_on:!store,
                 keep:12_000,soon:SOON,heartbeat:240_000,timeout:30_000,connect:15_000,response:64*1024,
-                controls:PLUMBING.iter().map(|s|s.to_string()).collect()}
+                label:60,parents:40,widgets:240,extra:60}
         }
         pub fn usage_launch(input: UsageStart) -> UsageLaunch {
             let UsageStart { ran, version, named, install, legacy, identified, acknowledged, sharing, startup } = input;
@@ -169,7 +202,7 @@ calls! {
                 }
             }
             if !sharing{clear.push("analytics_pseudonym_v1".to_owned());}
-            UsageLaunch{clear,version:version!=ran,installed,updated:!installed && ran!=version,elapsed:startup.filter(|&n|(0..600_000).contains(&n))}
+            UsageLaunch{clear,version:version!=ran,installed,updated:!installed && ran!=version,elapsed:startup.filter(|&n|usage_elapsed(n))}
         }
         pub fn usage_hardware(platform:&str,mobile:bool,browser:bool,paired:bool,texts:bool,standalone:bool)->UsageDevice{
             let (platform,os)=match platform{
@@ -245,4 +278,29 @@ mod tests {
         assert!(!usage_due(0, Some(100), 200));
         assert!(usage_due(0, Some(200), 100));
     }
+
+    #[test]
+    fn navigation_and_consent_recordings() {
+        let mut lines = include_str!("../../vectors/usage_routes_v1.txt").lines();
+        for n in 0..256 {
+            let routes = [0,4].into_iter().map(|i|UsageRoute {
+                first: n & (1<<i) != 0, popup: n & (2<<i) != 0, transparent: n & (4<<i) != 0, active: n & (8<<i) != 0,
+            }).collect();
+            let plan = usage_layers(routes);
+            let index = |slot:Option<u32>| slot.map_or(-1,i64::from);
+            assert_eq!(format!("{} {}",index(plan.sheet),index(plan.page)),lines.next().unwrap());
+        }
+        for n in 0..16 {
+            let action = usage_delivery(n&1!=0,n&2!=0,n&4!=0,n&8!=0);
+            assert_eq!(format!("{action:?}"),lines.next().unwrap());
+        }
+        for t in [-1,0,20,599999,600000] {
+            assert_eq!(usage_elapsed(t).to_string(),lines.next().unwrap());
+        }
+        for widget in ["_ComposerBar","GlacierTile","_GlacierKey","minified:a","Home<String>","Builder","Home"] {
+            assert_eq!(usage_widget(widget).as_deref().unwrap_or("-"),lines.next().unwrap());
+        }
+        assert!(lines.next().is_none());
+    }
+
 }

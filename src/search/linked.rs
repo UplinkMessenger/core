@@ -1,5 +1,5 @@
 //! History for the palette, from accounts in this core and those on the device. Reading a preview never opens a chat.
-use super::{SearchMessage, SearchPerson, rules, shelf::Source, sources};
+use super::{SearchField, SearchFilter, SearchMessage, SearchPerson, SearchPlace, rules, shelf::Source, sources};
 use crate::linked::{LinkedMessage, LinkedService, MediaKind, linked_messages};
 use crate::running::Core;
 use crate::text::units;
@@ -7,6 +7,16 @@ use crate::{calls, wire};
 use std::collections::HashSet;
 
 wire! {
+    /// Metadata from the visible device rows. Only the core knows which of
+    /// these conversations it already holds or can include in a saved search.
+    pub struct PaletteDestination {
+        pub name:String,pub title:String,pub conversation:Option<i64>,pub kept:bool,
+        pub room:Option<String>,pub me:String,pub seed:String,pub network:Option<String>,pub service_name:Option<String>,
+        pub account:String,pub group:Option<String>,pub group_chat:bool,pub chat:Option<SearchPerson>,
+        pub people:Vec<SearchPerson>,pub section:Option<String>,pub section_label:String,
+        pub read_to:i64,pub unread:bool,pub blocked:bool,pub service:bool,pub aside:bool,
+    }
+
     pub struct SearchPhoneRow {
         pub key: String,
         pub at: i64,
@@ -140,6 +150,28 @@ fn inbox(chat: SearchInbox, rows: Vec<SearchInboxRow>, deep: bool, file: &str) -
 
 calls! {
     now {
+        pub fn palette_follow(open:bool,runs:bool,paused:bool)->bool{
+            open || runs && !paused
+        }
+        pub fn palette_visible(linked:bool,same:bool,blocked:bool,list:bool,hidden:bool)->bool{
+            (!linked || same && !blocked) && (!list || !hidden)
+        }
+        pub fn palette_destination(row:PaletteDestination)->SearchPlace{
+            let conversation=row.conversation.is_some();
+            let sms=conversation && row.group.is_none() && !row.people.iter().any(|p|p.address.starts_with('@'));
+            let apart=row.blocked || row.service || row.network.is_some() && row.account.is_empty();
+            let mut people=row.people;
+            people.extend(row.chat);
+            let (network,label)=if sms {("sms","SMS")}else{("uplink","Uplink")};
+            SearchPlace{
+                name:row.name,title:row.title,chat:row.conversation.filter(|_|row.kept),room:row.room,
+                me:row.me,seed:row.seed,network:row.network.unwrap_or_else(||network.into()),
+                network_name:row.service_name.unwrap_or_else(||label.into()),account:row.account,
+                is_conversation:conversation,is_group:row.group_chat,group:row.group,people,
+                tag:row.section.map(|id|SearchFilter{field:SearchField::Tag,id:format!("auto:{id}"),label:row.section_label}),
+                read_to:row.read_to,unread:row.unread,is_apart:apart,is_aside:row.aside,
+            }
+        }
         /// A scoped chat gets the full history limit even in a shallow search.
         pub fn palette_scan(deep: bool, scope: Option<&str>, place: &str) -> SearchScan {
             let deep = deep || scope == Some(place);
@@ -256,6 +288,34 @@ pub(crate) fn messages(core: &mut Core, mut it: SearchLinked, title: &str, group
 mod history_tests {
     use super::*;
     use crate::json::Json;
+
+    #[test]
+    fn palette_place_recordings() {
+        let mut rows = include_str!("../../vectors/palette_places_v1.txt").lines();
+        for i in 0..256 {
+            let linked = i & 8 != 0;
+            let row = PaletteDestination {
+                name:"id".into(), title:"title".into(), conversation:(i&1!=0).then_some(7), kept:i&128!=0,
+                room:None, me:String::new(), seed:String::new(), network:linked.then(||"example".into()),
+                service_name:linked.then(||"Example".into()), account:if i&16!=0 {""}else{"x"}.into(),
+                group:(i&2!=0).then(||"group".into()), group_chat:false, chat:None,
+                people:vec![SearchPerson{address:if i&4!=0 {"@abc"}else{"123"}.into(),name:"Name".into()}],
+                section:Some("work".into()), section_label:"Work".into(), read_to:0, unread:false, blocked:i&32!=0,
+                service:i&64!=0, aside:false,
+            };
+            let got = palette_destination(row);
+            assert_eq!(format!("{} {} {}",got.network,got.is_apart,got.chat.is_some()),rows.next().unwrap());
+            assert_eq!(got.tag.unwrap().id,"auto:work");
+        }
+        for n in 0..32 {
+            let shown = palette_visible(n&1!=0,n&2!=0,n&4!=0,n&8!=0,n&16!=0);
+            assert_eq!(shown.to_string(),rows.next().unwrap());
+        }
+        for n in 0..8 {
+            assert_eq!(palette_follow(n&1!=0,n&2!=0,n&4!=0).to_string(),rows.next().unwrap());
+        }
+        assert!(rows.next().is_none());
+    }
 
     fn recorded() -> Json {
         Json::read(include_str!("../../vectors/search_history_v1.json")).unwrap()

@@ -2,7 +2,8 @@
 use super::business::gm_business;
 use super::messages::gm_content;
 use super::threads::{GmNumber, gm_number, gm_people_key, gm_placeholder, normalized};
-use crate::json::Json;
+use crate::json::{Json, Map};
+use crate::linked::said;
 use crate::linked::{flag, whole, word};
 use crate::{calls, json, names, wire};
 use std::cmp::Reverse;
@@ -74,6 +75,53 @@ fn newest(rows: &mut [Json]) {
 }
 
 wire! {
+    pub struct GmRcs {
+        pub web_paired: bool,
+        pub web_connected: bool,
+        pub set_up: bool,
+        pub rcs_on: bool,
+        pub phone: String,
+    }
+
+    pub struct GmDesktopSession {
+        pub restarts: i32,
+        pub paired: bool,
+        pub connected: bool,
+        pub inactive: bool,
+        pub qr: Option<String>,
+        pub emoji: Option<String>,
+        pub problem: Option<String>,
+    }
+    pub struct GmDesktopLine {
+        pub id: Option<i64>,
+        pub error: Option<String>,
+        pub answer: Option<String>,
+        pub session: GmDesktopSession,
+        pub clear: bool,
+        pub conversation: Option<String>,
+        pub data: Option<String>,
+        pub message: Option<String>,
+        pub changed: bool,
+        pub refresh: bool,
+        pub watch: bool,
+    }
+    pub struct GmTimeouts {
+        pub stop: u32,
+        pub ask: u32,
+    }
+    pub struct GmRetry {
+        pub restarts: i32,
+        pub delay: i32,
+    }
+    pub struct GmSidecar {
+        pub fetched: bool,
+        pub spawn: bool,
+    }
+    pub struct GmDesktopSource {
+        pub key: String,
+        pub id: Option<String>,
+        pub group: bool,
+    }
     pub struct GmMediaHandle {
         pub id:i64,
         pub media:String,
@@ -158,8 +206,74 @@ fn messages(conversation: &str, items: &str, source: bool) -> Option<GmDesktopRo
     Some(GmDesktopRows { rows: Json::List(rows).to_string(), handles })
 }
 
+fn desktop_line(line: &str, mut session: GmDesktopSession) -> Option<GmDesktopLine> {
+    let action = super::incoming(line, false)?;
+    if flag(action.get("reset")) {
+        session.restarts = 0
+    }
+    let update = |key: &str, previous: Option<String>| match action.get(key) {
+        None => previous,
+        Some(value) => value.text().map(|text| text.into_owned()),
+    };
+    session.qr = update("qr", session.qr);
+    session.emoji = update("emoji", session.emoji);
+    session.problem = update("problem", session.problem);
+    session.paired = action.get("paired").and_then(Json::bool).unwrap_or(session.paired);
+    session.connected = action.get("connected").and_then(Json::bool).unwrap_or(session.connected);
+    session.inactive = action.get("inactive").and_then(Json::bool).unwrap_or(session.inactive);
+    let data = action.get("data");
+    Some(GmDesktopLine {
+        id: whole(action.get("id")),
+        error: action.get_text("error"),
+        answer: action.get("ok").map(Json::to_string),
+        session,
+        clear: flag(action.get("clear")),
+        conversation: data.filter(|_| action.get_str("ev") == Some("conversation")).and_then(|v| v.get("id")).map(said),
+        message: data.filter(|_| action.get_str("ev") == Some("message")).and_then(|v| v.get("conv")).map(said),
+        data: data.map(Json::to_string),
+        changed: flag(action.get("changed")),
+        refresh: flag(action.get("refresh")),
+        watch: flag(action.get("watch")),
+    })
+}
+
 calls! {
     now {
+        pub fn gm_timeouts() -> GmTimeouts {GmTimeouts {stop:3,ask:70}}
+        /// A missing binary is retried only for an existing restart chain.
+        pub fn gm_retry(restarts:i32,missing:bool,current:bool) -> Option<GmRetry> {
+            if missing && (restarts==0 || !current) {return None}
+            Some(GmRetry {restarts:restarts.saturating_add(1),delay:super::restart_ms(restarts)})
+        }
+        /// Download only for an existing session or an explicit pairing. A
+        /// previously downloaded helper must be checked on every restart.
+        pub fn gm_sidecar(binary: bool, fetched: bool, saved: bool, requested: bool) -> GmSidecar {
+            let fetched=fetched || (!binary && (saved || requested));
+            GmSidecar{fetched,spawn:binary || fetched}
+        }
+        pub fn gm_desktop_line(line:&str, session:GmDesktopSession) -> Option<GmDesktopLine> {
+            desktop_line(line,session)
+        }
+        /// Conversation ids are keys. A later duplicate replaces the value at
+        /// the original position. An invalid row fails the whole refresh.
+        pub fn gm_desktop_chats(reply:&str) -> Option<String> {
+            let answer=Json::read(reply)?;
+            let mut chats=Map::default();
+            if let Some(items)=answer.get("items").filter(|v|!v.is_null()) {
+                for chat in items.list()? {
+                    chat.map()?;
+                    let id=said(chat.get("id").unwrap_or(&Json::Null));
+                    chats.set(&id,chat.clone());
+                }
+            }
+            Some(Json::Map(chats).to_string())
+        }
+        pub fn gm_desktop_send_group(thread:i64,selected:&str,current:Option<&str>,chats:Vec<GmDesktopSource>,paired:bool,connected:bool,inactive:bool) -> Option<String> {
+            let sources=chats.into_iter().map(|chat|super::threads::GmSource {
+                group:chat.group && chat.id.as_ref()==Some(&chat.key),conversation:chat.key,
+            }).collect();
+            super::threads::gm_desktop_group(thread,selected,current,sources,paired,connected,inactive)
+        }
         /// The key for comparing a conversation to a phone thread. Own addresses are left out.
         pub fn gm_conversation_key(conversation: &str) -> Option<String> {
             Some(key(&Json::read(conversation)?))
@@ -251,8 +365,87 @@ calls! {
         /// The RCS state returned to a linked desktop. Only a paired web session carries the phone's RCS here.
         pub fn gm_rcs_state(web:&str, setup:bool, chosen:bool) -> String {
             let status=Json::read(web).unwrap_or_default();
-            json!({"webPaired":flag(status.get("paired")),"webConnected":flag(status.get("connected")),
-                "setUp":setup,"rcsOn":chosen,"phone":status.get_str("phone").unwrap_or_default()}).to_string()
+            gm_rcs_record(GmRcs {
+                web_paired:flag(status.get("paired")),web_connected:flag(status.get("connected")),
+                set_up:setup,rcs_on:chosen,phone:status.get_str("phone").unwrap_or_default().to_owned(),
+            })
         }
+        pub fn gm_rcs_record(status:GmRcs) -> String {
+            json!({"webPaired":status.web_paired,"webConnected":status.web_connected,
+                "setUp":status.set_up,"rcsOn":status.rcs_on,"phone":status.phone}).to_string()
+        }
+        pub fn gm_rcs_reply(reply:&str) -> GmRcs {
+            let status=Json::read(reply).unwrap_or_default();
+            GmRcs {
+                web_paired:flag(status.get("webPaired")),web_connected:flag(status.get("webConnected")),
+                set_up:flag(status.get("setUp")),rcs_on:flag(status.get("rcsOn")),
+                phone:status.get_str("phone").unwrap_or_default().to_owned(),
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod desktop_tests {
+    use super::*;
+
+    #[test]
+    fn desktop_helper_events_update_only_the_fields_they_name() {
+        let session = GmDesktopSession {
+            restarts: 4,
+            paired: false,
+            connected: false,
+            inactive: false,
+            qr: Some("q".into()),
+            emoji: Some("e".into()),
+            problem: Some("p".into()),
+        };
+        let ready = gm_desktop_line(r#"{"ev":"ready"}"#, session).unwrap();
+        assert!(ready.refresh && ready.session.restarts == 0 && ready.session.qr.as_deref() == Some("q"));
+        let paired = gm_desktop_line(r#"{"ev":"paired"}"#, ready.session).unwrap();
+        assert!(
+            paired.watch
+                && paired.session.paired
+                && paired.session.qr.is_none()
+                && paired.session.problem.is_none()
+                && paired.session.emoji.is_none()
+        );
+        let inactive = gm_desktop_line(r#"{"ev":"inactive"}"#, paired.session).unwrap();
+        assert!(inactive.changed && inactive.session.inactive);
+        let connected = gm_desktop_line(r#"{"ev":"connected"}"#, inactive.session).unwrap();
+        assert!(connected.session.connected && connected.session.inactive && connected.refresh);
+        let removed = gm_desktop_line(r#"{"ev":"unpaired","why":"offline"}"#, connected.session).unwrap();
+        assert!(removed.clear && removed.changed && !removed.session.paired && !removed.session.connected && removed.session.inactive);
+        assert_eq!(removed.session.problem.as_deref(), Some("offline"));
+        let reply = gm_desktop_line(r#"{"id":4,"ok":{"items":[]}}"#, removed.session).unwrap();
+        assert_eq!(reply.answer.as_deref(), Some(r#"{"items":[]}"#));
+        let message = gm_desktop_line(r#"{"ev":"message","data":{"conv":"c"}}"#, reply.session).unwrap();
+        assert_eq!(message.message.as_deref(), Some("c"));
+        assert!(message.changed && message.conversation.is_none());
+    }
+
+    #[test]
+    fn sidecar_stop_and_retry() {
+        assert_eq!(gm_timeouts(), GmTimeouts { stop: 3, ask: 70 });
+        assert!(gm_retry(0, true, true).is_none());
+        assert!(gm_retry(3, true, false).is_none());
+        assert_eq!(gm_retry(1, true, true).unwrap(), GmRetry { restarts: 2, delay: 2000 });
+        assert_eq!(gm_retry(0, false, true).unwrap().delay, 1000);
+        assert_eq!(gm_retry(7, false, true).unwrap().delay, 60_000);
+    }
+
+    #[test]
+    fn startup_and_conversation_replacement() {
+        assert_eq!(gm_sidecar(true, false, false, false), GmSidecar { fetched: false, spawn: true });
+        assert_eq!(gm_sidecar(false, false, false, false), GmSidecar { fetched: false, spawn: false });
+        assert!(gm_sidecar(false, false, true, false).fetched);
+        assert!(gm_sidecar(false, false, false, true).fetched);
+        assert!(gm_sidecar(true, true, false, false).fetched);
+        let chats = gm_desktop_chats(r#"{"items":[{"id":"1","time":2},{"id":"2","time":3},{"id":"1","time":5},{}]}"#).unwrap();
+        assert_eq!(chats, r#"{"1":{"id":"1","time":5},"2":{"id":"2","time":3},"null":{}}"#);
+        assert!(gm_desktop_chats(r#"{"items":[false]}"#).is_none());
+        let source = GmDesktopSource { key: "group".into(), id: Some("wrong".into()), group: true };
+        let thread = gm_number(GmNumber::Desktop, "group", None);
+        assert!(gm_desktop_send_group(thread, "desktop:group", Some("group"), vec![source], true, true, false).is_none());
     }
 }

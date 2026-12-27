@@ -3,6 +3,13 @@ use crate::json::Json;
 use crate::text::units;
 use crate::{calls, wire};
 wire! {
+    pub struct ProfilePeak {
+        pub cpu:Option<i64>,pub memory:Option<i64>,pub peak_cpu:Option<i64>,pub peak_memory:Option<i64>,
+    }
+    pub struct ProfileCpus {
+        pub average:Option<i64>,pub during:Option<i64>,pub outside:Option<i64>,
+    }
+    pub struct ProfileCounts {pub count:i64,pub total:i64,pub longest:i64,pub empty:i64}
     pub struct ProfileBeat {pub lag:i64,pub stall:bool,pub sample:bool}
     pub struct ProfileInterval {
         pub now:i64,pub accounted:i64,pub active:bool,pub cpu:Option<i64>,pub before:Option<i64>,pub during:Option<i64>,
@@ -14,7 +21,7 @@ fn field(row: &Json, i: usize) -> i64 {
     row.list().and_then(|r| r.get(i)).and_then(Json::int).unwrap_or_default()
 }
 fn score(row: &Json) -> i64 {
-    field(row, 4).saturating_add(field(row, 5).saturating_mul(100)).saturating_add(field(row, 2))
+    profile_sample_score(field(row, 4), field(row, 5), Some(field(row, 2)))
 }
 fn encode(fields: &Json) -> String {
     let mut out = String::from("{\n");
@@ -42,6 +49,34 @@ calls! {
         pub fn profile_cpu(after:Option<i64>,before:Option<i64>,ms:i64)->Option<i64>{
             let delta=after?.checked_sub(before?)?;
             (ms>0&&delta>=0).then(||(delta as f64/(10.0*ms as f64)).round() as i64)
+        }
+        pub fn profile_sample_score(lag:i64,slow:i64,cpu:Option<i64>)->i64 {
+            lag.saturating_add(slow.saturating_mul(100)).saturating_add(cpu.unwrap_or_default())
+        }
+        pub fn profile_memory(bytes:Option<i64>)->Option<i64>{
+            bytes.map(|value| (value as f64 / 1048576.0).round() as i64)
+        }
+        /// Very short final intervals contribute to the mean, never the CPU peak.
+        pub fn profile_peak(after:Option<i64>,before:Option<i64>,ms:i64,bytes:Option<i64>,peak_cpu:Option<i64>,peak_memory:Option<i64>)->ProfilePeak{
+            let cpu=profile_cpu(after,before,ms);
+            let memory=profile_memory(bytes);
+            let peak_cpu=cpu.filter(|_| ms>=100).map(|n|n.max(peak_cpu.unwrap_or_default())).or(peak_cpu);
+            let peak_memory=memory.map(|n|n.max(peak_memory.unwrap_or_default())).or(peak_memory);
+            ProfilePeak{cpu,memory,peak_cpu,peak_memory}
+        }
+        /// A partial or missing summary counter cannot be subtracted from the whole process.
+        pub fn profile_cpus(after:Option<i64>,before:Option<i64>,ms:i64,busy:i64,during:Option<i64>)->ProfileCpus {
+            let other=ms.saturating_sub(busy);
+            let base=before.zip(during).map(|(a,b)|a.wrapping_add(b));
+            ProfileCpus{
+                average:profile_cpu(after,before,ms),
+                during:if busy<100{None}else{profile_cpu(during,Some(0),busy)},
+                outside:if other<100{None}else{profile_cpu(after,base,other)},
+            }
+        }
+        pub fn profile_counts(prior:ProfileCounts,ms:i64,failed:bool)->ProfileCounts{
+            ProfileCounts{count:prior.count.saturating_add(1),total:prior.total.saturating_add(ms),
+                longest:prior.longest.max(ms),empty:prior.empty.saturating_add(i64::from(failed))}
         }
         /// Keep the area, never the path a person opened.
         pub fn profile_area(screen:&str)->String{area(screen).into()}
@@ -112,6 +147,26 @@ pub(super) fn bounded(mut fields: Json, mut rows: Vec<Json>, limit: u32) -> Stri
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn recorded_cpu_intervals_and_memory_rounding() {
+        let data = Json::read(include_str!("../../vectors/profile_sample_v3.json")).unwrap();
+        for (i, row) in data.get("rows").unwrap().list().unwrap().iter().enumerate() {
+            let [used, during, work, outside, inside] = row.list().unwrap() else { panic!() };
+            let work = work.int().unwrap();
+            let split = profile_cpus(used.int(), Some(1000), 200, work, during.int());
+            assert_eq!(split.during, inside.int());
+            assert_eq!(split.outside, outside.int());
+            let peak = profile_peak(used.int(), Some(1000), work, None, Some(7), None);
+            assert_eq!(peak.peak_cpu, data.get("peaks").unwrap().list().unwrap()[i].int());
+        }
+        for row in data.get("memory").unwrap().list().unwrap() {
+            let [bytes, mib] = row.list().unwrap() else { panic!() };
+            assert_eq!(profile_memory(bytes.int()), mib.int());
+        }
+        let prior = ProfileCounts { count: 2, total: 100, longest: 90, empty: 1 };
+        assert_eq!(profile_counts(prior, 110, true), ProfileCounts { count: 3, total: 210, longest: 110, empty: 2 });
+    }
+
     #[test]
     fn sample_boundaries() {
         assert_eq!(profile_slow(vec![201, 200, 100, 98], vec![100, 200]), [2, 1]);

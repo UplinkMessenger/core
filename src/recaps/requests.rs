@@ -23,6 +23,7 @@ wire! {
         pub last: u32,
         /// How much of a message to show where it spans several requests, in UTF-16.
         pub letters: u32,
+        pub offset: u32,
         pub text: String,
         pub worth: bool,
     }
@@ -71,6 +72,11 @@ calls! {
             }).collect()
         }
         /// The whole week is split in one pass. The device recognizes its translated attachment labels.
+        pub fn recap_week_inputs(lines: Vec<RecapSource>, media: Vec<&str>)->Vec<RecapBatch>{
+            let labels:std::collections::HashSet<_>=media.into_iter().collect();
+            let files=lines.iter().map(|it|labels.contains(units::trim(it.text))).collect();
+            recap_week(lines,files)
+        }
         pub fn recap_week(lines: Vec<RecapSource>, files: Vec<bool>) -> Vec<RecapBatch> {
             if lines.len() != files.len() {
                 return Vec::new();
@@ -78,8 +84,16 @@ calls! {
             let said: Vec<_> = lines.iter().zip(files).map(|(it, file)| asked::Line {
                 who: it.who, mine: it.mine, text: it.text, file,
             }).collect();
-            asked::week(&said).into_iter().map(|it| RecapBatch {
-                first: it.first as u32, last: it.last as u32, letters: it.letters, text: it.text, worth: it.worth,
+            let mut previous=None;
+            let mut offset=0;
+            asked::week(&said).into_iter().map(|it| {
+                if previous!=Some(it.first) { offset=0; }
+                let batch=RecapBatch {
+                    first: it.first as u32, last: it.last as u32, letters: it.letters, offset, text: it.text, worth: it.worth,
+                };
+                previous=Some(it.first);
+                offset+=it.letters;
+                batch
             }).collect()
         }
     }
@@ -96,7 +110,13 @@ mod tests {
     #[test]
     fn week_tracks_source_offsets_even_when_spaces_are_tidied() {
         let text = "🎨   a\n".repeat(850);
-        let batches = recap_week(vec![message(&text), message("Picture")], vec![false, true]);
+        let batches = recap_week_inputs(vec![message(&text), message("Picture")], vec!["Picture", "Image"]);
+        assert_eq!(batches, recap_week(vec![message(&text), message("Picture")], vec![false, true]));
+        let mut cursor=0;
+        for piece in &batches {
+            assert_eq!(piece.offset, if piece.letters==0 {0} else {cursor});
+            cursor+=piece.letters;
+        }
         let (last, pieces) = batches.split_last().unwrap();
         assert!(pieces.len() > 1);
         assert_eq!((last.first, last.last, last.letters, last.worth), (1, 1, 0, false));

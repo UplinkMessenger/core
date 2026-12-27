@@ -1,11 +1,38 @@
 //! Device views of the account's portable records. The body of a connection or
 //! workspace comes from portable.rs, exactly as it does for the account merge.
-use super::portable::{connection, hidden_name, of_chat, workspace};
-use crate::account::carried::{CarriedConnection, CarriedDraft};
+use super::portable::{Topic, connection, hidden_name, of_chat, workspace};
+use crate::account::carried::{CarriedConnection, CarriedDraft, CarriedNow};
 use crate::text::units;
 use crate::{calls, wire};
+use std::collections::HashSet;
 
 wire! {
+    /// Compare a row without transferring SMS contents for a cache check.
+    pub struct PluginTagChange {
+        pub thread: i64,
+        pub waiting: bool,
+        pub previous: Option<i64>,
+        pub at: i64,
+        pub same_contact: bool,
+        pub same_words: bool,
+    }
+    pub struct PluginTagSlice {
+        pub schedule: bool,
+        pub changed: bool,
+        pub notify: bool,
+    }
+    pub struct PortableFeed {
+        pub wake: bool,
+        pub clear: bool,
+    }
+    pub struct PortableAccount {
+        pub touch: bool,
+        pub clear: bool,
+    }
+    pub struct PortableProvider {
+        pub soon: bool,
+        pub state: String,
+    }
     pub struct PortableWorkspace {
         pub id: String,
         pub label: String,
@@ -94,6 +121,24 @@ fn rows(connections: &[CarriedConnection], services: &[PortableService], matches
 
 calls! {
     now {
+        /// Only the current account may remove reminders mirrored from another device.
+        pub fn plugin_portable_feed(owner: &str, previous: Option<CarriedNow>, current: CarriedNow) -> PortableFeed {
+            let carried = previous.is_some_and(|it| !it.on.is_empty());
+            PortableFeed {
+                wake: !carried && !current.on.is_empty(),
+                clear: current.account == owner && !current.on.contains(&(Topic::Reminders as i64)),
+            }
+        }
+        pub fn plugin_portable_account(owner: &str, account: &str) -> PortableAccount {
+            PortableAccount { touch: account == owner, clear: account != owner && !owner.is_empty() }
+        }
+        pub fn plugin_portable_on(owner: &str, current: Option<CarriedNow>, slot: i64) -> bool {
+            !owner.is_empty() && current.is_some_and(|it| it.account == owner && it.on.contains(&slot))
+        }
+        /// Decide which providers to ask before the host reads any user ids or workspaces.
+        pub fn plugin_portable_providers(providers: Vec<PortableProvider>) -> Vec<u32> {
+            providers.iter().enumerate().filter_map(|(i, p)| (!p.soon && p.state == "ready").then_some(i as u32)).collect()
+        }
         pub fn plugin_setting_value(value: Option<String>, allowed: Vec<String>) -> Option<String> {
             value.filter(|v| allowed.contains(v))
         }
@@ -133,6 +178,26 @@ calls! {
             let prefix = of_chat(account, chat);
             drafts.iter().enumerate().filter_map(|(i, d)| (d.id.starts_with(&prefix) && d.until > at).then_some(i as u32)).collect()
         }
+        /// No work for a repeat. On the initial bind only queued rows need
+        /// attention, while changing switches invalidates every held answer.
+        pub fn plugin_tag_refresh(previous: Option<&str>, current: &str) -> Option<bool> {
+            (previous != Some(current)).then_some(previous.is_some())
+        }
+        /// Rows arrive newest first. Once an update is queued, another row
+        /// for the same thread in this delivery must replace that request.
+        pub fn plugin_tag_reuse(rows: Vec<PluginTagChange>) -> Vec<bool> {
+            let mut queued = HashSet::new();
+            rows.into_iter().map(|row| {
+                let reuse = !row.waiting && row.previous == Some(row.at) && row.same_contact && row.same_words && !queued.contains(&row.thread);
+                if !reuse { queued.insert(row.thread); }
+                reuse
+            }).collect()
+        }
+        /// The first slice is drawn by its caller. Later slices notify only
+        /// when the answers changed.
+        pub fn plugin_tag_slice(waiting: bool, changed: bool, now: bool) -> PluginTagSlice {
+            PluginTagSlice { schedule: waiting, changed, notify: changed && !now }
+        }
         pub fn plugin_tag_batch(now: bool, done: i64, initial: i64, elapsed: i64, slice: i64) -> u32 {
             if done >= if now { initial } else { 1 } && elapsed >= slice {
                 0
@@ -149,6 +214,55 @@ calls! {
 mod tests {
     use super::*;
     use crate::json::Json;
+
+    #[test]
+    fn tag_updates_and_between_frame_notifications_match_the_list() {
+        let data = Json::read(include_str!("../../vectors/plugin_host_v3.json")).unwrap();
+        for row in data.get("switches").unwrap().list().unwrap() {
+            let [previous, expected] = row.list().unwrap() else { panic!() };
+            assert_eq!(plugin_tag_refresh(previous.str(), "same"), expected.bool());
+        }
+        for (i, row) in data.get("completed").unwrap().list().unwrap().iter().enumerate() {
+            let got = plugin_tag_slice(i & 4 != 0, i & 1 != 0, i & 2 != 0);
+            assert_eq!(Json::from(vec![got.schedule, got.changed, got.notify]), *row);
+        }
+        for (i, row) in data.get("reuse").unwrap().list().unwrap().iter().enumerate() {
+            let held =
+                PluginTagChange { thread: 1, waiting: i & 16 != 0, previous: (i & 1 != 0).then_some(5), at: 5, same_contact: true, same_words: true };
+            let first = PluginTagChange { at: if i & 2 != 0 { 5 } else { 9 }, same_contact: i & 4 != 0, same_words: i & 8 != 0, ..held.clone() };
+            let other = PluginTagChange { thread: 2, waiting: false, ..held.clone() };
+            assert_eq!(Json::from(plugin_tag_reuse(vec![first, held, other])), *row);
+        }
+    }
+
+    #[test]
+    fn portable_feed_is_scoped_to_the_local_account() {
+        let data = Json::read(include_str!("../../vectors/plugin_carry_v3.json")).unwrap();
+        let mut feeds = data.get("feeds").unwrap().list().unwrap().iter();
+        let mut changes = data.get("change").unwrap().list().unwrap().iter();
+        for owner in ["", "a", "b"] {
+            for account in ["", "a", "b"] {
+                let change = plugin_portable_account(owner, account);
+                assert_eq!(&Json::from(vec![change.touch, change.clear]), changes.next().unwrap());
+                let now = |on| CarriedNow { account: account.into(), on, pending: false, not: None, mending: false, mended: None };
+                for carried in [false, true] {
+                    for on in [vec![], vec![1], vec![2], vec![1, 2]] {
+                        let current = now(on);
+                        let feed = plugin_portable_feed(owner, carried.then(|| now(vec![0])), current.clone());
+                        let enabled = plugin_portable_on(owner, Some(current), 1);
+                        assert_eq!(&Json::from(vec![feed.wake, feed.clear, enabled]), feeds.next().unwrap());
+                    }
+                }
+            }
+        }
+        let providers = [false, true]
+            .into_iter()
+            .flat_map(|soon| ["ready", "unavailable", "starting"].map(|state| PortableProvider { soon, state: state.into() }));
+        let actual = plugin_portable_providers(providers.collect());
+        for (i, ready) in data.get("ready").unwrap().list().unwrap().iter().enumerate() {
+            assert_eq!(Some(actual.contains(&(i as u32))), ready.bool());
+        }
+    }
 
     #[test]
     fn displayed_connections_replay() {

@@ -1,12 +1,49 @@
 //! Desktop requests that depend on a phone capability. The same fallback is used for
 //! a missing feature and a lost connection only when callers accept the same answer.
-use crate::{calls, wire};
+use super::texts::PairIndex;
+use crate::json::Json;
+use crate::linked::{said, whole, word};
+use crate::{calls, names, wire};
+use std::collections::HashSet;
+
+names! {
+    pub enum PairListFetch { Cache, Page, All, Refresh }
+    pub enum PairUpdateTask { Skip, Check, Restart }
+}
 
 wire! {
+    pub struct PairListPlan {
+        pub fetch: PairListFetch,
+        pub paged: bool,
+        pub loaded: bool,
+        pub archived: bool,
+        pub offset: i64,
+    }
+    pub struct PairUpdateView {
+        pub phase: String,
+        pub progress: Option<f64>,
+        pub can_install: bool,
+    }
+    pub struct PairAccountView {
+        pub address: String,
+        pub username: String,
+        pub same: bool,
+    }
+    pub struct PairThreadGroup {
+        pub own: bool,
+        pub threads: Vec<i64>,
+    }
+    pub struct PairPhoneEdit {
+        pub method: String,
+        pub batch: bool,
+        pub refresh: bool,
+        pub answer: bool,
+    }
     pub struct PairService {
         pub method: String,
         pub timeout: u32,
         pub operation: Option<String>,
+        pub no_args: bool,
         pub disabled: bool,
         pub unsupported: Option<String>,
         pub offline: Option<String>,
@@ -16,6 +53,93 @@ wire! {
 
 calls! {
     now {
+        /// Older phones with no capability list advertise nothing. Ignore
+        /// reordering and duplicate entries without losing first-seen order.
+        pub fn pair_capabilities(previous:Vec<&str>,reply:&str) -> Option<Vec<String>> {
+            let response=Json::read(reply).unwrap_or_default();
+            let mut seen=HashSet::new();
+            let caps:Vec<_>=response.list().unwrap_or_default().iter().map(said).filter(|c|seen.insert(c.clone())).collect();
+            (caps.len()!=previous.len() || previous.iter().any(|c|!seen.contains(*c))).then_some(caps)
+        }
+        pub fn pair_changed_thread(event:&str,thread:&str) -> Option<i64> {
+            (event=="changed").then(||whole(Json::read(thread).as_ref()).unwrap_or(-1))
+        }
+        pub fn pair_save_reads(previous:Option<&str>,record:&str) -> bool {
+            previous.unwrap_or("{}")!=record
+        }
+        /// Local pages expose all cached rows so the caller can merge them with other accounts.
+        pub fn pair_list_plan(index: PairIndex, method: &str, local_only: bool, online: bool, archived: bool, offset: Option<i64>) -> PairListPlan {
+            use PairListFetch::*;
+            let paged = method == "conversationsPage";
+            let local = paged && local_only;
+            let fetch = if local { Cache } else if !index.whole {
+                if paged { Page } else { All }
+            } else if !index.current && online { Refresh } else { Cache };
+            let filter = paged && !local;
+            PairListPlan { fetch, paged, loaded:index.loaded, archived:filter && archived, offset: if filter { offset.unwrap_or_default() } else { 0 } }
+        }
+        pub fn pair_update_view(phase: &str, progress: f64) -> PairUpdateView {
+            PairUpdateView {
+                phase: match phase {"manual"=>"available","restarting"=>"installing",other=>other}.into(),
+                progress: (phase=="downloading").then_some(progress), can_install:phase!="manual",
+            }
+        }
+        pub fn pair_update_task(method: &str, phase: &str, install: bool, elapsed_micros: i64) -> PairUpdateTask {
+            use PairUpdateTask::*;
+            match method {
+                "updateInstall"=>Restart,
+                "updateCheck" if install && phase=="ready"=>Restart,
+                "updateCheck"=>Check,
+                "updateBackground" | "updatePage" if elapsed_micros >= 300_000_000 =>Check,
+                _=>Skip,
+            }
+        }
+        pub fn pair_phone_edit(method: &str) -> Option<PairPhoneEdit> {
+            let (refresh,answer) = match method {
+                "deleteMessage"|"editMessage"|"setBlocked"|"e2eOff"|"e2eVerify"|"e2ePlainSeen"|"deleteThread"=>(true,false),
+                "deleteThreads"|"resendMms"|"e2eOffer"=>(true,true),
+                "threadFlag"|"threadName"|"archive"=>(false,false),
+                "threadFor"|"searchContacts"=>(false,true),
+                _=>return None,
+            };
+            let batch=method=="deleteThread";
+            Some(PairPhoneEdit {method:if batch {"deleteThreads"} else {method}.into(),batch,refresh,answer})
+        }
+        pub fn pair_desktop_answer(method: &str) -> Option<String> {
+            Some(match method {
+                "status"=>r#"{"isDefault":true,"contacts":true,"notifications":true,"phone":true}"#,
+                "arriving"=>"{}",
+                "perfOn"|"keyboardHere"|"ghostPeers"|"deskUnrestricted"=>"false",
+                "deskList"=>"[]",
+                "deskState"=>r#"{"phase":"none"}"#,
+                "openRequest"|"systemPalette"|"e2eMine"|"setAutoUpdate"=>"null",
+                _=>return None,
+            }.into())
+        }
+        pub fn pair_account_view(reply: &str, own_id: Option<&str>, own_address: Option<&str>) -> PairAccountView {
+            let row=Json::read(reply).unwrap_or_default();
+            let me=row.get("me");
+            let account=row.get("account");
+            let id=word(me.and_then(|v|v.get("id")));
+            let address=word(account.and_then(|v|v.get("a")));
+            let mut username=word(account.and_then(|v|v.get("u")));
+            if username.is_empty() {username=word(me.and_then(|v|v.get("u")))}
+            let same=(!id.is_empty() && Some(id.as_str())==own_id) || (!address.is_empty() && Some(address.as_str())==own_address);
+            PairAccountView {address,username,same}
+        }
+        pub fn pair_account_due(busy: bool, online: bool, caps: Vec<&str>) -> bool {
+            !busy && online && caps.contains(&"handover")
+        }
+        pub fn pair_own_page(offset: Option<i64>) -> bool {
+            offset.unwrap_or_default()==0
+        }
+        /// Each owner sees its original order, including any duplicate ids.
+        pub fn pair_delete_groups(threads: Vec<i64>, local: Vec<i64>) -> Vec<PairThreadGroup> {
+            let local:std::collections::HashSet<_>=local.into_iter().collect();
+            let (mine,theirs):(Vec<_>,Vec<_>)=threads.into_iter().partition(|id|local.contains(id));
+            [(true,mine),(false,theirs)].into_iter().filter(|(_,ids)|!ids.is_empty())
+                .map(|(own,threads)|PairThreadGroup{own,threads}).collect()
+        }
         pub fn pair_service(method: &str, caps: Vec<&str>) -> Option<PairService> {
             let operation = match method {
                 "translate" => Some("text"),
@@ -51,7 +175,7 @@ calls! {
                 _ => None,
             };
             Some(PairService {
-                method:capability.into(), timeout, operation:operation.map(str::to_owned),
+                method:capability.into(), timeout, operation:operation.map(str::to_owned), no_args:method=="ownNumber",
                 disabled:!caps.contains(&capability), unsupported:unsupported.map(str::to_owned),
                 offline:offline.map(str::to_owned), failed:failed.map(str::to_owned),
             })
@@ -71,6 +195,63 @@ calls! {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn older_capabilities_and_read_events() {
+        let change = |reply| pair_capabilities(vec!["a", "b"], reply);
+        assert_eq!(change("null"), Some(vec![]));
+        assert!(change(r#"["b","a","a"]"#).is_none());
+        assert_eq!(change(r#"["a",null,1,1]"#).unwrap(), ["a", "null", "1"]);
+        assert_eq!(change(r#"["b","c"]"#).unwrap(), ["b", "c"]);
+        assert_eq!(pair_changed_thread("other", "1"), None);
+        assert_eq!(pair_changed_thread("changed", "null"), Some(-1));
+        assert_eq!(pair_changed_thread("changed", "1.5"), Some(1));
+        assert!(!pair_save_reads(None, "{}"));
+        assert!(pair_save_reads(Some(r#"{"x":2}"#), "{}"));
+    }
+
+    #[test]
+    fn desktop_pages_and_update_schedule() {
+        let plan = |paged, local, whole| {
+            pair_list_plan(
+                PairIndex { loaded: false, whole, current: false, archived: 0 },
+                if paged { "conversationsPage" } else { "conversations" },
+                local,
+                true,
+                true,
+                Some(4),
+            )
+        };
+        assert_eq!(plan(true, true, false), PairListPlan { fetch: PairListFetch::Cache, paged: true, loaded: false, archived: false, offset: 0 });
+        assert_eq!(plan(true, false, false).fetch, PairListFetch::Page);
+        assert_eq!(plan(false, true, false).fetch, PairListFetch::All);
+        let p = plan(true, false, true);
+        assert!(p.fetch == PairListFetch::Refresh && p.archived && p.offset == 4);
+        assert_eq!(pair_update_view("manual", 0.5), PairUpdateView { phase: "available".into(), progress: None, can_install: false });
+        assert_eq!(pair_update_view("restarting", 0.5).phase, "installing");
+        assert_eq!(pair_update_view("downloading", 0.5).progress, Some(0.5));
+        assert_eq!(pair_update_task("updateCheck", "ready", true, 0), PairUpdateTask::Restart);
+        assert_eq!(pair_update_task("updatePage", "ready", true, 299_999_999), PairUpdateTask::Skip);
+        assert_eq!(pair_update_task("updateBackground", "ready", true, 300_000_000), PairUpdateTask::Check);
+    }
+
+    #[test]
+    fn phone_edits_and_own_accounts() {
+        let delete = pair_phone_edit("deleteThread").unwrap();
+        assert!(delete.batch && delete.refresh && !delete.answer && delete.method == "deleteThreads");
+        assert!(pair_phone_edit("deleteThreads").unwrap().answer);
+        assert!(pair_phone_edit("identityExport").is_none());
+        assert_eq!(pair_desktop_answer("e2eMine").as_deref(), Some("null"));
+        assert_eq!(
+            pair_delete_groups(vec![4, 2, 1, 4], vec![2, 4]),
+            [PairThreadGroup { own: true, threads: vec![4, 2, 4] }, PairThreadGroup { own: false, threads: vec![1] }]
+        );
+        let a = pair_account_view(r#"{"me":{"id":"123","u":"u"},"account":{"a":"X","u":""}}"#, Some("123"), Some("Y"));
+        assert!(a.same && a.username == "u" && a.address == "X");
+        let b = pair_account_view(r#"{"me":{"u":"u"},"account":{"a":"Y","u":"v"}}"#, None, Some("Y"));
+        assert!(b.same && b.username == "v");
+        assert!(!pair_account_view("null", Some(""), None).same);
+    }
 
     #[test]
     fn translation_fallbacks_and_older_phones() {

@@ -256,6 +256,7 @@ pub(super) struct Player {
 }
 
 names! {
+    pub enum StreamUse { Hold, Close, Save, Saved }
     pub enum StreamAssembly { Ready, Short, Different }
 }
 
@@ -266,6 +267,32 @@ wire! {
         pub chunk: i64,
         pub lot: i64,
         pub ahead: i64,
+    }
+    pub struct StreamDefaults {
+        pub lot: i64,
+        pub ahead: i64,
+        pub idle: u32,
+    }
+    pub struct StreamLife {
+        pub users: u32,
+        pub saves: u32,
+        pub closed: bool,
+        pub stopped: bool,
+        pub retire: bool,
+        pub shutdown: bool,
+    }
+    pub struct StreamSlice {
+        pub index: i64,
+        pub through: i64,
+        pub probe: Option<i64>,
+        pub ahead: i64,
+        pub from: i64,
+        pub until: i64,
+        pub last: bool,
+    }
+    pub struct StreamFraction {
+        pub start: f64,
+        pub end: f64,
     }
     pub struct StreamShape {
         pub chunks: i64,
@@ -292,14 +319,28 @@ wire! {
     }
     pub struct StreamCache {
         pub discard: Vec<i64>,
-        pub insert: Vec<i64>,
+        pub insert: Vec<StreamBlock>,
+    }
+    pub struct StreamBlock {
+        pub index: i64,
+        pub from: i64,
+        pub until: i64,
+        pub direct: bool,
+    }
+    pub struct StreamReadAt {
+        pub offset: i64,
+        pub length: i64,
+    }
+    pub struct StreamStored {
+        pub view: StreamProgress,
+        pub slots: Vec<StreamSlot>,
     }
     pub struct StreamProgress {
         pub bytes: i64,
         pub complete: bool,
         pub ordered: bool,
         pub missing: Option<i64>,
-        pub held: Vec<StreamSpan>,
+        pub held: Vec<StreamFraction>,
     }
     pub struct StreamSlot {
         pub chunk: u32,
@@ -342,7 +383,8 @@ impl Player {
             Some((0, end)) => *end / self.part.chunk,
             _ => 0,
         });
-        let held = held.into_iter().map(|(first, end)| StreamSpan { first, last: end - 1 }).collect();
+        let size = self.part.size as f64;
+        let held = held.into_iter().map(|(first, end)| StreamFraction { start: first as f64 / size, end: end as f64 / size }).collect();
         StreamProgress { bytes: self.part.bytes, complete, ordered: self.ordered, missing, held }
     }
 
@@ -382,9 +424,58 @@ fn ordered_chunks(part: &Partial, slots: &[u8], mut source: impl Read + Seek, mu
 
 calls! {
     now {
+        pub fn stream_defaults() -> StreamDefaults {
+            StreamDefaults { lot: 16, ahead: 8 << 20, idle: 30 }
+        }
+        pub fn stream_token() -> String {
+            crate::files::hex(&crate::crypto::random::<16>())
+        }
+        /// The last player releases the HTTP listener. A save already in progress may still need the data file.
+        pub fn stream_life(previous: Option<StreamLife>, event: StreamUse) -> StreamLife {
+            let mut state = previous.unwrap_or(StreamLife { users: 0, saves: 0, closed: false, stopped: false, retire: false, shutdown: false });
+            state.retire = false;
+            state.shutdown = false;
+            match event {
+                StreamUse::Hold => state.users = state.users.saturating_add(1),
+                StreamUse::Save => state.saves = state.saves.saturating_add(1),
+                StreamUse::Close if state.users > 0 => {
+                    state.users -= 1;
+                    state.retire = state.users == 0;
+                    state.closed |= state.retire;
+                }
+                StreamUse::Saved if state.saves > 0 => state.saves -= 1,
+                _ => return state,
+            }
+            state.stopped = state.closed && state.saves == 0;
+            state.shutdown = state.stopped && state.users == 0 && (state.retire || event == StreamUse::Saved);
+            state
+        }
+        /// The first probe reads only the first chunk. Later reads can request runs up to the final chunk.
+        pub fn stream_slice(body: StreamBody, index: i64, chunk: i64) -> StreamSlice {
+            let first = index == body.first;
+            let last = index == body.last;
+            StreamSlice {
+                index, through: if first { index } else { body.last },
+                probe: first.then_some(body.start), ahead: index.saturating_add(1),
+                from: if first { body.from } else { 0 }, until: if last { body.until } else { chunk }, last,
+            }
+        }
+        /// Once a download is assembled, the entire file belongs to the player immediately.
+        pub fn stream_whole(size: i64) -> StreamProgress {
+            let held = if size > 0 { vec![StreamFraction { start: 0.0, end: 1.0 }] } else { vec![] };
+            StreamProgress { bytes: size, complete: true, ordered: true, missing: None, held }
+        }
         pub fn stream_shape(size: i64, chunk: i64) -> Option<StreamShape> {
             let file = Partial::new(size, chunk)?;
             Some(StreamShape { chunks: file.count, index_size: file.count * 4 })
+        }
+        /// The short final chunk can occupy any physical slot.
+        pub fn stream_read_at(size: i64, chunk: i64, index: i64, slot: i32) -> Option<StreamReadAt> {
+            if slot < 0 {return None}
+            let length = stream_bytes(size,chunk,index)?;
+            let offset = i64::from(slot).checked_mul(chunk)?;
+            offset.checked_add(length)?;
+            Some(StreamReadAt {offset,length})
         }
         pub fn stream_bytes(size: i64, chunk: i64, index: i64) -> Option<i64> {
             let file = Partial::new(size, chunk)?;
@@ -441,15 +532,22 @@ calls! {
 
         /// Prefer chunks at and immediately ahead of the reader. A speculative
         /// fetch further out can fill empty slots but never displaces those bytes.
-        pub fn stream_cache(held: Vec<i64>, cursor: Option<i64>, first: i64, last: i64) -> StreamCache {
+        pub fn stream_cache(held: Vec<i64>, cursor: Option<i64>, first: i64, last: i64, size: i64, chunk: i64) -> StreamCache {
             const MOST: usize = 8;
+            let Some(file) = Partial::new(size,chunk).filter(|f| first >= 0 && first <= last && last < f.count) else {
+                return StreamCache {discard:vec![],insert:vec![]}
+            };
             let far = cursor.is_some_and(|i| first > i.saturating_add(MOST as i64));
             let budget = if far { MOST.saturating_sub(held.len()) } else { MOST };
             let start = cursor.filter(|&i| first < i && i <= last).unwrap_or(first);
             let insert: Vec<_> = (start..=last).take(budget).collect();
             let older: Vec<_> = held.into_iter().filter(|n| !insert.contains(n)).collect();
             let count = (older.len() + insert.len()).saturating_sub(MOST);
-            StreamCache { discard: older.into_iter().take(count).collect(), insert: insert.into_iter().rev().collect() }
+            let insert = insert.into_iter().rev().map(|index| {
+                let from = (index - first) * chunk;
+                StreamBlock { index, from, until: from + file.length(index), direct: first == last }
+            }).collect();
+            StreamCache { discard: older.into_iter().take(count).collect(), insert }
         }
 
         /// First satisfiable interval requested by the local player. Both ends are inclusive.
@@ -545,12 +643,13 @@ calls! {
             Some(plan)
         }
 
-        pub fn stream_stored(core: &mut Core, handle: u32, slot: i32) -> Option<StreamProgress> {
+        pub fn stream_stored(core: &mut Core, handle: u32, slot: i32) -> Option<StreamStored> {
             let p = core.files.streams.get_mut(&handle)?;
             let write = p.writing.take()?;
             if write.slot != slot || !p.part.written(&write) { return None; }
             p.ordered &= write.first == i64::from(write.slot);
-            Some(p.progress())
+            let slots = p.part.slots.range(write.first..=write.last).map(|(&i,&slot)| StreamSlot {chunk:i as u32,slot}).collect();
+            Some(StreamStored {view:p.progress(),slots})
         }
 
         pub fn stream_finished(core: &mut Core, handle: u32, number: i64) {

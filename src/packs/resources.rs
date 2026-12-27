@@ -5,6 +5,13 @@ use crate::{calls, json, json::Json, text::units, wire};
 use std::collections::HashSet;
 
 const MIB: u32 = 1024 * 1024;
+const SIDE: u32 = 1024;
+const WINDOW: &str = "dialog/background";
+const MIDDLE: &str = "button/middle";
+const PANEL: &str = "resizeable_mode/side_panel_background";
+const PAPER: &str = "chatbox/background";
+const BAND: &str = "chatbox/buttons_background_stones";
+const BUTTON: &str = "chatbox/button";
 const WANTED: &[&str] = &[
     "chatbox/button",
     "chatbox/button_hovered",
@@ -33,6 +40,21 @@ const WANTED: &[&str] = &[
 ];
 
 wire! {
+    pub struct ResourceSample {
+        pub name: String,
+        pub mean: Option<u32>,
+        pub darkest: Option<u32>,
+        pub edge: u32,
+    }
+    pub struct ResourceColours {
+        pub window: u32,
+        pub panel: u32,
+        pub parchment: u32,
+        pub band: u32,
+        pub button: u32,
+        pub line: u32,
+        pub edge: u32,
+    }
     pub struct ResourceEntry {
         pub id: String,
         pub name: String,
@@ -42,6 +64,7 @@ wire! {
     }
     pub struct ResourceLimits {
         pub wanted: Vec<String>,
+        pub samples: Vec<String>,
         pub archive: u32,
         pub picture: u32,
         pub side: u32,
@@ -159,6 +182,49 @@ fn step(mut state: ResourceState, event: &str, here: bool, pictures: bool, chose
     ResourceStep { state, action: action.into() }
 }
 
+const PARCHMENT: u32 = 0xffbebebe;
+
+fn sample(name: &str, width: u32, height: u32, rgba: &[u8]) -> Option<ResourceSample> {
+    if width == 0 || height == 0 || width > SIDE || height > SIDE || rgba.len() != (width * height * 4) as usize {
+        return None;
+    }
+    let (width, height) = (width as usize, height as usize);
+    let pixel = |x, y| {
+        let start: usize = (y * width + x) * 4;
+        &rgba[start..start + 4]
+    };
+    let colour = |r, g, b| u32::from_be_bytes([255, r, g, b]);
+    // Only the central half, excluding the frame and translucent pixels.
+    let (mut r, mut g, mut b, mut count) = (0u32, 0u32, 0u32, 0u32);
+    for y in height / 4..height - height / 4 {
+        for x in width / 4..width - width / 4 {
+            let p = pixel(x, y);
+            if p[3] >= 200 {
+                r += u32::from(p[0]);
+                g += u32::from(p[1]);
+                b += u32::from(p[2]);
+                count += 1;
+            }
+        }
+    }
+    let mean = (count != 0).then(|| colour((r / count) as u8, (g / count) as u8, (b / count) as u8));
+    let row = |x| pixel(x, height / 2);
+    let darkest = (0..width)
+        .map(row)
+        .filter(|p| p[3] >= 200)
+        .min_by_key(|p| u32::from(p[0]) + u32::from(p[1]) + u32::from(p[2]))
+        .map(|p| colour(p[0], p[1], p[2]));
+    let [_, r, g, b] = mean.unwrap_or(PARCHMENT).to_be_bytes();
+    let edge = (0..width / 4)
+        .find(|&x| {
+            let p = row(x);
+            let off = u32::from(p[0].abs_diff(r)) + u32::from(p[1].abs_diff(g)) + u32::from(p[2].abs_diff(b));
+            p[3] > 200 && off < 48
+        })
+        .map_or(6, |x| x.clamp(2, 12) as u32);
+    Some(ResourceSample { name: name.into(), mean, darkest, edge })
+}
+
 calls! {
     now {
         pub fn resource_here(browser: bool, store: bool) -> bool {
@@ -169,10 +235,25 @@ calls! {
                 wanted: WANTED.iter().map(|s| s.to_string()).collect(),
                 archive: 16 * MIB,
                 picture: MIB,
-                side: 1024,
+                side: SIDE,
+                samples: [WINDOW, MIDDLE, PANEL, PAPER, BAND, BUTTON].into_iter().map(str::to_owned).collect(),
                 manifest: 4 * MIB,
                 connect: 20,
                 wait: 30,
+            }
+        }
+        pub fn resource_sample(name: &str, width: u32, height: u32, rgba: &[u8]) -> Option<ResourceSample> {
+            sample(name, width, height, rgba)
+        }
+        pub fn resource_colours(samples: Vec<ResourceSample>) -> ResourceColours {
+            let find = |name: &str| samples.iter().find(|it| it.name == name);
+            let mean = |name| find(name).and_then(|it| it.mean);
+            let window = mean(WINDOW).or_else(|| mean(MIDDLE)).unwrap_or(0xff2e2e2e);
+            ResourceColours {
+                window, panel: mean(PANEL).unwrap_or(window), parchment: mean(PAPER).unwrap_or(PARCHMENT),
+                band: mean(BAND).unwrap_or(window), button: mean(BUTTON).unwrap_or(window),
+                line: find(BUTTON).and_then(|it| it.darkest).unwrap_or(0xff000000),
+                edge: find(PAPER).map_or(6, |it| it.edge),
             }
         }
         pub fn resource_entry(raw: &str) -> Option<ResourceEntry> {
@@ -233,6 +314,40 @@ calls! {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn samples_replay_the_flutter_colour_and_edge_loops() {
+        let fixture = Json::read(include_str!("../../vectors/resource_colours_v3.json")).unwrap();
+        for (seed, expected) in fixture.list().unwrap().iter().enumerate() {
+            let row = expected.list().unwrap();
+            let w = row[0].int().unwrap() as usize;
+            let h = row[1].int().unwrap() as usize;
+            let mut rgba = vec![];
+            for i in 0..w * h {
+                for j in 0..3 {
+                    let value = if seed < 10 {
+                        ((seed * 193 + i * 13 + j * 29) % 255) as u8
+                    } else if i % w >= seed - 9 {
+                        110
+                    } else {
+                        0
+                    };
+                    rgba.push(value);
+                }
+                rgba.push(match seed {
+                    0 => 199,
+                    1..=9 => 199 + ((i + seed) % 3) as u8,
+                    _ => 255,
+                });
+            }
+            let got = resource_colours([PAPER, BUTTON].into_iter().map(|name| resource_sample(name, w as u32, h as u32, &rgba).unwrap()).collect());
+            for (value, expect) in [got.window, got.button, got.parchment, got.line, got.edge].into_iter().zip(&row[2..]) {
+                assert_eq!(Some(i64::from(value)), expect.int(), "seed {seed}");
+            }
+        }
+        assert!(resource_sample(PAPER, 1, 1, &[]).is_none());
+        assert!(resource_sample(PAPER, u32::MAX, 2, &[]).is_none());
+    }
 
     #[test]
     fn entries_and_archive_members_match_dart() {

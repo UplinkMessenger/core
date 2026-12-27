@@ -1,8 +1,12 @@
 //! One end of a link between a phone and its computer. A line belongs to one socket and is never reused.
 //! Writes to the device's key store are acknowledged before the next message goes out.
 pub mod desktop;
+pub mod client;
+pub mod voice;
+pub mod tools;
 pub mod services;
 pub mod storage;
+pub mod writes;
 pub mod outside;
 pub mod phone;
 pub mod texts;
@@ -11,7 +15,7 @@ use crate::crypto::{new_key, public_key, random};
 use crate::json::Json;
 use crate::running::{Core, Engine};
 use crate::text::base64::{decode, encode};
-use crate::time::{MINUTE, SECOND};
+use crate::time::SECOND;
 use crate::{calls, json, names, wire};
 use outside::{Channel, Offer, Secret, code, event, generation, greeting, hello, id, mode, reply, request};
 use std::collections::{BTreeMap, HashMap};
@@ -134,9 +138,9 @@ impl Line {
             channel: None,
             next: None,
             recover: false,
-            hello_until: now.saturating_add(8 * SECOND),
+            hello_until: now.saturating_add(desktop::HELLO),
             expires: None,
-            ping: now.saturating_add(20 * SECOND),
+            ping: now.saturating_add(desktop::HEARTBEAT),
             waiting: BTreeMap::new(),
             ping_id: None,
             last: 0,
@@ -188,7 +192,7 @@ impl Line {
     fn established(&mut self, now: i64) {
         self.state.live = true;
         self.hello_until = now.saturating_add(90 * SECOND);
-        self.ping = now.saturating_add(20 * SECOND);
+        self.ping = now.saturating_add(desktop::HEARTBEAT);
         if self.state.pairing {
             self.state.code = code(&self.key)
         }
@@ -416,7 +420,7 @@ calls! {
                 relay: relay.trim().into(),
             };
             let text = shown.as_text(false);
-            offer(core, Pending { offer: shown, own, until: core.now.saturating_add(10 * MINUTE), phone: false });
+            offer(core, Pending { offer: shown, own, until: core.now.saturating_add(desktop::OFFER_LIFE), phone: false });
             Some(text)
         }
         /// Adopt the same offer on a second connection attempt. A retry cannot extend its life.
@@ -428,7 +432,7 @@ calls! {
             if let Some(p) = core.pair.offer.as_ref().filter(|p| !p.phone && p.offer.public == shown.public && p.offer.secret == shown.secret) {
                 return core.now < p.until;
             }
-            offer(core, Pending { offer: shown, own: Zeroizing::new(own.to_vec()), until: core.now.saturating_add(10 * MINUTE), phone: false });
+            offer(core, Pending { offer: shown, own: Zeroizing::new(own.to_vec()), until: core.now.saturating_add(desktop::OFFER_LIFE), phone: false });
             true
         }
         /// A phone takes a code. The relay channel is temporary until both confirm.
@@ -437,7 +441,7 @@ calls! {
             if let Some(how) = how.filter(|m| mode(m) && (*m == "local" || !shown.relay.is_empty())) {
                 shown.mode = how.into()
             }
-            offer(core, Pending { offer: shown, own: Zeroizing::new(new_key()), until: core.now.saturating_add(10 * MINUTE), phone: true });
+            offer(core, Pending { offer: shown, own: Zeroizing::new(new_key()), until: core.now.saturating_add(desktop::OFFER_LIFE), phone: true });
             true
         }
         /// The QR code and the two ways to meet, until it expires.
@@ -500,7 +504,7 @@ calls! {
             let mut it = Line::new(true, endpoint, core.now);
             it.state.id = m.get_str("id").unwrap_or_default().into();
             it.state.pairing = true;
-            it.expires = Some(core.now.saturating_add(10 * MINUTE));
+            it.expires = Some(core.now.saturating_add(desktop::OFFER_LIFE));
             it.under = Zeroizing::new(key.to_vec());
             it.key = it.under.clone();
             let back = outside::keys(&it.nonce, &it.own).expect("new key").and("k", Some(encode(public)));
@@ -590,7 +594,7 @@ calls! {
                     it.under = it.key.clone();
                 }
                 it.channel(&m)?;
-                it.hello_until = now.saturating_add(8 * SECOND);
+                it.hello_until = now.saturating_add(desktop::HELLO);
                 it.ready(out)
             });
             if out.state.as_ref().is_some_and(|s| s.live && s.pairing) {
@@ -644,8 +648,8 @@ calls! {
                     return None;
                 }
                 if it.state.live && !it.phone && !it.state.pairing && now >= it.ping {
-                    it.ping_id = Some(it.ask(now, out, "ping", None, 8 * SECOND)?);
-                    it.ping = now.saturating_add(20 * SECOND);
+                    it.ping_id = Some(it.ask(now, out, "ping", None, desktop::HELLO)?);
+                    it.ping = now.saturating_add(desktop::HEARTBEAT);
                 }
                 Some(())
             })

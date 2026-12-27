@@ -20,6 +20,9 @@ wire! {
         pub service: bool,
         pub away: bool,
     }
+    pub struct RecapGridDefaults {
+        pub preference:String,pub columns:i64,pub tallest:i64,pub narrowest:i64,pub feeds:u32,
+    }
     pub struct RecapTileSize {
         pub name:String,pub width:i64,pub height:i64,pub minimum:i64,
     }
@@ -195,6 +198,10 @@ calls! {
         }
         pub fn recap_takes(layout: &str, kind: &str) -> bool {
             Layout::read(layout).is_some_and(|it| it.takes(kind))
+        }
+        pub fn recap_grid_defaults() -> RecapGridDefaults {
+            use super::layout::{KEY,COLUMNS,TALLEST,NARROWEST,FEEDS};
+            RecapGridDefaults{ preference:KEY.into(),columns:COLUMNS,tallest:TALLEST,narrowest:NARROWEST,feeds:FEEDS as u32 }
         }
         pub fn recap_sizes()->Vec<RecapTileSize>{
             super::layout::PARTS.into_iter().map(|(name,width,height,minimum)|RecapTileSize{name:name.into(),width,height,minimum}).collect()

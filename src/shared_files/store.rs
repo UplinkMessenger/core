@@ -1,9 +1,9 @@
 //! Adapter decisions shared by the live files store, a saved list and direct
 //! relay calls. The device holds the signer, sockets and file handles.
-use super::book::FileAnswer;
+use super::book::{FileAnswer, FileRequest};
 use super::client::{Body, Info, Part, Request};
 use super::send::UploadState;
-use super::list;
+use super::{list,log};
 use crate::json::Json;
 use crate::running::Core;
 use crate::spaces::file;
@@ -20,12 +20,35 @@ pub(super) struct Relay {
 }
 
 names! {
+    pub enum FileWatchEvent { Open, Close, Missing, Reading, Keys }
     pub enum FilesFetchPath { Local, Join, Player, Download }
     pub enum FileReplyKind { Info, Log, Other }
     pub enum FileRetention { Move, Copy, Skip }
 }
 
 wire! {
+    pub struct FileWatch {
+        pub holds: u32,
+        pub waiting: bool,
+        pub tried: i64,
+        pub release: bool,
+    }
+    pub struct FileWatchSeen {
+        pub watch: Option<FileWatch>,
+        pub offline: bool,
+    }
+    pub struct FileWake {
+        pub index: u32,
+        pub refresh: bool,
+    }
+    pub struct FileContributor<'a> {
+        pub id: &'a str,
+        pub name: &'a str,
+    }
+    pub struct FileUploader {
+        pub mine: bool,
+        pub name: Option<String>,
+    }
     pub struct FilesBusyTransfer {
         pub up: bool,
         pub state: UploadState,
@@ -280,8 +303,50 @@ calls! {
             let j = Json::read(std::str::from_utf8(clear).ok()?)?;
             (j.get_str("t") == Some("files")).then(|| FilePing { seq: j.get("seq").and_then(Json::int) })
         }
+        pub fn files_poll_millis() -> i64 {log::EVERY}
+        /// Poll and subscribe while at least one page holds this space. A missing key should retry
+        /// as soon as it arrives, without starting another offline backoff window.
+        pub fn files_watch(previous: Option<FileWatch>, event: FileWatchEvent, now: i64) -> FileWatch {
+            let mut watch = previous.unwrap_or(FileWatch {holds:0,waiting:false,tried:0,release:false});
+            watch.release = false;
+            match event {
+                FileWatchEvent::Open => watch.holds = watch.holds.saturating_add(1),
+                FileWatchEvent::Close => {
+                    watch.release = watch.holds == 1;
+                    watch.holds = watch.holds.saturating_sub(1);
+                }
+                FileWatchEvent::Keys => watch.waiting = true,
+                FileWatchEvent::Missing | FileWatchEvent::Reading => {
+                    watch.tried = now;
+                    watch.waiting = event == FileWatchEvent::Missing;
+                }
+            }
+            watch
+        }
+        pub fn files_wakeups(spaces: Vec<FileWatchSeen>, now: i64) -> Vec<FileWake> {
+            spaces.into_iter().enumerate().filter_map(|(i,s)| {
+                let watch = s.watch.filter(|w| w.holds > 0)?;
+                Some(FileWake {index: i as u32, refresh: files_refresh(watch.waiting, s.offline, now.saturating_sub(watch.tried))})
+            }).collect()
+        }
+        pub fn files_notice(target: Option<i64>, current: i64) -> bool {target.is_none_or(|seq| seq > current)}
+        /// Where a partial upload has no name, use the first nonempty name by that author in the log.
+        pub fn files_uploader(by: &str, me: Option<&str>, authors: Vec<FileContributor>) -> FileUploader {
+            let mine = me == Some(by);
+            let name = authors.iter().find(|a| a.id == by && !a.name.is_empty()).map(|a| a.name.into());
+            FileUploader {mine,name}
+        }
+        pub fn files_needs_proof(me: Option<&str>, by: &str, owner: Option<&str>) -> bool {
+            log::needs_proof(me,by,owner)
+        }
+        pub fn files_release_part(blob: &str, roster: Option<&str>) -> FileRequest {
+            let proof = roster.and_then(Json::read).as_ref().and_then(crate::spaces::roster::Roster::read).as_ref().map(log::proof);
+            Request::remove(blob,proof).into()
+        }
+        /// A 404 means this upload has already finished or been discarded elsewhere.
+        pub fn files_part_gone(status: i64) -> bool {matches!(status,200|404)}
         pub fn files_refresh(waiting: bool, offline: bool, elapsed: i64) -> bool {
-            waiting || offline && elapsed > 10_000_000
+            waiting || offline && elapsed > log::REST * 1000
         }
         /// A cached file can also be the source of an upload waiting for
         /// the relay or a retry. An id must occupy a whole path component.

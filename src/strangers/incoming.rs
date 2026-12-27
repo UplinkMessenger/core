@@ -41,6 +41,11 @@ wire! {
         pub mute: bool,
         pub read: bool,
     }
+    pub struct SpamThreshold {
+        pub signs: u32,
+        pub spare_codes: bool,
+        pub spare_short_codes: bool,
+    }
     pub struct SpamSenders {
         pub keep: String,
         pub drop_from: String,
@@ -70,26 +75,18 @@ impl<'a> Choices<'a> {
                 self.flag(&format!("plugin_kinds_kind_{id}")).then(|| KindChoice { kind, words: self.words(&format!("plugin_kinds_words_{id}")) })
             })
             .collect();
-        let lesser = match self.0.get("plugin_kinds_level").copied() {
-            Some("relaxed") => 0,
-            Some("strict") => 1,
-            _ => 2,
-        };
+        let lesser = kind_threshold(self.0.get("plugin_kinds_level").copied());
         KindChoices { on, lesser, spam_first: self.flag("plugin_kinds_spam_first") }
     }
 
     fn spam(&self) -> SpamChoices<'a> {
         let level = self.0.get("plugin_spam_level").copied();
-        let allows = !matches!(level, Some("strict" | "strictest"));
+        let limits = spam_threshold(level, self.flag("plugin_spam_codes_lenient"), self.flag("plugin_spam_short_lenient"));
         SpamChoices {
             off: SpamSign::ALL.iter().copied().filter(|s| !self.flag(&format!("plugin_spam_rule_{s:?}").to_ascii_lowercase())).collect(),
-            signs: match level {
-                Some("relaxed") => 3,
-                Some("strictest") => 1,
-                _ => 2,
-            },
-            spare_codes: allows && self.flag("plugin_spam_codes_lenient"),
-            spare_short_codes: allows && self.flag("plugin_spam_short_lenient"),
+            signs: limits.signs,
+            spare_codes: limits.spare_codes,
+            spare_short_codes: limits.spare_short_codes,
             strong_double: self.flag("plugin_spam_strong_double"),
             always_words: self.words("plugin_spam_always_words"),
             never_words: self.words("plugin_spam_never_words"),
@@ -112,7 +109,7 @@ fn classify(rules: &ClassificationRules, texts: Vec<ClassifyText>) -> Vec<Classi
     texts
         .into_iter()
         .map(|it| {
-            let check = |i: usize| !it.contact && it.outgoing != Some(true) && (!it.group || groups[i]) && (it.thread > -(1 << 40) || networks[i]);
+            let check = |i: usize| text_filter_applies(it.contact, it.outgoing, it.group, it.thread, groups[i], networks[i]);
             let code = rules.codes.then(|| code(it.text)).flatten();
             let kind = kinds.as_ref().filter(|_| check(0)).and_then(|choices| kinds::kind(it.text, &it.senders, choices));
             let spam = spam.as_ref().filter(|_| check(1)).map(|choices| spam::judge(it.text, &it.senders, choices)).filter(|verdict| verdict.spam);
@@ -153,6 +150,19 @@ fn notification(rules: &ClassificationRules, sections: &[TextSection], filed: &[
 
 calls! {
     now {
+        /// The SDK and batched classification share eligibility and strictness.
+        pub fn text_filter_network(thread:i64)->bool { thread <= -(1 << 40) }
+        pub fn text_filter_applies(contact:bool,outgoing:Option<bool>,group:bool,thread:i64,groups:bool,networks:bool)->bool {
+            !contact && outgoing != Some(true) && (!group || groups) && (!text_filter_network(thread) || networks)
+        }
+        pub fn kind_threshold(level: Option<&str>) -> u32 {
+            match level { Some("relaxed") => 0, Some("strict") => 1, _ => 2 }
+        }
+        pub fn spam_threshold(level:Option<&str>,codes:bool,short:bool)->SpamThreshold {
+            let allows = !matches!(level,Some("strict"|"strictest"));
+            let signs = match level { Some("relaxed")=>3,Some("strictest")=>1,_=>2 };
+            SpamThreshold {signs,spare_codes:allows&&codes,spare_short_codes:allows&&short}
+        }
         /// Tags in input order. The first batch can be shown before the list is drawn.
         pub fn classify_texts(rules: ClassificationRules, texts: Vec<ClassifyText>) -> Vec<ClassifiedText> {
             classify(&rules, texts)
@@ -183,6 +193,32 @@ calls! {
 mod tests {
     use super::*;
     use crate::strangers::hushes_text;
+
+    #[test]
+    fn direct_kind_choices_match_the_notification_classifier() {
+        let data = Json::read(include_str!("../../vectors/plugin_gate_v3.json")).unwrap();
+        for row in data.get("kinds").unwrap().list().unwrap() {
+            let [level, count] = row.list().unwrap() else { panic!() };
+            assert_eq!(Some(i64::from(kind_threshold(level.str()))), count.int());
+        }
+    }
+
+    #[test]
+    fn direct_plugin_rules_match_batch_classification() {
+        let data = Json::read(include_str!("../../vectors/plugin_inputs_v3.json")).unwrap();
+        for (i, row) in data.get("filters").unwrap().list().unwrap().iter().enumerate() {
+            let bit = |n: usize| i & (1usize << n) != 0;
+            let thread = -(1 << 40) + i64::from(!bit(4));
+            assert_eq!(Some(text_filter_applies(bit(0), Some(bit(1)), bit(2), thread, bit(3), bit(5))), row.bool());
+        }
+        for row in data.get("rules").unwrap().list().unwrap() {
+            let [level, signs, allows] = row.list().unwrap() else { panic!() };
+            let got = spam_threshold(level.str(), true, true);
+            assert_eq!(Some(i64::from(got.signs)), signs.int());
+            assert_eq!(Some(got.spare_codes), allows.bool());
+            assert_eq!(Some(got.spare_short_codes), allows.bool());
+        }
+    }
 
     #[test]
     fn the_first_batch_and_phone_read_the_same_choices() {

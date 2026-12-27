@@ -11,6 +11,7 @@ wire! {
         pub saving: PictureBudget,
         pub critical: PictureBudget,
     }
+    pub struct PictureSampling {pub sampler:bool,pub fallback:bool}
     pub struct PictureWatch {
         pub visible:bool, pub hidden:Option<i64>, pub epoch:i64, pub request:Option<i64>,
         pub sampled:Option<i64>,pub missed:u32,pub external:i64,pub limit:i64,pub tier:u32,
@@ -205,6 +206,9 @@ fn pictures(prior: Option<PictureWatch>, s: PictureSignal) -> PicturePlan {
 
 calls! {
     now {
+        pub fn picture_sampling(testing:bool,linux:bool)->PictureSampling {
+            PictureSampling{sampler:!testing&&linux,fallback:!testing&&!linux}
+        }
         pub fn picture_watch(prior:Option<PictureWatch>,signal:PictureSignal)->PicturePlan {
             pictures(prior,signal)
         }
@@ -279,5 +283,18 @@ mod tests {
         assert_eq!(pressure.watch.limit, 14);
         assert_eq!(pressure.trim, Some(10));
         assert!(pressure.frame);
+    }
+}
+
+#[cfg(test)]
+mod sampling_tests {
+    use super::*;
+    #[test]
+    fn procfs_is_the_only_linux_sampler_and_test_hosts_are_manual() {
+        let data = crate::json::Json::read(include_str!("../../vectors/usage_minute_v3.json")).unwrap();
+        for (i, row) in data.get("platforms").unwrap().list().unwrap().iter().enumerate() {
+            let plan = picture_sampling(i & 2 != 0, i & 1 != 0);
+            assert_eq!(crate::json::Json::from(vec![plan.sampler, plan.fallback]), *row);
+        }
     }
 }

@@ -16,6 +16,12 @@ use crate::{calls, json, wire};
 const COOKIES: &[&str] = &["SID", "HSID", "SSID", "OSID", "APISID", "SAPISID", "__Secure-1PSIDTS"];
 
 wire! {
+    pub struct GmLogin {
+        pub kept: String,
+        pub missing: Vec<String>,
+        pub ready: bool,
+        pub empty: bool,
+    }
     pub struct GmReading {
         pub previous: i64,
         pub covered: i64,
@@ -28,6 +34,10 @@ wire! {
         pub watch_ms: i32,
         pub restart_ms: i32,
     }
+}
+
+fn restart_ms(restarts: i32) -> i32 {
+    (1i32 << restarts.clamp(0, 6)).min(60) * 1_000
 }
 
 fn event(one: &Json, phone: bool) -> Option<Json> {
@@ -65,18 +75,43 @@ fn event(one: &Json, phone: bool) -> Option<Json> {
     Some(Json::Map(actions))
 }
 
+fn incoming(line: &str, phone: bool) -> Option<Json> {
+    if line.len() > MOST_HEARD {
+        return None;
+    }
+    let one = Json::read(line)?;
+    if one.get("id").is_some() {
+        let id = whole(one.get("id"))?;
+        let answer = if let Some(error) = one.get("error").filter(|e| !e.is_null()) {
+            json!({"id":id,"error":word(Some(error))})
+        } else {
+            let ok = one.get("ok").cloned().unwrap_or_default();
+            json!({"id":id,"ok":if phone {Json::Map(ok.into_map())}else{ok}})
+        };
+        return Some(answer);
+    }
+    event(&one, phone)
+}
+
 calls! {
     now {
+        /// Required pairs in browser order, plus the optional timestamp when requested.
+        pub fn gm_cookie_names(optional: bool) -> Vec<String> {
+            let names=if optional {COOKIES} else {&COOKIES[..6]};
+            names.iter().map(|s|(*s).to_owned()).collect()
+        }
+        /// Pairing waits until each required name has a non-empty value.
+        pub fn gm_login(pasted: &str) -> GmLogin {
+            let found=cookies_in(pasted,COOKIES.to_vec());
+            let missing:Vec<_>=gm_cookie_names(false).into_iter().filter(|name| !found.iter().any(|c|c.name==*name)).collect();
+            let empty=found.is_empty();
+            let kept=found.into_iter().map(|cookie| (cookie.name, Json::from(cookie.value))).collect();
+            GmLogin{kept:Json::Map(Map(kept)).to_string(),ready:missing.is_empty(),missing,empty}
+        }
         /// Keep only Google Messages' cookies from the pasted browser request.
-        pub fn gm_cookies(pasted: &str) -> String {
-            let kept = cookies_in(pasted, COOKIES.to_vec()).into_iter().map(|cookie| (cookie.name, Json::from(cookie.value))).collect();
-            Json::Map(Map(kept)).to_string()
-        }
+        pub fn gm_cookies(pasted: &str) -> String {gm_login(pasted).kept}
         /// The required cookie names that the sign-in lacks.
-        pub fn gm_missing(pasted: &str) -> Vec<String> {
-            let found = cookies_in(pasted, COOKIES.to_vec());
-            COOKIES[..6].iter().filter(|name| !found.iter().any(|cookie| cookie.name == **name)).map(|name| (*name).to_string()).collect()
-        }
+        pub fn gm_missing(pasted: &str) -> Vec<String> {gm_login(pasted).missing}
         /// One request, without the newline the host writes.
         pub fn gm_request(id: i64, op: &str, args: &str) -> Option<String> {
             if args.len() >= MOST_ASKED || op.is_empty() || op.len() > 128 {
@@ -90,21 +125,7 @@ calls! {
         }
         /// An answer to one question, or the changes to make for one event. Absent keys leave the local value alone.
         pub fn gm_line(line: &str, phone: bool) -> Option<String> {
-            if line.len() > MOST_HEARD {
-                return None;
-            }
-            let one = Json::read(line)?;
-            if one.get("id").is_some() {
-                let id = whole(one.get("id"))?;
-                let answer = if let Some(error) = one.get("error").filter(|e| !e.is_null()) {
-                    json!({"id":id,"error":word(Some(error))})
-                } else {
-                    let ok = one.get("ok").cloned().unwrap_or_default();
-                    json!({"id":id,"ok":if phone {Json::Map(ok.into_map())}else{ok}})
-                };
-                return Some(answer.to_string());
-            }
-            Some(event(&one, phone)?.to_string())
+            incoming(line, phone).map(|answer|answer.to_string())
         }
         /// The helper's page sizes, restart backoff and the remaining wait after pairing. Zero ends polling.
         pub fn gm_read_plan(phone: bool, requested: i32, restarts: i32, polls: i32, paired: bool, connected: bool) -> GmReadPlan {
@@ -113,7 +134,7 @@ calls! {
                 messages: if phone { 30 } else { requested.clamp(1, 200) },
                 newest: if phone { 25 } else { 0 },
                 watch_ms: if paired && !connected && (0..8).contains(&polls) { 15_000 } else { 0 },
-                restart_ms: (1i32 << restarts.clamp(0, 6)).min(60) * 1_000,
+                restart_ms: restart_ms(restarts),
             }
         }
         /// After taking the phone's reading lock, skip requests covered by an earlier successful reading.

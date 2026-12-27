@@ -12,6 +12,7 @@ names! {
     pub enum PluginGroup { Organise, Safety, Messages, Tools, Networks }
     pub enum BuiltInScope { Device, Circle, Both }
     pub enum PluginChange { BuiltIn, Install, Replace, Remove }
+    pub enum PluginPrefWrite { Skip, Store, Retune }
     pub enum PluginWrite { Refuse, Preference, Network }
 }
 
@@ -33,6 +34,18 @@ wire! {
         pub server: bool,
         pub sections: Vec<String>,
     }
+    pub struct PluginRegistered {
+        pub id: String,
+        pub sections: Vec<String>,
+    }
+    pub struct PluginRegistration {
+        pub problem: Option<String>,
+        pub index: Option<u32>,
+    }
+    pub struct PluginRegistryError {
+        pub id: String,
+        pub problem: String,
+    }
     /// The device's current choices. An external switch, such as a network's, supplies its own state.
     pub struct PluginSwitch {
         pub id: String,
@@ -51,6 +64,7 @@ wire! {
         pub key: String,
         pub on: bool,
         pub personal: bool,
+        pub scoped: bool,
         pub device_session: bool,
         pub circle_session: bool,
         pub leave_github: bool,
@@ -145,7 +159,7 @@ impl Area {
 }
 
 impl PluginSwitch {
-    fn access(&self, dev_mode: bool, app_store: bool) -> PluginAccess {
+    fn access(&self, dev_mode: bool, app_store: bool, circle: Option<bool>) -> PluginAccess {
         let developer = self.area == Area::Developer;
         let allowed = !developer || (dev_mode && !app_store);
         let value = self.choice.as_deref().filter(|s| !s.is_empty());
@@ -156,16 +170,19 @@ impl PluginSwitch {
         };
         let write = if self.own_switch.is_some() { PluginWrite::Network } else { PluginWrite::Preference };
         let granted = if self.call_tool { on } else { self.circle || on };
+        let personal = on && !(self.call_tool && self.music);
+        let denied = !self.call_tool && !self.circle && on;
         PluginAccess {
             key: plugin_switch_key(&self.id, self.area),
             on,
-            personal: on && !(self.call_tool && self.music),
+            personal,
+            scoped: in_scope(personal, granted, denied, circle),
             granted,
             device_session: self.device && on,
             circle_session: self.circle && granted,
             leave_github: self.id == "github",
             notify_calls: self.call_tool,
-            denied: !self.call_tool && !self.circle && on,
+            denied,
             added: on && (self.device || !self.circle),
             enable: if allowed { write } else { PluginWrite::Refuse },
             disable: write,
@@ -192,11 +209,14 @@ pub fn built_in_on(id: &str, value: Option<&str>, dev_mode: bool, app_store: boo
         call_tool: false,
         music: false,
     };
-    let access = it.access(dev_mode, app_store);
+    it.access(dev_mode, app_store, circle).scoped
+}
+
+pub(super) fn in_scope(personal: bool, granted: bool, denied: bool, circle: Option<bool>) -> bool {
     match circle {
-        Some(true) => access.granted,
-        Some(false) => access.denied,
-        None => access.personal,
+        Some(true) => granted,
+        Some(false) => denied,
+        None => personal,
     }
 }
 
@@ -259,6 +279,42 @@ calls! {
             all.sort_by_key(|it| it.order);
             all.into_iter().map(|it| format!("plugin-{}", it.id)).collect()
         }
+        /// The first invalid entry in dispatch order determines the constructor error.
+        pub fn plugin_registry_error(entries: Vec<PluginEntry>) -> Option<PluginRegistryError> {
+            let mut ids = vec![];
+            let mut sections = vec![];
+            for entry in entries {
+                if let Some(problem) = refusal(PluginChange::BuiltIn, &entry, &ids, &sections) {
+                    return Some(PluginRegistryError { id: entry.id, problem: problem.into() });
+                }
+                ids.push(entry.id);
+                sections.extend(entry.sections);
+            }
+            None
+        }
+        /// A replacement retains its position and may reuse its own section ids.
+        pub fn plugin_registration(what: PluginChange, entry: PluginEntry, current: Vec<PluginRegistered>) -> PluginRegistration {
+            let mut ids = vec![];
+            let mut sections = vec![];
+            let mut index = None;
+            for old in current {
+                if old.id == entry.id {
+                    index = Some(ids.len() as u32);
+                } else {
+                    sections.extend(old.sections);
+                }
+                ids.push(old.id);
+            }
+            let problem = plugin_refusal(what, entry, ids, sections);
+            PluginRegistration { problem, index }
+        }
+        pub fn plugin_pref_write(previous: Option<&str>, value: &str, tuned: bool) -> PluginPrefWrite {
+            match (previous == Some(value), tuned) {
+                (true, _) => PluginPrefWrite::Skip,
+                (false, false) => PluginPrefWrite::Store,
+                (false, true) => PluginPrefWrite::Retune,
+            }
+        }
         /// Why this change cannot be made. For an update, taken excludes the copy being replaced.
         pub fn plugin_refusal(what: PluginChange, entry: PluginEntry, ids: Vec<String>, taken: Vec<String>) -> Option<String> {
             refusal(what, &entry, &ids, &taken).map(Into::into)
@@ -268,8 +324,9 @@ calls! {
             if area == Area::Developer { format!("plugin_local_{id}") } else { format!("plugin_{id}") }
         }
         /// Which plugins are on here and in calls, in the order given.
-        pub fn plugin_access(switches: Vec<PluginSwitch>, dev_mode: bool, app_store: bool) -> Vec<PluginAccess> {
-            switches.iter().map(|it| it.access(dev_mode, app_store)).collect()
+        pub fn plugin_access(switches: Vec<PluginSwitch>, dev_mode: bool, app_store: bool, in_circle: bool, circle_on: Option<bool>) -> Vec<PluginAccess> {
+            let circle = in_circle.then_some(circle_on.unwrap_or(false));
+            switches.iter().map(|it| it.access(dev_mode, app_store, circle)).collect()
         }
         /// The conversations filed by hand. An empty section means the main list.
         pub fn plugin_filing(kept: &str) -> Vec<PluginFiling> {

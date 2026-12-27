@@ -84,7 +84,7 @@ impl Shown {
             }
         }
         let old = self.held.get(key);
-        let keep = old.is_some_and(|it| it.text == text);
+        let keep = shown_preview(enabled, old.map(|it| it.text.as_str()), text) == Some(true);
         if keep && old.is_some_and(|it| !it.stale && (it.mark == mark || it.asking)) {
             return None;
         }
@@ -129,6 +129,11 @@ calls! {
         }
         pub fn shown_incoming(outgoing: Option<bool>, text: &str) -> bool {
             outgoing == Some(false) && !crate::text::units::trim(text).is_empty()
+        }
+        /// None means no request, false clears an earlier rendering, true
+        /// keeps an exact text match while a replacement is requested.
+        pub fn shown_preview(enabled: bool, previous: Option<&str>, text: &str) -> Option<bool> {
+            (enabled || previous.is_some()).then_some(enabled && previous == Some(text))
         }
         /// A deferral lets the next rule try, keeping the shortest requested delay.
         /// A displayed answer takes priority and can set a delay of its own.
@@ -195,6 +200,15 @@ calls! {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mirrored_words_are_only_used_while_enabled_and_unchanged() {
+        let data = crate::json::Json::read(include_str!("../../vectors/plugin_inputs_v3.json")).unwrap();
+        for (i, row) in data.get("shown").unwrap().list().unwrap().iter().enumerate() {
+            let previous = (i & 2 != 0).then_some(if i & 4 != 0 { "old" } else { "t" });
+            assert_eq!(shown_preview(i & 1 != 0, previous, "t"), row.bool());
+        }
+    }
 
     #[test]
     fn the_first_answer_or_the_shortest_wait_replays() {

@@ -87,6 +87,11 @@ wire! {
         pub changed: bool,
         pub record: String,
     }
+    pub struct PairOpenRead {
+        pub wait_for: Option<u32>,
+        pub refresh: bool,
+        pub local_limit: Option<u32>,
+    }
     pub struct PairIndex {
         pub loaded: bool,
         pub whole: bool,
@@ -425,14 +430,15 @@ calls! {
         /// The next connection to try. Local candidates are in the order given, remembered, discovered.
         pub fn pair_find(how: &str, relay: &str, hosts: PairHosts<'_>, search: PairSearch<'_>) -> String {
             let PairSearch { ready, live, elapsed, since_upgrade, failures } = search;
-            let local = how != "relay" && (live.is_empty() || (live == "relay" && since_upgrade >= 15_000));
+            let timers=super::desktop::pair_timers();
+            let local = how != "relay" && (live.is_empty() || (live == "relay" && since_upgrade >= timers.upgrade));
             let fallback = ready && live.is_empty();
-            let budget = if fallback { 1500 - elapsed.clamp(0, 1500) } else { 1500 };
+            let budget = if fallback { timers.connect - elapsed.clamp(0, timers.connect) } else { timers.connect };
             let peers = if local && budget > 0 {
                 super::desktop::peers(hosts).into_iter().map(|p|json!({"host":p.host,"port":p.port as i64})).collect::<Vec<_>>()
             } else { vec![] };
             let retry = super::desktop::retry_millis(failures);
-            json!({"local":peers,"connect":budget,"hello":if fallback{1500}else{8000},"relay":how!="local" && !relay.trim().is_empty(),"retry":retry})
+            json!({"local":peers,"connect":budget,"hello":if fallback{timers.connect}else{timers.hello},"relay":how!="local" && !relay.trim().is_empty(),"retry":retry})
                 .to_string()
         }
     }
@@ -445,6 +451,12 @@ calls! {
         /// Which device answers a call when this computer has its own account.
         pub fn pair_route(core: &mut Core, method: &str, args: &str) -> String {
             route(core, method, &Json::read(args).unwrap_or_default()).into()
+        }
+        /// Phone notices use a negative thread for an unknown conversation.
+        pub fn pair_refresh_target(core:&mut Core, thread:i64) -> Option<i64> {
+            let target=(thread>=0).then_some(thread);
+            pair_stale(core,target);
+            target
         }
         /// A conversation is no longer current, or all of them after reconnecting.
         pub fn pair_stale(core: &mut Core, thread: Option<i64>) {
@@ -582,6 +594,17 @@ calls! {
         /// The newest conversations to read ahead.
         pub fn pair_ahead(core: &mut Core) -> Vec<i64> {
             core.pair.texts.order.iter().take(AHEAD).copied().collect()
+        }
+        /// A local-only read omits pending sends. A missing or held conversation
+        /// waits even while offline. A stale existing one refreshes in the background.
+        pub fn pair_open_read(core:&mut Core,thread:i64,limit:Option<u32>,local:bool,online:bool) -> PairOpenRead {
+            let limit=limit.unwrap_or(300);
+            let plan=core.pair.texts.ask(thread,limit,local);
+            PairOpenRead {
+                wait_for:plan.wait.then_some(limit),
+                refresh:!plan.wait && plan.limit!=0 && online,
+                local_limit:local.then_some(limit),
+            }
         }
         /// What to fetch on opening a conversation, if anything.
         pub fn pair_read(core: &mut Core, thread: i64, limit: u32, local: bool) -> PairRead {

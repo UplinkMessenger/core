@@ -1,10 +1,128 @@
-//! Small replies from Android and older linked phones. A missing or null
+//! Replies from Android and older linked phones. A missing or null
 //! optional field uses its historical default. A wrong type on a required
 //! cast must not turn a damaged reply into a successful empty one.
+use super::adapter::{SmsEvent, sms_device_ids, sms_event};
+use super::channel::{sms_heard, sms_record_seconds};
 use crate::json::Json;
+use crate::open_chat::words::message_line;
 use crate::{calls, wire};
 
 wire! {
+    pub struct SmsEventPayload {
+        pub event: SmsEvent,
+        pub thread: i64,
+        pub action: String,
+        pub text: String,
+        pub uris: Vec<String>,
+    }
+    pub struct SmsLogReply {
+        pub lines: Vec<String>,
+        pub report: String,
+    }
+    pub struct SmsPersonReply {
+        pub address: String,
+        pub name: Option<String>,
+        pub photo: Option<String>,
+        pub business: Option<String>,
+        pub gm_group: Option<String>,
+    }
+    pub struct SmsChatReply {
+        pub id: i64,
+        pub date: i64,
+        pub people: Vec<SmsPersonReply>,
+        pub snippet: String,
+        pub unread: bool,
+        pub error: bool,
+        pub archived: bool,
+        pub pinned: bool,
+        pub name: Option<String>,
+        pub group_id: Option<String>,
+        pub muted: bool,
+        pub blocked: bool,
+        pub draft: Option<String>,
+        pub encrypted: bool,
+        pub heard: Option<String>,
+    }
+    pub struct SmsPageReply {
+        pub items: Vec<SmsChatReply>,
+        pub next: Option<i64>,
+        pub floor: Option<i64>,
+    }
+    pub struct SmsAttachmentReply {
+        pub id: i64,
+        pub mime: String,
+        pub name: Option<String>,
+    }
+    pub struct SmsMessageReply {
+        pub id: i64,
+        pub kind: String,
+        pub address: String,
+        pub body: String,
+        pub date: i64,
+        pub outgoing: bool,
+        pub state: String,
+        pub parts: Vec<SmsAttachmentReply>,
+        pub edited: bool,
+        pub original: Option<String>,
+        pub encrypted: bool,
+        pub notice: Option<String>,
+        pub why: Option<String>,
+        pub missing: Option<String>,
+        pub via: Option<String>,
+        pub read: bool,
+        pub reactions: Vec<String>,
+    }
+    pub struct SmsPeerReply {
+        pub address: String,
+        pub state: String,
+        pub verified: bool,
+        pub changed: bool,
+        pub safety: Option<String>,
+        pub person: Option<SmsPersonReply>,
+        pub has_ghost: bool,
+        pub declined: bool,
+        pub plain: i64,
+        pub friend: String,
+        pub id: Option<String>,
+        pub others: Vec<String>,
+    }
+    pub struct SmsOpenReply {
+        pub home_widget: Option<String>,
+        pub thread: Option<i64>,
+        pub addresses: Vec<String>,
+        pub body: Option<String>,
+        pub computers: bool,
+        pub pairing: Option<String>,
+        pub inbox: Option<String>,
+        pub circle: Option<String>,
+        pub add: Option<String>,
+        pub relay: Option<String>,
+    }
+    pub struct SmsChannelReply {
+        pub id: String,
+        pub name: String,
+        pub loud: bool,
+        pub popup: bool,
+        pub conversation: Option<String>,
+        pub title: Option<String>,
+    }
+    pub struct SmsDescribeReply {
+        pub uri: String,
+        pub name: String,
+        pub size: i64,
+        pub mime: String,
+    }
+    pub struct SmsVideoReply {
+        pub millis: i64,
+        pub width: i64,
+        pub height: i64,
+        pub video_width: i64,
+        pub video_height: i64,
+    }
+    pub struct SmsRecordingReply {
+        pub seconds: Option<i64>,
+    }
+
     pub struct SmsPermissionReply {
         pub is_default: bool,
         pub contacts: bool,
@@ -121,8 +239,197 @@ fn when(row: &Json, key: &str) -> Option<Option<i64>> {
     }
 }
 
+// A provider may omit a list or send null. A damaged row must fail the read,
+// including at the end of a page, so a partial list cannot look complete.
+fn rows<T>(value: Option<&Json>, read: impl Fn(&Json) -> Option<T>) -> Option<Vec<T>> {
+    match value {
+        None | Some(Json::Null) => Some(Vec::new()),
+        Some(value) => value.list()?.iter().map(read).collect(),
+    }
+}
+
+fn person(row: &Json) -> Option<SmsPersonReply> {
+    row.map()?;
+    Some(SmsPersonReply {
+        address: text(row, "address")?.unwrap_or_default(),
+        name: text(row, "name")?,
+        photo: text(row, "photo")?,
+        business: text(row, "business")?,
+        gm_group: text(row, "gmGroup")?,
+    })
+}
+
+fn chat(row: &Json) -> Option<SmsChatReply> {
+    Some(SmsChatReply {
+        id: row.get("id")?.whole()?,
+        date: row.get("date")?.whole()?,
+        people: rows(row.get("people"), person)?,
+        snippet: message_line(&text(row, "snippet")?.unwrap_or_default()).into(),
+        unread: yes(row, "unread"),
+        error: yes(row, "error"),
+        archived: yes(row, "archived"),
+        pinned: yes(row, "pinned"),
+        name: text(row, "name")?,
+        group_id: text(row, "group")?,
+        muted: yes(row, "muted"),
+        blocked: yes(row, "blocked"),
+        draft: text(row, "draft")?,
+        encrypted: yes(row, "encrypted"),
+        heard: sms_heard(text(row, "heard")?),
+    })
+}
+
+// Some old phone replies carried numbers as labels, and reactions have
+// always used Dart's interpolation (including for lists, maps and null).
+fn label(value: &Json) -> String {
+    match value {
+        Json::List(list) => format!("[{}]", list.iter().map(label).collect::<Vec<_>>().join(", ")),
+        Json::Map(map) => {
+            let fields = map.0.iter().map(|(key, value)| format!("{key}: {}", label(value))).collect::<Vec<_>>();
+            format!("{{{}}}", fields.join(", "))
+        }
+        _ => crate::linked::said(value),
+    }
+}
+
+fn message(row: &Json) -> Option<SmsMessageReply> {
+    Some(SmsMessageReply {
+        id: row.get("id")?.whole()?,
+        kind: text(row, "kind")??,
+        address: text(row, "address")?.unwrap_or_default(),
+        body: text(row, "body")?.unwrap_or_default(),
+        date: row.get("date")?.whole()?,
+        outgoing: yes(row, "outgoing"),
+        state: text(row, "state")?.unwrap_or_else(|| "sent".into()),
+        parts: rows(row.get("parts"), |part| {
+            Some(SmsAttachmentReply { id: part.get("id")?.whole()?, mime: text(part, "type")?.unwrap_or_default(), name: text(part, "name")? })
+        })?,
+        edited: yes(row, "edited"),
+        original: text(row, "original")?,
+        encrypted: yes(row, "encrypted"),
+        notice: text(row, "notice")?,
+        why: text(row, "why")?,
+        missing: text(row, "missing")?,
+        via: text(row, "via")?,
+        read: unless_off(row, "read"),
+        reactions: rows(row.get("reactions"), |it| Some(label(it)))?,
+    })
+}
+
+fn peer(row: &Json) -> Option<SmsPeerReply> {
+    row.map()?;
+    let others = row.get("others").and_then(Json::list).unwrap_or_default().iter().filter_map(Json::str).map(String::from).collect();
+    let ids = sms_device_ids(row.get_text("id"), others);
+    Some(SmsPeerReply {
+        address: text(row, "address")?.unwrap_or_default(),
+        state: text(row, "state")?.unwrap_or_else(|| "none".into()),
+        verified: yes(row, "verified"),
+        changed: yes(row, "changed"),
+        safety: text(row, "safety")?,
+        person: field(row, "person", person)?,
+        has_ghost: yes(row, "hasGhost"),
+        declined: yes(row, "declined"),
+        plain: field(row, "plain", Json::whole)?.unwrap_or_default(),
+        friend: text(row, "friend")?.unwrap_or_default(),
+        id: ids.id,
+        others: ids.others,
+    })
+}
+
+fn channel(row: &Json) -> Option<SmsChannelReply> {
+    row.map()?;
+    let id = label(row.get("id").unwrap_or(&Json::Null));
+    let name = row.get("name").filter(|it| !it.is_null()).map(label).unwrap_or_else(|| id.clone());
+    Some(SmsChannelReply {
+        id,
+        name,
+        loud: yes(row, "loud"),
+        popup: yes(row, "popup"),
+        conversation: text(row, "conversation")?,
+        title: text(row, "title")?,
+    })
+}
+
 calls! {
     now {
+        /// Binary data remains in the platform event. Only fields used for
+        /// routing and rendering chat actions are decoded here.
+        pub fn sms_event_payload(metadata: &str, store: bool) -> Option<SmsEventPayload> {
+            let row=object(metadata)?;
+            let action=row.get_text("do");
+            let id=row.get("thread").and_then(Json::whole);
+            let event=sms_event(row.get_str("type")?,store,action.is_some(),id.is_some())?;
+            let uris=if event==SmsEvent::SharedFiles {
+                rows(row.get("uris"),|u|Some(u.text()?.into_owned()))?
+            } else {vec![]};
+            Some(SmsEventPayload{event,thread:id.unwrap_or(-1),action:action.unwrap_or_default(),text:row.get_text("text").unwrap_or_default(),uris})
+        }
+        pub fn sms_log_reply(reply:&str) -> Option<SmsLogReply> {
+            let row=object(reply)?;
+            Some(SmsLogReply{lines:rows(row.get("lines"),|line|Some(line.text()?.into_owned()))?,report:text(&row,"report")?.unwrap_or_default()})
+        }
+        pub fn sms_group_receipt(thread:i64,reply:&str) -> bool {
+            match Json::read(reply) {
+                Some(Json::Int(n))=>n==thread,
+                Some(Json::Real(n))=>n.fract()==0. && n<9_223_372_036_854_775_808. && n as i64==thread,
+                _=>false,
+            }
+        }
+        pub fn sms_people_reply(reply: &str) -> Option<Vec<SmsPersonReply>> {
+            rows(Some(&Json::read(reply)?),person)
+        }
+        pub fn sms_chats_reply(reply: &str) -> Option<Vec<SmsChatReply>> {
+            rows(Some(&Json::read(reply)?),chat)
+        }
+        pub fn sms_page_reply(reply: &str) -> Option<SmsPageReply> {
+            let row=object(reply)?;
+            Some(SmsPageReply {
+                items: rows(row.get("items"),chat)?, next: field(&row,"next",Json::whole)?, floor: field(&row,"floor",Json::whole)?,
+            })
+        }
+        pub fn sms_messages_reply(reply: &str) -> Option<Vec<SmsMessageReply>> {
+            rows(Some(&Json::read(reply)?),message)
+        }
+        pub fn sms_peers_reply(reply: &str) -> Option<Vec<SmsPeerReply>> {
+            rows(Some(&Json::read(reply)?),peer)
+        }
+        pub fn sms_channels_reply(reply: &str) -> Option<Vec<SmsChannelReply>> {
+            rows(Some(&Json::read(reply)?),channel)
+        }
+        pub fn sms_open_reply(reply: &str) -> Option<SmsOpenReply> {
+            let row=object(reply)?;
+            Some(SmsOpenReply {
+                home_widget:text(&row,"homeWidget")?,thread:field(&row,"thread",Json::whole)?,
+                addresses:rows(row.get("addresses"),|v|Some(v.text()?.into_owned()))?,body:text(&row,"body")?,
+                computers:yes(&row,"desk"),pairing:text(&row,"pair")?,inbox:text(&row,"inbox")?,
+                circle:text(&row,"circle")?,add:text(&row,"add")?,relay:text(&row,"relay")?,
+            })
+        }
+        pub fn sms_describe_reply(reply: &str) -> Option<Vec<SmsDescribeReply>> {
+            let list=Json::read(reply)?;
+            if list.is_null(){return Some(Vec::new())}
+            list.list()?.iter().filter(|row| row.map().is_some()).map(|row| {
+                let named=|key:&str, fallback:&str| row.get(key).filter(|v|!v.is_null()).map(label).unwrap_or_else(||fallback.into());
+                Some(SmsDescribeReply {
+                    uri:named("uri","null"),name:named("name","file"),size:field(row,"size",Json::whole)?.unwrap_or(-1),
+                    mime:named("mime","application/octet-stream"),
+                })
+            }).collect()
+        }
+        pub fn sms_video_reply(reply: &str) -> Option<SmsVideoReply> {
+            let row=object(reply)?;
+            let dimension=|key:&str|Some(field(&row,key,Json::whole)?.unwrap_or_default());
+            Some(SmsVideoReply {
+                millis:dimension("millis")?, width:dimension("width")?, height:dimension("height")?,
+                video_width:dimension("videoWidth")?,video_height:dimension("videoHeight")?,
+            })
+        }
+        pub fn sms_recording_reply(reply: &str) -> Option<SmsRecordingReply> {
+            let row=object(reply)?;
+            let accepted=yes(&row,"ok");
+            let limit=if accepted {field(&row,"seconds",Json::whole)?} else {None};
+            Some(SmsRecordingReply {seconds:sms_record_seconds(accepted,limit)})
+        }
         /// Bubble preferences and battery exemptions were added later and may have older types.
         pub fn sms_permission_reply(reply: &str) -> Option<SmsPermissionReply> {
             let row = object(reply)?;
@@ -202,6 +509,56 @@ calls! {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn event_payloads_and_group_send_receipts() {
+        assert!(sms_event_payload(r#"{"type":"chatAction","do":"x"}"#, false).is_none());
+        assert!(sms_event_payload(r#"{"type":"update"}"#, true).is_none());
+        let changed = sms_event_payload(r#"{"type":"changed"}"#, false).unwrap();
+        assert_eq!(changed.thread, -1);
+        let action = sms_event_payload(r#"{"type":"chatAction","thread":3.9,"do":"x","text":false}"#, false).unwrap();
+        assert_eq!((action.thread, action.action.as_str(), action.text.as_str()), (3, "x", ""));
+        let sent = sms_event_payload(r#"{"type":"sharedFiles","uris":["a"]}"#, false).unwrap();
+        assert_eq!(sent.uris, ["a"]);
+        assert_eq!(sms_log_reply("{}").unwrap(), SmsLogReply { lines: vec![], report: String::new() });
+        assert_eq!(["1", "1.0", "1.2", r#""1""#, "null"].map(|s| sms_group_receipt(1, s)), [true, true, false, false, false]);
+    }
+
+    #[test]
+    fn old_provider_rows_keep_shapes_and_defaults() {
+        let p=sms_page_reply(r#"{"items":[{"id":-12.2,"date":0.8,"heard":" ","error":"true","muted":true,"people":[{},{"address":"a","name":"N","gmGroup":"g"}]}],"floor":0,"next":4.3}"#).unwrap();
+        let chat = &p.items[0];
+        assert_eq!((p.floor, p.next, chat.id, chat.date), (Some(0), Some(4), -12, 0));
+        assert!(chat.heard.is_none() && !chat.error && chat.muted && chat.people[0].address.is_empty());
+        assert_eq!(chat.people[1].gm_group.as_deref(), Some("g"));
+        let list =
+            sms_messages_reply(r#"[{"id":1.9,"date":-32.1,"kind":"mms","parts":[{"id":12}],"reactions":["🎄",3,true,null,{"a":"b"}]}]"#).unwrap();
+        let sent = &list[0];
+        assert_eq!((sent.id, sent.date, sent.state.as_str(), sent.read, sent.parts[0].mime.as_str()), (1, -32, "sent", true, ""));
+        assert_eq!(sent.reactions, ["🎄", "3", "true", "null", "{a: b}"]);
+        assert!(sms_messages_reply(r#"[{"id":1,"date":1,"kind":"sms"},{}]"#).is_none());
+        assert!(sms_page_reply(r#"{"next":"4"}"#).is_none());
+        assert!(sms_people_reply(r#"[false]"#).is_none());
+        assert!(sms_people_reply("null").unwrap().is_empty());
+        let p = sms_peers_reply(r#"[{"plain":3.6,"id":5,"others":[4,null],"hasGhost":true,"person":{"address":"x"}}]"#).unwrap().pop().unwrap();
+        assert!(p.id.is_none() && p.others.is_empty() && p.has_ghost && p.friend.is_empty());
+        assert_eq!((p.plain, p.state.as_str(), p.person.as_ref().unwrap().address.as_str()), (3, "none", "x"));
+        let open = sms_open_reply(r#"{"thread":-0.8,"desk":true,"pair":"p"}"#).unwrap();
+        assert!(open.computers && open.thread == Some(0) && open.addresses.is_empty() && open.pairing.as_deref() == Some("p"));
+        let c = sms_channels_reply(r#"[{"id":42,"popup":true}]"#).unwrap().pop().unwrap();
+        assert!(c.id == "42" && c.name == "42" && c.popup && !c.loud);
+    }
+
+    #[test]
+    fn no_recording_limit_on_refusal_and_file_metadata_defaults() {
+        assert_eq!(sms_recording_reply(r#"{"seconds":"bad"}"#).unwrap().seconds, None);
+        assert!(sms_recording_reply(r#"{"ok":true,"seconds":"bad"}"#).is_none());
+        assert_eq!(sms_recording_reply(r#"{"ok":true}"#).unwrap().seconds, Some(60));
+        let v = sms_video_reply(r#"{"videoWidth":325.9,"height":null}"#).unwrap();
+        assert_eq!((v.video_width, v.height, v.millis), (325, 0, 0));
+        let files = sms_describe_reply(r#"[null,1,{"uri":"x"}]"#).unwrap();
+        assert_eq!(files, [SmsDescribeReply { uri: "x".into(), name: "file".into(), size: -1, mime: "application/octet-stream".into() }]);
+    }
 
     #[test]
     fn recorded_provider_maps_and_malformed_attempts() {

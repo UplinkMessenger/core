@@ -1,0 +1,184 @@
+//! Choose providers before opening a history. A selector can list a room even
+//! when the dashboard must not fetch its messages, so these are separate outputs.
+use super::history::recap_wanted;
+use super::pages::{RecapChatState, recap_open_chat};
+use crate::{calls, wire};
+use std::collections::HashSet;
+wire! {
+    pub struct RecapProvider {
+        pub community: bool, pub available: bool, pub dms: bool, pub destinations: bool, pub since: i64,
+    }
+    pub struct RecapCandidate {
+        pub state:RecapChatState,pub unread:bool,pub at:i64,pub same:bool,pub group:bool,
+        pub kind:String,pub hidden:bool,
+    }
+    pub struct RecapRoomPlan {
+        pub index:u32,pub list:bool,pub read:bool,pub direct:bool,
+    }
+    pub struct RecapSpaceState {
+        pub hangout:bool,pub same:bool,pub archived:bool,pub snoozed:bool,pub outside:bool,pub hidden:bool,pub known:bool,
+    }
+    pub struct RecapIdentity {pub id:String,pub state:String,}
+    pub struct RecapReadStamp {pub key:String,pub unread:bool,pub at:i64,}
+    pub struct RecapTeamPlan {
+        pub directory:bool,pub gap:bool,pub roots:bool,pub channels:bool,
+    }
+    pub struct RecapWeeklyAccess {
+        pub running:bool,pub shown:bool,pub enabled:bool,pub blocked:bool,pub offline:bool,pub changed:bool,
+    }
+    pub struct RecapDayAccess {
+        pub home:bool,pub networks:bool,pub spaces:bool,
+    }
+}
+calls! {
+    now {
+        pub fn recap_day_access(scoped:bool,circle:bool)->RecapDayAccess{
+            RecapDayAccess{home:!scoped,networks:!circle,spaces:!scoped||circle}
+        }
+        pub fn recap_candidates(source:RecapProvider,rows:Vec<RecapCandidate>)->Vec<RecapRoomPlan>{
+            if source.community && !source.available {return vec![]}
+            rows.into_iter().enumerate().filter_map(|(index,c)|{
+                if !recap_open_chat(c.state) || source.community && !c.same{return None}
+                let direct=if source.community{matches!(c.kind.as_str(),"dm"|"group")}else{!c.group};
+                if source.community && direct && !source.dms {return None}
+                let list=source.community && !source.destinations;
+                let read=(!source.community||!c.hidden) && (source.destinations||recap_wanted(true,c.unread,c.at,source.since));
+                // Classify an admitted community DM even in a destination
+                // scan that hides it. Neither list nor read may be set then.
+                (source.community||read).then_some(RecapRoomPlan{index:index as u32,list,read,direct})
+            }).collect()
+        }
+        pub fn recap_space_sources(circle:bool,destinations:bool,rows:Vec<RecapSpaceState>)->Vec<RecapRoomPlan>{
+            rows.into_iter().enumerate().filter_map(|(i,v)|{
+                if !v.hangout || !v.same || v.archived || v.snoozed || (circle||destinations) && v.outside {return None}
+                let list=circle&&!destinations;
+                let read=!((circle||destinations)&&v.hidden || destinations&&v.known);
+                (list||read).then_some(RecapRoomPlan{index:i as u32,list,read,direct:false})
+            }).collect()
+        }
+        /// The first occurrence is the active account's record.
+        pub fn recap_blocked_ids(rows:Vec<RecapIdentity>)->Vec<String>{
+            let mut seen=HashSet::new();
+            rows.into_iter().filter(|r|seen.insert(r.id.clone()) && r.state=="blocked").map(|r|r.id).collect()
+        }
+        pub fn recap_mark(current:Vec<RecapReadStamp>,chosen:Vec<RecapReadStamp>)->Vec<u32>{
+            let live:HashSet<_>=current.into_iter().filter(|r|r.unread).map(|r|(r.key,r.at)).collect();
+            chosen.into_iter().enumerate().filter_map(|(i,r)|(r.unread&&live.contains(&(r.key,r.at))).then_some(i as u32)).collect()
+        }
+        pub fn recap_cached_window(same:bool,since:i64,until:Option<i64>,from:i64)->bool{
+            same && from>=since && until.is_none_or(|end|from<=end)
+        }
+        pub fn recap_person(address:&str,people:Vec<&str>)->Option<u32>{
+            people.iter().position(|s|*s==address).map(|i|i as u32).or_else(||(people.len()==1).then_some(0))
+        }
+        pub fn recap_revoke_week(row:RecapWeeklyAccess)->bool{
+            (row.running||row.shown)&&(!row.enabled||row.blocked||row.offline||row.changed)
+        }
+        pub fn recap_team(network:&str,connected:bool,found:bool)->RecapTeamPlan{
+            let roots=connected&&network=="slack";
+            RecapTeamPlan{directory:network=="discord",gap:!connected,roots,channels:connected&&!(roots&&found)}
+        }
+        pub fn recap_channels(rows:Vec<RecapChannelStatus>)->Vec<u32>{
+            rows.iter().enumerate().filter_map(|(i,r)|(r.member&&!r.archived&&r.named).then_some(i as u32)).collect()
+        }
+        pub fn recap_week_rooms(rows:Vec<RecapWeekSpace>)->Vec<u32>{
+            let mut seen=HashSet::new();
+            rows.into_iter().enumerate().filter_map(|(i,r)|{
+                (r.reachable && seen.insert(r.seed) && recap_open_chat(r.state)).then_some(i as u32)
+            }).collect()
+        }
+    }
+}
+wire! {
+    pub struct RecapChannelStatus {pub member:bool,pub archived:bool,pub named:bool,}
+    pub struct RecapWeekSpace {pub seed:String,pub reachable:bool,pub state:RecapChatState,}
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::json::Json;
+    fn open() -> RecapChatState {
+        RecapChatState {
+            muted: false,
+            blocked: false,
+            archived: false,
+            snoozed: false,
+            deleted: false,
+            hidden: false,
+            held: false,
+            scam: false,
+            service: false,
+            away: false,
+        }
+    }
+    fn bits(selected: &[RecapRoomPlan]) -> i64 {
+        selected.first().map_or(0, |p| i64::from(p.list) + 2 * i64::from(p.read) + 4 * i64::from(p.direct))
+    }
+    #[test]
+    fn access_and_listing_are_separate() {
+        let data = Json::read(include_str!("../../vectors/recap_sources_v1.json")).unwrap();
+        let rows = |key: &str| data.get(key).unwrap().list().unwrap();
+        for (mask, expected) in rows("linked").iter().enumerate() {
+            let b = |n: u32| mask & (1usize << n) != 0;
+            let source = RecapProvider { community: b(0), destinations: b(1), available: !b(2), dms: b(10), since: 15 };
+            let state = RecapChatState { blocked: !b(3), hidden: !b(7), archived: b(8), ..open() };
+            let row = RecapCandidate {
+                state,
+                unread: b(4),
+                at: if b(5) { 15 } else { 14 },
+                same: b(6),
+                group: true,
+                kind: if b(9) { "dm" } else { "channel" }.into(),
+                hidden: !b(11),
+            };
+            assert_eq!(bits(&recap_candidates(source, vec![row])), expected.int().unwrap(), "{mask}");
+        }
+        for (mask, expected) in rows("rooms").iter().enumerate() {
+            let b = |n: u32| mask & (1usize << n) != 0;
+            let v = RecapSpaceState { hangout: b(2), same: b(3), archived: b(4), snoozed: b(5), outside: b(6), hidden: b(7), known: b(8) };
+            assert_eq!(bits(&recap_space_sources(b(1), b(0), vec![v])), expected.int().unwrap());
+        }
+        for r in rows("cache") {
+            let v = r.list().unwrap();
+            assert_eq!(recap_cached_window(v[0].bool().unwrap(), 0, v[2].int(), v[1].int().unwrap()), v[3].bool().unwrap());
+        }
+        for r in rows("directory") {
+            let v = r.list().unwrap();
+            let t = recap_team(v[0].str().unwrap(), v[1].bool().unwrap(), v[2].bool().unwrap());
+            assert_eq!([t.directory, t.gap, t.roots, t.channels], [3, 4, 5, 6].map(|i: usize| v[i].bool().unwrap()));
+        }
+        for r in rows("week") {
+            let v = r.list().unwrap();
+            let b = |n: u32| v[0].int().unwrap() & (1i64 << n) != 0;
+            assert_eq!(
+                recap_revoke_week(RecapWeeklyAccess { running: b(0), shown: b(1), enabled: b(2), blocked: b(3), offline: b(4), changed: b(5) }),
+                v[1].bool().unwrap()
+            );
+        }
+        for r in rows("reads") {
+            let v = r.list().unwrap();
+            let b = |n: u32| v[0].int().unwrap() & (1i64 << n) != 0;
+            let row = |unread, at| RecapReadStamp { key: "text:2".into(), unread, at };
+            assert_eq!(recap_mark(vec![row(b(1), 20)], vec![row(b(0), if b(2) { 20 } else { 19 })]).len() == 1, v[1].bool().unwrap());
+        }
+        for r in rows("names") {
+            let v = r.list().unwrap();
+            assert_eq!(recap_person(v[0].str().unwrap(), v[1].list().unwrap().iter().map(|s| s.str().unwrap()).collect()).map(i64::from), v[2].int());
+        }
+    }
+    #[test]
+    fn hidden_direct_destination_is_classified_but_never_listed_or_read() {
+        let source = RecapProvider {community:true,destinations:true,available:true,dms:true,since:15};
+        let row = RecapCandidate {state:open(),unread:true,at:20,same:true,group:true,kind:"dm".into(),hidden:true};
+        let plans = recap_candidates(source,vec![row]);
+        assert_eq!(plans, [RecapRoomPlan{index:0,list:false,read:false,direct:true}]);
+    }
+    #[test]
+    fn a_blocked_room_cannot_reappear_as_a_duplicate() {
+        let room = |id: &str, hidden| RecapWeekSpace { seed: id.into(), reachable: true, state: RecapChatState { hidden, ..open() } };
+        assert_eq!(recap_week_rooms(vec![room("one", true), room("two", false), room("one", false)]), [1]);
+        let person = |id: &str, state: &str| RecapIdentity { id: id.into(), state: state.into() };
+        assert_eq!(recap_blocked_ids(vec![person("a", "yes"), person("a", "blocked"), person("b", "blocked")]), ["b"]);
+    }
+}

@@ -3,7 +3,7 @@ use crate::json::Json;
 use crate::running::Core;
 use crate::text::{base64, units};
 use crate::time::MINUTE;
-use crate::{calls, json, wire};
+use crate::{calls, json, names, wire};
 use std::collections::{HashSet, VecDeque};
 
 pub const PIECE: usize = 384 * 1024;
@@ -227,7 +227,34 @@ impl Phone {
     }
 }
 
+names! {
+    pub enum PairUploadIssue { Empty, Large, Incomplete }
+}
+
 wire! {
+    pub struct PairPictureFile {
+        pub name: String,
+        pub mime: Option<String>,
+    }
+    pub struct PairPartRead {
+        pub jpeg: bool,
+        pub timeout: u32,
+    }
+    pub struct PairPartSize {
+        pub total: i64,
+        pub length: i64,
+    }
+    pub struct PairDownload {
+        pub offsets: Vec<i64>,
+        pub window: bool,
+        pub have: i64,
+        pub first: i64,
+        pub total: Option<i64>,
+    }
+    pub struct PairUploadPlan {
+        pub batch: Option<PairBatch>,
+        pub issue: Option<PairUploadIssue>,
+    }
     pub struct PairPiece {
         pub total:i64,
         pub bytes:Vec<u8>,
@@ -248,6 +275,49 @@ fn upload_args(upload: &str, offset: i64, total: i64, window: bool, bytes: &[u8]
 
 calls! {
     now {
+        /// Only a file chosen locally may be opened by the desktop adapter.
+        pub fn pair_local_photo(uri:&str, bytes:Option<i64>) -> bool {
+            uri.starts_with('/') && bytes.is_none_or(|size|size<=FILE as i64)
+        }
+        pub fn pair_picture_file(path:&str) -> PairPictureFile {
+            let name=path.rsplit('/').next().unwrap_or_default();
+            PairPictureFile{name:name.into(),mime:pair_picture(name)}
+        }
+        pub fn pair_part_read(attempt:u32,heic:bool) -> Option<PairPartRead> {
+            if attempt>0 && !pair_part_retry(attempt-1) {return None}
+            Some(PairPartRead{jpeg:!heic,timeout:40})
+        }
+        /// The first piece establishes the total. Subsequent windows are
+        /// validated before appending any bytes and before deciding to read on.
+        pub fn pair_download() -> PairDownload {
+            PairDownload {offsets:vec![0],window:false,have:0,first:0,total:None}
+        }
+        pub fn pair_received(previous:PairDownload, parts:Vec<PairPartSize>, window:bool, active:u32, queued:bool) -> Option<PairDownload> {
+            if parts.len()!=previous.offsets.len() || parts.is_empty() {return None}
+            let mut have=previous.have;
+            let mut total=previous.total;
+            let mut first=previous.first;
+            for (asked,part) in previous.offsets.into_iter().zip(parts) {
+                if asked!=have || !pair_part_valid(have,total,part.total,part.length,previous.window){return None}
+                if total.is_none(){first=part.length}
+                total=Some(part.total);
+                have=have.checked_add(part.length)?;
+            }
+            let offsets=pair_part_offsets(have,total?,first,window,active,queued);
+            Some(PairDownload{window:offsets.len()>1,offsets,have,total,first})
+        }
+        /// Keep the original upload id and send no more data after a broken
+        /// acknowledgement. Legacy single-piece writes have no offset reply.
+        pub fn pair_upload_plan(total:i64, window:bool, previous:Option<PairBatch>, replies:Vec<String>) -> PairUploadPlan {
+            use PairUploadIssue::*;
+            let error=|issue|PairUploadPlan{batch:None,issue:Some(issue)};
+            let have=match previous {
+                None=>0,
+                Some(batch)=>match pair_uploaded(batch,replies){Some(next)=>next,None=>return error(Incomplete)},
+            };
+            let Some(batch)=pair_upload_batch(total,have,window) else {return error(if total==0 {Empty} else {Large})};
+            PairUploadPlan{batch:(!batch.ranges.is_empty()).then_some(batch),issue:None}
+        }
         /// At most two reads are in flight, with queued independent requests ahead of readahead.
         pub fn pair_part_free(active: u32) -> bool {
             active < 2
@@ -362,5 +432,40 @@ calls! {
             let id = a.get("id")?.int()?;
             Some(core.pair.phone.piece(&a, id, yes(&a, "jpeg"), bytes).to_string())
         }
+    }
+}
+
+#[cfg(test)]
+mod transfer_tests {
+    use super::*;
+
+    #[test]
+    fn files_are_validated_before_the_next_window() {
+        let part = |length| PairPartSize { total: 990000, length };
+        let whole = PIECE as i64;
+        let plan = |queued| pair_received(pair_download(), vec![part(whole)], true, 1, queued).unwrap();
+        assert_eq!(plan(true).offsets, [whole]);
+        assert_eq!(plan(false).offsets, [whole, whole * 2]);
+        assert!(pair_received(plan(false), vec![part(whole)], true, 1, false).is_none());
+        assert!(pair_received(plan(false), vec![part(whole - 1), part(203568)], true, 1, false).is_none());
+        let done = pair_received(plan(false), vec![part(whole), part(203568)], true, 1, false).unwrap();
+        assert_eq!((done.have, done.first, done.total), (990000, whole, Some(990000)));
+        assert!(done.offsets.is_empty());
+        assert!(pair_part_read(2, false).unwrap().jpeg && pair_part_read(3, true).is_none());
+        assert!(!pair_local_photo("content:x", None));
+        assert!(pair_local_photo("/a", Some(12582912)) && !pair_local_photo("/a", Some(12582913)));
+        let picture = pair_picture_file("/a/b.JPG");
+        assert_eq!(picture.name, "b.JPG");
+        assert_eq!(picture.mime.as_deref(), Some("image/jpeg"));
+    }
+
+    #[test]
+    fn old_phones_finish_without_an_offset_and_windowed_writes_must_acknowledge() {
+        let first = |n| pair_upload_plan(n, true, None, vec![]);
+        assert_eq!(first(0).issue, Some(PairUploadIssue::Empty));
+        assert_eq!(first(12582913).issue, Some(PairUploadIssue::Large));
+        let old = pair_upload_plan(1, true, first(1).batch, vec!["null".into()]);
+        assert!(old.issue.is_none() && old.batch.is_none());
+        assert_eq!(pair_upload_plan(990000, true, first(990000).batch, vec!["null".into()]).issue, Some(PairUploadIssue::Incomplete));
     }
 }

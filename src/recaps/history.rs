@@ -12,6 +12,7 @@ names! {
     pub enum WeekAnswer { Prior, Desktop, Cached, Generate, Empty }
 }
 
+pub(super) const KEYS:u32=512;
 wire! {
     pub struct RecapPhoneInput {
         pub weekly: bool,
@@ -150,7 +151,7 @@ calls! {
     now {
         pub fn recap_limits()->RecapLimits{
             RecapLimits{day:day::SPAN,chats:DAILY_CHATS as u32,messages:80,missed:day::MISSED as u32,cards:day::MOST as u32,
-                settle:day::SETTLE,tick:MINUTE,grace:kept::HEAD_START,keys:512,bytes:asked::WEEK_BYTES as u32,week:week::SPAN,page:80,initial:160}
+                settle:day::SETTLE,tick:MINUTE,grace:kept::HEAD_START,keys:KEYS,bytes:asked::WEEK_BYTES as u32,week:week::SPAN,page:80,initial:160}
         }
         /// Re-read a room when a name depends on an address book that can change silently.
         /// Its first expiring message includes hidden messages in the source snapshot.

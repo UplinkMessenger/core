@@ -5,11 +5,11 @@ use crate::text::units;
 use std::collections::BTreeSet;
 
 pub const KEY: &str = "tldr_layout_v1";
-const COLUMNS: i64 = 12;
-const TALLEST: i64 = 12;
-const NARROWEST: i64 = 3;
+pub(super) const COLUMNS: i64 = 12;
+pub(super) const TALLEST: i64 = 12;
+pub(super) const NARROWEST: i64 = 3;
 /// A page has one part of each kind, and so many feeds.
-const FEEDS: usize = 12;
+pub(super) const FEEDS: usize = 12;
 
 /// Every kind of part: its name, its usual width and height, and the least height it is drawn in.
 pub(super) const PARTS: [(&str, i64, i64, i64); 29] = [

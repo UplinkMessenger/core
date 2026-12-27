@@ -2,12 +2,79 @@
 //! Secondary tabs count the same thread without changing its primary section or unread count.
 use super::messages::{PackText, pack_allows};
 use super::words::may_hold_code;
+use crate::linked::workspace::{WorkspaceMessageState, WorkspaceUpdate};
 use crate::list::sections::chat_number;
 use crate::strangers::sign_in_code;
-use crate::{calls, wire};
+use crate::{calls, names, wire};
 use std::collections::{HashMap, HashSet};
 
+names! {
+    pub enum PluginDispatchMode { Codes, Kinds, Spam, Batch, Other }
+}
+
 wire! {
+    pub struct PluginClassifier {
+        pub codes: bool,
+        pub kinds: bool,
+        pub spam: bool,
+        pub pack: bool,
+        pub tuned: bool,
+        pub plain: bool,
+    }
+    pub struct PluginDispatch {
+        pub index: u32,
+        pub mode: PluginDispatchMode,
+    }
+    pub struct PluginClassifiers {
+        pub codes: bool,
+        pub kinds: bool,
+        pub spam: bool,
+        pub builtin: bool,
+        pub prefixes: Vec<String>,
+        pub ask: Vec<PluginDispatch>,
+    }
+    pub struct PluginSortStamp {
+        pub tags: i64,
+        pub choices: i64,
+        pub chats: i64,
+        pub codes: i64,
+    }
+    pub struct PluginSortPlan {
+        pub reuse: bool,
+        pub classify: bool,
+        pub tabs: Vec<u32>,
+    }
+    pub struct PluginGroupRow {
+        pub thread: i64,
+        pub section: Option<String>,
+        pub archived: bool,
+    }
+    pub struct PluginWorkspaceMessage {
+        pub id: String,
+        pub parent: Option<String>,
+        pub sending: bool,
+        pub mine: bool,
+        pub at: i64,
+    }
+    pub struct PluginWorkspaceEffect {
+        pub replace: bool,
+        pub notify: bool,
+    }
+    pub struct PluginRowState {
+        pub archived: bool,
+        pub unread: bool,
+        pub waiting: bool,
+        pub protected: bool,
+    }
+    pub struct PluginSortRow {
+        pub index: u32,
+        pub clear: bool,
+        pub protect: bool,
+    }
+    pub struct PluginRequested {
+        pub same: bool,
+        pub action: String,
+    }
     pub struct PluginTab {
         pub id: String,
         pub builtin: bool,
@@ -218,6 +285,65 @@ fn tabs(tabs: &[PluginTab], primary: &str, plugin: &str, hidden: bool, filed: bo
 
 calls! {
     now {
+        /// Dispatch in registry order. Built-ins share a single classification
+        /// pass, then interleave their tags with the host's SDK callbacks.
+        pub fn plugin_classifiers(plugins: Vec<PluginClassifier>) -> PluginClassifiers {
+            use PluginDispatchMode::*;
+            let mut ask = vec![];
+            let mut codes = false;
+            let mut kinds = false;
+            let mut spam = false;
+            for (i, plugin) in plugins.into_iter().enumerate() {
+                let mut add = |mode| ask.push(PluginDispatch { index: i as u32, mode });
+                if plugin.codes || plugin.kinds || plugin.spam {
+                    codes |= plugin.codes;
+                    kinds |= plugin.kinds;
+                    spam |= plugin.spam;
+                    if plugin.codes { add(Codes); }
+                    if plugin.kinds { add(Kinds); }
+                    if plugin.spam { add(Spam); }
+                } else if plugin.pack && plugin.tuned {
+                    add(Batch);
+                } else if plugin.plain || plugin.tuned {
+                    add(Other);
+                }
+            }
+            let prefixes = ["plugin_kinds_", "plugin_spam_", "filter_"].into_iter().map(String::from).collect();
+            PluginClassifiers { codes, kinds, spam, builtin: codes || kinds || spam, prefixes, ask }
+        }
+        /// A different host list has no previous stamp. Even without active
+        /// sections a stored mute still needs to be reconciled.
+        pub fn plugin_sort_plan(previous: Option<PluginSortStamp>, current: PluginSortStamp, builtin: Vec<bool>, muted: bool) -> PluginSortPlan {
+            let reuse = previous.as_ref() == Some(&current);
+            let classify = !reuse && (!builtin.is_empty() || muted);
+            let tabs = builtin.into_iter().enumerate().filter_map(|(i, own)| (!reuse && !own).then_some(i as u32)).collect();
+            PluginSortPlan { reuse, classify, tabs }
+        }
+        /// Only message identity and timing cross when validating a selected workspace operation.
+        pub fn plugin_workspace_messages(root: &str, message: &str, messages: Vec<PluginWorkspaceMessage>) -> WorkspaceMessageState {
+            let latest_mine = messages.iter().filter(|it| it.mine).map(|it| it.at).max();
+            let root_present = messages.iter().any(|it| it.id == root);
+            let selected = messages.into_iter().rev().find(|it| it.id == message);
+            let sending = selected.as_ref().is_some_and(|it| it.sending);
+            let message_root = selected.map(|it| it.parent.unwrap_or_default());
+            WorkspaceMessageState { root_present, message_root, sending, latest_mine }
+        }
+        pub fn plugin_workspace_effect(update: WorkspaceUpdate, dirty: bool) -> PluginWorkspaceEffect {
+            use WorkspaceUpdate::*;
+            PluginWorkspaceEffect { replace: update != List, notify: dirty && !matches!(update, List|Restore|Gap) }
+        }
+        /// Sort only active threads. A pending code check shields unread
+        /// messages just as a confirmed waiting code does.
+        pub fn plugin_sort_rows(rows: Vec<PluginRowState>) -> Vec<PluginSortRow> {
+            rows.into_iter().enumerate().filter(|(_, row)| !row.archived).map(|(i, row)| PluginSortRow {
+                index: i as u32, clear: !row.unread && row.waiting, protect: row.unread && row.protected,
+            }).collect()
+        }
+        /// The same installed instance must independently request the exact
+        /// effect for each unread message, even after a reload with the same id.
+        pub fn plugin_requested(action: &str, attempts: Vec<PluginRequested>) -> bool {
+            matches!(action, "read" | "mute") && attempts.iter().any(|attempt| attempt.same && attempt.action == action)
+        }
         pub fn plugin_chat_thread(key: &str) -> i64 {
             chat_number(key)
         }
@@ -281,6 +407,10 @@ calls! {
                 })
                 .collect()
         }
+        pub fn plugin_active_groups(columns: Vec<String>, rows: Vec<PluginGroupRow>) -> Vec<PluginThreads> {
+            let active = rows.into_iter().filter(|row| !row.archived).map(|row| PluginThread { thread: row.thread, section: row.section }).collect();
+            plugin_groups(columns, active)
+        }
         pub fn plugin_groups(columns: Vec<String>, rows: Vec<PluginThread>) -> Vec<PluginThreads> {
             let mut groups = HashMap::<String, Vec<i64>>::new();
             for row in rows {
@@ -343,6 +473,98 @@ calls! {
 mod tests {
     use super::*;
     use crate::json::Json;
+    #[test]
+    fn classifier_order_sort_reuse_and_archives_match_the_device() {
+        let data = Json::read(include_str!("../../vectors/plugin_sort_v3.json")).unwrap();
+        for (i, row) in data.get("sort").unwrap().list().unwrap().iter().enumerate() {
+            let bit = |n: usize| i & (1usize << n) != 0;
+            let previous = bit(0).then_some(PluginSortStamp { tags: 1, choices: 1, chats: 1, codes: 1 });
+            let current = PluginSortStamp { tags: bit(1).into(), choices: bit(2).into(), chats: bit(3).into(), codes: bit(4).into() };
+            let sections = if bit(5) { vec![] } else { vec![true, false, bit(1)] };
+            let plan = plugin_sort_plan(previous, current, sections, bit(6));
+            let [reuse, classify, tabs] = row.list().unwrap() else { panic!() };
+            assert_eq!(Some(plan.reuse), reuse.bool());
+            assert_eq!(Some(plan.classify), classify.bool());
+            assert_eq!(Json::from(plan.tabs.into_iter().map(i64::from).collect::<Vec<_>>()), *tabs);
+            let plugin = PluginClassifier { codes: bit(0), kinds: bit(1), spam: bit(2), pack: bit(3), tuned: bit(4), plain: bit(5) };
+            let result = plugin_classifiers(vec![plugin]);
+            let expected = data.get("ask").unwrap().list().unwrap()[i].list().unwrap();
+            for (flag, got) in expected.iter().zip([result.codes, result.kinds, result.spam, result.builtin]) {
+                assert_eq!(flag.bool(), Some(got));
+            }
+            let modes = expected[4].list().unwrap();
+            assert_eq!(result.ask.len(), modes.len());
+            for (step, mode) in result.ask.iter().zip(modes) {
+                assert_eq!(step.index, 0);
+                assert_eq!(Some(step.mode), PluginDispatchMode::named(mode.str().unwrap()));
+            }
+            if i < 8 {
+                let rows = (0..3).map(|j| PluginGroupRow { thread: j as i64 + 10, section: None, archived: bit(j) }).collect();
+                let groups = plugin_active_groups(vec![], rows);
+                let threads = groups.into_iter().flat_map(|group| group.threads).collect::<Vec<_>>();
+                assert_eq!(Json::from(threads), data.get("groups").unwrap().list().unwrap()[i]);
+            }
+        }
+    }
+
+    #[test]
+    fn classifier_callbacks_keep_their_original_registry_positions() {
+        use PluginDispatchMode::*;
+        let other = PluginClassifier { codes: false, kinds: false, spam: false, pack: false, tuned: false, plain: false };
+        let plan = plugin_classifiers(vec![
+            other.clone(),
+            PluginClassifier { spam: true, ..other.clone() },
+            PluginClassifier { tuned: true, pack: true, ..other.clone() },
+            PluginClassifier { plain: true, ..other.clone() },
+            PluginClassifier { kinds: true, ..other },
+        ]);
+        assert_eq!(plan.ask.into_iter().map(|step| (step.index, step.mode)).collect::<Vec<_>>(), [(1, Spam), (2, Batch), (3, Other), (4, Kinds)]);
+    }
+
+    #[test]
+    fn selected_workspace_message_and_latest_own_post_match_dart() {
+        let data = Json::read(include_str!("../../vectors/plugin_inputs_v3.json")).unwrap();
+        let msg =
+            |id: &str, parent: &str, sending, at, mine| PluginWorkspaceMessage { id: id.into(), parent: Some(parent.into()), sending, mine, at };
+        let rows = [
+            msg("root", "", false, 30, true),
+            msg("msg", "first", false, 20, false),
+            msg("msg", "root", true, 10, true),
+            msg("other", "root", true, 90, true),
+        ];
+        for (i, row) in data.get("messages").unwrap().list().unwrap().iter().enumerate() {
+            let [root, parent, sending, mine] = row.list().unwrap() else { panic!() };
+            let messages = rows.iter().enumerate().filter(|(j, _)| i & (1usize << j) != 0).map(|(_, row)| row.clone()).collect();
+            let got = plugin_workspace_messages("root", "msg", messages);
+            assert_eq!(Some(got.root_present), root.bool());
+            assert_eq!(got.message_root.as_deref(), parent.str());
+            assert_eq!(Some(got.sending), sending.bool());
+            assert_eq!(got.latest_mine, mine.int());
+        }
+        assert!(!plugin_workspace_effect(WorkspaceUpdate::Restore, true).notify);
+        assert!(!plugin_workspace_effect(WorkspaceUpdate::List, true).replace);
+        assert!(plugin_workspace_effect(WorkspaceUpdate::Save, true).notify);
+    }
+
+    #[test]
+    fn row_protection_and_unread_checks_match_dart() {
+        let data = Json::read(include_str!("../../vectors/plugin_registry_v3.json")).unwrap();
+        let original = data.get("rows").unwrap().list().unwrap();
+        let rows = (0..16).map(|i| PluginRowState { archived: i & 1 != 0, unread: i & 2 != 0, waiting: i & 4 != 0, protected: i & 8 != 0 }).collect();
+        let plan = plugin_sort_rows(rows);
+        assert_eq!(plan.len(), original.iter().filter(|item| item.list().is_some()).count());
+        for row in plan {
+            let pair = original[row.index as usize].list().unwrap();
+            assert_eq!((Some(row.clear), Some(row.protect)), (pair[0].bool(), pair[1].bool()));
+        }
+        for (i, expected) in data.get("checks").unwrap().list().unwrap().iter().enumerate() {
+            let bit = |n: usize| i & (1usize << n) != 0;
+            let action = |n| if bit(n) { "read" } else { "mute" };
+            let attempts = (0..2).map(|j| PluginRequested { same: bit(1 + 2 * j), action: action(2 + 2 * j).into() }).collect();
+            assert_eq!(Some(plugin_requested(action(0), attempts)), expected.bool());
+        }
+    }
+
     #[test]
     fn filing_privacy_and_additive_tabs_follow_the_old_dispatcher() {
         let data = Json::read(include_str!("../../vectors/plugin_dispatch_v1.json")).unwrap();

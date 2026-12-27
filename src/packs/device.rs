@@ -8,10 +8,28 @@ names! {
     /// The host keeps the SDK object itself. It must not reinstall an unchanged copy,
     /// since that would invalidate grants for an unrelated change on the shelf.
     pub enum PluginCopyStep { Absent, Keep, Redraw, Open }
+    pub enum PluginMountStep { Skip, Keep, Install, Replace }
     pub enum PluginBinding { Expired, Device, Circle }
 }
 
 wire! {
+    pub struct PluginDraftCandidate {
+        pub id: Option<String>,
+        pub problem: Option<String>,
+    }
+    pub struct PluginMount {
+        pub step: PluginMountStep,
+        pub failed: Option<String>,
+    }
+    pub struct PluginReview {
+        pub refresh: bool,
+        pub changed: bool,
+        pub cache: bool,
+    }
+    pub struct PluginReceipt {
+        pub problem: Option<String>,
+        pub rollback: bool,
+    }
     pub struct DevelopmentSource {
         pub kind: String,
         pub url: Option<String>,
@@ -96,8 +114,67 @@ fn inspect(saved: &str, shipped: &str, approvals: &[String]) -> PluginFolder {
     }
 }
 
+fn collision(draft: bool) -> &'static str {
+    if draft { "id_installed" } else { "id_taken" }
+}
+
+// A reload with no readable id follows the normal load path. This preserves
+// its developer mode checks and the parser's own diagnostics.
+fn draft_problem(id: Option<&str>, size: usize, expected: Option<&str>) -> Option<&'static str> {
+    match (id, expected) {
+        (Some(id), Some(previous)) if id != previous => Some("id_changed"),
+        (None, None) if size > MOST => Some("too_large"),
+        (None, None) => Some("invalid"),
+        _ => None,
+    }
+}
+
 calls! {
     now {
+        /// Run on a developer-mode transition. Revoke live sessions immediately,
+        /// before the asynchronous pack_develop turn can deliver its view.
+        pub fn plugin_developer_change(allowed: bool, on: bool, running: Vec<bool>) -> Option<Vec<u32>> {
+            allowed.then(|| running.into_iter().enumerate().filter_map(|(i, active)| (!on && active).then_some(i as u32)).collect())
+        }
+        pub fn plugin_developer_grant(valid: bool, consent: bool) -> bool {
+            valid && !consent
+        }
+        /// Invalid drafts are kept for repair if the id alone was readable.
+        pub fn plugin_draft_candidate(package: &[u8], expected: Option<&str>) -> PluginDraftCandidate {
+            let id = super::turns::pack_id(package);
+            let problem = draft_problem(id.as_deref(), package.len(), expected).map(Into::into);
+            PluginDraftCandidate { id, problem }
+        }
+        /// Only a draft observes developer mode. Keep the previous SDK object
+        /// registered unless an actual replacement is ready to be attempted.
+        pub fn plugin_mount(requested: bool, development: Option<bool>, present: bool, previous: Option<bool>, problem: Option<&str>) -> PluginMount {
+            let step = match previous {
+                _ if !requested || development == Some(false) || !present => PluginMountStep::Skip,
+                Some(true) => PluginMountStep::Keep,
+                Some(false) => PluginMountStep::Replace,
+                None => PluginMountStep::Install,
+            };
+            let failed = if requested { Some(collision(development.is_some())) } else { problem };
+            PluginMount { step, failed: failed.map(Into::into) }
+        }
+        pub fn plugin_review(version: i64, revoked: bool, plugin: &str, replacing: Option<&str>) -> PluginReview {
+            PluginReview { refresh: version == 2 && !revoked, changed: replacing.is_some_and(|id| id != plugin), cache: version == 2 }
+        }
+        /// A rejected new draft remains visible for diagnosis only when the
+        /// parser rejected its contents. An inactive registration is never undone.
+        pub fn plugin_receipt(draft: bool, problem: Option<&str>, running: bool, written: bool) -> PluginReceipt {
+            let rollback = problem.is_some_and(|why| if draft { why != "invalid" } else { written });
+            let problem = problem.or_else(|| (!running).then_some(collision(draft)));
+            PluginReceipt { problem: problem.map(Into::into), rollback }
+        }
+        pub fn plugin_consent_problem(present: bool, mounted: bool, digest: bool, expected: Option<bool>) -> Option<String> {
+            match () {
+                _ if !present => Some("not_found"),
+                _ if !mounted || !digest => Some("invalid"),
+                _ if expected == Some(false) => Some("changed"),
+                _ => None,
+            }.map(Into::into)
+        }
         /// `held` is the pause flag of the current object, absent if none.
         pub fn plugin_store_copy(hash: &str, previous: Option<&str>, held: Option<bool>, paused: bool, readable: bool) -> PluginCopyStep {
             match held.filter(|_| previous == Some(hash)) {
@@ -185,6 +262,55 @@ calls! {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn disabled_drafts_and_reloads_follow_the_original_device() {
+        let data = Json::read(include_str!("../../vectors/plugin_developer_v3.json")).unwrap();
+        for (i, row) in records(&data, "device").iter().enumerate() {
+            let [stop, enable] = row.list().unwrap() else { panic!() };
+            let bit = |n: usize| i & (1usize << n) != 0;
+            let stopped = plugin_developer_change(bit(0), bit(1), vec![false, bit(2), true]);
+            assert_eq!(Json::from(stopped.map(|ids| ids.into_iter().map(i64::from).collect::<Vec<_>>())), *stop);
+            assert_eq!(Some(plugin_developer_grant(bit(2) && bit(3), bit(4))), enable.bool());
+        }
+        for row in records(&data, "candidate") {
+            let [id, size, load, reload] = row.list().unwrap() else { panic!() };
+            let size = size.int().unwrap() as usize;
+            assert_eq!(draft_problem(id.str(), size, None), load.str());
+            assert_eq!(draft_problem(id.str(), size, Some("valid")), reload.str());
+        }
+        let draft = plugin_draft_candidate(br#"{"id":"othertool"}"#, Some("valid"));
+        assert_eq!(draft.id.as_deref(), Some("othertool"));
+        assert_eq!(draft.problem.as_deref(), Some("id_changed"));
+    }
+
+    #[test]
+    fn device_commit_decisions_match_the_original_shelf() {
+        let data = Json::read(include_str!("../../vectors/plugin_commit_v1.json")).unwrap();
+        for i in 0usize..128 {
+            let bit = |n: usize| i & (1usize << n) != 0;
+            let result = plugin_mount(bit(1), bit(0).then_some(bit(2)), bit(3), bit(4).then_some(bit(5)), Some("other"));
+            let expected = records(&data, "mount")[i].list().unwrap();
+            assert_eq!(Some(result.step), PluginMountStep::named(expected[0].str().unwrap()));
+            assert_eq!(result.failed.as_deref(), expected[1].str());
+            if i < 16 {
+                let review = plugin_review(if bit(0) { 2 } else { 1 }, bit(1), "p", bit(2).then_some(if bit(3) { "q" } else { "p" }));
+                let expected = records(&data, "review")[i].list().unwrap();
+                assert_eq!(Some(review.refresh), expected[0].bool());
+                assert_eq!(Some(review.changed), expected[1].bool());
+                assert_eq!(Some(review.cache), expected[2].bool());
+                assert_eq!(plugin_consent_problem(bit(0), bit(1), bit(2), Some(!bit(3))).as_deref(), records(&data, "consent")[i].str());
+            }
+            if i < 8 {
+                for (j, why) in [None, Some("invalid"), Some("bad_approval")].into_iter().enumerate() {
+                    let result = plugin_receipt(bit(0), why, bit(1), bit(2));
+                    let expected = records(&data, "receipt")[3 * i + j].list().unwrap();
+                    assert_eq!(result.problem.as_deref(), expected[0].str());
+                    assert_eq!(Some(result.rollback), expected[1].bool());
+                }
+            }
+        }
+    }
+
     #[test]
     fn shelf_changes_keep_live_objects_and_expire_stale_actions() {
         let data = Json::read(include_str!("../../vectors/plugin_mount_v1.json")).unwrap();

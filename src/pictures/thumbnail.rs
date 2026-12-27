@@ -9,7 +9,7 @@ use image::{DynamicImage, GenericImageView, ImageEncoder};
 
 /// The largest file one is made of, and the most its picture may come to while it is open. The device's codec brings a
 /// larger one down as it reads it.
-const FILE: u64 = 40 << 20;
+pub(crate) const FILE: u64 = 40 << 20;
 const PIXELS: u64 = 64_000_000;
 const OPENED: u64 = 64 << 20;
 /// What a file in a list has room for. Under this, as in a message with several, it may be smaller still.

@@ -79,7 +79,7 @@ pub fn is_in(folder: &str, path: &str) -> bool {
 }
 
 /// The folder `name`, which may be a path itself, in another; cleaned.
-fn join(parent: Option<&str>, name: &str) -> Option<String> {
+pub(super) fn join(parent: Option<&str>, name: &str) -> Option<String> {
     clean_folder(&parent.map_or_else(|| name.into(), |it| format!("{it}/{name}")))
 }
 
@@ -197,6 +197,14 @@ pub enum Trust {
 
 const LETTERS: [(Trust, &str); 5] = [(Trust::Unsigned, "u"), (Trust::Signed, "s"), (Trust::Moved, "m"), (Trust::Bad, "x"), (Trust::Unchecked, "?")];
 
+pub(super) fn trust_of(code: Option<&str>) -> Trust {
+    LETTERS.iter().find(|(_, letter)| code == Some(letter)).map_or(Trust::Unchecked, |it| it.0)
+}
+
+pub(super) fn trust_letter(index: u32) -> &'static str {
+    LETTERS.get(index as usize).map_or("?", |it| it.1)
+}
+
 /// How far `op` is believed as entry `seq` of `room`, which the relay says `by` wrote; and the revision of the roster its
 /// author says they held.
 pub fn check(op: &Json, room: &str, seq: i64, by: &str) -> (Trust, Option<i64>) {
@@ -296,16 +304,25 @@ impl Entry {
 
     /// Replaying a list already in memory leaves its trust decisions alone.
     pub(super) fn from_json(kept: &Json, room: Option<&str>) -> Option<Self> {
+        let mut entry = Self::stored(kept)?;
+        if let Some(room) = room.filter(|_| entry.trust == Trust::Unchecked) {
+            (entry.trust, entry.revision) = entry.body.as_ref().map_or((Trust::Unsigned, None), |it| check(it, room, entry.seq, &entry.by));
+        }
+        Some(entry.understood())
+    }
+
+    /// Read only the kept envelope. The UI does not need to open thumbnails or verify signatures.
+    pub(super) fn stored(kept: &Json) -> Option<Self> {
         let body = kept.get("op").filter(|it| it.map().is_some()).cloned();
         let (seq, by) = (kept.get("s")?.int()?, kept.get_text("by")?);
         let has = |key| body.as_ref().is_some_and(|it| it.get(key).is_some());
         let trust = match kept.get("tr").filter(|it| !it.is_null()) {
-            Some(it) => LETTERS.iter().find(|(_, letter)| it.str() == Some(letter)).map_or(Trust::Unchecked, |it| it.0),
+            Some(it) => trust_of(it.str()),
             None if has("gs") || has("g") => Trust::Unchecked,
             None => Trust::Unsigned,
         };
         let number = |key| kept.get(key).and_then(Json::whole);
-        let mut entry = Self {
+        Some(Self {
             seq,
             at: number("at").unwrap_or_default(),
             trust,
@@ -318,15 +335,36 @@ impl Entry {
             op: None,
             seal: None,
             roster: OnceLock::new(),
+        })
+    }
+
+    pub(super) fn from_row(row: &super::model::FileLogEntry) -> Option<Self> {
+        let body = match &row.op {
+            None => None,
+            Some(text) => Some(Json::read(text)?),
         };
-        if let Some(room) = room.filter(|_| trust == Trust::Unchecked) {
-            (entry.trust, entry.revision) = entry.body.as_ref().map_or((Trust::Unsigned, None), |it| check(it, room, seq, &entry.by));
-        }
-        Some(entry.understood())
+        Some(Self {
+            seq: row.seq,
+            by: row.by.clone(),
+            at: row.at,
+            body,
+            trust: LETTERS.get(row.trust as usize)?.0,
+            revision: row.revision,
+            relay_revision: row.relay_revision,
+            hash: row.hash.clone(),
+            exact: row.exact,
+            op: None,
+            seal: None,
+            roster: OnceLock::new(),
+        })
+    }
+
+    pub(super) fn replay_row(row: &super::model::FileLogEntry) -> Option<Self> {
+        Some(Self::from_row(row)?.understood())
     }
 
     pub fn write(&self) -> Json {
-        let letter = LETTERS.iter().find(|it| it.0 == self.trust).map_or("?", |it| it.1);
+        let letter = trust_letter(self.trust as u32);
         let mut out = Map::default();
         out.set("s", self.seq);
         out.set("by", &*self.by);

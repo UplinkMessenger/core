@@ -152,3 +152,25 @@ fn a_watcher_that_finishes_installing_after_account_exit_is_released() {
     assert_eq!(folder_watch(Opening, Failed, true), Idle);
     assert_eq!(folder_watch(Retiring, Need, true), Retiring);
 }
+
+#[test]
+fn only_a_completed_pass_offers_removal_and_uploads_retry_the_list_once() {
+    use crate::shared_files::folder::{FolderUpload, folder_uploaded};
+    use crate::shared_files::screen::{files_sync_over, files_sync_start};
+    let data = crate::json::Json::read(include_str!("../../../vectors/folder_target_v1.json")).unwrap();
+    for row in data.get("reviews").unwrap().list().unwrap() {
+        let [stop, here, there, show] = row.list().unwrap() else { panic!() };
+        let core = &mut crate::running::Core::default();
+        assert!(files_sync_start(core, 1).is_some());
+        let names = |flag: &crate::json::Json| if flag.bool().unwrap() { vec!["a".to_owned()] } else { vec![] };
+        let review = files_sync_over(core, 1, names(here), names(there), stop.bool().unwrap());
+        assert_eq!(review.is_some(), show.bool().unwrap());
+    }
+    for row in data.get("refresh").unwrap().list().unwrap() {
+        let [found, again, refresh] = row.list().unwrap() else { panic!() };
+        let files = if found.bool().unwrap() { vec![FolderUpload { folder: None, name: "a".into(), sha: "a".into(), at: 1 }] } else { vec![] };
+        let read = folder_uploaded(files, "a", None, Some("a"), again.bool().unwrap());
+        assert_eq!(read.index.is_some(), found.bool().unwrap());
+        assert_eq!(read.refresh, refresh.bool().unwrap());
+    }
+}

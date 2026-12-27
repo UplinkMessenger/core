@@ -9,6 +9,7 @@ names! {
         CheckTarget, CreateTemp, CheckFile, Chmod, CheckMode, SecureAcl, CheckAcl,
         WriteEmpty, Replace
     }
+    pub enum PrivateTempAction { Create, Refuse, Next, Probe, Fail }
     pub enum PrivateAclPhase { Probe, Grant, Query, Remove, Recheck, Verify, Done }
 }
 
@@ -275,6 +276,32 @@ calls! {
             let suffix=crate::files::hex(&crate::crypto::random::<8>());
             Some(format!("{path}.{process}.{sequence}.{suffix}.tmp"))
         }
+        // A caller-selected path must never be retried or silently substituted.
+        // An unclassified create failure gets a second no-follow probe for a race.
+        pub fn private_candidate(fixed:bool,present:bool) -> PrivateTempAction {
+            use PrivateTempAction::*;
+            if !present {Create} else if fixed {Refuse} else {Next}
+        }
+        pub fn private_retry(fixed:bool, collision:bool, present:Option<bool>) -> PrivateTempAction {
+            use PrivateTempAction::*;
+            if fixed {return Fail}
+            match (collision, present) {
+                (true,_) | (_,Some(true)) => Next,
+                (_,None) => Probe,
+                (_,Some(false)) => Fail,
+            }
+        }
+        pub fn private_command_issue(command:&str,exit:i64,error:&str) -> Option<String> {
+            if exit==0 {return None}
+            let err=crate::text::units::trim(error);
+            let why=if err.is_empty() {String::new()} else {format!(": {err}")};
+            Some(format!("{command} failed with exit code {exit}{why}"))
+        }
+        pub fn private_system_exe(name:&str,root:Option<&str>,windir:Option<&str>) -> Option<String> {
+            let dir=root.or(windir).filter(|v|!v.is_empty())?;
+            let sep=if dir.ends_with(['\\','/']) {""} else {"\\"};
+            Some(format!("{dir}{sep}System32\\{name}.exe"))
+        }
         pub fn private_collision(exists:bool, code:Option<i64>) -> bool {
             exists || matches!(code,Some(17|80|183))
         }
@@ -285,6 +312,30 @@ calls! {
 mod tests {
     use super::*;
     use PrivateAclPhase::*;
+
+    #[test]
+    fn writer_matches_host_recording() {
+        let mut answers = Vec::new();
+        for fixed in [false, true] {
+            for present in [false, true] {
+                answers.push(format!("{:?}", private_candidate(fixed, present)));
+            }
+            for collision in [false, true] {
+                for present in [None, Some(false), Some(true)] {
+                    answers.push(format!("{:?}", private_retry(fixed, collision, present)));
+                }
+            }
+        }
+        for exit in [0, 1, -1] {
+            for msg in ["", " \u{feff} denied \n"] {
+                answers.push(private_command_issue("cmd", exit, msg).unwrap_or_else(|| "-".into()));
+            }
+        }
+        for root in [None, Some(""), Some(r"C:\Windows"), Some("D:\\Sys/"), Some("E:\\")] {
+            answers.push(private_system_exe("whoami", root, Some("B:")).unwrap_or_else(|| "-".into()));
+        }
+        assert_eq!(answers, include_str!("private_writer.txt").lines().collect::<Vec<_>>());
+    }
 
     fn owner() -> PrivateOwner {
         private_owner("\u{feff}\"TEST\\Alice\",\"S-1-5-21-1001\"\r\n").unwrap()

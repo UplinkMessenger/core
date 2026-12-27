@@ -60,6 +60,8 @@ wire! {
     }
     /// What may be done from the plugin's page or its card.
     pub struct ShelfActions {
+        pub show_add: bool,
+        pub show_remove: bool,
         pub add: ShelfAction,
         pub remove: ShelfAction,
         pub report: bool,
@@ -82,6 +84,30 @@ wire! {
         pub updates: bool,
         pub reviewed: bool,
         pub taken_from: Option<String>,
+    }
+    pub struct ShelfPageControls {
+        pub tools: bool,
+        pub preview: bool,
+        pub reviewed: bool,
+        pub switchable: bool,
+        pub settings: bool,
+        pub describe: bool,
+        pub labels: Vec<u32>,
+    }
+    pub struct ShelfShot {
+        pub key: String,
+        pub done: bool,
+        pub available: bool,
+    }
+    pub struct ShelfShots {
+        pub forget: Vec<String>,
+        pub request: Vec<String>,
+        pub shown: Vec<String>,
+        pub pending: u32,
+    }
+    pub struct ShelfRegistry {
+        pub visible: Vec<u32>,
+        pub stopped: Vec<u32>,
     }
     pub struct ShelfConsent {
         pub reaches: Vec<u32>,
@@ -248,6 +274,48 @@ fn shelves(
 
 calls! {
     now {
+        /// Installed entries on the Marketplace omit features already in Settings.
+        pub fn plugin_market_registry(areas: Vec<PluginArea>, running: Vec<bool>) -> ShelfRegistry {
+            let visible = areas.iter().enumerate().filter_map(|(i,a)| (!a.in_settings()).then_some(i as u32)).collect();
+            let stopped = running.iter().enumerate().filter_map(|(i,&on)| (!on).then_some(i as u32)).collect();
+            ShelfRegistry { visible, stopped }
+        }
+        pub fn plugin_disconnect(state: Option<&str>, enabling: bool) -> bool {
+            !enabling && matches!(state, Some("ready" | "signingIn"))
+        }
+        pub fn plugin_support_mail(address: &str) -> bool { super::names::email_like(address) }
+        pub fn plugin_reviewed(source: ShelfSource) -> bool { matches!(source, Listing | Store) }
+        pub fn plugin_page_controls(source: ShelfSource, added: bool, available: bool, blocked: bool, settings: bool, fields: Vec<&str>) -> ShelfPageControls {
+            let labels = fields.into_iter().enumerate()
+                .filter_map(|(i,kind)| (source == Listing && kind != "heading").then_some(i as u32)).collect();
+            ShelfPageControls {
+                tools: added && source == Store, preview: matches!(source, BuiltIn | Dev), reviewed: plugin_reviewed(source),
+                switchable: added || (available && !blocked), settings: added && settings && source != Stuck,
+                describe: !added || !settings, labels,
+            }
+        }
+        /// Ask once per name, retaining in-flight requests on version changes.
+        /// A duplicate name can still appear twice in the strip.
+        pub fn plugin_shots(wanted: Vec<String>, held: Vec<ShelfShot>) -> ShelfShots {
+            let mut request = vec![];
+            let mut shown = vec![];
+            let mut pending = 0;
+            for key in &wanted {
+                match held.iter().find(|s| s.key == *key) {
+                    Some(s) if s.available => shown.push(key.clone()),
+                    Some(s) if s.done => (),
+                    existing => {
+                        pending += 1;
+                        if existing.is_none() && !request.contains(key) { request.push(key.clone()); }
+                    }
+                }
+            }
+            let forget = held.into_iter().filter_map(|s| (!wanted.contains(&s.key)).then_some(s.key)).collect();
+            ShelfShots { forget, request, shown, pending }
+        }
+        pub fn plugin_shot_accept(key: &str, bytes: &[u8], wanted: Vec<&str>) -> bool {
+            wanted.contains(&key) && super::installed::hash(bytes) == key
+        }
         /// Newer copies, replacements by a different developer and the listings to draw after installed copies.
         pub fn plugin_offers(installed: Vec<ShelfCopy>, listings: Vec<ShelfCopy>, dev: Vec<String>, store_allowed: bool) -> ShelfOffers {
             offers(&installed, &listings, &dev, store_allowed)
@@ -317,7 +385,11 @@ calls! {
                 _ if network && signed_in => Do::Disconnect,
                 _ => Do::Disable,
             };
-            ShelfActions { add, remove, report: item.store(), added: item.added() }
+            ShelfActions {
+                add, remove, report: item.store(), added: item.added(),
+                show_add: !item.added() && add != Do::None,
+                show_remove: item.added() || item.source == Stuck,
+            }
         }
         /// The same membership and replacement rules as the shelves and store offers.
         pub fn plugin_detail(item: ShelfItem, status: ShelfStatus) -> ShelfDetail {
@@ -332,7 +404,7 @@ calls! {
                 },
                 no_texts: no_texts && sorts != Some(false),
                 updates: matches!(item.source, Store | Stuck),
-                reviewed: matches!(item.source, Listing | Store),
+                reviewed: plugin_reviewed(item.source),
                 taken_from: replacing.then(|| developer.unwrap_or_default().to_owned()),
             }
         }

@@ -126,6 +126,7 @@ pub fn worth(text: &str) -> bool {
 }
 
 names! {
+    pub enum TranslationProvider { Apple, Phone, Unavailable }
     pub enum TranslationMenu { None, Ask, ShowOriginal, ShowTranslation }
     pub enum TranslationNote { Done, Fetching, Wifi, Same, Unknown, Unsupported, Unavailable, NeedsModel, Offline, Failed, Retry }
 }
@@ -213,6 +214,20 @@ calls! {
             let lower = units::trim(said).to_lowercase();
             base(&lower).or_else(|| LANGUAGES.iter().find(|it| names && (it.1.to_lowercase() == lower || it.2.to_lowercase() == lower)).map(|it| it.0)).map(Into::into)
         }
+        /// The device locale can name a language without a downloadable model.
+        /// Preserve it here, deferring model selection to translation_target.
+        pub fn translation_device_language(language: &str) -> String {
+            let code = language.to_lowercase();
+            if code.is_empty() || code == "und" { "en".into() } else { translation_tag(&code, false).unwrap_or(code) }
+        }
+        pub fn translation_provider(apple: bool, texts: bool) -> TranslationProvider {
+            use TranslationProvider::*;
+            match (apple, texts) {
+                (true, _) => Apple,
+                (false, true) => Phone,
+                _ => Unavailable,
+            }
+        }
         /// The chosen model with the device's own language as fallback.
         pub fn translation_target(chosen: Option<&str>, language: Option<&str>) -> String {
             chosen.and_then(base).or_else(|| language.and_then(base)).unwrap_or("en").into()
@@ -267,6 +282,21 @@ calls! {
 mod picker_tests {
     use super::*;
     use crate::json::Json;
+
+    #[test]
+    fn device_languages_and_backends_match_the_host() {
+        let data = Json::read(include_str!("../../vectors/plugin_host_v3.json")).unwrap();
+        for row in data.get("locales").unwrap().list().unwrap() {
+            let [code, expected] = row.list().unwrap() else { panic!() };
+            assert_eq!(translation_device_language(code.str().unwrap()), expected.str().unwrap());
+        }
+        for row in data.get("providers").unwrap().list().unwrap() {
+            let [apple, texts, available, name] = row.list().unwrap() else { panic!() };
+            let route = translation_provider(apple.bool().unwrap(), texts.bool().unwrap());
+            assert_eq!(Some(route), TranslationProvider::named(name.str().unwrap()));
+            assert_eq!(Some(route != TranslationProvider::Unavailable), available.bool());
+        }
+    }
 
     #[test]
     fn language_picker_matches_the_phone() {

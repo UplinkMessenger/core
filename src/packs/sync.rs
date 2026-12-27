@@ -99,6 +99,15 @@ fn fetch(
 
 calls! {
     now {
+        /// None means the host has not bound an account preference store.
+        pub fn plugin_sync_enabled(choice: Option<&str>) -> bool {
+            choice.is_some_and(|value| value != "off")
+        }
+        /// Echoes from an in-progress remote action and local development
+        /// packages never become a new switch on the account.
+        pub fn plugin_sync_write(choice: Option<&str>, applying: bool, reviewed: Option<bool>) -> bool {
+            plugin_sync_enabled(choice) && !applying && reviewed != Some(false)
+        }
         pub fn plugin_sync_id(id: &str) -> String {
             pack_of(id).unwrap_or(id).into()
         }
@@ -153,6 +162,16 @@ calls! {
 mod tests {
     use super::*;
     use crate::json::Json;
+    #[test]
+    fn only_personal_switches_are_sent() {
+        let data = Json::read(include_str!("../../vectors/plugin_host_v3.json")).unwrap();
+        for row in data.get("sync").unwrap().list().unwrap() {
+            let [choice, applying, reviewed, enabled, send] = row.list().unwrap() else { panic!() };
+            assert_eq!(Some(plugin_sync_enabled(choice.str())), enabled.bool());
+            assert_eq!(Some(plugin_sync_write(choice.str(), applying.bool().unwrap(), reviewed.bool())), send.bool());
+        }
+    }
+
     #[test]
     fn recorded_device_outcomes() {
         let data = Json::read(include_str!("../../vectors/plugin_sync_v1.json")).unwrap();

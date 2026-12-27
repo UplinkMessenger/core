@@ -12,6 +12,7 @@ mod compare;
 pub mod command;
 pub mod drafts;
 pub mod device;
+pub mod call_media;
 pub mod threads;
 pub mod resources;
 pub mod sync;

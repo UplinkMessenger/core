@@ -1,6 +1,7 @@
 use super::*;
 use crate::files::{hex, unhex};
 use crate::running::tests::Device;
+use crate::time::MINUTE;
 use phone::*;
 use texts::*;
 
@@ -271,10 +272,14 @@ fn stale_responses_and_late_disk_completions_cannot_hide_new_rows() {
     let mut device = Device::new([]);
     let d = &mut device.core;
     pair_texts(d, "{}");
+    assert_eq!(pair_open_read(d, 7, None, true, false), PairOpenRead { wait_for: None, refresh: false, local_limit: Some(300) });
+    assert_eq!(pair_open_read(d, 7, Some(12), false, false).wait_for, Some(12));
     let read = pair_read(d, 7, 10, false);
     pair_stale(d, Some(7));
     let a = pair_arrival(d, 7, "[1]", read.want, false, read.revision);
     assert!(a.record.is_some());
+    assert!(pair_open_read(d, 7, Some(10), false, true).refresh);
+    assert!(!pair_open_read(d, 7, Some(10), false, false).refresh);
     let again = pair_read(d, 7, 10, false);
     assert!(again.limit > 0);
     let b = pair_arrival(d, 7, "[2]", again.want, false, again.revision);

@@ -1,6 +1,7 @@
 //! The files that a page shows, what can be done with them, and the choices that last across folder passes.
 use super::drop::{Arrived, Pin};
 use super::kinds::{self, Kind};
+use super::model::FileLogEntry;
 use super::list::{self, List, Look, Rules, Sort};
 use super::sync::{self, Folder, Report, Said};
 use crate::crypto::sha256;
@@ -75,7 +76,7 @@ wire! {
     }
     /// A read-only page is available before the relay and device signer are.
     pub struct FilesHeld {
-        pub entries:Vec<String>,
+        pub entries:Vec<FileLogEntry>,
         pub owner:String,
         pub id:Option<String>,
         pub roster:Option<String>,
@@ -252,7 +253,7 @@ fn page(list: &List, rules: &Rules, me: &str, own: bool, look: FilesLook) -> Fil
 
 fn offline(held: &FilesHeld) -> Option<(List, Rules)> {
     let rules = super::book::opening(held.id.as_deref(), held.roster.as_deref());
-    let log = held.entries.iter().map(|it| list::Entry::from_json(&Json::read(it)?, None)).collect::<Option<Vec<_>>>()?;
+    let log = held.entries.iter().map(list::Entry::replay_row).collect::<Option<Vec<_>>>()?;
     Some((List::read(&log, &held.owner, &rules, held.strict), rules))
 }
 
@@ -640,11 +641,15 @@ calls! {
             Some(FolderDecision { allow, keep })
         }
         /// A completed scan or a stopped one. Pending choices apply to this pass alone.
-        pub fn files_sync_over(core: &mut Core, handle: u32, here: Vec<String>, there: Vec<String>, stopped: bool) {
-            let Some(state) = core.files.page.folders.get_mut(&handle) else { return };
-            let Some(said) = state.running.take() else { return };
+        pub fn files_sync_over(core: &mut Core, handle: u32, here: Vec<String>, there: Vec<String>, stopped: bool) -> Option<FolderReview> {
+            let state = core.files.page.folders.get_mut(&handle)?;
+            let said = state.running.take()?;
             let report = Report { held_here: here, held_there: there, stopped, ..Report::default() };
             state.folder.over(&said, Some(&report), core.now);
+            if stopped || (state.folder.held_here.is_empty() && state.folder.held_there.is_empty()) {
+                return None;
+            }
+            files_sync_review(core,handle)
         }
         /// A folder changed on this device or elsewhere.
         pub fn files_sync_changed(core: &mut Core, handle: u32) {

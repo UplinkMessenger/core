@@ -249,3 +249,19 @@ fn desktop_rows_keep_media_keys_out_of_the_display() {
     assert_eq!(gm_read_to(r#"{"items":[{"id":"a"},{"id":"b"}]}"#), Some("a".into()));
     assert_eq!(gm_read_to(r#"{"items":[]}"#), None);
 }
+
+#[test]
+fn login_requirements_and_rcs_replies() {
+    assert!(gm_login("").empty);
+    assert_eq!(gm_login("SID=s").missing, ["HSID", "SSID", "OSID", "APISID", "SAPISID"]);
+    let all = gm_cookie_names(false).into_iter().map(|name| format!("{name}=s")).collect::<Vec<_>>().join("; ");
+    assert!(gm_login(&all).ready);
+    assert_eq!(gm_cookie_names(true).last().unwrap(), "__Secure-1PSIDTS");
+    let shown = gm_rcs_state(r#"{"paired":true,"phone":"+15550100"}"#, true, true);
+    let status = gm_rcs_reply(&shown);
+    assert!(status.web_paired && !status.web_connected && status.rcs_on && status.set_up);
+    assert_eq!(status.phone, "+15550100");
+    assert_eq!(gm_rcs_record(status), shown);
+    let missing = gm_rcs_reply(r#"{"webPaired":"true","webConnected":1,"setUp":true,"phone":4}"#);
+    assert!(!missing.web_paired && !missing.web_connected && !missing.rcs_on && missing.set_up && missing.phone.is_empty());
+}

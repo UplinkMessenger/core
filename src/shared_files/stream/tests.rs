@@ -113,9 +113,9 @@ fn player_types_and_ram_placement_match_the_device() {
         let nums = |key| row.get(key).unwrap().list().unwrap().iter().map(|j| j.int().unwrap()).collect::<Vec<_>>();
         let int = |key| row.get(key).unwrap().int();
         let mut held = nums("held");
-        let plan = stream_cache(held.clone(), int("at"), int("first").unwrap(), int("last").unwrap());
-        held.retain(|i| !plan.discard.contains(i) && !plan.insert.contains(i));
-        held.extend(plan.insert);
+        let plan = stream_cache(held.clone(), int("at"), int("first").unwrap(), int("last").unwrap(), 250, 10);
+        held.retain(|i| !plan.discard.contains(i) && !plan.insert.iter().any(|b| b.index == *i));
+        held.extend(plan.insert.iter().map(|b| b.index));
         assert_eq!(held, nums("result"));
     }
 }
@@ -178,8 +178,9 @@ fn the_first_missing_chunk_follows_the_contiguous_prefix() {
         let fetch = stream_need(&mut core, 1, first, 4).unwrap().fetch.unwrap();
         let write = stream_write(&mut core, 1, fetch.number).unwrap();
         assert_eq!((write.index_offset, write.count), (first * 4, 1));
-        let progress = stream_stored(&mut core, 1, write.slot).unwrap();
-        assert_eq!(progress.missing, missing);
+        let stored = stream_stored(&mut core, 1, write.slot).unwrap();
+        assert_eq!(stored.slots, [StreamSlot { chunk: first as u32, slot: write.slot }]);
+        assert_eq!(stored.view.missing, missing);
         stream_finished(&mut core, 1, fetch.number);
     }
 }
@@ -209,4 +210,64 @@ fn the_host_only_publishes_a_complete_verified_download() {
     assert_eq!(stream_assemble(path, destination, Some(&slots), 5, 2, &digest).unwrap(), Different);
     assert_eq!(stream_assemble(path, destination, Some(&slots[..8]), 5, 2, "").unwrap(), Short);
     fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn player_and_save_lifetimes_match_the_device() {
+    let rows = Json::read(include_str!("../../../vectors/stream_playback_v1.json")).unwrap();
+    for run in rows.get("rounds").unwrap().list().unwrap() {
+        let mut life = stream_life(None, StreamUse::Hold);
+        for movement in run.list().unwrap() {
+            let [action, users, saves, closed, stopped, retire, shutdown] = movement.list().unwrap() else { panic!() };
+            life = stream_life(Some(life), StreamUse::named(action.str().unwrap()).unwrap());
+            assert_eq!((i64::from(life.users), i64::from(life.saves)), (users.int().unwrap(), saves.int().unwrap()));
+            assert_eq!((life.closed, life.stopped), (closed.bool().unwrap(), stopped.bool().unwrap()));
+            assert_eq!((life.retire, life.shutdown), (retire.bool().unwrap(), shutdown.bool().unwrap()));
+        }
+    }
+}
+
+#[test]
+fn the_first_probe_and_last_slice_match_the_device() {
+    let rows = Json::read(include_str!("../../../vectors/stream_playback_v1.json")).unwrap();
+    for run in rows.get("slices").unwrap().list().unwrap() {
+        let [start, end, steps] = run.list().unwrap() else { panic!() };
+        let range = format!("bytes={start}-{end}");
+        let body = stream_reply(Some("token"), Some("token"), "GET", Some(&range), "audio/mp4", 31, 10).body.unwrap();
+        let mut i = body.first;
+        for step in steps.list().unwrap() {
+            let [index, from, until, through, probe, ahead, last] = step.list().unwrap() else { panic!() };
+            let got = stream_slice(body.clone(), i, 10);
+            assert_eq!((got.index, got.from, got.until), (index.int().unwrap(), from.int().unwrap(), until.int().unwrap()));
+            assert_eq!(
+                (got.through, got.probe, got.ahead, got.last),
+                (through.int().unwrap(), probe.int(), ahead.int().unwrap(), last.bool().unwrap())
+            );
+            i = got.ahead;
+        }
+    }
+    assert_eq!(stream_whole(5).held, [StreamFraction { start: 0.0, end: 1.0 }]);
+    assert!(stream_whole(0).held.is_empty());
+    let mut part = Partial::new(25, 10).unwrap();
+    let index = [0_i32, -1, 1].into_iter().flat_map(i32::to_le_bytes).collect::<Vec<_>>();
+    assert!(part.resume(&index, 20));
+    let reads = Reads::new(4, 10, &part);
+    let player = Player { part, reads, writing: None, ordered: false };
+    assert_eq!(player.progress().held, [StreamFraction { start: 0.0, end: 0.4 }, StreamFraction { start: 0.8, end: 1.0 }]);
+}
+
+#[test]
+fn cache_slices_and_slot_offsets_match_short_and_full_chunks() {
+    let data = Json::read(include_str!("../../../vectors/stream_cache_ranges_v1.json")).unwrap();
+    for row in data.get("plans").unwrap().list().unwrap() {
+        let [size, chunk, first, last, rows] = row.list().unwrap() else { panic!() };
+        let plan = stream_cache(vec![], None, first.int().unwrap(), last.int().unwrap(), size.int().unwrap(), chunk.int().unwrap());
+        let got = plan.insert.into_iter().map(|b| json!([b.index, b.from, b.until, b.direct])).collect::<Vec<_>>();
+        assert_eq!(Json::List(got), *rows);
+    }
+    for row in data.get("reads").unwrap().list().unwrap() {
+        let [chunk, slot, expected] = row.list().unwrap() else { panic!() };
+        let read = stream_read_at(41, 10, chunk.int().unwrap(), slot.int().unwrap() as i32);
+        assert_eq!(Json::from(read.map(|r| json!([r.offset, r.length]))), *expected);
+    }
 }

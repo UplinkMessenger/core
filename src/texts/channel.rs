@@ -5,7 +5,7 @@ use crate::text::units;
 use crate::{calls, names, wire};
 
 names! {
-    pub enum SmsFallback { Nothing, Yes, No, NoModel, NoLanguage, TranslationFailed, NoRows, NoFlags }
+    pub enum SmsFallback { Nothing, Yes, No, NoModel, NoLanguage, TranslationFailed, NoRows, NoFlags, NoBuddies, Zero }
     pub enum SmsPartSource { Held, Visible, Draft, Phone }
     pub enum SmsPartResult { Leave, Retry, Weigh }
 }
@@ -33,6 +33,24 @@ fn label<'a>(address: &'a str, name: Option<&'a str>, business: Option<&'a str>)
 
 calls! {
     now {
+        /// Required calls must propagate exceptions. Only a successful call
+        /// with an absent result uses these defaults for older providers.
+        pub fn sms_provider(method: &str, network: bool, store: bool) -> SmsMethod {
+            use SmsFallback::*;
+            let (allowed,missing)=match method {
+                "buddiesKeep"=>(network,Nothing),
+                "buddiesKept"=>(network,NoBuddies),
+                "update"|"updateCheck"|"updateInstall"|"updateBackground"|"updatePage"|"setAutoUpdate"=>(!store,Nothing),
+                "restartApp"|"netSmsAvailable"|"requestDefault"|"openLink"|"openApp"|"saveFile"|"copyPicture"|
+                "keyboardHere"|"ghostPeers"|"deskUnrestricted"|"perfOn"=>(true,No),
+                "archivedCount"|"mmsRetry"|"voiceLength"|"voiceLevel"=>(true,Zero),
+                "netPeers"|"groups"|"netSmsDrain"|"searchContacts"|"pickFiles"|"pickImages"|"sharedFiles"|"deskList"|"deskAddresses"=>(true,NoRows),
+                "gmWebState"|"gmWebPair"|"gmWebPairGoogle"|"gmWebUnpair"|"requestSms"|"conversationsPage"|
+                "devLogRead"|"mmsStatus"|"telegram"|"signins"|"rcs"|"voice"|"handover"|"buddies"|"me"|"prefs"=>(true,NoFlags),
+                _=>(true,Nothing),
+            };
+            SmsMethod{allowed,missing}
+        }
         /// Optional methods alone may swallow a refusal, exception or missing plugin.
         /// A linked phone can translate even when this device has no model of its own.
         pub fn sms_optional(method: &str, host: SmsHost) -> SmsMethod {
@@ -135,6 +153,22 @@ mod tests {
             system: "android".into(),
             native_android: true,
         })
+    }
+
+    #[test]
+    fn store_updates_and_required_call_defaults() {
+        use SmsFallback::*;
+        for op in ["update", "updateCheck", "updateInstall", "updateBackground", "updatePage", "setAutoUpdate"] {
+            assert!(!sms_provider(op, true, true).allowed);
+            assert!(sms_provider(op, false, false).allowed);
+        }
+        assert_eq!(sms_provider("buddiesKept", false, false), SmsMethod { allowed: false, missing: NoBuddies });
+        assert!(sms_provider("buddiesKeep", true, false).allowed);
+        for (op, fallback) in
+            [("openApp", No), ("saveFile", No), ("voiceLength", Zero), ("deskList", NoRows), ("voice", NoFlags), ("status", Nothing)]
+        {
+            assert_eq!(sms_provider(op, false, true), SmsMethod { allowed: true, missing: fallback });
+        }
     }
 
     #[test]

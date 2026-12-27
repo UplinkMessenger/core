@@ -54,7 +54,7 @@ fn installed_tools_use_the_local_switch_and_the_circle_grant() {
         call_tool: true,
         music: true,
     };
-    let access = |it: &PluginSwitch| plugin_access(vec![it.clone()], false, false).remove(0);
+    let access = |it: &PluginSwitch| plugin_access(vec![it.clone()], false, false, false, None).remove(0);
     assert!(!access(&it).granted);
     it.choice = Some("on".into());
     assert!(access(&it).granted);
@@ -250,4 +250,65 @@ fn plugin_settings_visibility_follows_the_device_and_the_page() {
     assert!(!plugin_page_rule(PluginPage { id: "calls", area: PluginArea::Calls, calls_here: false, ..page }).shown);
     assert!(!plugin_page_rule(PluginPage { area: PluginArea::Connections, network_soon: Some(true), ..page }).listed);
     assert!(!plugin_page_rule(PluginPage { circle_only: true, ..page }).listed);
+}
+
+#[test]
+fn registration_preserves_the_first_error_and_the_replace_position() {
+    let entry = |id: &str, section: &str| PluginEntry { id: id.into(), sdk: None, has_scope: false, server: false, sections: vec![section.into()] };
+    let error = plugin_registry_error(vec![entry("a", "one"), entry("b", "one"), entry("a", "two")]).unwrap();
+    assert_eq!((error.id.as_str(), error.problem.as_str()), ("b", "section_taken"));
+    let current =
+        || vec![PluginRegistered { id: "a".into(), sections: vec!["one".into()] }, PluginRegistered { id: "b".into(), sections: vec!["two".into()] }];
+    let replacement = plugin_registration(PluginChange::Replace, entry("b", "two"), current());
+    assert_eq!(replacement.index, Some(1));
+    assert!(replacement.problem.is_none());
+    assert!(plugin_registration(PluginChange::Replace, entry("b", "one"), current()).problem.is_some());
+    assert_eq!(plugin_pref_write(Some("on"), "on", true), PluginPrefWrite::Skip);
+    assert_eq!(plugin_pref_write(None, "on", true), PluginPrefWrite::Retune);
+    assert_eq!(plugin_pref_write(None, "off", false), PluginPrefWrite::Store);
+}
+
+#[test]
+fn the_same_scopes_and_preference_defaults_as_the_device() {
+    let data = Json::read(include_str!("../../vectors/plugin_registry_v3.json")).unwrap();
+    for (i, expected) in data.get("scope").unwrap().list().unwrap().iter().enumerate() {
+        let bit = |n: usize| i & (1usize << n) != 0;
+        assert_eq!(Some(in_scope(bit(0), bit(1), bit(2), bit(3).then_some(bit(4)))), expected.bool());
+    }
+    for (i, expected) in data.get("prefs").unwrap().list().unwrap().iter().enumerate() {
+        let value = [None, Some(""), Some("off"), Some("on"), Some("ON")][i / 2];
+        assert_eq!(Some(crate::settings::settings_flag("plugin_x_flag", value, Some(i % 2 != 0), false, false)), expected.bool());
+    }
+}
+
+#[test]
+fn reviewed_actions_and_screenshot_refresh_follow_the_device() {
+    let data = Json::read(include_str!("../../vectors/plugin_details_v3.json")).unwrap();
+    use ShelfSource::*;
+    for (i, row) in data.get("views").unwrap().list().unwrap().iter().enumerate() {
+        let source = [BuiltIn, Dev, Listing, Store, Stuck][i / 16];
+        let bit = |n: usize| i & (1usize << n) != 0;
+        let plan = plugin_page_controls(source, bit(0), bit(1), bit(2), bit(3), vec!["heading", "toggle"]);
+        assert_eq!(Json::from(vec![plan.tools, plan.preview, plan.reviewed, plan.switchable, plan.settings, plan.describe]), *row);
+        if source == Listing {
+            assert_eq!(plan.labels, [1]);
+        } else {
+            assert!(plan.labels.is_empty());
+        }
+    }
+    for row in data.get("images").unwrap().list().unwrap() {
+        let [wanted, forget, request, shown, pending] = row.list().unwrap() else { panic!() };
+        let shot = |key: &str, done, available| ShelfShot { key: key.into(), done, available };
+        let held = vec![shot("a", true, true), shot("b", false, false), shot("c", true, false)];
+        let plan = plugin_shots(wanted.list().unwrap().iter().map(|s| s.str().unwrap().into()).collect(), held);
+        assert_eq!(Json::from(plan.forget), *forget);
+        assert_eq!(Json::from(plan.request), *request);
+        assert_eq!(Json::from(plan.shown), *shown);
+        assert_eq!(Some(i64::from(plan.pending)), pending.int());
+    }
+    for row in data.get("states").unwrap().list().unwrap() {
+        let [state, ask] = row.list().unwrap() else { panic!() };
+        assert_eq!(Some(plugin_disconnect(state.str(), false)), ask.bool());
+        assert!(!plugin_disconnect(state.str(), true));
+    }
 }

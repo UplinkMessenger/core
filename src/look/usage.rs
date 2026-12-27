@@ -1,5 +1,5 @@
 //! Memory pressure and the performance log. Times are in microseconds.
-use super::meter::{HERE, AWAY, SUMMARY, STALL, ASLEEP, SPIKE};
+use super::meter::{ASLEEP, AWAY, HERE, SPIKE, STALL, SUMMARY};
 use crate::text::units;
 use crate::{calls, wire};
 
@@ -21,6 +21,11 @@ wire! {
         pub at:i64,pub elapsed:i64,pub gap:bool,pub seen:bool,pub summary_at:Option<i64>,
         pub used:Option<i64>,pub previous:Option<i64>,pub since:Option<i64>,pub total:f64,pub count:i64,
     }
+    pub struct UsageMinute {
+        pub wall:i64,pub cpu:Option<i64>,pub before:Option<i64>,pub memory:Option<i64>,
+        pub seen:bool,pub away:bool,pub threads:Option<Vec<ThreadReading>>,pub earlier:Option<Vec<ThreadReading>>,
+    }
+    pub struct UsageTotals {pub cpu:Option<f64>,pub memory:Option<i64>,pub visibility:String,pub busy:Vec<ThreadShare>}
     pub struct ThreadReading {pub name:String,pub micros:i64}
     pub struct ThreadShare {pub name:String,pub percent:f64}
 }
@@ -108,6 +113,22 @@ calls! {
             }
             out
         }
+        pub fn usage_minute(minute:UsageMinute)->UsageTotals {
+            let cpu=minute.cpu.zip(minute.before).filter(|_|minute.wall>0)
+                .map(|(after,before)|100.0*after.saturating_sub(before) as f64/minute.wall as f64);
+            let visibility=match (minute.seen,minute.away) {
+                (_,false)=>"seen", (true,true)=>"mixed", (false,true)=>"away",
+            };
+            let busy=if let Some((threads,earlier))=minute.threads.zip(minute.earlier) {
+                let old=earlier.into_iter().map(|t|(t.name,t.micros)).collect::<std::collections::HashMap<_,_>>();
+                let deltas=threads.into_iter().map(|mut t| {
+                    t.micros=t.micros.saturating_sub(old.get(&t.name).copied().unwrap_or_default());
+                    t
+                }).collect();
+                usage_threads(deltas,minute.wall)
+            } else { vec![] };
+            UsageTotals{cpu,visibility:visibility.into(),memory:super::profile::profile_memory(minute.memory),busy}
+        }
         /// Linux task names may contain spaces and closing parentheses.
         pub fn usage_thread(line:&str)->Option<ThreadReading> {
             let (_,rest)=line.split_once('(')?;
@@ -140,6 +161,34 @@ calls! {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn summary_average_visibility_and_thread_deltas() {
+        let data = crate::json::Json::read(include_str!("../../vectors/usage_minute_v3.json")).unwrap();
+        let labels = crate::json::Json::read(include_str!("../../vectors/profile_sample_v3.json")).unwrap();
+        for (i, row) in data.get("rows").unwrap().list().unwrap().iter().enumerate() {
+            let [used, before, wall, expected] = row.list().unwrap() else { panic!() };
+            let minute = UsageMinute {
+                wall: wall.int().unwrap(),
+                cpu: used.int(),
+                before: before.int(),
+                memory: Some(1048576),
+                seen: i & 1 != 0,
+                away: i & 2 != 0,
+                threads: Some(vec![ThreadReading { name: "ui".into(), micros: 75 }]),
+                earlier: Some(vec![ThreadReading { name: "ui".into(), micros: 50 }]),
+            };
+            let totals = usage_minute(minute);
+            assert_eq!(Some(totals.visibility.as_str()), labels.get("minute").unwrap().list().unwrap()[i % 4].str());
+            assert_eq!(totals.memory, Some(1));
+            assert_eq!(totals.cpu, expected.real());
+            if wall.int().unwrap() > 0 {
+                assert_eq!(totals.busy[0].percent, 1.0);
+            } else {
+                assert!(totals.busy.is_empty());
+            }
+        }
+    }
+
     #[test]
     fn pressure_and_forced_saving() {
         let rules = MemoryRules {

@@ -25,7 +25,8 @@ fn every_pair_of_saved_limits_has_the_recorded_result() {
 fn orphans_first_then_oldest_skipping_busy_and_unrecognized_paths() {
     let id = "12".repeat(16);
     let names = [id.clone(), format!("{id}.chunks"), format!("{id}.stream"), format!("../{id}"), format!("{id}.new")];
-    assert_eq!(files_cache_names(names.iter().map(String::as_str).collect(), false), vec![id, names[2].clone()]);
+    let slots = files_cache_slots(names.iter().map(String::as_str).collect(), false);
+    assert_eq!(slots, vec![FileCacheSlot {id: id.clone(),stream:false},FileCacheSlot {id,stream:true}]);
     let entry = |id: &str, stream, parts, modified, busy| FilesCacheEntry { id: id.repeat(32), stream, parts, modified, busy };
     let entries = vec![
         entry("b", false, 1, 20, false),
@@ -50,7 +51,7 @@ fn only_the_exact_answer_releases_the_held_names_once() {
     let there = vec!["there".to_owned()];
     assert!(files_sync_start(core, 1).is_some());
     assert!(files_sync_start(core, 1).is_none());
-    files_sync_over(core, 1, here.clone(), there.clone(), false);
+    assert!(files_sync_over(core, 1, here.clone(), there.clone(), false).is_some());
     assert!(files_sync_review(core, 1).unwrap().wake.is_none());
     core.now = DAY;
     files_sync_changed(core, 1);
@@ -58,7 +59,7 @@ fn only_the_exact_answer_releases_the_held_names_once() {
     assert!(!files_sync_decide(core, 1, there.clone(), here.clone(), true));
     assert!(files_sync_decide(core, 1, here, there, true));
     assert_eq!(files_sync_start(core, 1).unwrap().allow, ["here", "there"]);
-    files_sync_over(core, 1, vec![], vec![], true);
+    assert!(files_sync_over(core, 1, vec![], vec![], true).is_none());
     core.now += DAY;
     assert!(files_sync_start(core, 1).unwrap().allow.is_empty());
 }

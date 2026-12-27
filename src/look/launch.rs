@@ -1,16 +1,39 @@
 //! Desktop startup and the link's transitions. Rendering and platform handles
 //! are host-owned. A failed startup still permits the next reconnection.
-use crate::json::Json;
+use crate::json::{Json, Map};
 use crate::linked::word;
-use crate::{calls, names, wire};
+use crate::pair::desktop::{PairPeer, pair_peer};
+use crate::{calls, json, names, wire};
 use std::collections::BTreeMap;
 
 names! {
+    pub enum DeskMemberships { Rooms, Saved, Ready, Fetching, Limited, Unavailable }
+    pub enum DeskReviewGate { SignIn, LeaveCall, Choose }
     pub enum DeskLocalService { People, PhoneAccount, PairedSpaces, OwnFriends, PhoneFriends, Handover, Wake }
     pub enum DeskDestination { Wizard, Wait, Offer, Paired, Restart, Removed, Added, Welcome, Alone }
 }
 
 wire! {
+    pub struct DeskMachine {
+        pub updates: bool,
+        pub cpu: Option<u32>,
+        pub sign_in: bool,
+    }
+    pub struct DeskReveal {
+        pub welcome: bool,
+        pub expand: bool,
+        pub setup: Option<bool>,
+    }
+    pub struct DeskAccountView {
+        pub status: DeskMemberships,
+        pub recover: bool,
+        pub restore: bool,
+    }
+    pub struct DeskReviewChoices {
+        pub gate: DeskReviewGate,
+        pub replay: bool,
+    }
+
     /// Services and presentation settings at startup.
     pub struct DeskLaunch<'a> {
         pub alone: bool,
@@ -75,8 +98,64 @@ wire! {
     }
 }
 
+/// Dart exceptions can include their subtype and a platform code. Retain
+/// arbitrary error messages that don't have this complete leading prefix.
+fn problem(why: &str) -> Option<&str> {
+    let prefix = why.bytes().take_while(u8::is_ascii_alphabetic).count();
+    let (kind, mut details) = why.split_at(prefix);
+    if !kind.ends_with("Exception") && !kind.ends_with("Error") {
+        return None;
+    }
+    if details.starts_with('(') {
+        details = details.split_once(')')?.1
+    }
+    let body = details.strip_prefix(':')?;
+    Some(body.strip_prefix(' ').unwrap_or(body))
+}
+
+fn welcome(alone: bool, username: &str) -> bool {
+    alone && username.is_empty()
+}
+
 calls! {
     now {
+        pub fn desk_machine(system:&str,updates:bool) -> DeskMachine {
+            let desktop=matches!(system,"macos"|"windows"|"linux");
+            DeskMachine {updates:updates && desktop,cpu:desktop.then_some(5),sign_in:system=="macos"}
+        }
+        /// The environment can list the same peer twice. Dedupe only at dial time.
+        pub fn desk_given_peers(given:Option<&str>) -> Vec<PairPeer> {
+            given.unwrap_or_default().split(',').filter_map(pair_peer).collect()
+        }
+        pub fn desk_reveal(alone:bool,username:&str,inset:f64) -> DeskReveal {
+            let welcome=welcome(alone,username);
+            DeskReveal {welcome,expand:!welcome && inset>0.0,setup:alone.then_some(welcome)}
+        }
+        pub fn desk_account_view(rooms:bool,saved:bool,circles:bool,taken:bool,loading:bool,error:Option<&str>) -> DeskAccountView {
+            use DeskMemberships::*;
+            let restore=!circles && !taken;
+            let status=if rooms {Rooms} else if saved {Saved} else if !restore {Ready} else if loading {Fetching}
+                else if error.is_some_and(|why|why.starts_with("Too many")) {Limited} else {Unavailable};
+            DeskAccountView {status,restore,recover:restore && !loading}
+        }
+        pub fn desk_review_choices(signed_in:bool,calling:bool,circles:bool,hangout:bool) -> DeskReviewChoices {
+            use DeskReviewGate::*;
+            let gate=if !signed_in {SignIn} else if calling {LeaveCall} else {Choose};
+            DeskReviewChoices {gate,replay:circles || hangout}
+        }
+        /// Ask with a mark or exchange the complete list. Preserve field order
+        /// and absence of unnamed devices and unknown identities on old phones.
+        pub fn desk_buddy_request(mark:Option<&str>,buddies:Option<&str>,gone:Vec<DeskRemoved>,mine:Option<&str>,device:&str) -> String {
+            let request=json!({"only":"buddies"});
+            let request=if let Some(list)=buddies {
+                let gone=Json::Map(Map(gone.into_iter().map(|row|(row.id,Json::Int(row.at))).collect()));
+                request.and("buddies",Some(list)).and("gone",Some(gone)).and("id",mine)
+            } else {
+                request.and("have",Some(mark.map(Json::from).unwrap_or_default()))
+            };
+            request.and("hd",(!device.is_empty()).then_some(device)).to_string()
+        }
+        pub fn desk_handover_problem(why:&str) -> String {problem(why).unwrap_or(why).to_owned()}
         pub fn desk_discovery(enabled:Option<bool>, preference:Option<&str>, mac:bool, ios:bool) -> bool {
             enabled.unwrap_or(preference!=Some("off") && (mac || ios))
         }
@@ -95,7 +174,7 @@ calls! {
             }
             if alone || own {services.push(Wake)}
             let first=!initial.is_empty();
-            let pace=mac && !first && splash && motion!="off" && !(alone && username.is_empty());
+            let pace=mac && !first && splash && motion!="off" && !welcome(alone,username);
             DeskSchedule {services,first,pace,spacing:if ios {0} else if pace {500} else {300},games:if pace {6} else {1},folders:3,packs:5}
         }
         pub fn desk_destination(state: DeskHomeState<'_>) -> DeskHomeChoice {
@@ -161,6 +240,47 @@ calls! {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn machines_launch_and_membership_choices() {
+        assert_eq!(desk_machine("windows", false).cpu, Some(5));
+        assert!(desk_machine("macos", true).updates);
+        assert!(desk_machine("macos", true).sign_in);
+        assert!(desk_machine("ios", true).cpu.is_none());
+        let peers = desk_given_peers(Some(" x:42, bad, x:42, [::1]:8"));
+        assert_eq!(peers.len(), 3);
+        assert_eq!(peers[0], peers[1]);
+        assert_eq!(peers[2].host, "::1");
+        let first = desk_reveal(true, "", 10.0);
+        assert!(first.welcome && !first.expand && first.setup == Some(true));
+        let setup = desk_reveal(false, "", 10.0);
+        assert!(setup.expand && setup.setup.is_none() && !setup.welcome);
+        let waiting = desk_account_view(false, false, false, false, true, None);
+        assert!(waiting.restore && !waiting.recover);
+        assert_eq!(waiting.status, DeskMemberships::Fetching);
+        let limited = desk_account_view(false, false, false, false, false, Some("Too many attempts"));
+        assert!(limited.recover);
+        assert_eq!(limited.status, DeskMemberships::Limited);
+        assert_eq!(desk_account_view(false, true, true, false, false, None).status, DeskMemberships::Saved);
+        assert_eq!(desk_review_choices(false, true, false, false).gate, DeskReviewGate::SignIn);
+        assert_eq!(desk_review_choices(true, true, false, false).gate, DeskReviewGate::LeaveCall);
+        assert!(desk_review_choices(true, false, false, true).replay);
+    }
+
+    #[test]
+    fn handover_wire_and_exception_prefixes() {
+        let removed = vec![DeskRemoved { id: "usr".into(), at: 17 }];
+        assert_eq!(desk_buddy_request(Some("stamp"), None, vec![], None, ""), r#"{"only":"buddies","have":"stamp"}"#);
+        assert_eq!(
+            desk_buddy_request(None, Some("[]"), removed, Some("id"), "desk"),
+            r#"{"only":"buddies","buddies":"[]","gone":{"usr":17},"id":"id","hd":"desk"}"#
+        );
+        assert_eq!(desk_handover_problem("Exception: old"), "old");
+        assert_eq!(desk_handover_problem("PlatformException(foo): no"), "no");
+        assert_eq!(desk_handover_problem("IOError(4):bad"), "bad");
+        assert_eq!(desk_handover_problem("Error:  no"), " no");
+        assert_eq!(desk_handover_problem("SomeError(x)y: hello"), "SomeError(x)y: hello");
+    }
+
     #[test]
     fn people_and_optional_services_keep_the_recorded_launch_order() {
         use DeskLocalService::*;

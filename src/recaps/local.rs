@@ -4,6 +4,8 @@ use super::{day, kept};
 use crate::text::{is_gap, units};
 use crate::{calls, wire};
 
+pub(super) const PROGRESS_MICROS: u32 = 200_000;
+
 wire! {
     pub struct LocalQuestion {
         pub system:String,pub user:String,pub recap:bool,pub brief:bool,
@@ -12,7 +14,7 @@ wire! {
         pub waiting:bool,pub resting:bool,pub count:u32,
     }
     pub struct LocalSettings {
-        pub timeout:u32,pub poll:u32,pub show:u32,pub cache:u32,pub schema:String,
+        pub timeout:u32,pub poll:u32,pub show:u32,pub cache:u32,pub schema:String,pub batch:String,
         pub most:u32,pub fewest:u32,pub long:u32,pub replies:u32,pub background_rest:i64,
     }
     pub struct RecapMailbox {
@@ -28,6 +30,7 @@ wire! {
         pub display:bool,pub read:bool,pub generate:bool,
     }
 }
+pub(super) const CACHE:u32=200;
 const MESSAGE: &str = "Summarize the message below for me in one sentence of at most 25 words. Only use facts from the message. No preamble.";
 const CHAT: &str = "Summarize the chat below for me in one sentence of at most 25 words. Each line is \"name: message\". Lines starting \"You:\" are mine; everyone else is someone else. Say who said what by name, and say plainly if anyone asked me for something. Only use facts from the chat. No preamble.";
 const REPLY: &str = "Suggest three different short replies I could send next in the chat below, each at most 8 words, written casually like a text, in the chat's language. Each line is \"name: message\"; lines starting \"You:\" are mine. Reply to the newest messages from others. Do not start a reply with a name.";
@@ -60,7 +63,7 @@ calls! {
             (!result.is_empty()).then(||result.to_owned())
         }
         pub fn recap_local_settings()->LocalSettings {
-            LocalSettings{timeout:20_000,poll:250,show:200_000,cache:200,schema:SCHEMA.into(),
+            LocalSettings{timeout:20_000,poll:250,show:PROGRESS_MICROS,cache:CACHE,schema:SCHEMA.into(),batch:super::device::BATCH.into(),
                 most:asked::MOST as u32,fewest:day::FEWEST as u32,long:day::LONG as u32,replies:12,background_rest:kept::BACKGROUND_REST}
         }
         pub fn recap_body(line:&str)->String{asked::body(line).to_owned()}

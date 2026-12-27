@@ -49,6 +49,11 @@ wire! {
         pub session: u32,
         pub reset: bool,
         pub rows: Vec<RecapRow>,
+        pub removed: Vec<String>,
+        pub received: bool,
+        pub maps: bool,
+        pub busy: bool,
+        pub notify: bool,
         pub working: Option<String>,
         pub queued: u32,
         pub waiting: bool,
@@ -245,14 +250,24 @@ calls! {
             let reset=first || it.reset;
             if !reset && !it.dirty && it.changed.is_empty(){return None;}
             let names=if reset {it.kept.said.keys().cloned().collect()} else {it.changed.clone()};
-            let rows=names.into_iter().map(|name|{
-                let stored=it.kept.said.get(&name);
-                let kind=stored.map_or("", |it|it.kind.word()).to_string();
-                let received=stored.is_some_and(|it|it.came);
+            let mut removed=Vec::new();
+            let notify=reset || !names.is_empty();
+            let rows=names.into_iter().filter_map(|name|{
                 let answer=it.kept.said(Why::Ahead,&name,core.now).map(str::to_owned);
-                RecapRow{name,kind,received,answer}
+                if answer.is_none() {removed.push(name);return None}
+                let stored=it.kept.said.get(&name)?;
+                Some(RecapRow{name,kind:stored.kind.word().into(),received:stored.came,answer})
             }).collect();
-            Some(RecapRows{session:it.id,reset,rows,working:it.progress.0.clone(),queued:it.progress.1 as u32,waiting:it.progress.2})
+            let mut received=false;
+            let mut maps=false;
+            for (name,row) in &it.kept.said {
+                if !row.came || it.kept.said(Why::Ahead,name,core.now).is_none(){continue}
+                received=true;
+                if row.kind==Kind::Section {maps=true;break}
+            }
+            let busy=it.progress.1!=0 || it.progress.0.is_some();
+            Some(RecapRows{session:it.id,reset,rows,removed,received,maps,busy,notify,
+                working:it.progress.0.clone(),queued:it.progress.1 as u32,waiting:it.progress.2})
         }
     }
 }

@@ -1,5 +1,6 @@
 //! One pass keeps the record and its plan between turns. The device writes each batch
 //! to disk before doing the one operation for which the plan is waiting.
+mod walk;
 use super::send::UploadState;
 use super::sync;
 use super::sync::{Do, Left, Made, Not, Pass, Record, Said, Seen, Stamp, There, Write};
@@ -56,6 +57,14 @@ wire! {
         pub root: Option<String>,
         pub name: Option<String>,
     }
+    pub struct FolderFound {
+        pub index: Option<u32>,
+        pub refresh: bool,
+    }
+    pub struct FolderTarget {
+        pub index: Option<u32>,
+        pub blocked: bool,
+    }
     pub struct FolderUpload {
         pub folder: Option<String>,
         pub name: String,
@@ -80,6 +89,13 @@ wire! {
         pub size:i64,
         pub sha:String,
         pub at:i64,
+    }
+    pub struct FolderScan {
+        pub here: Vec<LocalEntry>,
+        pub blocked: Vec<String>,
+        pub unreadable: bool,
+        pub capped: bool,
+        pub skipped: Vec<String>,
     }
     pub struct FolderInput {
         pub name:String,
@@ -311,11 +327,18 @@ calls! {
         pub fn folder_available(limit: i64, used: i64) -> Option<i64> {
             (limit > 0).then(|| sync::unsealed(limit.saturating_sub(used)))
         }
-        /// Find the most recent matching entry in the list after a transfer.
-        pub fn folder_uploaded(files: Vec<FolderUpload>, name: &str, folder: Option<&str>, sha: Option<&str>) -> Option<u32> {
-            files.iter().enumerate().filter(|(_, f)| {
+        pub fn folder_parents(root: &str, path: &str) -> Option<Vec<String>> {
+            walk::parents(root,path)
+        }
+        pub fn folder_target(root: &str, paths: Vec<&str>) -> FolderTarget {
+            walk::target(root,paths)
+        }
+        /// A local upload can finish before the list has caught up. Refresh once before giving up.
+        pub fn folder_uploaded(files: Vec<FolderUpload>, name: &str, folder: Option<&str>, sha: Option<&str>, refreshed: bool) -> FolderFound {
+            let index = files.iter().enumerate().filter(|(_, f)| {
                 f.name == name && f.folder.as_deref() == folder && sha.is_none_or(|sha| f.sha.is_empty() || f.sha == sha)
-            }).max_by_key(|(i, f)| (f.at, std::cmp::Reverse(*i))).map(|(i, _)| i as u32)
+            }).max_by_key(|(i, f)| (f.at, std::cmp::Reverse(*i))).map(|(i, _)| i as u32);
+            FolderFound {index,refresh:index.is_none() && !refreshed}
         }
         /// Inspect the entries a pass would resume with, without starting a pass.
         pub fn folder_entries(record: Option<&str>, journal: Option<&[u8]>) -> String {
@@ -324,6 +347,12 @@ calls! {
         /// A folder's kept name is tied to the room and the full local path.
         pub fn folder_record(room: &str, root: &str) -> String {
             Record::name(room, root)
+        }
+    }
+    aside {
+        /// Walk desktop metadata away from the UI. No contents are opened or changed.
+        pub fn folder_scan(root: &str, listed: Vec<String>, latest: i64, limit: u32) -> Option<FolderScan> {
+            walk::scan(root, listed, latest, limit)
         }
     }
     turn {

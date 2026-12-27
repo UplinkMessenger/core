@@ -1,7 +1,14 @@
 //! What the app's Dart did before the core had its files (vectors/shared_files_v1.json), done again, and each rule that a
 //! recording does not show, in its own words.
+mod cache;
+mod chat;
 mod choices;
+mod device;
+mod model;
+mod permits;
+mod platform;
 mod odd;
+mod refresh;
 mod relay;
 mod replayed;
 mod rules;

@@ -1,8 +1,31 @@
 //! Files offered by another app or dropped onto a window. References are positions in the device's lists.
 use crate::text::{small, units};
-use crate::{calls, wire};
+use super::screen::{FilesDestination, files_targets};
+use crate::{calls, names, wire};
+
+names! {
+    pub enum FileChatState { Waiting, Sent, Cancelled, Failed }
+}
 
 wire! {
+    pub struct FileChatRoom<'a> {
+        pub seed: &'a str,
+        pub circle: Option<&'a str>,
+    }
+    pub struct FileSpaceChat {
+        pub seed: String,
+        pub circle: Option<String>,
+        pub name: String,
+        pub hangout: bool,
+        pub write: bool,
+        pub files: bool,
+    }
+    pub struct FileFriendChat<'a> {
+        pub id: &'a str,
+        pub username: &'a str,
+        pub key: &'a str,
+        pub state: &'a str,
+    }
     pub struct FileShareSpace {
         pub circle: Option<String>,
         pub title: String,
@@ -28,6 +51,33 @@ wire! {
 
 calls! {
     now {
+        /// A direct file share requires a real chat and both permissions.
+        pub fn files_chat_spaces(spaces: Vec<FileSpaceChat>) -> Vec<String> {
+            files_targets(spaces.into_iter().map(|s| FilesDestination {
+                id: s.seed, circle: s.circle, name: s.name, allowed: s.hangout && s.write && s.files, remote: false,
+            }).collect(), false)
+        }
+        pub fn files_chat_room(chosen: FileChatRoom, available: Vec<FileChatRoom>) -> bool {
+            available.contains(&chosen)
+        }
+        /// Ask about relay membership only for accepted friends.
+        pub fn files_chat_friends(states: Vec<&str>) -> Vec<u32> {
+            states.into_iter().enumerate().filter_map(|(i, state)| (state == "yes").then_some(i as u32)).collect()
+        }
+        /// Usernames may be reassigned while fetching the file. Check the original key and identity as well.
+        pub fn files_chat_recipient(chosen: FileFriendChat, friends: Vec<FileFriendChat>) -> bool {
+            friends.iter().any(|f| f.state == "yes" && f.id == chosen.id && f.username == chosen.username && f.key == chosen.key)
+        }
+        /// A message leaving the outgoing list is not proof of delivery. Only then look for it among sent messages.
+        pub fn files_chat_state(confirmed: Option<bool>, failed: bool) -> FileChatState {
+            match confirmed {
+                Some(true) => FileChatState::Sent,
+                Some(false) => FileChatState::Cancelled,
+                None if failed => FileChatState::Failed,
+                None => FileChatState::Waiting,
+            }
+        }
+
         /// Only ask about permissions for Files spaces. Their presence alone enables the window's drop target.
         pub fn files_share_spaces(kinds: Vec<&str>) -> Vec<u32> {
             kinds.iter().enumerate().filter_map(|(i, &kind)| (kind == "files").then_some(i as u32)).collect()

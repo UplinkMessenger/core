@@ -18,10 +18,18 @@ use crate::text::base64;
 use std::collections::{HashSet, VecDeque};
 use std::sync::Arc;
 
+pub(super) fn needs_proof(me: Option<&str>, by: &str, owner: Option<&str>) -> bool {
+    me != Some(by) && me != owner
+}
+
+pub(super) fn proof(roster: &Roster) -> Json {
+    json!({"r": base64::encode(&roster.words_to_sign()), "s": roster.signature.clone().unwrap_or_default()})
+}
+
 /// How often a list that is shown is read again, with nobody saying that it has grown.
-const EVERY: i64 = 45_000;
+pub(super) const EVERY: i64 = 45_000;
 /// How long a relay that couldn't answer is left alone.
-const REST: i64 = 10_000;
+pub(super) const REST: i64 = 10_000;
 /// How often one entry is signed again, after others got there first.
 const TRIES: u32 = 16;
 /// The most of a log that is held: far more than any relay keeps of one.
@@ -120,7 +128,7 @@ impl First {
 
 pub(super) struct Batch {
     pub from: usize,
-    pub entries: Vec<String>,
+    pub entries: Vec<super::model::FileLogEntry>,
     pub more: bool,
 }
 
@@ -363,8 +371,8 @@ impl Space {
     /// What lets a file that `by` added go from the relay, where this person may ask it to: whoever added it and the
     /// space's owner by who they are, anyone else by the roster that gives them the right.
     fn removal(&self, id: &str, by: &str) -> Option<Request> {
-        let by_name = self.me == by || self.owner_name().as_deref() == Some(&self.me);
-        let proof = self.roster().map(|it| json!({"r": base64::encode(&it.words_to_sign()), "s": it.signature.clone().unwrap_or_default()}));
+        let by_name = !needs_proof(Some(&self.me), by, self.owner_name().as_deref());
+        let proof = self.roster().map(|it| proof(it));
         (by_name || proof.is_some()).then(|| Request::remove(id, proof.filter(|_| !by_name)))
     }
 
@@ -675,7 +683,7 @@ impl Space {
                 first.text.push(',');
             }
             first.text.push_str(&text);
-            entries.push(text);
+            entries.push(entry.into());
             first.next += 1;
             if first.text.len() - start >= 256 << 10 {
                 break;

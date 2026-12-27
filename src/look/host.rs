@@ -6,10 +6,15 @@ use crate::{calls, json, names, wire};
 use std::collections::HashSet;
 
 names! {
+    pub enum DeskBlock { Done, Short, Over, Report, Write }
+
     pub enum DeskVaultRead { Stored, Retire, Missing, Locked, Migrate, Local }
 }
 
 wire! {
+    pub struct DeskHttp {pub request:i64,pub read:i64}
+    pub struct DeskNotification {pub words:bool,pub banners:bool}
+
     pub struct DeskPhoneAccount {
         pub address:String,
         pub username:String,
@@ -59,6 +64,27 @@ fn thread(text: &str) -> Option<i64> {
 
 calls! {
     now {
+        pub fn desk_http()->DeskHttp { DeskHttp{request:20,read:60} }
+        pub fn desk_validator(etag:Option<&str>)->Option<String> {
+            etag.filter(|tag| tag.starts_with('"')).map(str::to_owned)
+        }
+        /// A missing chunk means EOF. Bounds are exclusive, for both a
+        /// single response and a range ending at the last requested byte.
+        pub fn desk_block(offset:i64, length:Option<i64>, limit:i64, previous:i64)->DeskBlock {
+            use DeskBlock::*;
+            let Some(n)=length else {return if offset==limit {Done} else {Short}};
+            let Some(next)=offset.checked_add(n) else {return Over};
+            if n<0 || next>limit {Over} else if next>previous {Report} else {Write}
+        }
+        pub fn desk_notification(preview:bool, locked:bool, island:bool, front:bool)->DeskNotification {
+            DeskNotification{words:preview && !locked,banners:island && front && !locked}
+        }
+        pub fn desk_directory(after:bool, missing:bool,directory:bool)->bool {
+            directory || (!after && missing)
+        }
+        pub fn desk_profile_blank(path:&str)->bool {
+            crate::text::units::trim(path).is_empty()
+        }
         pub fn desk_tap(key:&str) -> DeskTap {
             let room=key.strip_prefix("space:").map(str::to_owned);
             let inbox=key.strip_prefix("inbox:");
@@ -162,4 +188,30 @@ mod tests {
         assert_eq!(desk_vault_read(false, None, Some("old"), marker), Local);
         assert_eq!(desk_vault_read(false, None, None, marker), Missing);
     }
+
+    #[test]
+    fn desktop_host_recordings() {
+        let mut rows = include_str!("../../vectors/desktop_io_v1.txt").lines();
+        for tag in [None, Some(""), Some("x"), Some("W/\"1\""), Some("\"123\""), Some("\"")] {
+            assert_eq!(desk_validator(tag).as_deref().unwrap_or("-"), rows.next().unwrap());
+        }
+        for offset in [0, 1, 8, 9, 10] {
+            for n in [None, Some(0), Some(1), Some(2), Some(10)] {
+                assert_eq!(format!("{:?}", desk_block(offset, n, 9, 5)), rows.next().unwrap());
+            }
+        }
+        for i in 0..16 {
+            let notice = desk_notification(i & 1 != 0, i & 2 != 0, i & 4 != 0, i & 8 != 0);
+            assert_eq!(format!("{} {}", notice.words, notice.banners), rows.next().unwrap());
+        }
+        for after in [false, true] {
+            for kind in ["missing", "file", "directory", "other"] {
+                assert_eq!(desk_directory(after, kind == "missing", kind == "directory").to_string(), rows.next().unwrap());
+            }
+        }
+        assert!(rows.next().is_none());
+        assert!(desk_profile_blank(" \u{feff} "));
+        assert_eq!(desk_block(i64::MAX, Some(2), i64::MAX, 0), DeskBlock::Over);
+    }
+
 }

@@ -1,0 +1,362 @@
+//! Desktop side effects for pairing. The host gives identity and liveness of
+//! handles at the instant an asynchronous socket or store operation completes.
+use super::PairSave;
+use super::desktop::PairPeer;
+use super::outside::{mode, pair_length};
+use crate::json::Json;
+use crate::linked::said;
+use crate::look::host::{desk_account_record, desk_secret_file};
+use crate::text::units;
+use crate::{calls, names, wire};
+
+names! {
+    pub enum DeskErase { Done, Verify, Failed }
+    pub enum PairGesture { Digits, Confirm, Confirmed, Lost, Expired, Failed, Saved }
+    pub enum PairNotice { Pass, Ignore, Prompt, Confirmed, Cancel, OfferMode, ChangeMode, Forget }
+    pub enum PairCommit { Close, Forget, Acknowledge, Material, Proceed }
+    pub enum PairDelivery { Skip, Refused, Ready, Success, Failure, Event }
+}
+
+wire! {
+    pub struct DeskSystem {
+        pub word: String,
+        pub title: String,
+        pub vault: bool,
+        pub player: bool,
+    }
+    pub struct DeskShortcut {
+        pub app: Option<String>,
+        pub web: String,
+    }
+    pub struct DeskOpener {
+        pub program: String,
+        pub args: Vec<String>,
+        pub check_exit: bool,
+    }
+    pub struct DeskOwnSecret {
+        pub file: String,
+        pub slot: String,
+        pub remove: bool,
+    }
+    pub struct DeskAccountWrite {
+        pub clear: bool,
+        pub text: Option<String>,
+    }
+    pub struct DeskOwnIdentity {
+        pub calls: Vec<String>,
+        pub clear: Vec<String>,
+        pub digits: u32,
+    }
+    pub struct PairPrompt {
+        pub phase: String,
+        pub mine: bool,
+        pub theirs: bool,
+    }
+    pub struct PairClient {
+        pub pairing: bool,
+        pub comparing: bool,
+        pub finished: bool,
+        pub ping: bool,
+        pub request: bool,
+        pub look: bool,
+        pub dial: bool,
+        pub online: bool,
+    }
+    pub struct PairPendingDial {
+        pub disposed: bool,
+        pub unpairing: bool,
+        pub current: bool,
+        pub started_pairing: bool,
+        pub pairing: bool,
+        pub same_phone: bool,
+    }
+    pub struct PairAdmission {
+        pub connected: bool,
+        pub adopt: bool,
+        pub refused: bool,
+    }
+    pub struct PairWelcome {
+        pub name: Option<String>,
+        pub mode: Option<String>,
+        pub announce: bool,
+    }
+    pub struct PairStepEffect {
+        pub confirmed: bool,
+        pub commit: PairCommit,
+    }
+    pub struct PairRelayAction {
+        pub dial: bool,
+        pub close: bool,
+        pub delete: Option<String>,
+    }
+}
+
+calls! {
+    now {
+        pub fn desk_system(system:&str,browser:bool,web:bool) -> DeskSystem {
+            let (word,title)=if browser {("browser","a browser")} else {match system {
+                "windows"=>("PC","Windows"), "ios"=>("iPhone","the iPhone"),
+                "linux"=>("computer","Linux"), _=>("Mac","the Mac"),
+            }};
+            let player=matches!(system,"windows"|"linux");
+            DeskSystem{word:word.into(),title:title.into(),vault:!web && player,player}
+        }
+        pub fn desk_channel_shortcut(guild:&str,channel:&str,system:&str) -> Option<DeskShortcut> {
+            let id=|s:&str|(1..=20).contains(&s.len()) && !s.starts_with('0') && s.bytes().all(|c|c.is_ascii_digit());
+            if !id(guild)||!id(channel) {return None}
+            let path=format!("/channels/{guild}/{channel}");
+            Some(DeskShortcut {
+                app:matches!(system,"macos"|"windows"|"linux").then(||format!("discord://-{path}")),
+                web:format!("https://discord.com{path}"),
+            })
+        }
+        pub fn desk_link_opener(url:&str,windows:bool,mac:bool) -> DeskOpener {
+            if windows {
+                DeskOpener{program:"rundll32".into(),args:vec!["url.dll,FileProtocolHandler".into(),url.into()],check_exit:false}
+            } else {
+                DeskOpener{program:if mac {"open"} else {"xdg-open"}.into(),args:vec![url.into()],check_exit:true}
+            }
+        }
+        pub fn desk_computer_name(name:Option<&str>,host:Option<&str>) -> Option<String> {
+            if let Some(name)=name.map(units::trim).filter(|n|!n.is_empty()){return Some(name.into())}
+            let host=host?;
+            Some(host.strip_suffix(".local.").or_else(||host.strip_suffix(".local")).unwrap_or(host).replace('-', " "))
+        }
+        pub fn desk_paste_png(path:&str) -> Option<String> {
+            let (name,ext)=path.rsplit_once('.')?;
+            ext.eq_ignore_ascii_case("bmp").then(||format!("{name}.png"))
+        }
+        pub fn desk_erase(vault:bool,removed:bool,remaining:Option<bool>) -> DeskErase {
+            use DeskErase::*;
+            if removed {return Done}
+            if vault {return Failed}
+            match remaining {None=>Verify,Some(true)=>Failed,Some(false)=>Done}
+        }
+        /// Numeric IPv4 addresses precede IPv6 within each service. A link-local
+        /// address without an interface name cannot be used for the connection.
+        pub fn desk_bonjour(reply:&str) -> Option<Vec<PairPeer>> {
+            let records=Json::read(reply)?;
+            if records.is_null(){return Some(vec![])}
+            let mut peers=Vec::new();
+            for record in records.list()? {
+                record.map()?;
+                let port=match record.get("port") {
+                    None|Some(Json::Null)=>0,
+                    Some(value)=>value.whole()?,
+                };
+                let Some(addresses)=record.get("addresses").filter(|v|!v.is_null()) else {continue};
+                let mut rows=addresses.list()?.iter().map(said).collect::<Vec<_>>();
+                rows.sort_by_key(|host|host.contains(':'));
+                if port>0 {
+                    peers.extend(rows.into_iter().filter(|s|!s.starts_with("fe80")).map(|host|PairPeer{host,port:port as u32}));
+                }
+            }
+            Some(peers)
+        }
+        pub fn desk_own_identity() -> DeskOwnIdentity {
+            DeskOwnIdentity {
+                calls:["identityExport","identityImport","identityForget","secretKeep","secretRead","restartApp"].map(String::from).to_vec(),
+                clear:["identity.key","identity.key.new","adopted.json"].map(String::from).to_vec(),
+                digits:64,
+            }
+        }
+        /// Only the length is relevant for deciding to delete a local secret.
+        pub fn desk_own_secret(name:&str, length:Option<i64>) -> DeskOwnSecret {
+            DeskOwnSecret {file:desk_secret_file(name),slot:format!("desk-own-secret-{name}"),remove:length==Some(0)}
+        }
+        pub fn desk_account_write(record: Option<&str>, previous: Option<&str>) -> DeskAccountWrite {
+            let text=record.and_then(desk_account_record);
+            DeskAccountWrite {clear:record.is_some() && text.is_none(),text:text.filter(|s|Some(s.as_str())!=previous)}
+        }
+        /// A pending code may briefly lose its socket. Only a showing QR code can expire.
+        pub fn pair_prompt(phase: &str, mine: bool, theirs: bool, action: PairGesture) -> Option<PairPrompt> {
+            use PairGesture::*;
+            let (phase,mine,theirs)=match action {
+                Digits if matches!(phase,"showing"|"code")=>("code",false,false),
+                Confirm if phase=="code" && !mine=>(phase,true,theirs),
+                Confirmed if phase=="code"=>(phase,mine,true),
+                Lost if phase=="code"=>("showing",false,false),
+                Expired if phase=="showing"=>("failed",mine,theirs),
+                Failed=>("failed",mine,theirs),
+                Saved=>("done",mine,true),
+                _=>return None,
+            };
+            Some(PairPrompt {phase:phase.into(),mine,theirs})
+        }
+        pub fn pair_client(phase: Option<&str>, live: bool, phone: bool, unpairing: bool, shown: bool) -> PairClient {
+            let pairing=matches!(phase,Some("showing"|"code"));
+            let ping=live && !pairing;
+            PairClient {
+                pairing, comparing:phase==Some("code"), finished:matches!(phase,Some("done"|"failed")),
+                ping, request:ping && phone, look:pairing || !unpairing, dial:pairing || phone,
+                online:(live || shown) && phase.is_none(),
+            }
+        }
+        /// A completed handshake for a new pairing can replace a phone. Before
+        /// the handshake, the original destination must still be current.
+        pub fn pair_admission(pending: PairPendingDial, refusal: Option<&str>, refused: bool) -> PairAdmission {
+            let active=!pending.disposed && pending.current && pending.started_pairing==pending.pairing;
+            let adopt=active && (pending.pairing || (!pending.unpairing && pending.same_phone));
+            PairAdmission {
+                connected:active && pending.same_phone, adopt,
+                refused:adopt && !pending.pairing && !refused && refusal==Some("unknown"),
+            }
+        }
+        pub fn pair_welcome(ready: &str, pairing: bool, dirty: bool) -> PairWelcome {
+            let row=Json::read(ready).unwrap_or_default();
+            let announce=!pairing && dirty;
+            let name=if pairing {
+                Some(row.get("name").filter(|v|!v.is_null()).map(said).unwrap_or_else(||"Your phone".into()))
+            } else {
+                row.get_text("name").filter(|s|!s.is_empty())
+            };
+            PairWelcome{name,mode:row.get_text("mode").filter(|how|!announce && mode(how)),announce}
+        }
+        pub fn pair_notice(comparing: bool, event: &str, how: Option<&str>, phone: bool, unpairing: bool) -> PairNotice {
+            use PairNotice::*;
+            match (comparing,event) {
+                (true,"confirmed")=>Confirmed,
+                (true,"cancel")=>Cancel,
+                (true,"mode") if how.is_some_and(mode)=>OfferMode,
+                (true,_)=>Prompt,
+                (false,"unpaired") if !unpairing=>Forget,
+                (false,"mode") if phone && !unpairing && how.is_some_and(mode)=>ChangeMode,
+                (false,"mode"|"unpaired")=>Ignore,
+                _=>Pass,
+            }
+        }
+        /// Temporary relay channels are disconnected after the confirmation.
+        pub fn pair_resume(via: &str, how: &str) -> bool {
+            via=="local" && how!="relay"
+        }
+        /// A full response can contain a media transfer. Only its envelope is
+        /// needed for delivery, and the host hands the body straight to its future.
+        pub fn pair_delivery(kind: Option<&str>, error: bool, opened: bool, success: bool) -> PairDelivery {
+            use PairDelivery::*;
+            if error && !opened {return Refused}
+            match kind {
+                Some("ready")=>Ready,
+                Some("res") if success=>Success,
+                Some("res")=>Failure,
+                Some("ev")=>Event,
+                _=>Skip,
+            }
+        }
+        pub fn pair_step_effect(save: Option<PairSave>, mine: bool, theirs: bool, confirmed: bool) -> PairStepEffect {
+            use PairCommit::*;
+            let commit=match save {
+                None=>Close,
+                Some(PairSave::Forget) if mine=>Acknowledge,
+                Some(PairSave::Forget)=>Forget,
+                Some(PairSave::None)=>Proceed,
+                Some(_)=>Material,
+            };
+            PairStepEffect {confirmed:theirs && !confirmed,commit}
+        }
+        /// No frame payload is copied for the length check. Zero is a
+        /// broken connection. None means the payload has not all arrived.
+        pub fn pair_frame_size(head: &[u8], available: i64) -> Option<u32> {
+            let size=pair_length(head);
+            (size==0 || i64::from(size)<=available).then_some(size)
+        }
+        pub fn pair_relay_action(closed: bool, dialing: bool, connected: bool, forgetting: bool, sent: bool) -> PairRelayAction {
+            PairRelayAction {
+                dial:!closed && !dialing && !connected,
+                close:forgetting && !connected && !dialing,
+                delete:(!closed && connected && forgetting && !sent).then(||r#"{"delete":true}"#.into()),
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn system_and_link_choices() {
+        assert_eq!(desk_system("ios", false, false).word, "iPhone");
+        assert_eq!(desk_system("windows", true, true).title, "a browser");
+        assert!(desk_system("linux", false, false).vault);
+        let link = desk_channel_shortcut("123", "456", "windows").unwrap();
+        assert_eq!(link.app.as_deref(), Some("discord://-/channels/123/456"));
+        assert_eq!(link.web, "https://discord.com/channels/123/456");
+        for id in ["0", "01", "123?go", "1\n", "@me"] {
+            assert!(desk_channel_shortcut(id, "456", "windows").is_none())
+        }
+        assert_eq!(desk_link_opener("a&b", true, false).args, ["url.dll,FileProtocolHandler", "a&b"]);
+        assert_eq!(desk_computer_name(Some(" "), Some("desk-1.local.")).as_deref(), Some("desk 1"));
+        assert_eq!(desk_paste_png("a.BMP").as_deref(), Some("a.png"));
+        let peers = desk_bonjour(r#"[{"port":1,"addresses":["fe80::1","127.0.0.1","::1","FE80::1","127.0.0.2","fe80x"]}]"#).unwrap();
+        assert_eq!(peers.iter().map(|p| p.host.as_str()).collect::<Vec<_>>(), ["127.0.0.1", "127.0.0.2", "::1", "FE80::1"]);
+    }
+
+    #[test]
+    fn vault_and_identity_writes_keep_the_old_boundaries() {
+        assert_eq!(desk_erase(true, false, Some(false)), DeskErase::Failed);
+        assert_eq!(desk_erase(false, false, None), DeskErase::Verify);
+        assert_eq!(desk_erase(false, false, Some(false)), DeskErase::Done);
+        let slot = desk_own_secret("../token", Some(0));
+        assert!(slot.remove && slot.file == "secret-token.key" && slot.slot == "desk-own-secret-../token");
+        assert!(!desk_account_write(None, Some("old")).clear);
+        assert!(desk_account_write(Some("{}"), Some("old")).clear);
+        let row = r#"{"a":"t","u":"j"}"#;
+        assert_eq!(desk_account_write(Some(row), None).text.as_deref(), Some(row));
+        assert_eq!(desk_account_write(Some(row), Some(row)).text, None);
+    }
+
+    #[test]
+    fn pairing_is_confirmed_only_once_and_can_recover_before_the_deadline() {
+        use PairGesture::*;
+        let digits = pair_prompt("showing", false, false, Digits).unwrap();
+        assert_eq!(digits.phase, "code");
+        assert!(pair_prompt("code", false, false, Expired).is_none());
+        assert!(pair_prompt("code", false, true, Confirm).unwrap().mine);
+        assert!(pair_prompt("code", true, true, Confirm).is_none());
+        let retry = pair_prompt("code", true, true, Lost).unwrap();
+        assert!(retry.phase == "showing" && !retry.mine && !retry.theirs);
+        assert_eq!(pair_prompt("showing", false, false, Expired).unwrap().phase, "failed");
+        assert!(!pair_client(Some("done"), true, true, false, false).online);
+        assert!(pair_client(None, true, true, false, false).request);
+        assert!(pair_resume("local", "both") && !pair_resume("local", "relay") && !pair_resume("relay", "both"));
+    }
+
+    #[test]
+    fn replaced_or_stale_connections_cannot_refuse_or_adopt() {
+        let check = |started_pairing, pairing, unpairing, same_phone, current| {
+            let p =
+                pair_admission(PairPendingDial { disposed: false, unpairing, current, started_pairing, pairing, same_phone }, Some("unknown"), false);
+            (p.connected, p.adopt, p.refused)
+        };
+        assert_eq!(check(true, true, true, false, true), (false, true, false));
+        assert_eq!(check(false, false, true, true, true), (true, false, false));
+        assert_eq!(check(false, false, false, true, true), (true, true, true));
+        assert_eq!(check(true, false, false, true, true), (false, false, false));
+        assert_eq!(check(false, false, false, true, false), (false, false, false));
+        let local = pair_welcome(r#"{"name":"","mode":"relay"}"#, false, true);
+        assert!(local.announce && local.mode.is_none() && local.name.is_none());
+        assert_eq!(pair_welcome("{}", true, false).name.as_deref(), Some("Your phone"));
+        assert_eq!(pair_notice(false, "mode", Some("bad"), true, false), PairNotice::Ignore);
+        assert_eq!(pair_notice(true, "changed", None, true, false), PairNotice::Prompt);
+        assert_eq!(pair_notice(false, "unpaired", None, true, true), PairNotice::Ignore);
+    }
+
+    #[test]
+    fn envelope_and_storage_order() {
+        assert_eq!(pair_delivery(Some("res"), true, false, true), PairDelivery::Refused);
+        assert_eq!(pair_delivery(Some("res"), true, true, false), PairDelivery::Failure);
+        let effect = |save, mine| pair_step_effect(Some(save), mine, true, false).commit;
+        assert_eq!(effect(PairSave::Forget, false), PairCommit::Forget);
+        assert_eq!(effect(PairSave::Forget, true), PairCommit::Acknowledge);
+        assert_eq!(effect(PairSave::Paired, true), PairCommit::Material);
+        assert_eq!(effect(PairSave::Link, false), PairCommit::Material);
+        assert_eq!(effect(PairSave::None, false), PairCommit::Proceed);
+        assert_eq!(pair_frame_size(&[0, 0, 0, 4], 3), None);
+        assert_eq!(pair_frame_size(&[0, 0, 0, 4], 4), Some(4));
+        assert_eq!(pair_frame_size(&[255; 4], 0), Some(0));
+        assert!(!pair_relay_action(false, true, false, true, false).close);
+        assert!(pair_relay_action(false, false, false, true, false).close);
+        assert_eq!(pair_relay_action(false, true, true, true, false).delete.as_deref(), Some(r#"{"delete":true}"#));
+        assert!(pair_relay_action(false, true, true, true, true).delete.is_none());
+    }
+}

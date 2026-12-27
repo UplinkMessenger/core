@@ -173,10 +173,13 @@ fn is_host(host: &str) -> bool {
     host.split('.').all(is_label) && is_last(last) && !LOCAL.iter().any(|end| host.ends_with(end)) && !APPS_HOSTS.iter().any(is_apps)
 }
 
+pub(super) fn email_like(address: &str) -> bool {
+    address.contains('@') && !address.contains("://")
+}
+
 /// Whether it can be what a pack says for help: an email address or an address, with the code of what it is not.
 pub fn support(address: &str) -> Result<(), &'static str> {
-    let is_email_like = address.contains('@') && !address.contains("://");
-    match is_email_like {
+    match email_like(address) {
         _ if !is_plain(address, false) => Err("bad_text"),
         true => is_email(address).then_some(()).ok_or("bad_email"),
         false => is_address(address).then_some(()).ok_or("bad_url"),

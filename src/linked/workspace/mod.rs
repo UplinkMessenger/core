@@ -15,6 +15,7 @@ pub(crate) mod page;
 mod tests;
 
 const LIMIT: usize = 50;
+const GRANT_MS: i64 = 15 * MINUTE;
 const LATER: &str = "workspace_expire";
 
 names! {
@@ -149,7 +150,7 @@ struct Source {
 
 impl Source {
     fn watching(&self) -> bool {
-        !matches!(self.item.change, WorkspaceChange::Saved | WorkspaceChange::Deleted)
+        workspace_watching(self.item.change)
     }
     fn encode(&self) -> Json {
         let it = &self.item;
@@ -288,6 +289,10 @@ fn expire(core: &mut Core) {
 
 calls! {
     now {
+        pub fn workspace_grant_ms() -> i64 { GRANT_MS }
+        pub fn workspace_watching(change: WorkspaceChange) -> bool {
+            !matches!(change, WorkspaceChange::Saved | WorkspaceChange::Deleted)
+        }
         /// A local capability is spent synchronously with the final composer or plugin callback.
         pub fn workspace_permit(
             plugin: &str,
@@ -300,7 +305,7 @@ calls! {
             now: i64,
             active: bool,
         ) -> bool {
-            active && plugin == caller && address == destination && effect == operation && now < issued.saturating_add(15 * MINUTE)
+            active && plugin == caller && address == destination && effect == operation && now < issued.saturating_add(GRANT_MS)
         }
         /// A helper's local cache is updated in the same call as the message that changed it.
         /// The cache is already open. Only a restore marks existing subscriptions as interrupted.
@@ -421,7 +426,7 @@ calls! {
             }
             vault.next = vault.next.checked_add(1)?;
             let id = vault.next;
-            vault.grants.insert(id, Grant { plugin, address, effect, expires: now.saturating_add(15 * MINUTE) });
+            vault.grants.insert(id, Grant { plugin, address, effect, expires: now.saturating_add(GRANT_MS) });
             expire(core);
             Some(id)
         }

@@ -2,6 +2,7 @@
 use super::drop::{self, Ask, Do, Drop};
 use super::{inside, kinds};
 use crate::json::Json;
+use crate::locks::outside::{vault_host, vault_owner};
 use crate::running::{Core, Engine, drop_finished};
 use crate::spaces::file;
 use crate::{calls, wire};
@@ -37,6 +38,19 @@ struct Exchange {
 }
 
 wire! {
+    pub struct DropCandidate {
+        pub reviewed: bool,
+        pub approved: bool,
+        pub paused: bool,
+        pub drop: bool,
+        pub pin: bool,
+    }
+    pub struct DropSession {
+        pub account: Option<String>,
+        pub buddy: Option<String>,
+        pub epoch: i64,
+        pub locked: bool,
+    }
     pub struct DropGrant {
         pub slot: String,
         pub until: i64,
@@ -91,6 +105,31 @@ calls! {
         }
         pub fn drop_valid_id(id: &str) -> bool {
             crate::files::is_hex(id, 32)
+        }
+        pub fn drop_available(web: bool, network: bool) -> bool {
+            !web && network
+        }
+        /// Only these plugins, in registry order, may be asked for a live authorization.
+        pub fn drop_candidates(location: bool, plugins: Vec<DropCandidate>) -> Vec<u32> {
+            plugins.into_iter().enumerate()
+                .filter(|(_, p)| vault_host(p.reviewed, p.approved, p.paused, if location { p.pin } else { p.drop }))
+                .map(|(i, _)| i as u32).collect()
+        }
+        /// Recheck before touching the device identity. A lock permanently invalidates older grants.
+        pub fn drop_session(session: DropSession, original: Option<DropSession>) -> bool {
+            !session.locked && original.as_ref().is_none_or(|old| *old == session)
+                && vault_owner(session.account.as_deref(), session.buddy.as_deref()).is_some()
+        }
+        /// Ignore a loopback. A packet to our own account must be vouched for by the hub.
+        pub fn drop_vouch(own: bool, sender: &str, local: &str, hub: Option<&str>) -> Option<bool> {
+            (sender != local && (!own || hub.is_some_and(|s| !s.is_empty()))).then_some(own)
+        }
+        pub fn drop_kind(location: bool) -> String {
+            if location { "pin.v1" } else { "drop.v1" }.into()
+        }
+        /// Handshakes can start without a local grant. Deliveries never can.
+        pub fn drop_current(until: Option<i64>, now: i64, arrived: bool) -> bool {
+            until.map_or(!arrived, |end| end > now)
         }
         /// Return the feature to which the host can present a verified device.
         pub fn drop_incoming(kind: &str, sealed: bool, key: bool, checking: u32, device: &str) -> Option<bool> {

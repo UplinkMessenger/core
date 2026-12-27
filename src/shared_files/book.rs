@@ -2,6 +2,7 @@
 use super::Place;
 use super::client::{Answer, Body, Refusal, Request, Why};
 use super::kept;
+use super::model::FileLogEntry;
 use super::list::{Entry, FileDenial, List, Op, Rules};
 use super::log::{Do, Space, With};
 use crate::crypto::name_of;
@@ -85,7 +86,7 @@ wire! {
         pub after: i64,
         pub part: Option<u32>,
         pub more: bool,
-        pub entries: Vec<String>,
+        pub entries: Vec<FileLogEntry>,
         pub rows: Vec<FileRow>,
         pub removed: Vec<String>,
         pub folders: Vec<String>,
@@ -182,7 +183,7 @@ impl Book {
             change.more = batch.more;
             change.entries.clone_from(&batch.entries);
         } else {
-            change.entries = self.space.kept.log[after..].iter().map(|it| it.write().to_string()).collect();
+            change.entries = self.space.kept.log[after..].iter().map(FileLogEntry::from).collect();
         }
         change.info = self.space.info().map(|it| it.write().to_string());
         change.locked = self.space.needs_key;
@@ -268,14 +269,14 @@ calls! {
             let (kept, files) = kept::read(whole, tail, room)?;
             let list = List::read(&kept.log, owner, &opening(id, roster), kept.strict_after);
             let mut change = view(&list, &List::default(), 0, kept.strict_after);
-            change.entries = kept.log.iter().map(|it| it.write().to_string()).collect();
+            change.entries = kept.log.iter().map(FileLogEntry::from).collect();
             change.info = kept.info.map(|it| it.write().to_string());
             Some(FileRead { stamp: files.stamp(), view: change })
         }
 
         /// Show the same entries under a changed roster, including when offline.
-        pub fn files_replay(entries: Vec<String>, owner: &str, id: Option<&str>, roster: Option<&str>, strict: Option<i64>) -> Option<FileChanges> {
-            let log = entries.iter().map(|it| Entry::from_json(&Json::read(it)?, None)).collect::<Option<Vec<_>>>()?;
+        pub fn files_replay(entries: Vec<FileLogEntry>, owner: &str, id: Option<&str>, roster: Option<&str>, strict: Option<i64>) -> Option<FileChanges> {
+            let log = entries.iter().map(Entry::replay_row).collect::<Option<Vec<_>>>()?;
             let list = List::read(&log, owner, &opening(id, roster), strict);
             Some(view(&list, &List::default(), 0, strict))
         }
@@ -326,7 +327,7 @@ calls! {
                 core.files.restoring.insert(space, (place.room.clone(), Vec::new()));
             }
             let Some((room, log)) = core.files.restoring.get_mut(&space) else { return false };
-            if *room != place.room || from as usize != log.len() || entries.len() > 128 || log.len() + entries.len() > super::log::ENTRIES_MOST {
+            if *room != place.room || from as usize != log.len() || entries.len() > super::device::RESTORE || log.len() + entries.len() > super::log::ENTRIES_MOST {
                 return false;
             }
             for text in entries {
