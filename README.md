@@ -1,5 +1,5 @@
 <div align="center">
-<a href="https://github.com/UplinkMessenger/core/actions/workflows/test.yml?query=branch%3Amain">
+<a href="https://uplinkmessenger.com/tests/?repo=core">
   <picture>
     <source media="(max-width: 650px)" srcset="https://raw.githubusercontent.com/UplinkMessenger/core/readme-status/core-mobile.svg">
     <img width="100%" src="https://raw.githubusercontent.com/UplinkMessenger/core/readme-status/core.svg" alt="Uplink's core. One core under every screen. Open the latest test results on Linux, Windows and macOS.">
