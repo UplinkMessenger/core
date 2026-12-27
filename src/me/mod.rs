@@ -284,15 +284,18 @@ calls! {
         pub fn profile_banner(core: &mut Core, picture: &str) {
             edit(core, |profile, now| profile.set_banner(picture, now))
         }
-        pub fn profile_set_notes(core: &mut Core, owner: &str, key: &str) {
-            // The account can change while the person is choosing their notes.
-            // Recheck against what the device has now before touching either key.
+        /// Signup can give the running profile an account after it already claimed a username.
+        pub fn profile_refresh_owner(core: &mut Core) {
             let current = read_profile(core);
             if core.own_profile.profile.as_ref().is_some_and(|p| p.owner() != current.owner()) {
                 core.own_profile.notes_seen = core.kept(&seen_key(current.owner())) == "on";
                 core.own_profile.profile = Some(current);
                 mine(core, false);
             }
+        }
+        pub fn profile_set_notes(core: &mut Core, owner: &str, key: &str) {
+            // The account can change while the person is choosing their notes.
+            profile_refresh_owner(core);
             edit(core, |profile, now| {
                 if owner == profile.owner() {
                     profile.set_notes(key, now)

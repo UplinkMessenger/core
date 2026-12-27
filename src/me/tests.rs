@@ -319,6 +319,26 @@ fn mixed_badge_lists_keep_string_values_only() {
 }
 
 #[test]
+fn the_introduction_follows_the_new_account_across_reopening() {
+    let mut d = Device::new([("me_username", "maya"), ("me_callsign_seen_maya", "on"), ("me_callsign_account-one", "orbit-55")]);
+    d.turn(start);
+    assert!(profile_now(&d.core).unwrap().seen);
+    d.turn(|core| {
+        core.keep("acct_address", "Account-One".into());
+        profile_refresh_owner(core);
+    });
+    let now = profile_now(&d.core).unwrap();
+    assert_eq!(now.owner, "account-one");
+    assert_eq!(now.notes, "orbit-55");
+    assert!(!now.seen);
+    d.turn(|core| profile_notes_seen(core, &now.owner));
+    assert_eq!(d.kept("me_callsign_seen_account-one"), "on");
+    d.open_again();
+    d.turn(start);
+    assert!(profile_now(&d.core).unwrap().seen);
+}
+
+#[test]
 fn an_open_notes_editor_cannot_change_accounts() {
     let mut d = Device::new([("acct_address", "ACCOUNT-one"), ("me_callsign_account-one", "orbit-55")]);
     d.turn(start);
