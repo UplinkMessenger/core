@@ -3059,10 +3059,10 @@ ChatParticipant _readChatParticipant(In i) => (username: i.flag(), copy: i.flag(
 
 /// Positions in the supplied list. Calls and payments do not always go to the same install.
 typedef ChatPartners = ({
-  int? call,
+  int? callValue,
   int? send,
 });
-ChatPartners _readChatPartners(In i) => (call: i.maybe(() => i.u32()), send: i.maybe(() => i.u32()));
+ChatPartners _readChatPartners(In i) => (callValue: i.maybe(() => i.u32()), send: i.maybe(() => i.u32()));
 
 /// Someone with chats on several networks.
 typedef ChatPerson = ({
@@ -3981,13 +3981,13 @@ typedef CircleMember = ({
   String status,
   String plate,
   String? room,
-  String? call,
+  String? callValue,
   String? participant,
   bool edit,
   bool quick,
   bool remove,
 });
-CircleMember _readCircleMember(In i) => (id: i.text(), name: i.text(), owner: i.flag(), admin: i.flag(), guest: i.flag(), here: i.flag(), present: i.flag(), me: i.flag(), hue: i.maybe(() => i.text()), role: i.maybe(() => i.text()), title: i.maybe(() => i.text()), status: i.text(), plate: i.text(), room: i.maybe(() => i.text()), call: i.maybe(() => i.text()), participant: i.maybe(() => i.text()), edit: i.flag(), quick: i.flag(), remove: i.flag());
+CircleMember _readCircleMember(In i) => (id: i.text(), name: i.text(), owner: i.flag(), admin: i.flag(), guest: i.flag(), here: i.flag(), present: i.flag(), me: i.flag(), hue: i.maybe(() => i.text()), role: i.maybe(() => i.text()), title: i.maybe(() => i.text()), status: i.text(), plate: i.text(), room: i.maybe(() => i.text()), callValue: i.maybe(() => i.text()), participant: i.maybe(() => i.text()), edit: i.flag(), quick: i.flag(), remove: i.flag());
 
 /// Each changed person once. An order also drops the people no longer listed.
 typedef CircleMembers = ({
@@ -4550,12 +4550,12 @@ typedef CircleSpace = ({
   bool mayBeOnWeb,
   /// The rooms the relay guards for it.
   CircleGuard? chat,
-  CircleGuard? call,
+  CircleGuard? callValue,
   List<CircleException> exceptions,
   /// All else that is said of it, as JSON: other parts of the app write it.
   String rest,
 });
-CircleSpace _readCircleSpace(In i) => (seed: i.text(), name: i.text(), kind: SpaceKind.values[i.u8()], odd: i.flag(), grouping: i.maybe(() => i.text()), writers: SpaceWriters.values[i.u8()], texter: i.maybe(() => i.text()), adminsBy: i.maybe(() => i.text()), previous: i.list(() => i.text()), readOnly: i.flag(), adminsOnly: i.flag(), slow: i.i64(), owner: i.text(), blend: i.flag(), shared: i.flag(), web: i.maybe(() => i.i64()), webOpen: i.flag(), mayBeOnWeb: i.flag(), chat: i.maybe(() => _readCircleGuard(i)), call: i.maybe(() => _readCircleGuard(i)), exceptions: i.list(() => _readCircleException(i)), rest: i.text());
+CircleSpace _readCircleSpace(In i) => (seed: i.text(), name: i.text(), kind: SpaceKind.values[i.u8()], odd: i.flag(), grouping: i.maybe(() => i.text()), writers: SpaceWriters.values[i.u8()], texter: i.maybe(() => i.text()), adminsBy: i.maybe(() => i.text()), previous: i.list(() => i.text()), readOnly: i.flag(), adminsOnly: i.flag(), slow: i.i64(), owner: i.text(), blend: i.flag(), shared: i.flag(), web: i.maybe(() => i.i64()), webOpen: i.flag(), mayBeOnWeb: i.flag(), chat: i.maybe(() => _readCircleGuard(i)), callValue: i.maybe(() => _readCircleGuard(i)), exceptions: i.list(() => _readCircleException(i)), rest: i.text());
 
 typedef CircleSpaceActions = ({
   bool settings,
@@ -7183,9 +7183,9 @@ DriverFrame _readDriverFrame(In i) => (signal: i.maybe(() => _readBrowserSignal(
 typedef DriverLimits = ({
   int start,
   int close,
-  int call,
+  int callValue,
 });
-DriverLimits _readDriverLimits(In i) => (start: i.i64(), close: i.i64(), call: i.i64());
+DriverLimits _readDriverLimits(In i) => (start: i.i64(), close: i.i64(), callValue: i.i64());
 
 enum DriverOp { send, optional, root, evaluate, normalize, pause, until, repeatKey, settle, sync, create, activate, forget, keep }
 
@@ -27914,10 +27914,10 @@ enum RemoteCommand { mute, deafen, volume, leave }
 typedef RemoteDevice = ({
   String device,
   String name,
-  RemoteVoice call,
+  RemoteVoice callValue,
   int heard,
 });
-RemoteDevice _readRemoteDevice(In i) => (device: i.text(), name: i.text(), call: _readRemoteVoice(i), heard: i.i64());
+RemoteDevice _readRemoteDevice(In i) => (device: i.text(), name: i.text(), callValue: _readRemoteVoice(i), heard: i.i64());
 
 typedef RemoteRoute = ({
   bool? known,
@@ -35098,11 +35098,11 @@ ThreadFiles _readThreadFiles(In i) => (keep: i.u32(), full: i.flag(), discard: i
 
 typedef ThreadHeaderActions = ({
   bool dial,
-  bool call,
+  bool callValue,
   bool groupCall,
   bool block,
 });
-ThreadHeaderActions _readThreadHeaderActions(In i) => (dial: i.flag(), call: i.flag(), groupCall: i.flag(), block: i.flag());
+ThreadHeaderActions _readThreadHeaderActions(In i) => (dial: i.flag(), callValue: i.flag(), groupCall: i.flag(), block: i.flag());
 
 typedef ThreadHeaderState = ({
   List<String> people,
@@ -36783,7 +36783,7 @@ typedef UsageObservation = ({
   int at,
   bool enabled,
   bool opened,
-  bool call,
+  bool callValue,
   int failures,
   String name,
   String previous,
@@ -36794,7 +36794,7 @@ void _putUsageObservation(Out o, UsageObservation v) {
   o.i64(v.at);
   o.flag(v.enabled);
   o.flag(v.opened);
-  o.flag(v.call);
+  o.flag(v.callValue);
   o.u32(v.failures);
   o.text(v.name);
   o.text(v.previous);

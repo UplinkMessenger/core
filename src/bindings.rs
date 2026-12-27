@@ -93,10 +93,17 @@ fn camel(name: &str) -> String {
 fn named(to: &mut String, name: &str, record: &Record, given: bool, answered: bool) {
     to.push('\n');
     doc(to, record.doc);
-    let names: Vec<_> = record.fields.iter().map(|(name, ..)| camel(name)).collect();
+    let mut names: Vec<_> = record.fields.iter().map(|(name, ..)| camel(name)).collect();
     if record.fields.iter().any(|(_, shape, _)| shape.is_none()) {
         writeln!(to, "enum {name} {{ {} }}", names.join(", ")).unwrap();
         return;
+    }
+    // A record getter named call makes dart2js emit forwarding methods for every call signature
+    // in the app. Only the Dart field name changes; the wire still uses the same slots in order.
+    for field in &mut names {
+        if field == "call" {
+            field.push_str("Value");
+        }
     }
     writeln!(to, "typedef {name} = ({{").unwrap();
     let fields: Vec<_> = names.iter().zip(record.fields.iter().map(|(_, shape, about)| (shape.as_ref().unwrap(), about))).collect();
@@ -210,10 +217,11 @@ pub fn refused(dart: &str) -> Vec<String> {
         if let Some((name, values)) = line.strip_prefix("enum ").and_then(|l| l.split_once('{')) {
             let has = |v: &&str| matches!(*v, "index" | "values" | "name" | "hashCode" | "runtimeType");
             found.extend(values.split([',', '}']).map(str::trim).filter(has).map(|v| format!("{}.{v}", name.trim())));
-        } else if let Some(name) = line.split_once('(').and_then(|(before, _)| before.split(' ').next_back()) {
-            if line.contains("=>") && !names.insert(name) {
-                found.push(format!("{name}()"));
-            }
+        } else if line.contains("=>")
+            && let Some(name) = line.split_once('(').and_then(|(before, _)| before.split(' ').next_back())
+            && !names.insert(name)
+        {
+            found.push(format!("{name}()"));
         }
     }
     found
@@ -226,6 +234,20 @@ mod tests {
         let twice = "bool one(String a) => _door.call(1);\nString one() => _door.call(2);\nenum Kind { text, index }";
         assert_eq!(super::refused(twice), ["one()", "Kind.index"]);
         assert_eq!(super::refused(&super::dart()), [""; 0]);
+    }
+
+    #[test]
+    fn dart_records_have_no_callable_getter() {
+        use super::{Record, Shape, named};
+        let mut dart = String::new();
+        let record = Record { doc: "", fields: vec![("call", Some(Shape::Bool), "")] };
+        named(&mut dart, "Plan", &record, true, true);
+        assert!(dart.contains("bool callValue,"));
+        assert!(dart.contains("callValue: i.flag()"));
+        assert!(dart.contains("o.flag(v.callValue)"));
+        let choices = Record { doc: "", fields: vec![("call", None, "")] };
+        named(&mut dart, "Choice", &choices, false, false);
+        assert!(dart.contains("enum Choice { call }"));
     }
 
     #[test]

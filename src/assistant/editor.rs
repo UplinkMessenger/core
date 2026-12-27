@@ -46,8 +46,9 @@ pub fn edit(root: &str, input: &Json) -> Edited {
 
 /// A path in the folder: as it is written, and where it is with every link followed. None for one that is, or leads,
 /// anywhere else. Its parts are told by `/`: on Windows, where `\` parts them too, one with that in it is refused.
+#[cfg(not(windows))]
 fn inside(root: &str, path: &str) -> Option<(String, String)> {
-    if path.is_empty() || path.contains('\0') || cfg!(windows) && path.contains('\\') {
+    if path.is_empty() || path.contains('\0') {
         return None;
     }
     let whole = if path.starts_with('/') { path.into() } else { format!("{root}/{path}") };
@@ -70,6 +71,51 @@ fn inside(root: &str, path: &str) -> Option<(String, String)> {
     let root = real(Path::new(root)).unwrap_or_else(|| root.into());
     let is_in = out == root || out.strip_prefix(&root).is_some_and(|rest| rest.starts_with('/'));
     is_in.then_some((clean, out))
+}
+
+#[cfg(windows)]
+use inside_drive as inside;
+
+// On Windows canonical paths can carry a verbatim drive or share prefix. Keep
+// it intact for filesystem operations and use '/' only in the editor's reply.
+#[cfg(any(windows, test))]
+fn inside_drive(root: &str, path: &str) -> Option<(String, String)> {
+    use std::path::Component;
+    if path.is_empty() || path.contains(['\0', '\\']) {
+        return None;
+    }
+    let root = Path::new(root);
+    let path = Path::new(path);
+    let relative = if path.is_absolute() { path.strip_prefix(root).ok()? } else { path };
+    let mut parts = Vec::new();
+    for component in relative.components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                parts.pop()?;
+            }
+            Component::Normal(name) if !name.to_str()?.contains(':') => parts.push(name),
+            _ => return None,
+        }
+    }
+    let mut clean = root.to_path_buf();
+    let base = fs::canonicalize(root).ok()?;
+    let mut out = base.clone();
+    for part in parts {
+        clean.push(part);
+        out.push(part);
+        match fs::symlink_metadata(&out) {
+            Ok(_) => {
+                out = fs::canonicalize(out).ok()?;
+                if !out.starts_with(&base) {
+                    return None;
+                }
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(_) => return None,
+        }
+    }
+    Some((clean.to_str()?.replace('\\', "/"), out.to_str()?.into()))
 }
 
 struct File<'a> {
@@ -179,6 +225,28 @@ pub fn pdf(path: &str) -> Option<Json> {
     Some(shown("document", "application/pdf", &bytes))
 }
 
+#[cfg(all(test, windows))]
+#[test]
+fn editor_uses_the_windows_folder_for_existing_and_new_files() {
+    let dir = std::env::temp_dir().join(format!("uplink-editor-drive-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    let root = dir.to_str().unwrap();
+    let file = "sub/note.txt";
+    let action = crate::json!({"command": "create", "path": file, "file_text": "hello"});
+    assert!(matches!(edit(root, &action), Edited::Shown(_)));
+    assert_eq!(fs::read_to_string(dir.join(file)).unwrap(), "hello");
+    let absolute = format!("{}/{file}", root.replace('\\', "/"));
+    let read = inside(root, &absolute).unwrap();
+    assert_eq!(read.0, absolute);
+    assert_eq!(fs::read_to_string(read.1).unwrap(), "hello");
+    assert_eq!(inside(root, "sub/../sub/note.txt"), inside(root, file));
+    for path in ["../out", "sub/../../out", "/outside", r"sub\file", "sub/C:/outside", "file:stream"] {
+        assert!(inside(root, path).is_none(), "{path}");
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
 #[cfg(all(test, unix))]
 mod tests {
     use super::super::tests::recorded;
@@ -198,6 +266,22 @@ mod tests {
     impl Drop for Folder {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn drive_editor_checks_existing_links_before_creating_descendants() {
+        let base = Folder::new("drive-links");
+        let root = &format!("{}/code", base.0);
+        fs::create_dir(format!("{root}/sub")).unwrap();
+        symlink(format!("{root}/sub"), format!("{root}/alias")).unwrap();
+        symlink(&base.0, format!("{root}/outside")).unwrap();
+        symlink(format!("{root}/missing"), format!("{root}/broken")).unwrap();
+        let (shown, real) = inside_drive(root, "alias/new/file").unwrap();
+        assert_eq!(shown, format!("{root}/alias/new/file"));
+        assert_eq!(real, format!("{root}/sub/new/file"));
+        for path in ["outside/new", "broken/new", "../new", "a/../../new", r"a\new", "a/C:/new", "a:stream"] {
+            assert!(inside_drive(root, path).is_none(), "{path}");
         }
     }
 

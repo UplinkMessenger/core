@@ -90,8 +90,11 @@ pub fn random(bytes: &mut [u8]) {
         unsafe extern "C" {
             fn uplink_random(at: *mut u8, len: usize);
         }
-        // SAFETY: the browser's side writes that many bytes there and keeps neither (door_web.dart, uplink_core.js).
-        unsafe { uplink_random(bytes.as_mut_ptr(), bytes.len()) }
+        // Web Crypto limits each getRandomValues call to 65,536 bytes, both on the page and in workers.
+        for part in bytes.chunks_mut(65_536) {
+            // SAFETY: the browser writes exactly this slice and keeps no reference to it.
+            unsafe { uplink_random(part.as_mut_ptr(), part.len()) }
+        }
     }
 }
 

@@ -86,22 +86,25 @@ calls! {
         pub fn voice_wav(raw: &str, rate: u32, channels: u32, wav: &str) -> Result<Waveform, Refusal> {
             let (rate, channels) = (rate.max(1) as usize, channels.max(1) as usize);
             let (whole, part) = (wav, Path::new(wav).with_extension("part.wav"));
-            let (mut raw, mut wav) = (File::open(raw)?, File::create(&part)?);
-            let (mut bytes, mut wave) = (Vec::new(), Waveform { peaks: Vec::new(), samples: 0 });
-            wav.write_all(&wav_header(0))?;
-            // By whole seconds, so that each begins on a sample of both rates.
-            while some(&mut raw, rate * channels, &mut bytes)? {
-                if (rate, channels) != (SECOND, 1) {
-                    bytes = voice(bytes.as_chunks().0, rate, channels);
+            // Close the temporary file before renaming it, including on Windows.
+            let wave = {
+                let (mut raw, mut wav) = (File::open(raw)?, File::create(&part)?);
+                let (mut bytes, mut wave) = (Vec::new(), Waveform { peaks: Vec::new(), samples: 0 });
+                wav.write_all(&wav_header(0))?;
+                // By whole seconds, so that each begins on a sample of both rates.
+                while some(&mut raw, rate * channels, &mut bytes)? {
+                    if (rate, channels) != (SECOND, 1) {
+                        bytes = voice(bytes.as_chunks().0, rate, channels);
+                    }
+                    let samples = bytes.as_chunks().0;
+                    wave.add(samples, READING);
+                    wav.write_all(samples.as_flattened())?;
                 }
-                let samples = bytes.as_chunks().0;
-                wave.add(samples, READING);
-                wav.write_all(samples.as_flattened())?;
-            }
-            wav.rewind()?;
-            wav.write_all(&wav_header(wave.samples * 2))?;
-            wav.sync_all()?;
-            drop(wav);
+                wav.rewind()?;
+                wav.write_all(&wav_header(wave.samples * 2))?;
+                wav.sync_all()?;
+                wave
+            };
             std::fs::rename(part, whole)?;
             Ok(wave)
         }

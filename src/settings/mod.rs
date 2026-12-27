@@ -99,12 +99,11 @@ calls! {
         /// Begins after the conversations have opened the database. A supplied copy wins, including
         /// deletions made by another version. Without one the database supplies the last choices.
         pub fn settings_begin(core: &mut Core, prefs: Option<Vec<Kept>>) {
-            let mut settings = Settings::default();
+            *core.settings = Settings::default();
             #[cfg(not(target_family = "wasm"))]
             if let Some(db) = &core.database {
-                settings.values = db.find("SELECT name, value FROM settings", [], |row| Ok((row.get(0)?,row.get(1)?))).into_iter().collect();
+                core.settings.values = db.find("SELECT name, value FROM settings", [], |row| Ok((row.get(0)?,row.get(1)?))).into_iter().collect();
             }
-            *core.settings = settings;
             if let Some(prefs) = prefs {
                 let current: BTreeMap<_,_> = prefs.into_iter().map(|one| (one.name,one.value)).collect();
                 let old: Vec<_> = core.settings.values.keys().filter(|name| !current.contains_key(*name)).cloned().collect();
