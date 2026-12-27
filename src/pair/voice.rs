@@ -1,6 +1,13 @@
 //! Voice notes recorded or played on a computer. The host owns the recorder,
 //! files and process handles. Command arguments are never shell text.
-use crate::{calls, wire};
+use crate::{calls, names, wire};
+
+names! {
+    pub enum DeskRecorderResult { Begin, SpawnFailed, Exited, Running }
+    pub enum DeskRecorderAction { Start, Keep, Missing, Failed }
+    pub enum DeskClipSource { Wav, Aac }
+    pub enum DeskVoiceControl { PauseMedia, PauseNative, HaltMedia, HaltOgg, HaltNative }
+}
 
 const RATE: u32 = 16_000;
 const SECOND: i64 = RATE as i64 * 2;
@@ -10,7 +17,30 @@ const AAC: i64 = 3_000;
 const HEADER: i64 = 64 * 1024;
 
 wire! {
+    pub struct DeskRecorder {
+        pub action:DeskRecorderAction,
+        pub index:u32,
+        pub discard:bool,
+        pub name:String,
+    }
+    pub struct DeskEncoding {
+        pub input:String,
+        pub output:String,
+        pub command:Vec<String>,
+    }
+    pub struct DeskMicStart {
+        pub seconds:Option<i64>,
+        pub denied:bool,
+    }
+    pub struct DeskSoundPlan {
+        pub bundled:String,
+        pub manage:bool,
+        pub repeat:bool,
+        pub volume:f64,
+    }
     pub struct DeskVoiceConfig {
+        pub settle:u32,
+        pub interrupt:u32,
         pub rate: u32,
         pub raw: i64,
         pub plain_seconds: i64,
@@ -133,7 +163,7 @@ fn wav_header(bytes: u32) -> Vec<u8> {
 calls! {
     now {
         pub fn desk_voice_config() -> DeskVoiceConfig {
-            DeskVoiceConfig{rate: RATE,raw: SECOND,plain_seconds: PLAIN_SECONDS,file_seconds:FILE_SECONDS,
+            DeskVoiceConfig{settle:250,interrupt:2000,rate: RATE,raw: SECOND,plain_seconds: PLAIN_SECONDS,file_seconds:FILE_SECONDS,
                 file_bytes:FILE_SECONDS*AAC+HEADER,encoded:AAC,tools:["pw-record","parecord","arecord","ffmpeg"].map(String::from).to_vec()}
         }
         pub fn desk_program_paths(name:&str,path:Option<&str>) -> Vec<String> {
@@ -157,6 +187,31 @@ calls! {
         }
         pub fn desk_encode_command(program:&str, wav:&str, output:&str) -> Vec<String> {
             [program,"-nostdin","-loglevel","error","-y","-i",wav,"-vn","-c:a","aac","-b:a","24k",output].map(String::from).to_vec()
+        }
+        /// A failed spawn owns no file. A recorder that died while settling
+        /// may have written one, so discard it before trying the next tool.
+        pub fn desk_recorder(count:u32, previous:u32, result:DeskRecorderResult, at:i64) -> DeskRecorder {
+            use DeskRecorderAction::*;
+            use DeskRecorderResult::*;
+            let index=match result { Begin=>0,Running=>previous,_=>previous.saturating_add(1) };
+            let action=if count==0 {Missing} else if index>=count {Failed} else if result==Running {Keep} else {Start};
+            let name=if action==Start {format!("recording-{at}.wav")} else {String::new()};
+            DeskRecorder{action,index,discard:result==Exited,name}
+        }
+        pub fn desk_encoding(path:&str, program:Option<&str>) -> Option<DeskEncoding> {
+            let program=program?;
+            let input=format!("{path}.in.wav");
+            let output=format!("{path}.m4a");
+            Some(DeskEncoding{command:desk_encode_command(program,&input,&output),input,output})
+        }
+        pub fn desk_clip_source(status:i64,bytes:Option<i64>) -> DeskClipSource {
+            if status==0 && bytes.is_some_and(|n|n>0) {DeskClipSource::Aac} else {DeskClipSource::Wav}
+        }
+        pub fn desk_mic_start(ok:bool,denied:bool,seconds:i64,own:Option<i64>) -> DeskMicStart {
+            DeskMicStart{seconds:ok.then(||desk_voice_seconds(seconds,own)),denied:!ok && denied}
+        }
+        pub fn desk_sound_plan(root:&str,name:&str,volume:f64,preview:bool,repeat:bool) -> DeskSoundPlan {
+            DeskSoundPlan{bundled:format!("{root}/data/flutter_assets/assets/sounds/{name}.wav"),manage:preview || repeat,repeat,volume:100.0*volume}
         }
         pub fn desk_linux_limit(bytes:i64, encoder:bool) -> DeskRecordingLimit {
             let seconds=if encoder {(bytes.saturating_sub(HEADER)/AAC).clamp(1,3600)} else {PLAIN_SECONDS};
@@ -202,6 +257,13 @@ calls! {
         pub fn desk_m4a_millis(bytes:&[u8]) -> i64 {movie(bytes).unwrap_or_default()}
         pub fn desk_is_ogg(head:&[u8]) -> bool {head.starts_with(b"OggS")}
         pub fn desk_ogg_millis(bytes:&[u8]) -> i64 {ogg(bytes).unwrap_or_default()}
+        /// The Mac can own a native player and an Ogg player. Pause the
+        /// active one, but on stop retire Ogg before stopping native playback.
+        pub fn desk_voice_controls(media:bool, ogg:i64, halt:bool) -> Vec<DeskVoiceControl> {
+            use DeskVoiceControl::*;
+            if !halt {return vec![if media || ogg != -1 {PauseMedia} else {PauseNative}]}
+            if media {vec![HaltMedia]} else if ogg != -1 {vec![HaltOgg,HaltNative]} else {vec![HaltNative]}
+        }
         pub fn desk_playback(system:&str,part:i64,current:i64,opus:Option<bool>) -> DeskPlayback {
             let dart=matches!(system,"windows"|"linux");
             let ogg=system=="macos" && opus.unwrap_or(current==part);
@@ -280,5 +342,64 @@ mod tests {
         page[96..104].copy_from_slice(&154350u64.to_le_bytes());
         assert_eq!(desk_ogg_millis(&page), 3500);
         assert_eq!(desk_ogg_millis(&page[..50]), 0);
+    }
+}
+
+#[cfg(test)]
+mod recorder {
+    use super::*;
+
+    #[test]
+    fn linux_tool_fallback_and_clip_choice_follow_the_old_recordings() {
+        use DeskRecorderResult::*;
+        use DeskRecorderAction::*;
+        let mut rows=include_str!("../../vectors/desktop_recorder_v1.txt").lines();
+        for list in ["","x","ss","ese","sse","xse","eex","xsxx"] {
+            let mut plan=desk_recorder(list.len() as u32,0,Begin,345);
+            let mut trace=vec![];
+            loop {
+                let i=plan.index;
+                match plan.action {
+                    Start=>trace.push(format!("start{i}")),
+                    Keep=>{trace.push(format!("using{i}"));break;}
+                    Missing=>{trace.push("missing".into());break;}
+                    Failed=>{trace.push("failed".into());break;}
+                }
+                let outcome=match list.as_bytes()[i as usize] {b'x'=>SpawnFailed,b'e'=>Exited,_=>Running};
+                plan=desk_recorder(list.len() as u32,i,outcome,345);
+                if plan.discard {trace.push(format!("remove{i}"))}
+            }
+            assert_eq!(trace.join(","),rows.next().unwrap());
+        }
+        for status in [0,1,-1] {
+            for bytes in [None,Some(0),Some(1)] {
+                let format=desk_clip_source(status,bytes);
+                assert_eq!(format!("{format:?}").to_uppercase(),rows.next().unwrap());
+            }
+        }
+        for ok in [false,true] {
+            for denied in [false,true] {
+                for own in [None,Some(-1),Some(45),Some(99)] {
+                    let start=desk_mic_start(ok,denied,60,own);
+                    let result=match start.seconds {
+                        Some(n)=>format!("seconds={n}"),None if start.denied=>"denied".into(),None=>"error".into()
+                    };
+                    assert_eq!(result,rows.next().unwrap());
+                }
+            }
+        }
+        for preview in [false,true] {
+            for repeat in [false,true] {
+                let plan=desk_sound_plan("root","bell",0.75,preview,repeat);
+                assert_eq!(plan.bundled,"root/data/flutter_assets/assets/sounds/bell.wav");
+                assert_eq!(format!("{} {} {:.1}",plan.manage,plan.repeat,plan.volume),rows.next().unwrap());
+            }
+        }
+        let config=desk_voice_config();
+        let first=desk_recorder(2,0,Begin,345);
+        assert!(desk_encoding("r",None).is_none());
+        let encode=desk_encoding("r",Some("ffmpeg")).unwrap();
+        assert_eq!(format!("{}|{}|{}|{}|{}",config.settle,config.interrupt,first.name,encode.input,encode.output),rows.next().unwrap());
+        assert!(rows.next().is_none());
     }
 }

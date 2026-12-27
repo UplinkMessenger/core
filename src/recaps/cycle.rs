@@ -1,13 +1,26 @@
 //! Changes that require another pass over the dashboard or invalidate a
 //! model callback. The host compares opaque provider objects and UI handles.
+use super::day::{RecapClock, recap_clock};
 use crate::{calls, names, wire};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 names! {
+    pub enum RecapModelChange {Model, Summary, Retry}
+    pub enum RecapDue {Wait, Read, Count}
     pub enum RecapScanEvent { Start, Disabled, Checked, Collected, Offline, Stop, Invalidate, Finish }
     pub enum RecapRefresh { Keep, Compare, Work, Show }
     pub enum RecapRun { Stop, Probe, Work }
 }
 wire! {
+    pub struct RecapReset {
+        pub replies:bool,pub summaries:bool,pub refresh:Option<Vec<u32>>,
+    }
+    pub struct RecapWake {pub clock:RecapClock,pub task:RecapDue}
+    pub struct RecapVersion<'a> {
+        pub summary:&'a str,pub reply:&'a str,pub unread:i64,pub count:i64,
+        pub mentioned:bool,pub mention:Option<&'a str>,pub title:&'a str,pub events:i64,
+    }
+    pub struct RecapSnapshot {pub signature:String,pub forget:Vec<String>,pub withdraw:Vec<String>}
+
     pub struct RecapScanState {
         pub running:bool,pub collecting:bool,pub stopped:bool,pub unavailable:bool,pub checked:u32,
     }
@@ -32,8 +45,41 @@ wire! {
     pub struct RecapPrior {pub names:Vec<RecapHandle>}
 }
 
+fn due(ready: bool, texts: bool) -> RecapDue {
+    if !ready {
+        RecapDue::Wait
+    } else if texts {
+        RecapDue::Read
+    } else {
+        RecapDue::Count
+    }
+}
+
 calls! {
     now {
+        pub fn recap_wake(previous:Option<RecapClock>,changed:Vec<String>,now:i64,texts:bool)->RecapWake{
+            let clock=recap_clock(previous,changed,now);
+            RecapWake{task:due(!clock.due.is_empty(),texts),clock}
+        }
+        /// Card content and reply context have separate versions. A change
+        /// to one must not throw away the still-valid answer to the other.
+        pub fn recap_snapshot(scope:Option<&str>,rows:Vec<RecapVersion>,summaries:Vec<String>,replies:Vec<String>)->RecapSnapshot{
+            let mut parts:Vec<_>=scope.map(str::to_owned).into_iter().collect();
+            let mut sentences=HashSet::new();
+            let mut contexts=HashSet::new();
+            for r in rows{
+                sentences.insert(r.summary);
+                contexts.insert(r.reply);
+                parts.push(format!("{}|{}|{}|{}|{}|{}|{}|{}",r.summary,r.reply,r.unread,r.count,
+                    r.mentioned,r.mention.unwrap_or("null"),r.title,r.events));
+            }
+            RecapSnapshot{
+                signature:parts.join("\n"),
+                forget:summaries.into_iter().filter(|key|!sentences.contains(key.as_str())).collect(),
+                withdraw:replies.into_iter().filter(|key|!contexts.contains(key.as_str())).collect(),
+            }
+        }
+
         /// A finished scan stays visible until invalidated. Neither an
         /// overlapping start nor a stop after completion changes that view.
         pub fn recap_scan(previous:RecapScanState,event:RecapScanEvent)->Option<RecapScanState>{
@@ -88,6 +134,16 @@ calls! {
             else if matches==Some(true) {RecapRefresh::Work}
             else {RecapRefresh::Show}
         }
+        /// Changing the reply model keeps the current summaries, and changing
+        /// the summary model keeps replies. Only a deliberate retry replaces
+        /// the set of transcripts that must bypass cache.
+        pub fn recap_reset(event:RecapModelChange,gone:bool,chosen:bool,worth:Vec<bool>)->Option<RecapReset>{
+            use RecapModelChange::*;
+            if event==Retry && (gone || !chosen) {return None}
+            let refresh=(event==Retry).then(||worth.into_iter().enumerate()
+                .filter_map(|(i,ask)|ask.then_some(i as u32)).collect());
+            Some(RecapReset{replies:event==Model,summaries:event!=Model,refresh})
+        }
         pub fn recap_run(state:RecapObserver)->RecapRun {
             if state.cache_only || state.busy || state.gone || !state.chosen || state.model==Some(false) && !state.ready {
                 RecapRun::Stop
@@ -126,6 +182,64 @@ calls! {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn replay_model_changes_and_retry() {
+        let mut rows = include_str!("../../vectors/recap_reset_v1.txt").lines();
+        for &event in RecapModelChange::ALL {
+            for mask in 0..16usize {
+                let bit = |n: usize| mask & (1usize << n) != 0;
+                let row = rows.next().unwrap();
+                let Some(p) = recap_reset(event, bit(0), bit(1), vec![bit(2), bit(3)]) else {
+                    assert_eq!(row, "ignore");
+                    continue;
+                };
+                let retry = p.refresh.is_some();
+                let pending = p.refresh.map_or_else(|| vec!["a", "b"], |v| v.into_iter().map(|i| ["c", "d"][i as usize]).collect());
+                assert_eq!(row, format!("{retry}|{}|{}|{}", p.replies, p.summaries, pending.join(",")));
+            }
+        }
+        assert!(rows.next().is_none());
+    }
+    #[test]
+    fn card_versions_retire_only_the_matching_cache_entries() {
+        use crate::json::Json;
+        let lines = include_str!("../../vectors/recount_v2.txt");
+        assert_eq!(lines.lines().count(), 32);
+        for (mask, line) in lines.lines().enumerate() {
+            let bit = |n: usize| mask & (1usize << n) != 0;
+            let result = Json::read(line).unwrap();
+            let row = result.list().unwrap();
+            let versions = [("s1", "r1", "card | 1"), ("s2", "r2", "card | 2"), ("s3", "r3", "card | 3")];
+            let cards = versions
+                .into_iter()
+                .enumerate()
+                .filter(|(n, _)| bit(n + 1))
+                .map(|(n, (summary, reply, title))| {
+                    let i = n as i64 + 1;
+                    RecapVersion {
+                        summary,
+                        reply,
+                        title,
+                        unread: i,
+                        count: 2 * i,
+                        mentioned: i == 1,
+                        mention: (i == 1).then_some("a\nb"),
+                        events: i * 10,
+                    }
+                })
+                .collect();
+            let plan = recap_snapshot(
+                bit(0).then_some("Club"),
+                cards,
+                vec!["s1".into(), "s3".into(), "s4".into()],
+                vec!["r2".into(), "r1".into(), "r3".into()],
+            );
+            assert_eq!(row[0].str(), Some(plan.signature.as_str()));
+            assert_eq!(row[1], Json::from(plan.forget));
+            assert_eq!(row[2], Json::from(plan.withdraw));
+            assert_eq!(RecapDue::named(row[6].str().unwrap()), Some(due(bit(3), bit(4))));
+        }
+    }
     #[test]
     fn explicit_week_scan_transitions() {
         let rows = include_str!("../../vectors/recap_scan_v1.txt");

@@ -3,6 +3,25 @@ use crate::json::Json;
 use crate::text::units;
 use crate::{calls, wire};
 wire! {
+    pub struct ProfilePulse {
+        pub beat:i64,pub sample:i64,pub stalls:i64,pub lag:i64,pub peak:i64,pub due:bool,pub elapsed:i64,
+    }
+    pub struct ProfileWindow {
+        pub initial:Option<i64>,pub previous:Option<i64>,pub start_memory:Option<i64>,
+        pub peak_cpu:Option<i64>,pub peak_memory:Option<i64>,
+        pub accounted:i64,pub boundary:Option<i64>,pub during:Option<i64>,pub busy:i64,pub interval:i64,
+    }
+    pub struct ProfileMeasurement {
+        pub window:ProfileWindow,pub area:String,pub cpu:Option<i64>,pub memory:Option<i64>,pub summary:i64,
+    }
+    pub struct ProfileTaskInput {
+        pub task:String,pub start:i64,pub end:i64,pub empty:bool,pub model:Option<String>,
+        pub counts:Option<ProfileCounts>,pub loads:Option<ProfileCounts>,pub prior:Option<String>,pub switches:i64,
+    }
+    pub struct ProfileTaskUpdate {
+        pub counts:ProfileCounts,pub loads:Option<ProfileCounts>,pub model:Option<String>,pub switches:i64,
+        pub trial:bool,pub trial_ms:Option<i64>,
+    }
     pub struct ProfilePeak {
         pub cpu:Option<i64>,pub memory:Option<i64>,pub peak_cpu:Option<i64>,pub peak_memory:Option<i64>,
     }
@@ -45,6 +64,49 @@ fn area(screen: &str) -> &str {
 
 calls! {
     now {
+        /// The heartbeat carries only its small counter set. Read CPU, screen and
+        /// memory from the host only once a complete sample is due.
+        pub fn profile_tick(prior:Option<ProfilePulse>,now:i64,last:bool)->ProfilePulse {
+            let p=prior.unwrap_or(ProfilePulse{beat:0,sample:0,stalls:0,lag:0,peak:0,due:false,elapsed:0});
+            let tick=profile_beat(now,p.beat,p.sample,last);
+            ProfilePulse{
+                beat:now, sample:if tick.sample {now} else {p.sample},
+                stalls:p.stalls.saturating_add(i64::from(tick.stall)),
+                lag:if p.due {tick.lag} else {p.lag.max(tick.lag)}, peak:p.peak.max(tick.lag),
+                due:tick.sample,elapsed:now.saturating_sub(p.sample),
+            }
+        }
+        pub fn profile_window(used:Option<i64>,bytes:Option<i64>)->ProfileWindow {
+            let memory=profile_memory(bytes);
+            ProfileWindow {initial:used,previous:used,start_memory:memory,peak_cpu:None,peak_memory:memory,
+                accounted:0,boundary:used,during:Some(0),busy:0,interval:0}
+        }
+        pub fn profile_boundary(prior:ProfileWindow,now:i64,active:bool,used:Option<i64>)->ProfileWindow {
+            let part=profile_summary(ProfileInterval{now,active,cpu:used,accounted:prior.accounted,before:prior.boundary,during:prior.during});
+            ProfileWindow{accounted:now,boundary:used,during:part.during,busy:prior.busy.saturating_add(part.elapsed),
+                interval:prior.interval.saturating_add(part.elapsed),..prior}
+        }
+        pub fn profile_measure(prior:ProfileWindow,now:i64,elapsed:i64,active:bool,used:Option<i64>,bytes:Option<i64>,screen:&str)->ProfileMeasurement {
+            let sample=profile_peak(used,prior.previous,elapsed,bytes,prior.peak_cpu,prior.peak_memory);
+            let mut window=profile_boundary(prior,now,active,used);
+            let summary=std::mem::take(&mut window.interval);
+            window.previous=used;
+            window.peak_cpu=sample.peak_cpu;
+            window.peak_memory=sample.peak_memory;
+            ProfileMeasurement{window,area:profile_area(screen),cpu:sample.cpu,memory:sample.memory,summary}
+        }
+        /// A span updates just the affected task and load, not the whole report.
+        pub fn profile_accumulate(input:ProfileTaskInput)->ProfileTaskUpdate {
+            let work=profile_work(&input.task,input.start,input.end,input.empty,input.model.as_deref(),input.prior.as_deref());
+            let count=|prior:Option<ProfileCounts>|profile_counts(
+                prior.unwrap_or(ProfileCounts{count:0,total:0,longest:0,empty:0}),work.ms,input.empty);
+            ProfileTaskUpdate{
+                counts:count(input.counts),loads:work.load.then(||count(input.loads)),
+                model:if work.observed {input.model} else {input.prior},
+                switches:input.switches.saturating_add(i64::from(work.switched)),
+                trial:work.trial,trial_ms:(work.trial && !input.empty).then_some(work.ms),
+            }
+        }
         /// Elapsed times are milliseconds, process times are microseconds.
         pub fn profile_cpu(after:Option<i64>,before:Option<i64>,ms:i64)->Option<i64>{
             let delta=after?.checked_sub(before?)?;
@@ -147,6 +209,71 @@ pub(super) fn bounded(mut fields: Json, mut rows: Vec<Json>, limit: u32) -> Stri
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn clock_windows_and_work_match_recorded_sessions() {
+        let cases = Json::read(include_str!("../../vectors/profile_state_v7.json")).unwrap();
+        let rows = |k: &str| cases.get(k).unwrap().list().unwrap();
+        let mut prior = None;
+        for row in rows("ticks") {
+            let v = row.list().unwrap();
+            let t = profile_tick(prior, v[0].int().unwrap(), v[1].bool().unwrap());
+            assert_eq!(crate::json!([t.beat, v[1].bool().unwrap(), t.sample, t.stalls, t.peak, t.lag, t.due, t.elapsed]), *row);
+            prior = Some(t);
+        }
+        for trace in rows("parts") {
+            let mut window = profile_window(Some(100000), Some(5 << 20));
+            for row in trace.list().unwrap() {
+                let v = row.list().unwrap();
+                let (now, active, cpu) = (v[0].int().unwrap(), v[1].bool().unwrap(), v[2].int());
+                if v[3].bool().unwrap() {
+                    let sample = profile_measure(window, now, v[8].int().unwrap(), active, cpu, v[4].int(), "conversation/private-id");
+                    window = sample.window;
+                    assert_eq!(sample.area, "conversation");
+                    assert_eq!(Some(sample.summary), v[7].int());
+                    assert_eq!(window.interval, 0);
+                    assert_eq!([sample.cpu, sample.memory, window.peak_cpu, window.peak_memory], [v[9].int(), v[10].int(), v[11].int(), v[12].int()]);
+                } else {
+                    window = profile_boundary(window, now, active, cpu);
+                    assert_eq!(Some(window.interval), v[7].int());
+                }
+                assert_eq!(Some(window.busy), v[5].int());
+                assert_eq!(window.during, v[6].int());
+            }
+        }
+        let mut tasks = std::collections::HashMap::<String, ProfileCounts>::new();
+        let mut loads = tasks.clone();
+        let mut prior = None;
+        let mut switches = 0;
+        let counts = |c: &ProfileCounts| crate::json!([c.count, c.total, c.longest, c.empty]);
+        for row in rows("work") {
+            let v = row.list().unwrap();
+            let task = v[0].str().unwrap();
+            let model = v[3].str();
+            let update = profile_accumulate(ProfileTaskInput {
+                task: task.into(),
+                start: 0,
+                end: v[1].int().unwrap(),
+                empty: v[2].bool().unwrap(),
+                model: model.map(str::to_owned),
+                counts: tasks.get(task).cloned(),
+                loads: model.and_then(|m| loads.get(m)).cloned(),
+                prior,
+                switches,
+            });
+            assert_eq!(counts(&update.counts), v[4]);
+            assert_eq!(Json::from(update.loads.as_ref().map(counts)), v[5]);
+            assert_eq!(update.model.as_deref(), v[6].str());
+            assert_eq!(Some(update.switches), v[7].int());
+            assert_eq!(Some(update.trial), v[8].bool());
+            tasks.insert(task.into(), update.counts);
+            if let Some(c) = update.loads {
+                loads.insert(model.unwrap().into(), c);
+            }
+            switches = update.switches;
+            prior = update.model;
+        }
+    }
+
     #[test]
     fn recorded_cpu_intervals_and_memory_rounding() {
         let data = Json::read(include_str!("../../vectors/profile_sample_v3.json")).unwrap();

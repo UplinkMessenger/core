@@ -1,5 +1,7 @@
 //! The computer's copy of the phone's texts. Only a complete list replaces an older complete list.
 use super::desktop::PairHosts;
+use super::mirror::PairRowEvent;
+use super::services::{PairThreadGroup, pair_delete_groups, pair_own_page};
 use crate::json::{Json, Map};
 use crate::running::Core;
 use crate::{calls, json, names, wire};
@@ -14,7 +16,7 @@ pub struct Texts {
     list: HashMap<i64, Json>,
     order: Vec<i64>,
     whole: bool,
-    loaded: bool,
+    pub(super) loaded: bool,
     current: bool,
     list_revision: u32,
     page_revision: u32,
@@ -24,7 +26,7 @@ pub struct Texts {
     holds: HashSet<i64>,
     dirty: BTreeSet<i64>,
     removed: BTreeSet<i64>,
-    read: BTreeMap<i64, i64>,
+    pub(super) read: BTreeMap<i64, i64>,
     messages: HashMap<i64, Messages>,
     // A full fetch this session still counts after its rows leave RAM.
     // None means those rows were already stale when they left.
@@ -64,8 +66,11 @@ impl Waiting {
 }
 
 names! {
-    pub enum PairDeskSource { Phone, Own, Skip }
-    pub enum PairDeskFinish { Append, AppendPeers, Page, Count, Divide, AlsoPhone, Status, Answer }
+    pub enum PairDeskStep {
+        Phone, StrictPhone, Own, SelectPeers, AppendOwn, CopyPage, AddPage, AddCount, Delete, NotifyPhone, MergeStatus, Value
+    }
+    pub enum PairDeskSource { Phone, Own, Skip, StrictPhone }
+    pub enum PairDeskFinish { Append, AppendPeers, Page, Count, Divide, AlsoPhone, Status, Answer, Direct }
     pub enum PairReconnect { Capabilities, Sends, Reads, Invalidate, Notify }
     pub enum PairReplayStatus { Accepted, Offline, Refused }
 }
@@ -75,6 +80,13 @@ wire! {
         pub first: PairDeskSource,
         pub finish: PairDeskFinish,
         pub value: String,
+    }
+    pub struct PairDeskCall {
+        pub steps: Vec<PairDeskStep>,
+        pub plan: PairDeskPlan,
+        pub groups: Vec<PairThreadGroup>,
+        pub local_page: bool,
+        pub archived: bool,
     }
     pub struct PairReplayPlan {
         pub advance: bool,
@@ -340,7 +352,7 @@ impl Texts {
         self.order.sort_by_key(|id| std::cmp::Reverse(date(&self.list[id])));
     }
 
-    fn read_waiting(&self) -> String {
+    pub(super) fn read_waiting(&self) -> String {
         Json::Map(Map(self.read.iter().map(|(id, at)| (id.to_string(), (*at).into())).collect())).to_string()
     }
 
@@ -366,12 +378,66 @@ impl Texts {
     }
 }
 
-fn route(core: &Core, method: &str, a: &Json) -> &'static str {
+pub(super) fn changed_row(core: &mut Core, thread: i64, row: Option<&str>) -> PairRowEvent {
+    let it = &mut core.pair.texts;
+    if thread < 0 {
+        it.invalidate(None, false);
+        return PairRowEvent::All;
+    }
+    let Some(row) = row else {
+        // A missing row is only evidence of deletion once the list is loaded.
+        if !it.loaded {
+            return PairRowEvent::Silent;
+        }
+        it.remove(thread);
+        it.order.retain(|v| *v != thread);
+        return PairRowEvent::Gone;
+    };
+    let Some(m) = Json::read(row).filter(|v| number(v, "id") == Some(thread)) else { return PairRowEvent::Silent };
+    let action = if !yes(&m, "unread") {
+        PairRowEvent::Read
+    } else if !yes(&m, "muted") && !yes(&m, "archived") && date(&m) > *it.sounded.get(&thread).unwrap_or(&it.since) {
+        it.sounded.insert(thread, date(&m));
+        PairRowEvent::Notify
+    } else {
+        PairRowEvent::Silent
+    };
+    it.remember(vec![m], false);
+    action
+}
+
+// A list may hold opaque platform values. Send the order of operations
+// instead of copying rows into the core merely to attach a local suffix.
+fn desk_steps(plan: &PairDeskPlan, local_page: bool) -> Vec<PairDeskStep> {
+    use PairDeskStep::*;
+    let mut steps = match plan.first {
+        PairDeskSource::Phone => vec![Phone],
+        PairDeskSource::StrictPhone => vec![StrictPhone],
+        PairDeskSource::Own => vec![Own],
+        PairDeskSource::Skip => vec![],
+    };
+    match plan.finish {
+        PairDeskFinish::Direct => {}
+        PairDeskFinish::Append => steps.push(AppendOwn),
+        PairDeskFinish::AppendPeers => steps.extend([SelectPeers, AppendOwn]),
+        PairDeskFinish::Page => {
+            steps.push(CopyPage);
+            if local_page {
+                steps.push(AddPage);
+            }
+        }
+        PairDeskFinish::Count => steps.push(AddCount),
+        PairDeskFinish::Divide => steps.push(Delete),
+        PairDeskFinish::AlsoPhone => steps.push(NotifyPhone),
+        PairDeskFinish::Status => steps.push(MergeStatus),
+        PairDeskFinish::Answer => steps.push(Value),
+    }
+    steps
+}
+
+fn route(core: &Core, method: &str, a: &Json) -> PairDeskPlan {
     if let Some(plan) = pair_desk_plan(method) {
-        return match plan.finish {
-            PairDeskFinish::Status | PairDeskFinish::Answer => "own",
-            _ => "both",
-        };
+        return plan;
     }
     let mine = |thread| core.chats.address_of(thread).is_some();
     let own = matches!(
@@ -415,8 +481,8 @@ fn route(core: &Core, method: &str, a: &Json) -> &'static str {
             | "voiceStart"
             | "wipeHere"
     );
-    match method {
-        "groups" | "blockedNumbers" | "ownNumber" => "phone",
+    let first = match method {
+        "groups" | "blockedNumbers" | "ownNumber" => PairDeskSource::StrictPhone,
         _ => {
             let name = |it: &str| it.starts_with('@');
             let here = if own {
@@ -430,9 +496,26 @@ fn route(core: &Core, method: &str, a: &Json) -> &'static str {
             } else {
                 number(a, "thread").is_some_and(mine) || a.get_str("address").is_some_and(name)
             };
-            if here { "own" } else { "phone" }
+            if here { PairDeskSource::Own } else { PairDeskSource::StrictPhone }
+        }
+    };
+    PairDeskPlan { first, finish: PairDeskFinish::Direct, value: String::new() }
+}
+
+pub(super) fn next_send(core: &mut Core, key: Option<&str>, failed: bool) -> Option<(String, i64, String)> {
+    let it = &mut core.pair.texts;
+    if let Some(key) = key
+        && let Some(i) = it.waiting.iter().position(|w| w.key == key)
+    {
+        if failed {
+            it.waiting[i].failed = true
+        } else {
+            let w = it.waiting.remove(i)?;
+            it.invalidate(Some(w.thread), true);
         }
     }
+    let next = it.waiting.iter().find(|w| !w.failed)?;
+    Some((next.key.clone(), next.thread, super::services::text_request(&next.key, next.addresses.clone(), &next.body, Some(Json::Int(next.thread)))))
 }
 
 calls! {
@@ -515,7 +598,35 @@ calls! {
         }
         /// Which device answers a call when this computer has its own account.
         pub fn pair_route(core: &mut Core, method: &str, args: &str) -> String {
-            route(core, method, &Json::read(args).unwrap_or_default()).into()
+            let plan = route(core, method, &Json::read(args).unwrap_or_default());
+            match plan.finish {
+                PairDeskFinish::Direct if plan.first == PairDeskSource::StrictPhone => "phone",
+                PairDeskFinish::Direct | PairDeskFinish::Status | PairDeskFinish::Answer => "own",
+                _ => "both",
+            }.into()
+        }
+        /// Determine the owners in one turn, before the local deletion can
+        /// change membership. Only routing fields cross from the device.
+        pub fn pair_desk_call(core: &mut Core, method: &str, args: &str) -> Option<PairDeskCall> {
+            let args = Json::read(args)?;
+            let plan = route(core, method, &args);
+            let mut groups = vec![];
+            let mut local_page = false;
+            if plan.finish == PairDeskFinish::Divide {
+                let threads = match args.get("threads") {
+                    None | Some(Json::Null) => vec![],
+                    Some(list) => list.list()?.iter().map(Json::whole).collect::<Option<Vec<_>>>()?,
+                };
+                let local = threads.iter().copied().filter(|&id| core.chats.address_of(id).is_some()).collect();
+                groups = pair_delete_groups(threads, local);
+            } else if plan.finish == PairDeskFinish::Page {
+                local_page = pair_own_page(match args.get("offset") {
+                    None | Some(Json::Null) => None,
+                    Some(offset) => Some(offset.whole()?),
+                });
+            }
+            let steps = desk_steps(&plan, local_page);
+            Some(PairDeskCall { steps, plan, groups, local_page, archived: yes(&args, "archived") })
         }
         /// Phone notices use a negative thread for an unknown conversation.
         pub fn pair_refresh_target(core:&mut Core, thread:i64) -> Option<i64> {
@@ -643,29 +754,13 @@ calls! {
         }
         /// A single changed conversation. The answer is whether to signal a new message or clear its notice.
         pub fn pair_changed(core: &mut Core, thread: i64, row: Option<&str>) -> String {
-            let it = &mut core.pair.texts;
-            if thread < 0 {
-                it.invalidate(None, false);
-                return "all".into();
-            }
-            let Some(row) = row else {
-                // A missing row is only evidence of deletion once the list is loaded.
-                if !it.loaded { return String::new() }
-                it.remove(thread);
-                it.order.retain(|v| *v != thread);
-                return "gone".into();
-            };
-            let Some(m) = Json::read(row).filter(|v| number(v, "id") == Some(thread)) else { return String::new() };
-            let action = if !yes(&m, "unread") {
-                "read"
-            } else if !yes(&m, "muted") && !yes(&m, "archived") && date(&m) > *it.sounded.get(&thread).unwrap_or(&it.since) {
-                it.sounded.insert(thread, date(&m));
-                "notify"
-            } else {
-                ""
-            };
-            it.remember(vec![m], false);
-            action.into()
+            match changed_row(core, thread, row) {
+                PairRowEvent::All => "all",
+                PairRowEvent::Gone => "gone",
+                PairRowEvent::Read => "read",
+                PairRowEvent::Notify => "notify",
+                PairRowEvent::Silent => "",
+            }.into()
         }
         /// The computer can keep this list without replacing a full one by one page.
         pub fn pair_keep_list(core: &mut Core) -> Option<String> {
@@ -845,19 +940,7 @@ calls! {
         }
         /// The oldest send not yet taken, or the next one after the named send went or failed.
         pub fn pair_flush(core: &mut Core, key: Option<&str>, failed: bool) -> Option<String> {
-            let it = &mut core.pair.texts;
-            if let Some(key) = key
-                && let Some(i) = it.waiting.iter().position(|w| w.key == key)
-            {
-                if failed {
-                    it.waiting[i].failed = true
-                } else {
-                    let w = it.waiting.remove(i)?;
-                    it.invalidate(Some(w.thread),true);
-                }
-            }
-            let next = it.waiting.iter().find(|w| !w.failed)?;
-            Some(super::services::text_request(&next.key,next.addresses.clone(),&next.body,Some(Json::Int(next.thread))))
+            next_send(core, key, failed).map(|(_, _, request)| request)
         }
     }
     feed {

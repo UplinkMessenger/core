@@ -451,3 +451,72 @@ fn cached_conversation_and_people_have_different_miss_rules() {
     let fetch = pair_lookup(d, "conversation", Some(3), false);
     assert!(fetch.answer.is_none() && fetch.remember && fetch.offline == "null");
 }
+
+#[test]
+fn desktop_call_routes_the_original_owners_before_any_deletion() {
+    use crate::chats::{chat_with, chats_begin, chats_delete};
+    let mut device = Device::new([]);
+    let d = &mut device.core;
+    assert!(chats_begin(d, None, None, 0, None, None, false).is_ok());
+    let local = chat_with(d, "@ann");
+    let phone = local + 90;
+    let args = format!(r#"{{"threads":[{phone},{local},{local},{phone}]}}"#);
+    let call = pair_desk_call(d, "deleteThreads", &args).unwrap();
+    assert_eq!(call.plan.finish, PairDeskFinish::Divide);
+    assert_eq!(call.groups.len(), 2);
+    assert!(call.groups[0].own && !call.groups[1].own);
+    assert_eq!(call.groups[0].threads, [local, local]);
+    let args = format!(r#"{{"thread":{local}}}"#);
+    assert_eq!(pair_desk_call(d, "messages", &args).unwrap().plan.first, PairDeskSource::Own);
+    chats_delete(d, vec![local]);
+    assert_eq!(call.groups[1].threads, [phone, phone]);
+    assert_eq!(pair_desk_call(d, "messages", &args).unwrap().plan.first, PairDeskSource::StrictPhone);
+    assert!(pair_desk_call(d, "deleteThreads", r#"{"threads":[1,"2"]}"#).is_none());
+}
+
+#[test]
+fn desktop_call_adds_local_rows_only_to_the_first_phone_page() {
+    let d = &mut Core::default();
+    for offset in ["null", "0", "1", "2", "-1"] {
+        for archived in [true, false] {
+            let args = format!(r#"{{"offset":{offset},"archived":{archived}}}"#);
+            let call = pair_desk_call(d, "conversationsPage", &args).unwrap();
+            assert_eq!(call.local_page, matches!(offset, "null" | "0"));
+            assert_eq!(call.archived, archived);
+            assert_eq!(call.plan.first, PairDeskSource::Phone);
+            assert_eq!(call.plan.value, r#"{"items":[],"next":null}"#);
+        }
+    }
+    assert_eq!(pair_desk_call(d, "send", r#"{"addresses":["@ann"]}"#).unwrap().plan.first, PairDeskSource::Own);
+    assert_eq!(pair_desk_call(d, "send", r#"{"addresses":["123"]}"#).unwrap().plan.first, PairDeskSource::StrictPhone);
+}
+
+#[test]
+fn typed_desktop_steps_apply_phone_and_local_contributions_in_order() {
+    use PairDeskStep::*;
+    let d = &mut Core::default();
+    for (method, wanted) in [
+        ("conversations", vec![Phone, AppendOwn]),
+        ("searchContacts", vec![Phone, AppendOwn]),
+        ("e2eList", vec![Phone, SelectPeers, AppendOwn]),
+        ("conversationsPage", vec![Phone, CopyPage, AddPage]),
+        ("archivedCount", vec![Phone, AddCount]),
+        ("status", vec![Own, MergeStatus]),
+        ("deleteThreads", vec![Delete]),
+        ("setOpenThread", vec![Own, NotifyPhone]),
+        ("netSmsAvailable", vec![Value]),
+        ("ownNumber", vec![StrictPhone]),
+        ("prefs", vec![Own]),
+    ] {
+        let call = pair_desk_call(d, method, "{}").unwrap();
+        assert_eq!(call.steps, wanted, "{method}");
+        if method == "archivedCount" {
+            assert_eq!(call.plan.value, "0");
+        }
+        if method == "status" {
+            assert_eq!(call.plan.value, r#"{"phone":true,"sms":true}"#);
+        }
+    }
+    let next = pair_desk_call(d, "conversationsPage", r#"{"offset":2}"#).unwrap();
+    assert_eq!(next.steps, [Phone, CopyPage]);
+}

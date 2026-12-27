@@ -6,12 +6,33 @@ use crate::{calls, names, wire};
 use std::collections::HashSet;
 
 names! {
+    pub enum DeskExchangeEvent { Flush, Joined, Finish, Synced }
     pub enum HandoverStep { Idle, Waiting, Old, Adopt, Check, Exchange }
     pub enum CopyKey { Keep, Replace, Clear }
     pub enum CatchUpWith { Nobody, Account, Friends }
 }
 
 wire! {
+    pub struct DeskExchange {
+        pub busy:bool,
+        pub settled:bool,
+        pub stamp:Option<String>,
+        pub synced:Option<i64>,
+    }
+    pub struct DeskMeeting {
+        pub prior:Option<DeskExchange>,
+        pub online:bool,
+        pub changed:bool,
+        pub supported:bool,
+        pub adopted:bool,
+        pub asked:bool,
+        pub now:i64,
+        pub same:bool,
+    }
+    pub struct DeskTurn {
+        pub state:DeskExchange,
+        pub step:HandoverStep,
+    }
     pub struct PhoneHandover {
         pub busy: bool,
         pub online: bool,
@@ -26,6 +47,32 @@ wire! {
 
 calls! {
     now {
+        /// An intervening disconnection invalidates the phone's stamp even
+        /// during an exchange. Retry requests alone do not change that stamp.
+        pub fn desk_meet(input:DeskMeeting) -> DeskTurn {
+            let DeskMeeting{prior,online,changed,supported,adopted,asked,now,same}=input;
+            let mut state=prior.unwrap_or(DeskExchange{busy:false,settled:false,stamp:None,synced:None});
+            if changed && !online {state.stamp=None;}
+            let since=state.synced.map(|time|now.saturating_sub(time)/1000);
+            let step=handover_step(PhoneHandover{busy:state.busy,online,supported,adopted,asked,since,marked:state.stamp.is_some(),same:state.settled && same});
+            state.busy |= matches!(step, HandoverStep::Adopt | HandoverStep::Check | HandoverStep::Exchange);
+            DeskTurn{state,step}
+        }
+        /// Times are epoch microseconds so the five-minute comparison
+        /// truncates only the elapsed duration. A failed turn keeps its clock.
+        /// The host compares its large serialized buffer in place. A local
+        /// edit during the exchange invalidates the comparison permanently,
+        /// even if the next edit restores the original bytes before polling.
+        pub fn desk_exchange(prior:DeskExchange, event:DeskExchangeEvent, stamp:Option<&str>, now:i64, unchanged:Option<bool>) -> DeskExchange {
+            let mut state=prior;
+            match event {
+                DeskExchangeEvent::Flush=>{state.stamp=None;state.settled=false;}
+                DeskExchangeEvent::Joined=>{state.stamp=stamp.map(str::to_owned);state.settled=unchanged==Some(true);}
+                DeskExchangeEvent::Finish=>state.busy=false,
+                DeskExchangeEvent::Synced=>{state.busy=false;state.synced=Some(now);}
+            }
+            state
+        }
         /// A matching mark can stand for both lists only while this list too is unchanged.
         pub fn handover_step(state: PhoneHandover) -> HandoverStep {
             let PhoneHandover { busy, online, supported, adopted, asked, since, marked, same } = state;
@@ -77,4 +124,78 @@ calls! {
 fn ids(list: &str) -> HashSet<String> {
     let Some(Json::List(rows)) = Json::read(list) else { return HashSet::new() };
     rows.iter().filter_map(|it| it.get_text("i")).collect()
+}
+
+#[cfg(test)]
+mod sessions {
+    use super::*;
+    #[test]
+    fn disconnected_and_concurrent_turns_and_clock_boundaries() {
+        let mut rows=include_str!("../../vectors/desktop_sessions_v1.txt").lines().skip(15);
+        for busy in [false,true] {
+            for offline in [false,true] {
+                for adopted in [false,true] {
+                    for synced in [None,Some(500000000),Some(200000000),Some(200000001)] {
+                        let prior=Some(DeskExchange{busy,settled:true,stamp:Some("m".into()),synced});
+                        let got=desk_meet(DeskMeeting{prior,online:!offline,changed:true,supported:true,adopted,asked:false,now:500000000,same:true});
+                        let state=got.state;
+                        assert_eq!(format!("{:?}|{}|{}",got.step,state.busy,state.stamp.as_deref().unwrap_or("null")),rows.next().unwrap());
+                    }
+                }
+            }
+        }
+        assert!(rows.next().is_none());
+        use DeskExchangeEvent::*;
+        let active=DeskExchange{busy:true,settled:true,stamp:Some("before".into()),synced:Some(3)};
+        let clear=desk_exchange(active,Flush,None,6,None);
+        assert!(clear.stamp.is_none() && clear.busy && !clear.settled);
+        let joined=desk_exchange(clear,Joined,Some("new"),7,Some(true));
+        let failed=desk_exchange(joined.clone(),Finish,None,8,None);
+        assert_eq!(failed.synced,Some(3));
+        let done=desk_exchange(joined,Synced,None,9,None);
+        assert_eq!(done.synced,Some(9));
+        assert_eq!(done.stamp.as_deref(),Some("new"));
+        assert!(!done.busy && done.settled);
+    }
+}
+
+#[cfg(test)]
+mod settlement {
+    use super::*;
+
+    #[test]
+    fn the_stamp_is_usable_only_with_a_successfully_settled_list() {
+        use DeskExchangeEvent::*;
+        let mut rows = include_str!("../../vectors/desktop_settlement_v1.txt").lines().skip(30);
+        for stamp in [None, Some(""), Some("stamp")] {
+            for current in ["old", "new"] {
+                for later in ["old", "new"] {
+                    for fail in [false, true] {
+                        let active = DeskExchange { busy: true, settled: true, stamp: Some("previous".into()), synced: None };
+                        let flushed = desk_exchange(active, Flush, None, 1, None);
+                        let completed = if fail {
+                            desk_exchange(flushed, Finish, None, 2, None)
+                        } else {
+                            let joined = desk_exchange(flushed, Joined, stamp, 2, Some(current == "old"));
+                            desk_exchange(joined, Synced, None, 3, None)
+                        };
+                        let next = desk_meet(DeskMeeting {
+                            prior: Some(completed),
+                            online: true,
+                            changed: false,
+                            supported: true,
+                            adopted: true,
+                            asked: true,
+                            now: 4,
+                            same: later == "old",
+                        });
+                        let mark = next.state.stamp.as_deref().unwrap_or("null");
+                        let buffer = if next.state.settled { "old" } else { "null" };
+                        assert_eq!(format!("{mark}|{buffer}|{:?}", next.step), rows.next().unwrap());
+                    }
+                }
+            }
+        }
+        assert!(rows.next().is_none());
+    }
 }

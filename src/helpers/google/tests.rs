@@ -111,9 +111,7 @@ fn androids_flat_google_fields_still_decode_in_order() {
 
 #[test]
 fn old_history_does_not_unarchive() {
-    let history = GmNewsInput {
-        fresh: true, outgoing: false, read: false, live: false, time: 1, before: 0, read_here: 0, now: 2, changed: false,
-    };
+    let history = GmNewsInput { fresh: true, outgoing: false, read: false, live: false, time: 1, before: 0, read_here: 0, now: 2, changed: false };
     let sync = |before, read_here| gm_news(GmNewsInput { before, read_here, ..history });
     assert!(!sync(0, 0).unarchive);
     assert!(!sync(1, 1).unarchive);
@@ -187,8 +185,14 @@ fn a_single_visible_member_does_not_make_a_known_group_direct() {
         uri: None,
     };
     let header = GmNoticeHeader {
-        shortcut: Some("shortcut"), fallback: "tag", key: "id", title: None,
-        flagged: false, known_group: true, redacted: false, posted: 7,
+        shortcut: Some("shortcut"),
+        fallback: "tag",
+        key: "id",
+        title: None,
+        flagged: false,
+        known_group: true,
+        redacted: false,
+        posted: 7,
     };
     let note = gm_notification(vec![m.clone()], header.clone()).unwrap();
     assert!(note.group && note.lines[0].text.is_empty());
@@ -247,6 +251,7 @@ fn desktop_rows_keep_media_keys_out_of_the_display() {
     let rows = gm_desktop_rows("{}", r#"[{"id":"a","time":10,"text":"a","media":[{"id":"part","mime":"image/png","key":"private"}]}]"#).unwrap();
     assert_eq!(rows.handles.len(), 1);
     assert_eq!(rows.handles[0].key, "private");
+    assert_eq!(rows.handles[0].cache, gm_number(GmNumber::Cache, "part", None));
     assert!(!rows.rows.contains("private"));
     assert!(!rows.rows.contains("source"));
     assert_eq!(gm_read_to(r#"{"items":[{"id":"a"},{"id":"b"}]}"#), Some("a".into()));

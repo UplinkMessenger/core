@@ -122,7 +122,10 @@ wire! {
         pub id: Option<String>,
         pub group: bool,
     }
+    pub struct GmPairing { pub op:String,pub clear_emoji:bool }
+    pub struct GmRegistered { pub conversation:String,pub thread:i64 }
     pub struct GmMediaHandle {
+        pub cache:i64,
         pub id:i64,
         pub media:String,
         pub key:String,
@@ -132,6 +135,8 @@ wire! {
         pub handles:Vec<GmMediaHandle>,
     }
     pub struct GmDesktopStatus {
+        pub refresh:Option<i32>,
+        pub forget:bool,
         pub paired:bool,
         pub connected:bool,
         pub phone:String,
@@ -162,7 +167,11 @@ fn messages(conversation: &str, items: &str, source: bool) -> Option<GmDesktopRo
     let c = Json::read(conversation)?;
     let mut handles = Vec::new();
     let people: HashMap<_, _> = objects(&c, "people").iter().map(|p| (word(p.get("id")), word(p.get("number")))).collect();
-    let items = Json::read(items)?;
+    let reply = Json::read(items)?;
+    // The helper sends a reply object. Keep reading raw row lists from
+    // existing callers too. No re-serialization of the message history.
+    let empty = Json::List(vec![]);
+    let items = if !source && reply.map().is_some() { reply.get("items").filter(|v| !v.is_null()).unwrap_or(&empty) } else { &reply };
     let mut rows = Vec::new();
     for (i, m) in items.list()?.iter().enumerate() {
         let outgoing = flag(m.get("me"));
@@ -174,7 +183,7 @@ fn messages(conversation: &str, items: &str, source: bool) -> Option<GmDesktopRo
                 let media = word(part.get("id"));
                 let id = gm_number(GmNumber::Picture, &media, None);
                 if !source {
-                    handles.push(GmMediaHandle { id, media, key: word(part.get("key")) })
+                    handles.push(GmMediaHandle { id, cache: gm_number(GmNumber::Cache, &media, None), media, key: word(part.get("key")) })
                 }
                 json!({"id":id,"type":word(part.get("mime")),"name":part.get_str("name")})
             })
@@ -239,6 +248,19 @@ fn desktop_line(line: &str, mut session: GmDesktopSession) -> Option<GmDesktopLi
 
 calls! {
     now {
+        /// Only signing in with Google replaces the emoji challenge.
+        pub fn gm_pairing(google:bool)->GmPairing {
+            GmPairing{op:if google {"pair_google"} else {"pair"}.into(),clear_emoji:google}
+        }
+        /// Absent means the original phone list is to be returned intact,
+        /// including row identity and its order. Keep every thread binding
+        /// even when an archive filter hides a particular conversation.
+        pub fn gm_desktop_bindings(paired:bool,present:bool,missing:Vec<String>)->Option<Vec<GmRegistered>>{
+            if !paired || !present{return None}
+            Some(missing.into_iter().map(|conversation|GmRegistered{
+                thread:gm_number(GmNumber::Desktop,&conversation,None),conversation,
+            }).collect())
+        }
         pub fn gm_timeouts() -> GmTimeouts {GmTimeouts {stop:3,ask:70}}
         /// A missing binary is retried only for an existing restart chain.
         pub fn gm_retry(restarts:i32,missing:bool,current:bool) -> Option<GmRetry> {
@@ -325,9 +347,13 @@ calls! {
         pub fn gm_desktop_owns(thread:i64,known:bool) -> bool {
             known || thread <= super::threads::DESKTOP
         }
-        pub fn gm_desktop_status(answer:&str) -> Option<GmDesktopStatus> {
+        /// A revoked pairing also invalidates outstanding reads and handles.
+        pub fn gm_desktop_status(answer:&str,previous:bool) -> Option<GmDesktopStatus> {
             let status=Json::read(answer)?;
-            Some(GmDesktopStatus {paired:flag(status.get("paired")),connected:flag(status.get("connected")),phone:word(status.get("phone"))})
+            let paired=flag(status.get("paired"));
+            let connected=flag(status.get("connected"));
+            let refresh=super::gm_read_plan(false,0,0,0,paired,connected).refresh;
+            Some(GmDesktopStatus {paired,connected,phone:word(status.get("phone")),refresh,forget:previous&&!paired})
         }
         pub fn gm_read_to(answer:&str) -> Option<String> {
             let reply=Json::read(answer)?;
@@ -391,6 +417,31 @@ mod desktop_tests {
     use super::*;
 
     #[test]
+    fn desktop_pairing_refresh_and_fold_follow_the_same_session() {
+        let lines = include_str!("../../../vectors/gm_refresh_v2.txt");
+        assert_eq!(gm_desktop_bindings(true, true, vec![]), Some(vec![]));
+        assert_eq!(lines.lines().count(), 16);
+        for (mask, line) in lines.lines().enumerate() {
+            let expected = Json::read(line).unwrap();
+            let row = expected.list().unwrap();
+            let paired = mask & 1 != 0;
+            let request = gm_pairing(mask & 2 != 0);
+            let mut steps = vec!["problem"];
+            if request.clear_emoji {
+                steps.push("emoji")
+            }
+            steps.extend(["notify", "ready", request.op.as_str()]);
+            assert_eq!(row[0], Json::from(steps));
+            let plan = super::super::gm_read_plan(false, 50, 0, 0, paired, false);
+            assert_eq!(row[1].int(), plan.refresh.map(i64::from));
+            let ids: Vec<String> =
+                ["c1", "c2"].into_iter().enumerate().filter(|(i, _)| mask & (4usize << i) != 0).map(|(_, s)| s.to_owned()).collect();
+            let bindings = gm_desktop_bindings(paired, !ids.is_empty(), ids);
+            assert_eq!(row[2].bool(), Some(bindings.is_none()));
+            assert_eq!(row[3], Json::from(bindings.unwrap_or_default().into_iter().map(|v| v.conversation).collect::<Vec<_>>()));
+        }
+    }
+    #[test]
     fn desktop_helper_events_update_only_the_fields_they_name() {
         let session = GmDesktopSession {
             restarts: 4,
@@ -423,6 +474,24 @@ mod desktop_tests {
         let message = gm_desktop_line(r#"{"ev":"message","data":{"conv":"c"}}"#, reply.session).unwrap();
         assert_eq!(message.message.as_deref(), Some("c"));
         assert!(message.changed && message.conversation.is_none());
+    }
+
+    #[test]
+    fn refresh_and_disconnect() {
+        for (mask, answer) in include_str!("../../../vectors/gm_status_v1.txt").lines().enumerate() {
+            let phone = if mask & 4 != 0 { "+15550100" } else { "" };
+            let input = json!({"paired":mask&1!=0,"connected":mask&2!=0,"phone":phone}).to_string();
+            let state = gm_desktop_status(&input, true).unwrap();
+            let count = state.refresh.map_or_else(|| "null".to_owned(), |n| n.to_string());
+            assert_eq!(answer, format!("{}|{}|{}|{count}", state.paired, state.connected, state.phone));
+            assert_eq!(state.forget, !state.paired);
+            assert!(!gm_desktop_status(&input, false).unwrap().forget);
+        }
+        let items = r#"[{"id":"a","time":10,"text":"a"}]"#;
+        let expected = gm_desktop_rows("{}", items).unwrap();
+        let reply = format!(r#"{{"items":{items}}}"#);
+        assert_eq!(gm_desktop_rows("{}", &reply).unwrap().rows, expected.rows);
+        assert_eq!(gm_desktop_rows("{}", r#"{"items":null}"#).unwrap().rows, "[]");
     }
 
     #[test]

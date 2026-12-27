@@ -6,6 +6,7 @@ use crate::time::{MINUTE, SECOND};
 use std::collections::HashSet;
 
 pub mod host;
+use host::UsageEnvironment;
 
 const SCHEMA: i64 = 3;
 const BATCH: usize = 40;
@@ -218,6 +219,7 @@ struct Capture<'a> {
     owner: &'a str,
     id: &'a str,
     device: &'a Map,
+    pending: &'a [UsagePending],
 }
 
 impl Queue {
@@ -233,12 +235,11 @@ impl Queue {
         }
     }
 
+    #[cfg(test)]
     fn permission_changed(&self, granted: bool, contacts: bool) -> bool {
-        let state = format!("{granted}|{contacts}");
-        if let Some(pending) = self.events.iter().rev().find(|e| e.get_str("event") == Some("notification_permission")) {
-            return pending.get("properties").is_none_or(|props| permission_state(props) != state);
-        }
-        self.acknowledged.get("analytics_permissions").and_then(Json::str) != Some(state.as_str())
+        let values: Vec<_> = self.events.iter().filter_map(queued_permission).collect();
+        let previous = self.acknowledged.get("analytics_permissions").and_then(Json::str).unwrap_or_default();
+        usage_permissions(granted, contacts, values.iter().map(String::as_str).collect(), previous)
     }
 
     fn capture(&mut self, enabled: bool, name: &str, extra: Json, at: Capture<'_>, new_session: impl FnOnce() -> String) -> bool {
@@ -262,10 +263,8 @@ impl Queue {
         }
         if let Some(key) = first(name)
             && self.acknowledged.get(&format!("analytics_ack_{key}")).and_then(Json::str) != Some(at.owner)
-            && !self.events.iter().any(|e| {
-                e.get_str("event") == Some(name) && e.get_str("distinct_id") == Some(at.owner)
-                    && e.get("properties").and_then(|p| p.get("$set_once")).is_some_and(|v| !v.is_null())
-            })
+            && !at.pending.iter().any(|m| m.is_for(name, at.owner))
+            && !self.events.iter().filter_map(queued_first).any(|m| m.is_for(name, at.owner))
         {
             let mut once = properties.get("$set_once").and_then(Json::map).cloned().unwrap_or_default();
             once.set(key, at.timestamp);
@@ -279,7 +278,7 @@ impl Queue {
 }
 
 // Capture is synchronous, including a save as the app leaves the foreground. The host keeps the encoded
-// bodies. On a press only priority flags and any matching first event need to come back.
+// bodies. A press returns the flags and outstanding first-event markers, never an encoded batch.
 wire! {
     pub struct UsageClock {
         pub last: Option<i64>,
@@ -290,8 +289,13 @@ wire! {
         pub generation: i64,
         pub sending: bool,
     }
+    pub struct UsagePending {
+        pub name: String,
+        pub owner: String,
+    }
     pub struct UsageRow {
-        pub event: String,
+        pub pending: Option<UsagePending>,
+        pub permission: Option<String>,
         pub body: String,
         pub urgent: bool,
     }
@@ -299,20 +303,25 @@ wire! {
         pub clock: UsageClock,
         pub name: &'a str,
         pub props: &'a str,
-        pub device: &'a str,
+        pub device: UsageEnvironment<'a>,
         pub now: i64,
         pub timestamp: &'a str,
         pub owner: &'a str,
         pub id: &'a str,
         pub session: &'a str,
         pub acknowledged: &'a str,
-        pub pending: Vec<&'a str>,
+        pub pending: Vec<UsagePending>,
         pub priorities: Vec<bool>,
     }
     pub struct UsageAdded {
         pub clock: UsageClock,
         pub row: UsageRow,
         pub remove: Option<u32>,
+        pub timers: UsageTimers,
+    }
+    pub struct UsageTimers {
+        pub save: i64,
+        pub send: Option<i64>,
         pub flush: bool,
     }
     pub struct UsageFlight {
@@ -344,8 +353,41 @@ impl Queue {
     }
 }
 
+fn timers(urgent: bool, flush: bool, due: Option<i64>, now: i64) -> UsageTimers {
+    UsageTimers {
+        save: if urgent { 0 } else { host::SAVE_AFTER },
+        send: if flush { Some(0) } else { due.map(|at| at.saturating_sub(now)) },
+        flush,
+    }
+}
+
+impl UsagePending {
+    fn is_for(&self, name: &str, owner: &str) -> bool {
+        self.name == name && self.owner == owner
+    }
+}
+
+fn queued_first(event: &Json) -> Option<UsagePending> {
+    let name = event.get_str("event")?;
+    first(name)?;
+    if event.get("properties")?.get("$set_once")?.is_null() {
+        return None;
+    }
+    Some(UsagePending { name: name.into(), owner: event.get_str("distinct_id")?.into() })
+}
+
+fn queued_permission(event: &Json) -> Option<String> {
+    (event.get_str("event") == Some("notification_permission"))
+        .then(|| event.get("properties").map(permission_state).unwrap_or_default())
+}
+
 fn row(event: &Json) -> UsageRow {
-    UsageRow { event: event.get_str("event").unwrap_or_default().into(), urgent: important(event), body: event.to_string() }
+    UsageRow {
+        pending: queued_first(event),
+        permission: queued_permission(event),
+        urgent: important(event),
+        body: event.to_string(),
+    }
 }
 
 calls! {
@@ -374,25 +416,24 @@ calls! {
         pub fn usage_retry(failures: u32) -> i64 {
             retry(failures)
         }
-        pub fn usage_permissions(granted: bool, contacts: bool, pending: Option<&str>, previous: &str) -> bool {
-            let mut queue = Queue::default();
-            queue.acknowledged.set("analytics_permissions", previous);
-            queue.events.extend(pending.and_then(Json::read));
-            queue.permission_changed(granted, contacts)
+        /// The newest queued observation supersedes the last one delivered.
+        pub fn usage_permissions(granted: bool, contacts: bool, pending: Vec<&str>, previous: &str) -> bool {
+            pending.last().copied().unwrap_or(previous) != format!("{granted}|{contacts}")
         }
         pub fn usage_add(event: UsageEvent) -> Option<UsageAdded> {
             let UsageEvent { clock, name, props, device, now, timestamp, owner, id, session, acknowledged, pending, priorities } = event;
-            let mut queue = Queue::resume(clock, pending);
+            let mut queue = Queue::resume(clock, vec![]);
             queue.acknowledged = Json::read(acknowledged)?.into_map();
-            let device = Json::read(device)?.into_map();
-            let at = Capture { now, timestamp, owner, id, device: &device };
+            let device = device.metadata();
+            let at = Capture { now, timestamp, owner, id, device: &device, pending: &pending };
             if !queue.capture(true, name, Json::read(props)?, at, || session.into()) { return None; }
             let row = row(queue.events.last()?);
             let remove = (priorities.len() >= KEEP).then(|| {
                 priorities.iter().position(|&urgent| !urgent).unwrap_or(if row.urgent { 0 } else { priorities.len() }) as u32
             });
             let flush = !queue.sending && queue.failures == 0 && priorities.len() + 1 >= BATCH;
-            Some(UsageAdded { clock: queue.clock(), row, remove, flush })
+            let timers = timers(row.urgent, flush, queue.due, now);
+            Some(UsageAdded { clock: queue.clock(), row, remove, timers })
         }
         pub fn usage_restore(raw: &str, current: Vec<&str>, enabled: bool) -> Option<Vec<UsageRow>> {
             let mut queue = Queue::resume(Queue::default().clock(), current);

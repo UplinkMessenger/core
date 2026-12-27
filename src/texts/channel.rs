@@ -5,11 +5,16 @@ use crate::text::units;
 use crate::{calls, names, wire};
 
 names! {
+    pub enum SmsWriteEffect { Read, Change, Deletion, Kept }
     pub enum SmsFallback { Nothing, Yes, No, NoModel, NoLanguage, TranslationFailed, NoRows, NoFlags, NoBuddies, Zero }
     pub enum SmsPartSource { Held, Visible, Draft, Phone }
     pub enum SmsPartResult { Leave, Retry, Weigh }
 }
 wire! {
+    pub struct SmsMutation {
+        pub method: String,
+        pub effects: Vec<SmsWriteEffect>,
+    }
     pub struct SmsCall {
         pub allowed: bool,
         pub optional: bool,
@@ -75,6 +80,18 @@ fn fallback(missing: SmsFallback) -> Option<&'static str> {
 
 calls! {
     now {
+        /// Only accepted writes synthesize local notifications. Android has
+        /// no change stream for archive or deletion. The deletion counter
+        /// advances before refreshing the account's kept conversations.
+        pub fn sms_mutations() -> Vec<SmsMutation> {
+            use SmsWriteEffect::*;
+            [
+                ("markRead", vec![Read]), ("archive", vec![Change]),
+                ("deleteThread", vec![Deletion, Kept]), ("deleteThreads", vec![Deletion, Kept]),
+                ("deleteMessage", vec![Deletion, Kept]),
+            ].into_iter().map(|(method, effects)| SmsMutation { method: method.into(), effects }).collect()
+        }
+
         /// Required calls must propagate exceptions. Only a successful call
         /// with an absent result uses these defaults for older providers.
         pub fn sms_provider(method: &str, network: bool, store: bool) -> SmsMethod {
@@ -315,5 +332,20 @@ mod tests {
         assert_eq!(sms_record_seconds(true, None), Some(60));
         assert_eq!(sms_record_seconds(true, Some(-1)), Some(-1));
         assert!(sms_copy_needed("content://some/file") && !sms_copy_needed("/file"));
+    }
+
+    #[test]
+    fn accepted_writes_have_ordered_local_effects() {
+        use SmsWriteEffect::*;
+        let writes = sms_mutations();
+        let effects = |name: &str| writes.iter().find(|row| row.method == name).map(|row| row.effects.as_slice()).unwrap_or_default();
+        for name in ["deleteThread", "deleteThreads", "deleteMessage"] {
+            assert_eq!(effects(name), [Deletion, Kept]);
+        }
+        assert_eq!(effects("archive"), [Change]);
+        assert_eq!(effects("markRead"), [Read]);
+        for name in ["editMessage", "cancelChat", "retryDownload"] {
+            assert!(effects(name).is_empty());
+        }
     }
 }

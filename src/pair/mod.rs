@@ -2,6 +2,7 @@
 //! Writes to the device's key store are acknowledged before the next message goes out.
 pub mod desktop;
 pub mod client;
+pub mod session;
 pub mod voice;
 pub mod tools;
 pub mod services;
@@ -10,6 +11,7 @@ pub mod writes;
 pub mod outside;
 pub mod phone;
 pub mod texts;
+pub mod mirror;
 
 use crate::crypto::{new_key, public_key, random};
 use crate::json::Json;
@@ -29,6 +31,7 @@ pub struct Pair {
     offer: Option<Pending>,
     lines: HashMap<u32, Line>,
     texts: texts::Texts,
+    mirror: mirror::Mirror,
     phone: phone::Phone,
 }
 
@@ -198,7 +201,7 @@ impl Line {
         }
     }
 
-    fn prove(&mut self, now: i64, m: &Json, out: &mut PairStep) -> Option<()> {
+    fn prove(&mut self, now: i64, m: Json, out: &mut PairStep, message: &mut Option<Json>) -> Option<()> {
         if self.state.live || self.state.save != PairSave::None {
             return None;
         }
@@ -212,7 +215,7 @@ impl Line {
         if !m.get("r").is_some_and(Json::is_one) {
             self.next = None
         }
-        out.message = Some(m.to_string());
+        *message = Some(m);
         if self.recover {
             self.state.save = PairSave::Promote;
         } else if self.next.is_some() {
@@ -284,13 +287,13 @@ impl Line {
         Some(())
     }
 
-    fn heard(&mut self, now: i64, frame: &[u8], out: &mut PairStep) -> Option<()> {
+    fn heard(&mut self, now: i64, frame: &[u8], out: &mut PairStep, message: &mut Option<Json>) -> Option<()> {
         if self.state.save != PairSave::None {
             return None;
         }
         let m = self.channel.as_mut()?.read(frame)?;
         if m.get_str("t")? == "ready" {
-            return self.prove(now, &m, out);
+            return self.prove(now, m, out, message);
         }
         if !self.state.live {
             return None;
@@ -306,21 +309,21 @@ impl Line {
                         self.confirmed()
                     }
                     "cancel" if self.state.pairing => {
-                        out.message = Some(m.to_string());
+                        *message = Some(m);
                         return None;
                     }
                     "bye" if self.phone => return None,
                     "mode" => {
                         if let Some(how) = m.get("a").and_then(|v| v.get_str("mode")).filter(|s| mode(s)) {
                             self.state.mode = how.into();
-                            out.message = Some(m.to_string());
+                            *message = Some(m);
                         }
                     }
                     "unpaired" if !self.state.pairing => {
                         self.state.mine = false;
                         self.state.save = PairSave::Forget;
                     }
-                    _ if !self.state.pairing => out.message = Some(m.to_string()),
+                    _ if !self.state.pairing => *message = Some(m),
                     _ => {}
                 }
             }
@@ -333,7 +336,7 @@ impl Line {
                             return None;
                         }
                     } else {
-                        out.message = Some(m.to_string())
+                        *message = Some(m)
                     }
                 }
             }
@@ -344,7 +347,7 @@ impl Line {
                 } else if m.get_str("m")? == "ping" {
                     self.say(out, reply(n, Ok(Json::Null)))?
                 } else {
-                    out.message = Some(m.to_string())
+                    *message = Some(m)
                 }
             }
             _ => return None,
@@ -361,6 +364,43 @@ impl Line {
         self.waiting.insert(self.last, now.saturating_add(timeout));
         Some(self.last)
     }
+}
+
+// Keep the decoded envelope until the caller chooses its representation.
+// Android consumes the complete message. The desktop needs only its body.
+fn receive(core: &mut Core, line: u32, frame: &[u8], message: &mut Option<Json>) -> PairStep {
+    let now = core.now;
+    let Some(it) = core.pair.lines.get(&line) else { return PairStep::end() };
+    let pairing = it.state.pairing;
+    let secret = if pairing && it.channel.is_none() {
+        let Some(p) = core.pair.offer.as_ref() else { return PairStep::end() };
+        Some((&p.own, &p.offer.secret))
+    } else {
+        None
+    };
+    let key = if let Some((own, s)) = secret { greeting(frame).and_then(|m| outside::agree(own, &decode(m.get_str("k")?)?, s)) } else { None };
+    let out = change(core, line, |it, out| {
+        if it.channel.is_some() {
+            return it.heard(now, frame, out, message);
+        }
+        let m = greeting(frame)?;
+        if let Some(err) = m.get_str("err") {
+            out.refused = !it.local && !it.state.pairing && err == "unknown";
+            *message = Some(m);
+            return None;
+        }
+        if it.state.pairing {
+            it.key = key?;
+            it.under = it.key.clone();
+        }
+        it.channel(&m)?;
+        it.hello_until = now.saturating_add(desktop::HELLO);
+        it.ready(out)
+    });
+    if out.state.as_ref().is_some_and(|s| s.live && s.pairing) {
+        core.pair.lines.retain(|&number, other| number == line || !other.state.pairing);
+    }
+    out
 }
 
 fn change(core: &mut Core, line: u32, what: impl FnOnce(&mut Line, &mut PairStep) -> Option<()>) -> PairStep {
@@ -569,38 +609,10 @@ calls! {
         }
         /// One complete frame arrived, without a TCP length. None for state means the socket closes.
         pub fn pair_frame(core: &mut Core, line: u32, frame: &[u8]) -> PairStep {
-            let now = core.now;
-            let Some(it) = core.pair.lines.get(&line) else { return PairStep::end() };
-            let pairing = it.state.pairing;
-            let secret = if pairing && it.channel.is_none() {
-                let Some(p) = core.pair.offer.as_ref() else { return PairStep::end() };
-                Some((&p.own, &p.offer.secret))
-            } else {
-                None
-            };
-            let key = if let Some((own, s)) = secret { greeting(frame).and_then(|m| outside::agree(own, &decode(m.get_str("k")?)?, s)) } else { None };
-            let out = change(core, line, |it, out| {
-                if it.channel.is_some() {
-                    return it.heard(now, frame, out);
-                }
-                let m = greeting(frame)?;
-                if let Some(err) = m.get_str("err") {
-                    out.refused = !it.local && !it.state.pairing && err == "unknown";
-                    out.message = Some(m.to_string());
-                    return None;
-                }
-                if it.state.pairing {
-                    it.key = key?;
-                    it.under = it.key.clone();
-                }
-                it.channel(&m)?;
-                it.hello_until = now.saturating_add(desktop::HELLO);
-                it.ready(out)
-            });
-            if out.state.as_ref().is_some_and(|s| s.live && s.pairing) {
-                core.pair.lines.retain(|&number, other| number == line || !other.state.pairing);
-            }
-            out
+            let mut message = None;
+            let mut step = receive(core, line, frame, &mut message);
+            step.message = message.map(|m| m.to_string());
+            step
         }
         /// The digits match here. No requests go through before both confirmations.
         pub fn pair_confirm(core: &mut Core, line: u32) -> PairStep {

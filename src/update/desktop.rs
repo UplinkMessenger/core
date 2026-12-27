@@ -6,6 +6,8 @@ use crate::text::units;
 use crate::{calls, names, wire};
 
 names! {
+    pub enum DeskMapRead { Rejected, TooLong, Read, Short, Verify }
+    pub enum DeskRangeStart { Whole, Done, Probe, Fail }
     pub enum DeskFeed { Read, Absent, Rejected, TooLong }
     pub enum DeskTransfer { Verify, Cached, Incremental, Ranges, Sequential, Complete }
     pub enum DeskPackage { Size, Hash, Discard, Accepted }
@@ -38,6 +40,30 @@ wire! {
         pub chunks:bool,pub bases:bool,pub assembled:Option<bool>,pub no_ranges:bool,
     }
     pub struct DeskFilePlan {pub step:DeskTransfer,pub discard:bool,pub fetch:bool,pub ranges:bool}
+    pub struct DeskRangeCall {
+        pub probe:bool,
+        pub header:String,
+    }
+    pub struct DeskChunkSettings {
+        pub expected:String,
+        pub gap:i64,
+        pub least:f64,
+    }
+    pub struct DeskAssembly<'a> {
+        pub expected:&'a str,
+        pub bytes:i64,
+        pub reused:i64,
+        pub ranges:u32,
+        pub size:Option<i64>,
+        pub digest:Option<&'a str>,
+        pub failure:Option<&'a str>,
+    }
+    pub struct DeskAssembled {
+        pub hash:bool,
+        pub reason:Option<String>,
+        pub retry_without_ranges:bool,
+        pub downloaded:i64,
+    }
     pub struct DeskConfig {
         pub feed:String,
         pub restart:bool,
@@ -172,6 +198,54 @@ fn apt(path: &str) -> String {
 
 calls! {
     now {
+        pub fn desk_chunk_settings(bases:u32,expected:&str,gap:Option<i64>,least:Option<f64>) -> Option<DeskChunkSettings> {
+            (bases>0).then(||DeskChunkSettings{expected:expected.to_lowercase(),gap:gap.unwrap_or(32768),least:least.unwrap_or(0.05)})
+        }
+        /// Check the declared and protocol limits on each frame. A short
+        /// download cannot reach the digest check.
+        pub fn desk_map_read(status:i64,declared:i64,received:i64,finished:bool) -> DeskMapRead {
+            use DeskMapRead::*;
+            if status!=200 {Rejected}
+            else if received>declared || received>super::MAX_MAP as i64 {TooLong}
+            else if !finished {Read}
+            else if received!=declared {Short}
+            else {Verify}
+        }
+        pub fn desk_map_digest(bytes:&[u8],expected:&str) -> bool {
+            crate::files::hex(&crate::crypto::sha256(bytes))==expected
+        }
+        /// An unsuccessful incremental transfer that attempted ranges falls
+        /// back to one full response. Failed local-only reuse can try ranges.
+        pub fn desk_assembled(input:DeskAssembly) -> DeskAssembled {
+            let DeskAssembly{expected,bytes,reused,ranges,size,digest,failure}=input;
+            let mut hash=false;
+            let reason=if let Some(why)=failure {
+                Some(format!("incremental transfer failed: {why}"))
+            } else {
+                match update_desktop_package(size,bytes,expected,digest) {
+                    DeskPackage::Size=>Some("assembled file size mismatch".into()),
+                    DeskPackage::Hash=>{hash=true;None}
+                    DeskPackage::Discard=>Some("assembled file SHA-256 mismatch".into()),
+                    DeskPackage::Accepted=>None,
+                }
+            };
+            let downloaded=if hash || reason.is_some() {0} else {bytes.saturating_sub(reused)};
+            DeskAssembled{hash,retry_without_ranges:reason.is_some() && ranges>0,reason,downloaded}
+        }
+        pub fn desk_range_start(incremental:bool,ranges:u32,rejected:bool) -> DeskRangeStart {
+            use DeskRangeStart::*;
+            match (rejected,incremental,ranges) {
+                (true,true,_)=>Fail,
+                (true,false,_) | (false,false,0)=>Whole,
+                (false,true,0)=>Done,
+                _=>Probe,
+            }
+        }
+        /// The first block consumes the already opened probe. Every retry
+        /// resumes at the first byte that has not finished writing.
+        pub fn desk_range_call(index:u32,attempt:u32,offset:i64,end:i64) -> Option<DeskRangeCall> {
+            (offset<=end).then(||DeskRangeCall{probe:index==0 && attempt==0,header:format!("bytes={offset}-{end}")})
+        }
         pub fn update_desktop_target(platform:&str)->DeskTarget{
             let (signature,part)=match platform{
                 "windows"=>(Some("windows".into()),None),
@@ -388,5 +462,59 @@ mod tests {
         assert!(matches!(update_desktop_transfer(Some(11), 11, Some(false), true, true, None, false), DeskTransfer::Incremental));
         assert!(matches!(update_desktop_transfer(None, 11, None, true, true, Some(false), true), DeskTransfer::Sequential));
         assert!(matches!(update_desktop_package(Some(11), 11, "ab", Some("ac")), DeskPackage::Discard));
+    }
+}
+
+#[cfg(test)]
+mod transfers {
+    use super::*;
+    #[test]
+    fn map_boundaries_partial_assembly_and_fallback_match_the_device() {
+        let mut rows=include_str!("../../vectors/desktop_download_v1.txt").lines();
+        for status in [200,206,401] {
+            for declared in [0,8,4<<20,(4<<20)+1] {
+                for length in [0,7,8,9,4<<20,(4<<20)+1] {
+                    for finished in [false,true] {
+                        assert_eq!(format!("{:?}",desk_map_read(status,declared,length,finished)),rows.next().unwrap());
+                    }
+                }
+            }
+        }
+        for ranges in [0,3] {
+            for failure in [None,Some("oops")] {
+                for size in [None,Some(99),Some(100)] {
+                    for digest in [None,Some("ab"),Some("AB"),Some("wrong")] {
+                        let out=desk_assembled(DeskAssembly{expected:"AB",bytes:100,reused:66,ranges,size,digest,failure});
+                        let result=if out.hash {"hash"} else {out.reason.as_deref().unwrap_or_default()};
+                        assert_eq!(format!("{result}|{}|{}",out.retry_without_ranges,out.downloaded),rows.next().unwrap());
+                    }
+                }
+            }
+        }
+        for incremental in [false,true] {
+            for ranges in [0,3] {
+                for rejected in [false,true] {
+                    assert_eq!(format!("{:?}",desk_range_start(incremental,ranges,rejected)),rows.next().unwrap());
+                }
+            }
+        }
+        for index in [0,1] {
+            for attempt in [0,1] {
+                for offset in [2,7,8] {
+                    let request=desk_range_call(index,attempt,offset,7);
+                    let got=request.map_or_else(||"-".into(),|r|format!("{}|{}",r.probe,r.header));
+                    assert_eq!(got,rows.next().unwrap());
+                }
+            }
+        }
+        let http=crate::look::host::desk_http();
+        let options=desk_chunk_settings(1,"AB",None,None).unwrap();
+        assert_eq!(format!("{}|{}|{}|{}",options.gap,options.least,http.request,http.read),rows.next().unwrap());
+        assert_eq!(options.expected,"ab");
+        assert!(desk_chunk_settings(0,"ab",None,None).is_none());
+        assert!(rows.next().is_none());
+        let digest=crate::files::hex(&crate::crypto::sha256(b"map"));
+        assert!(desk_map_digest(b"map",&digest));
+        assert!(!desk_map_digest(b"map!",&digest));
     }
 }

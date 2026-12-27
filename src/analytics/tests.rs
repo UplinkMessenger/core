@@ -161,7 +161,7 @@ fn kept_and_sent_as_the_same_bytes() {
         "platform": "linux", "mode": "own", "app_version": "", "$app_version": "",
         "$os": "Linux", "$device_type": "Desktop", "language": "en", "utc_offset": 0.0
     }).into_map();
-    let at = Capture { now: 0, timestamp: AT, owner: OWNER, id: "00000000-0000-7000-8000-000000000002", device: &device };
+    let at = Capture { pending: &[], now: 0, timestamp: AT, owner: OWNER, id: "00000000-0000-7000-8000-000000000002", device: &device };
     let mut q = Queue::default();
     q.capture(true, "call_joined", json!({"kind": "group"}), at, || "00000000-0000-7000-8000-000000000001".into());
     assert_eq!(q.saved(), format!("[{}]", envelope.get("saved").unwrap()));
@@ -226,7 +226,7 @@ fn timed_steps() {
             }
             for (name, props) in capture {
                 id += 1;
-                let at = Capture { now, timestamp: AT, owner: OWNER, id: &id.to_string(), device: &Map::default() };
+                let at = Capture { pending: &[], now, timestamp: AT, owner: OWNER, id: &id.to_string(), device: &Map::default() };
                 if q.capture(on && flag(case, "opened"), name, props, at, || {
                     session += 1;
                     (session - 1).to_string()
@@ -253,5 +253,56 @@ fn timed_steps() {
             assert_eq!(i64::from(q.failures), number(step, "failures"));
         }
         assert_eq!(sends.as_slice(), rows(case, "sends"));
+    }
+}
+
+#[test]
+fn typed_device_fields_opening_events_and_deadlines_match_the_host() {
+    use super::host::*;
+    let data = Json::read(include_str!("../../vectors/usage_capture_v7.json")).unwrap();
+    for (i, expected) in rows(&data, "metadata").iter().enumerate() {
+        let bit = |n: usize| i & (1usize << n) != 0;
+        let env = UsageEnvironment {
+            hardware: usage_hardware("android", false, false, false, false, false),
+            version: "1.2.3",
+            language: "en",
+            country: bit(0).then_some("AU"),
+            screen: if bit(1) { "settings/privacy" } else { "" },
+            sheet: bit(2).then_some("help"),
+            os_version: if bit(3) { "17.7" } else { "" },
+            offset: 5.5,
+            build: if bit(4) { 17 } else { 0 },
+        };
+        assert_eq!(Json::Map(env.metadata()).to_string(), expected.str().unwrap());
+        let gate = usage_access(bit(0), bit(1), bit(2), bit(3), !bit(4));
+        assert_eq!(Json::from(vec![gate.enabled, gate.recording]), rows(&data, "gates")[i]);
+        if i < 16 {
+            let launch = UsageLaunch { clear: vec![], version: true, installed: bit(1), updated: bit(2), elapsed: bit(3).then_some(305) };
+            let events = usage_opening(launch, env, "0.9", "2026-01-01T00:00:00.000Z");
+            let got = events.into_iter().map(|e| json!([e.event, e.props])).collect();
+            assert_eq!(Json::List(got), rows(&data, "launch")[i]);
+            let plan = timers(bit(0), bit(1), bit(2).then_some(20), if bit(3) { 25 } else { 10 });
+            assert_eq!(json!([plan.save, plan.send]), rows(&data, "schedule")[i]);
+        }
+    }
+}
+
+#[test]
+fn compact_markers_preserve_firsts_and_latest_permission() {
+    let data = Json::read(include_str!("../../vectors/analytics_queue_v7.json")).unwrap();
+    let examples = rows(&data, "examples");
+    for case in rows(&data, "decisions") {
+        let v = case.list().unwrap();
+        let queue: Vec<_> = examples[v[0].int().unwrap() as usize].list().unwrap().iter().map(row).collect();
+        let pending = queue.iter().filter_map(|r| r.permission.as_deref()).collect();
+        let changed = usage_permissions(v[3].bool().unwrap(), v[4].bool().unwrap(), pending, v[5].str().unwrap());
+        assert_eq!(Some(changed), v[6].bool());
+        let owner = v[1].str().unwrap();
+        let name = v[2].str().unwrap();
+        let marks: Vec<_> = queue.into_iter().filter_map(|r| r.pending).collect();
+        let mut q = Queue::default();
+        let at = Capture { now: 0, timestamp: "now", owner, id: "new", device: &Map::default(), pending: &marks };
+        assert!(q.capture(true, name, json!({}), at, String::new));
+        assert_eq!(Some(row(&q.events[0]).pending.is_none()), v[7].bool());
     }
 }

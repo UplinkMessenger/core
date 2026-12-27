@@ -1,9 +1,33 @@
 //! Memory pressure and the performance log. Times are in microseconds.
-use super::meter::{ASLEEP, AWAY, HERE, SPIKE, STALL, SUMMARY};
+use super::meter::{ASLEEP, AWAY, HERE, MeterTiming, SPIKE, STALL, SUMMARY, meter_drawn, meter_policy};
 use crate::text::units;
-use crate::{calls, wire};
+use crate::{calls, names, wire};
+
+names! {pub enum UsageControlEvent {Start, Visibility, Clear}}
 
 wire! {
+    pub struct UsageWindow {
+        pub at:Option<i64>,pub used:Option<i64>,pub since:Option<i64>,pub total:f64,pub count:i64,
+        pub summary_at:Option<i64>,pub summary_used:Option<i64>,pub seen:bool,pub away:bool,pub peak:f64,
+    }
+    pub struct UsageControl {
+        pub window:UsageWindow,pub finish:Option<String>,
+    }
+    pub struct UsageFrames {
+        pub count:u32,pub worst:i64,pub frames:u32,pub slow:u32,pub said:Option<i64>,
+    }
+    pub struct UsageDrawing {pub counters:UsageFrames,pub spike:Option<u32>}
+    pub struct UsageSummary {
+        pub wall:i64,pub before:Option<i64>,pub seen:bool,pub away:bool,pub peak:f64,pub frames:u32,pub slow:u32,
+    }
+    pub struct UsageSample {
+        pub window:Option<UsageWindow>,pub counters:Option<UsageFrames>,pub at:i64,pub used:Option<i64>,
+        pub gap:bool,pub seen:bool,pub history:u32,
+    }
+    pub struct UsageStep {
+        pub window:UsageWindow,pub counters:UsageFrames,pub reading:UsageReading,pub elapsed:i64,
+        pub frames:u32,pub worst:i64,pub drop:u32,pub minute:Option<UsageSummary>,
+    }
     pub struct MemoryRules {
         pub saving:i64,pub critical:i64,pub leave_saving:i64,pub leave_critical:i64,
         pub tighten:u32,pub urgent:u32,pub recover:u32,
@@ -74,8 +98,88 @@ impl MemoryReading {
     }
 }
 
+fn empty_frames() -> UsageFrames {
+    UsageFrames { count: 0, worst: 0, frames: 0, slow: 0, said: None }
+}
+fn empty_window() -> UsageWindow {
+    UsageWindow { at: None, used: None, since: None, total: 0.0, count: 0, summary_at: None, summary_used: None, seen: false, away: false, peak: 0.0 }
+}
+
 calls! {
     now {
+        pub fn usage_control(prior:Option<UsageWindow>,event:UsageControlEvent,at:Option<i64>,used:Option<i64>,seen:bool)->UsageControl {
+            let mut w=prior.unwrap_or_else(empty_window);
+            let mut finish=None;
+            match event {
+                UsageControlEvent::Start=>{
+                    w.at=at;
+                    w.used=used;
+                    w.summary_at=at;
+                    w.summary_used=used;
+                    w.seen=seen;
+                    w.away = !seen;
+                }
+                UsageControlEvent::Visibility=>{
+                    w.seen|=seen;
+                    w.away |= !seen;
+                    if !seen { finish=Some("hidden".into()); }
+                }
+                UsageControlEvent::Clear=>{
+                    w.since=None;
+                    w.total=0.0;
+                    w.count=0;
+                }
+            }
+            UsageControl{window:w,finish}
+        }
+        /// Keep frame callbacks independent of the slower process and thread counters.
+        pub fn usage_drawn(prior:Option<UsageFrames>,frames:Vec<MeterTiming>,now:i64)->UsageDrawing {
+            let mut counters=prior.unwrap_or_else(empty_frames);
+            let n=frames.len() as u32;
+            let batch=meter_drawn(frames,now,counters.said);
+            counters.count=counters.count.saturating_add(n);
+            counters.frames=counters.frames.saturating_add(n);
+            counters.slow=counters.slow.saturating_add(batch.slow);
+            counters.worst=counters.worst.max(batch.worst);
+            if batch.spike.is_some(){counters.said=Some(now);}
+            UsageDrawing{counters,spike:batch.spike}
+        }
+        /// Sleep restarts the minute counters without logging the gap or
+        /// erasing a busy run. A completed minute starts a new visibility span.
+        pub fn usage_sample(input:UsageSample)->UsageStep {
+            let mut w=input.window.unwrap_or_else(empty_window);
+            let mut counters=input.counters.unwrap_or_else(empty_frames);
+            let elapsed=w.at.map_or(if input.seen{HERE}else{AWAY},|was|input.at.saturating_sub(was));
+            let reading=usage_reading(UsageInterval{
+                at:input.at,elapsed,gap:input.gap,seen:input.seen,summary_at:w.summary_at,
+                used:input.used,previous:w.used,since:w.since,total:w.total,count:w.count,
+            });
+            w.at=Some(input.at);
+            w.used=input.used;
+            w.since=reading.since;
+            w.total=reading.total;
+            w.count=reading.count;
+            if let Some(cpu)=reading.cpu { w.peak=w.peak.max(cpu); }
+            let minute=w.summary_at.filter(|_|reading.summary).map(|since| UsageSummary {
+                wall:input.at.saturating_sub(since),before:w.summary_used,seen:w.seen,away:w.away,
+                peak:w.peak,frames:counters.frames,slow:counters.slow,
+            });
+            if reading.sleep || reading.summary {
+                w.summary_at=w.at;
+                w.summary_used=w.used;
+                w.peak=0.0;
+                counters.frames=0;
+                counters.slow=0;
+            }
+            if reading.summary {
+                w.seen=input.seen;
+                w.away = !input.seen;
+            }
+            let frames=std::mem::take(&mut counters.count);
+            let worst=std::mem::take(&mut counters.worst);
+            let drop=input.history.saturating_add(1).saturating_sub(meter_policy().history);
+            UsageStep{window:w,counters,reading,elapsed,frames,worst,drop,minute}
+        }
         /// Pressure is immediate. Samples and the fallback timer can each restore one level at a time.
         pub fn memory_reading(rules:MemoryRules,prior:Option<MemoryReading>,now:i64,available:Option<i64>,pressure:bool,wake:bool)->MemoryReading {
             let mut next=prior.unwrap_or(MemoryReading{tier:u32::from(rules.forced),low:0,very_low:0,good:0,tightened:None,pressure:None,changed:None,delay:None});
@@ -161,6 +265,70 @@ calls! {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn frame_and_minute_boundaries_match_the_dart_trace() {
+        use crate::json::Json;
+        let cases = Json::read(include_str!("../../vectors/meter_window_v7.json")).unwrap();
+        let mut counters = None;
+        for row in cases.get("drawn").unwrap().list().unwrap() {
+            let v = row.list().unwrap();
+            let timings = v[1].list().unwrap().iter().map(|t| MeterTiming { build: t.int().unwrap(), paint: 0, finish: 0 }).collect();
+            let step = usage_drawn(counters, timings, v[0].int().unwrap());
+            let f = step.counters;
+            assert_eq!(
+                crate::json!([i64::from(f.count), i64::from(f.frames), i64::from(f.slow), f.worst, f.said, step.spike.map(i64::from)])
+                    .list()
+                    .unwrap(),
+                &v[2..]
+            );
+            counters = Some(f);
+        }
+        let mut window = None;
+        for row in cases.get("trace").unwrap().list().unwrap() {
+            let v = row.list().unwrap();
+            let (op, at, used, seen) = (v[0].str().unwrap(), v[1].int().unwrap(), v[2].int(), v[3].bool().unwrap());
+            let gap = matches!(op, "hide" | "show");
+            if op != "sample" {
+                let event = match op {
+                    "start" => UsageControlEvent::Start,
+                    "clear" => UsageControlEvent::Clear,
+                    _ => UsageControlEvent::Visibility,
+                };
+                let next = usage_control(window, event, Some(at), used, seen);
+                let policy = meter_policy();
+                assert_eq!(Some(if seen { policy.seen } else { policy.away }), v[4].int());
+                assert_eq!(next.finish.as_deref(), (op == "hide").then_some("hidden"));
+                window = Some(next.window);
+            }
+            if gap || op == "sample" {
+                let next = usage_sample(UsageSample { window, counters, at, used, gap, seen, history: 90 });
+                assert_eq!(next.drop, 1);
+                assert_eq!(next.minute.is_some(), v[6].list().is_some());
+                if let Some(m) = next.minute {
+                    let fields = v[6].list().unwrap();
+                    assert_eq!(Some(m.wall), fields[0].int());
+                    assert_eq!(m.before, fields[1].int());
+                    assert_eq!((Some(m.seen), Some(m.away)), (fields[2].bool(), fields[3].bool()));
+                    assert_eq!(Some(m.peak), fields[4].real());
+                    assert_eq!(Some(i64::from(m.frames)), fields[5].int());
+                    assert_eq!(Some(i64::from(m.slow)), fields[6].int());
+                }
+                window = Some(next.window);
+                counters = Some(next.counters);
+            }
+            let w = window.as_ref().unwrap();
+            let fields = v[5].list().unwrap();
+            assert_eq!([w.at, w.used, w.since], [fields[0].int(), fields[1].int(), fields[2].int()]);
+            assert_eq!(Some(w.total), fields[3].real());
+            assert_eq!(Some(w.count), fields[4].int());
+            assert_eq!([w.summary_at, w.summary_used], [fields[5].int(), fields[6].int()]);
+            assert_eq!([Some(w.seen), Some(w.away)], [fields[7].bool(), fields[8].bool()]);
+            assert_eq!(Some(w.peak), fields[9].real());
+            let f = counters.as_ref().unwrap();
+            assert_eq!(crate::json!([i64::from(f.count), f.worst, i64::from(f.frames), i64::from(f.slow), f.said]), v[7]);
+        }
+    }
+
     #[test]
     fn summary_average_visibility_and_thread_deltas() {
         let data = crate::json::Json::read(include_str!("../../vectors/usage_minute_v3.json")).unwrap();

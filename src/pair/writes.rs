@@ -4,11 +4,17 @@ use crate::settings::record::{settings_delay, settings_place};
 use crate::{calls, names, wire};
 
 names! {
+    pub enum MirrorEvent { Call, Done, Idle, Dispose, Died }
     pub enum MirrorMutation { Write, Forget, Clear }
     pub enum DeskPersist { Skip, Delta, Snapshot }
     pub enum MirrorFile { Ignore, Record, Thread }
 }
 wire! {
+    pub struct MirrorWorker {pub retire:bool,pub shutdown:bool}
+    pub struct MirrorLength {pub kind:MirrorFile,pub bytes:i64}
+    pub struct MirrorSize {pub conversations:i64,pub bytes:i64}
+    pub struct DeskOverlay {pub write:Vec<String>,pub marked:bool}
+    pub struct DeskSnapshot {pub revision:Option<String>,pub retire:Vec<String>}
     pub struct MirrorPending { pub kind:MirrorMutation, pub thread:Option<i64> }
     pub struct MirrorQueue {
         pub generation:i64, pub replace:Option<u32>, pub cancel:Vec<u32>,
@@ -54,6 +60,25 @@ calls! {
             else if name.starts_with('t') {MirrorFile::Thread}
             else {MirrorFile::Record}
         }
+        /// Idle notifications can cross a request in flight. The isolate is
+        /// reusable until the last outstanding port and startup have settled.
+        pub fn mirror_worker(event:MirrorEvent, retire:bool, pending:u32, starting:bool) -> MirrorWorker {
+            use MirrorEvent::*;
+            let retire=match event { Call | Died => false, Dispose => true, _ => retire };
+            let shutdown=(retire || event==Idle) && pending==0 && !starting;
+            MirrorWorker{retire:retire && !shutdown,shutdown}
+        }
+        pub fn mirror_size(entries:Vec<MirrorLength>) -> MirrorSize {
+            let mut size=MirrorSize{conversations:0,bytes:0};
+            for item in entries.into_iter().filter(|v|v.kind!=MirrorFile::Ignore) {
+                size.bytes=size.bytes.wrapping_add(item.bytes);
+                size.conversations+=i64::from(item.kind==MirrorFile::Thread);
+            }
+            size
+        }
+        pub fn mirror_cleanup(names:Vec<String>) -> Vec<u32> {
+            names.iter().enumerate().filter(|(_,name)|super::storage::pair_cache_owned(name)).map(|(i,_)|i as u32).collect()
+        }
         pub fn mirror_idle()->i64 {200}
         pub fn desk_persist(state:DeskWriteState)->DeskPersist {
             if state.torn || !state.previous {return DeskPersist::Snapshot}
@@ -64,6 +89,22 @@ calls! {
             keys.iter().any(|key| match settings_place(key).as_str(){
                 "activity"=>true,"marks"=>!fold,_=>false
             }).then(||format!("{micros}-{process}-{writes}"))
+        }
+        /// A missing plan requests a full snapshot. Preserve the marks-first
+        /// order and never forget a prior marks file on an activity-only save.
+        pub fn desk_overlay_write(marks:Option<i64>, activity:bool, record:i64, fold:bool, marked:bool, torn:bool) -> Option<DeskOverlay> {
+            if crate::look::desktop::desk_fold(marks.unwrap_or(0),record,fold,marked,torn) {return None}
+            let mut write=vec![];
+            if marks.is_some() { write.push("marks".into()); }
+            if activity { write.push("activity".into()); }
+            Some(DeskOverlay{write,marked:marked || marks.is_some()})
+        }
+        /// Only retire activity when it belonged to an earlier revision.
+        pub fn desk_snapshot(keys:Vec<String>,fold:bool,micros:i64,process:i64,writes:i64,revision:bool) -> DeskSnapshot {
+            let mut retire=vec![];
+            if revision { retire.push("activity".into()); }
+            retire.push("marks".into());
+            DeskSnapshot {revision:desk_revision(keys,fold,micros,process,writes),retire}
         }
         pub fn desk_save_timer(mac:bool, key:Option<&str>, ordinary:bool, bookkeeping:bool)->DeskSaveTimer {
             let fast=settings_delay("");
@@ -159,5 +200,49 @@ mod tests {
         assert_eq!(desk_revision(vec!["voice_read".into()], false, 123, 4, 5).as_deref(), Some("123-4-5"));
         assert_eq!(desk_revision(vec!["voice_read".into()], true, 123, 4, 5), None);
         assert!(desk_revision(vec!["fs_seen".into()], true, 123, 4, 5).is_some());
+    }
+}
+
+#[cfg(test)]
+mod commits {
+    use super::*;
+    #[test]
+    fn overlay_folding_and_worker_lifetime_match_the_device() {
+        let mut rows = include_str!("../../vectors/desktop_commit_v1.txt").lines().skip(62);
+        for fold in [false,true] {
+            for marked in [false,true] {
+                for torn in [false,true] {
+                    for marks in [None,Some(0),Some(25),Some(26)] {
+                        for activity in [false,true] {
+                            let got=desk_overlay_write(marks,activity,100,fold,marked,torn)
+                                .map_or_else(||"snapshot".into(),|p|format!("{}|{}",p.marked,p.write.join(",")));
+                            assert_eq!(got,rows.next().unwrap());
+                        }
+                    }
+                }
+            }
+        }
+        use MirrorEvent::*;
+        for stop in [false,true] {
+            for pending in [0,1] {
+                for starting in [false,true] {
+                    for event in [Call,Done,Idle,Dispose,Died] {
+                        let got=mirror_worker(event,stop,pending,starting);
+                        assert_eq!(format!("{} {}",got.retire,got.shutdown),rows.next().unwrap());
+                    }
+                }
+            }
+        }
+        for files in [vec![],vec!["list.bin","t1.bin","t-2.bin","tt.bin","t1.bin.1.tmp","foreign.bin","readme"]] {
+            let sizes=files.iter().map(|f|MirrorLength{kind:mirror_file(f),bytes:(f.len()*10) as i64}).collect();
+            let got=mirror_size(sizes);
+            assert_eq!(format!("{} {}",got.conversations,got.bytes),rows.next().unwrap());
+            if !files.is_empty() {
+                assert_eq!(mirror_cleanup(files.into_iter().map(str::to_owned).collect()),[0,1,2,4]);
+            }
+        }
+        assert!(rows.next().is_none());
+        assert_eq!(desk_snapshot(vec![],false,1,1,1,false).retire,["marks"]);
+        assert_eq!(desk_snapshot(vec![],false,1,1,1,true).retire,["activity","marks"]);
     }
 }

@@ -29,6 +29,7 @@ wire! {
     }
     pub struct GmReadPlan {
         pub conversations: i32,
+        pub refresh:Option<i32>,
         pub messages: i32,
         pub newest: i32,
         pub watch_ms: i32,
@@ -129,8 +130,9 @@ calls! {
         }
         /// The helper's page sizes, restart backoff and the remaining wait after pairing. Zero ends polling.
         pub fn gm_read_plan(phone: bool, requested: i32, restarts: i32, polls: i32, paired: bool, connected: bool) -> GmReadPlan {
+            let conversations=if phone {100} else {200};
             GmReadPlan {
-                conversations: if phone { 100 } else { 200 },
+                conversations, refresh:paired.then_some(conversations),
                 messages: if phone { 30 } else { requested.clamp(1, 200) },
                 newest: if phone { 25 } else { 0 },
                 watch_ms: if paired && !connected && (0..8).contains(&polls) { 15_000 } else { 0 },

@@ -25,6 +25,7 @@ pub mod local;
 pub mod sources;
 pub mod cycle;
 pub mod device;
+pub mod provider;
 pub mod cover;
 pub mod insights;
 pub mod visuals;

@@ -14,6 +14,9 @@ wire! {
         pub action: String,
         pub text: String,
         pub uris: Vec<String>,
+        pub open: Option<SmsOpenReply>,
+        pub update: Option<SmsUpdateReply>,
+        pub voice: Option<SmsVoiceReply>,
     }
     pub struct SmsLogReply {
         pub lines: Vec<String>,
@@ -350,10 +353,48 @@ fn channel(row: &Json) -> Option<SmsChannelReply> {
     })
 }
 
+fn open_reply(row: &Json) -> Option<SmsOpenReply> {
+    Some(SmsOpenReply {
+        home_widget: text(row, "homeWidget")?,
+        thread: field(row, "thread", Json::whole)?,
+        addresses: rows(row.get("addresses"), |v| Some(v.text()?.into_owned()))?,
+        body: text(row, "body")?,
+        computers: yes(row, "desk"),
+        pairing: text(row, "pair")?,
+        inbox: text(row, "inbox")?,
+        circle: text(row, "circle")?,
+        add: text(row, "add")?,
+        relay: text(row, "relay")?,
+    })
+}
+
+fn update_reply(row: &Json) -> Option<SmsUpdateReply> {
+    Some(SmsUpdateReply {
+        phase: text(row, "phase")?.unwrap_or_else(|| "idle".into()),
+        current: text(row, "current")?.unwrap_or_default(),
+        available: text(row, "available")?,
+        progress: field(row, "progress", Json::real)?,
+        error: text(row, "error")?,
+        auto: unless_off(row, "auto"),
+        can_install: unless_off(row, "canInstall"),
+        source: text(row, "source")?.unwrap_or_default(),
+        minimum: text(row, "required")?,
+    })
+}
+
+fn voice_reply(row: &Json) -> Option<SmsVoiceReply> {
+    Some(SmsVoiceReply {
+        part: field(row, "part", Json::whole)?.unwrap_or(-1),
+        position: field(row, "position", Json::whole)?.unwrap_or_default(),
+        length: field(row, "duration", Json::whole)?.unwrap_or_default(),
+        playing: yes(row, "playing"),
+    })
+}
+
 calls! {
     now {
-        /// Binary data remains in the platform event. Only fields used for
-        /// routing and rendering chat actions are decoded here.
+        /// Dispatch before decoding any method-specific body. Voice, open
+        /// and update share the request decoders. The host retains binaries.
         pub fn sms_event_payload(metadata: &str, store: bool) -> Option<SmsEventPayload> {
             let row=object(metadata)?;
             let action=row.get_text("do");
@@ -362,7 +403,16 @@ calls! {
             let uris=if event==SmsEvent::SharedFiles {
                 rows(row.get("uris"),|u|Some(u.text()?.into_owned()))?
             } else {vec![]};
-            Some(SmsEventPayload{event,thread:id.unwrap_or(-1),action:action.unwrap_or_default(),text:row.get_text("text").unwrap_or_default(),uris})
+            let (open, update, voice) = match event {
+                SmsEvent::Open => (open_reply(&row), None, None),
+                SmsEvent::Update => (None, update_reply(&row), None),
+                SmsEvent::Voice => (None, None, voice_reply(&row)),
+                _ => (None, None, None),
+            };
+            Some(SmsEventPayload {
+                event, thread:id.unwrap_or(-1), action:action.unwrap_or_default(),
+                text:row.get_text("text").unwrap_or_default(), uris, open, update, voice,
+            })
         }
         pub fn sms_log_reply(reply:&str) -> Option<SmsLogReply> {
             let row=object(reply)?;
@@ -397,13 +447,7 @@ calls! {
             rows(Some(&Json::read(reply)?),channel)
         }
         pub fn sms_open_reply(reply: &str) -> Option<SmsOpenReply> {
-            let row=object(reply)?;
-            Some(SmsOpenReply {
-                home_widget:text(&row,"homeWidget")?,thread:field(&row,"thread",Json::whole)?,
-                addresses:rows(row.get("addresses"),|v|Some(v.text()?.into_owned()))?,body:text(&row,"body")?,
-                computers:yes(&row,"desk"),pairing:text(&row,"pair")?,inbox:text(&row,"inbox")?,
-                circle:text(&row,"circle")?,add:text(&row,"add")?,relay:text(&row,"relay")?,
-            })
+            open_reply(&object(reply)?)
         }
         pub fn sms_describe_reply(reply: &str) -> Option<Vec<SmsDescribeReply>> {
             let list=Json::read(reply)?;
@@ -466,14 +510,7 @@ calls! {
             })
         }
         pub fn sms_update_reply(reply: &str) -> Option<SmsUpdateReply> {
-            let row = object(reply)?;
-            Some(SmsUpdateReply {
-                phase: text(&row,"phase")?.unwrap_or_else(|| "idle".into()),
-                current: text(&row,"current")?.unwrap_or_default(), available: text(&row,"available")?,
-                progress: field(&row,"progress",Json::real)?, error: text(&row,"error")?,
-                auto: unless_off(&row,"auto"), can_install: unless_off(&row,"canInstall"),
-                source: text(&row,"source")?.unwrap_or_default(), minimum: text(&row,"required")?,
-            })
+            update_reply(&object(reply)?)
         }
         pub fn sms_computer_reply(reply: &str) -> Option<SmsComputerReply> {
             let row = object(reply)?;
@@ -496,12 +533,7 @@ calls! {
             })
         }
         pub fn sms_voice_reply(reply: &str) -> Option<SmsVoiceReply> {
-            let row = object(reply)?;
-            Some(SmsVoiceReply {
-                part: field(&row,"part",Json::whole)?.unwrap_or(-1),
-                position: field(&row,"position",Json::whole)?.unwrap_or_default(),
-                length: field(&row,"duration",Json::whole)?.unwrap_or_default(), playing: yes(&row,"playing"),
-            })
+            voice_reply(&object(reply)?)
         }
     }
 }
@@ -596,5 +628,24 @@ mod tests {
         assert!(previous.old_installed && previous.old_has_rcs && previous.last_received == Some(0));
         assert_eq!(sms_voice_reply("{}").unwrap(), SmsVoiceReply { part: -1, position: 0, length: 0, playing: false });
         assert_eq!(sms_voice_reply(r#"{"part":12,"duration":2.4}"#).unwrap().length, 2);
+    }
+
+    #[test]
+    fn event_and_request_decoders_agree_without_reparsing() {
+        let open = r#"{"type":"open","thread":7,"addresses":["a"],"desk":true,"pair":"q"}"#;
+        let update = r#"{"type":"update","required":"2","phase":"available"}"#;
+        let voice = r#"{"type":"voice","part":45,"duration":42,"position":1}"#;
+        for store in [false, true] {
+            let opened = sms_event_payload(open, store).unwrap();
+            assert_eq!(opened.open, sms_open_reply(open));
+            assert!(opened.voice.is_none() && opened.update.is_none());
+            assert_eq!(sms_event_payload(update, store).and_then(|m| m.update), if store { None } else { sms_update_reply(update) });
+            for data in [voice, r#"{"type":"voice"}"#] {
+                assert_eq!(sms_event_payload(data, store).unwrap().voice, sms_voice_reply(data));
+            }
+            let net = sms_event_payload(r#"{"type":"netSms"}"#, store).unwrap();
+            assert_eq!(net.event, SmsEvent::NetSms);
+            assert!(net.voice.is_none() && net.open.is_none() && net.update.is_none());
+        }
     }
 }

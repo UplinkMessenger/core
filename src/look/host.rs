@@ -2,16 +2,38 @@
 use crate::files::is_hex;
 use crate::json::Json;
 use crate::linked::word;
+use crate::notices::{Chime, desktop_lines, notice_chime};
 use crate::{calls, json, names, wire};
 use std::collections::HashSet;
 
 names! {
+    pub enum DeskKeyError { Locked, Propagate, Absent }
+    pub enum DeskAdoptWrite { Vault, Account, Buddies, History, Marker }
+    pub enum DeskOwnMethod {
+        Identity, Sign, Peers, ExportIdentity, ImportIdentity, ForgetIdentity,
+        KeepSecret, ReadSecret, Restart, KeepBuddies, ReadBuddies, Encryption,
+        Unavailable, Drain, Ignore, Reject, Pass
+    }
     pub enum DeskBlock { Done, Short, Over, Report, Write }
 
     pub enum DeskVaultRead { Stored, Retire, Missing, Locked, Migrate, Local }
 }
 
 wire! {
+    pub struct DeskVaultFile {pub directory:String,pub path:String,pub temp:String}
+    pub struct DeskVaultDefaults {
+        pub seconds:i64,
+        pub entropy:Vec<u8>,
+        pub schema:String,
+        pub attribute:String,
+        pub probe:String,
+    }
+    pub struct DeskChime {
+        pub message:Option<i64>,
+        pub activity:Option<i64>,
+        pub play:Chime,
+    }
+    pub struct DeskNoticeBody {pub body:String,pub latest:String}
     pub struct DeskHttp {pub request:i64,pub read:i64}
     pub struct DeskNotification {pub words:bool,pub banners:bool}
 
@@ -20,6 +42,7 @@ wire! {
         pub username:String,
     }
     pub struct DeskAdoption {
+        pub writes:Vec<DeskAdoptWrite>,
         pub scalar:String,
         pub account:Option<String>,
         pub buddies:String,
@@ -64,6 +87,63 @@ fn thread(text: &str) -> Option<i64> {
 
 calls! {
     now {
+        /// Absence is recoverable for an optional lookup. A locked native
+        /// keychain must never be confused with a missing identity.
+        pub fn desk_key_error(code:Option<&str>,strict:bool) -> DeskKeyError {
+            use DeskKeyError::*;
+            if code==Some("keychain_unavailable") {Locked} else if strict {Propagate} else {Absent}
+        }
+        /// Stable identifiers shared with existing DPAPI and Secret Service entries.
+        pub fn desk_vault_defaults() -> DeskVaultDefaults {
+            DeskVaultDefaults{seconds:120,entropy:b"Uplink system vault v1".to_vec(),schema:"im.satellite.uplink.Secret".into(),
+                attribute:"account".into(),probe:"uplink-vault-check".into()}
+        }
+        pub fn desk_vault_file(account:&str,local:Option<&str>,roaming:Option<&str>,fallback:&str) -> DeskVaultFile {
+            let base=local.or(roaming).unwrap_or(fallback);
+            let directory=format!(r"{base}\Uplink\vault");
+            let path=format!(r"{directory}\{}.dpapi",crate::files::hex(account.as_bytes()));
+            DeskVaultFile{temp:format!("{path}.new"),path,directory}
+        }
+        /// Select the computer's local handler before anything can reach the phone.
+        pub fn desk_own_method(method:&str,keys:bool) -> DeskOwnMethod {
+            use DeskOwnMethod::*;
+            match method {
+                "netIdentity" if keys => Identity,
+                "netSign" if keys => Sign,
+                "netPeers" if keys => Peers,
+                "identityExport" => ExportIdentity,
+                "identityImport" => ImportIdentity,
+                "identityForget" => ForgetIdentity,
+                "secretKeep" => KeepSecret,
+                "secretRead" => ReadSecret,
+                "restartApp" => Restart,
+                "buddiesKeep" => KeepBuddies,
+                "buddiesKept" => ReadBuddies,
+                "e2eList" => Encryption,
+                "netSmsAvailable" => Unavailable,
+                "netSmsDrain" => Drain,
+                "notifyChat" | "cancelChat" => Ignore,
+                _ if crate::pair::client::desk_own_identity().calls.iter().any(|name|name==method) => Reject,
+                _ => Pass,
+            }
+        }
+        /// A suppressed chime leaves both clocks untouched.
+        pub fn desk_chime(prior:Option<DeskChime>, now:i64, mention:bool, previews:bool, score:bool) -> DeskChime {
+            let mut next=prior.unwrap_or(DeskChime{message:None,activity:None,play:Chime::Silent});
+            let previous=if mention {next.activity} else {next.message};
+            next.play=notice_chime(now,previous,mention,previews,score);
+            match next.play {
+                Chime::Silent=>{},
+                Chime::Activity=>next.activity=Some(now),
+                Chime::Message|Chime::Callsign=>next.message=Some(now),
+            }
+            next
+        }
+        pub fn desk_notice_body(lines:Vec<&str>,previews:bool,hidden:&str) -> DeskNoticeBody {
+            let lines=desktop_lines(lines,previews);
+            let body=lines.iter().map(|line|if line.is_empty(){hidden}else{line.as_str()}).collect::<Vec<_>>().join("\n");
+            DeskNoticeBody{latest:body.rsplit('\n').next().unwrap_or_default().into(),body}
+        }
         pub fn desk_http()->DeskHttp { DeskHttp{request:20,read:60} }
         pub fn desk_validator(etag:Option<&str>)->Option<String> {
             etag.filter(|tag| tag.starts_with('"')).map(str::to_owned)
@@ -130,7 +210,12 @@ calls! {
             let account=message.get("account").filter(|item|item.map().is_some()).map(Json::to_string);
             let buddies=message.get("buddies").filter(|v|!v.is_null()).map(|v|word(Some(v))).unwrap_or_else(||"[]".into());
             let chats=message.get("chats").filter(|v|!existing && v.map().is_some()).map(Json::to_string);
-            Some(DeskAdoption {scalar,account,buddies,chats})
+            use DeskAdoptWrite::*;
+            // The marker makes adoption visible on the next start. Commit it last.
+            let mut writes=vec![Vault,Account,Buddies];
+            if chats.is_some() {writes.push(History)}
+            writes.push(Marker);
+            Some(DeskAdoption {writes,scalar,account,buddies,chats})
         }
         /// A marker without a readable protected value is never equivalent to an absent secret.
         pub fn desk_vault_read(vault:bool, kept:Option<&str>, file:Option<&str>, marker:&str) -> DeskVaultRead {
@@ -214,4 +299,65 @@ mod tests {
         assert_eq!(desk_block(i64::MAX, Some(2), i64::MAX, 0), DeskBlock::Over);
     }
 
+}
+
+#[cfg(test)]
+mod dispatch {
+    use super::*;
+
+    #[test]
+    fn own_account_methods_notice_clocks_and_vault_paths_match_the_host() {
+        let mut rows=include_str!("../../vectors/desktop_host_v2.txt").lines();
+        for keys in [false,true] {
+            for _ in 0..17 {
+                let (method,expected)=rows.next().unwrap().split_once('=').unwrap();
+                assert_eq!(format!("{:?}",desk_own_method(method,keys)),expected);
+            }
+            for method in crate::pair::client::desk_own_identity().calls {
+                assert_ne!(desk_own_method(&method,keys),DeskOwnMethod::Pass);
+            }
+        }
+        for existing in [false,true] {
+            for data in [r#"{"scalar":"a"}"#,r#"{"scalar":"a","chats":{}}"#] {
+                let plan=desk_adoption(data,existing).unwrap();
+                assert_eq!(plan.writes.iter().map(|s|format!("{s:?}")).collect::<Vec<_>>().join(","),rows.next().unwrap());
+            }
+        }
+        for code in [None,Some("unknown"),Some("keychain_unavailable")] {
+            for strict in [false,true] {
+                assert_eq!(format!("{:?}",desk_key_error(code,strict)),rows.next().unwrap());
+            }
+        }
+        for media in [false,true] {
+            for ogg in [-1,24] {
+                for halt in [false,true] {
+                    let ops=crate::pair::voice::desk_voice_controls(media,ogg,halt);
+                    assert_eq!(ops.iter().map(|s|format!("{s:?}")).collect::<Vec<_>>().join(","),rows.next().unwrap());
+                }
+            }
+        }
+        let mut prior=None;
+        for (now,mention,preview,score) in [(5,false,true,true),(7,true,true,false),(1007,false,false,false),
+            (2005,false,false,true),(2006,true,true,false),(2007,true,true,false),(4005,false,true,false)] {
+            let next=desk_chime(prior,now,mention,preview,score);
+            let time=|t:Option<i64>|t.map_or_else(||"null".into(),|v|v.to_string());
+            assert_eq!(format!("{:?}|{}|{}",next.play,time(next.message),time(next.activity)),rows.next().unwrap());
+            prior=Some(next);
+        }
+        let notice=desk_notice_body(vec!["one","**two**",""],true,"hidden");
+        assert_eq!(notice.body,"one\ntwo\nhidden");
+        assert_eq!(notice.latest,"hidden");
+        assert_eq!(desk_notice_body(vec!["sensitive"],false,"hidden").body,"hidden");
+        for local in [None,Some(""),Some("X:")] {
+            for roaming in [None,Some("Y:")] {
+                for account in ["a/b","ä📘",""] {
+                    let path=desk_vault_file(account,local,roaming,"tmp");
+                    assert_eq!(format!("{}|{}|{}",path.directory,path.path,path.temp),rows.next().unwrap());
+                }
+            }
+        }
+        let d=desk_vault_defaults();
+        assert_eq!(format!("{}|{}|{}|{}|{}",d.seconds,String::from_utf8(d.entropy).unwrap(),d.schema,d.attribute,d.probe),rows.next().unwrap());
+        assert!(rows.next().is_none());
+    }
 }

@@ -10,6 +10,8 @@ use crate::text::units;
 use crate::{calls, names, wire};
 
 names! {
+    pub enum DeskChannelTarget { Native, Browser }
+    pub enum DeskWebTarget { Rejected, System, Desktop }
     pub enum DeskErase { Done, Verify, Failed }
     pub enum PairStoreReason { Metadata, Key, Pairing, Mode, LocalClear, PeerClear }
     pub enum PairStoreAction { Skip, Save, Clear }
@@ -28,8 +30,8 @@ wire! {
         pub player: bool,
     }
     pub struct DeskShortcut {
-        pub app: Option<String>,
-        pub web: String,
+        pub target: DeskChannelTarget,
+        pub url: String,
     }
     pub struct DeskOpener {
         pub program: String,
@@ -118,14 +120,25 @@ calls! {
             let player=matches!(system,"windows"|"linux");
             DeskSystem{word:word.into(),title:title.into(),vault:!web && player,player}
         }
-        pub fn desk_channel_shortcut(guild:&str,channel:&str,system:&str) -> Option<DeskShortcut> {
+        /// Only a numeric channel shortcut can request a native app.
+        /// The general web path rejects custom schemes even on a desktop.
+        pub fn desk_channel_shortcut(guild:&str,channel:&str,system:&str) -> Vec<DeskShortcut> {
+            use DeskChannelTarget::*;
             let id=|s:&str|(1..=20).contains(&s.len()) && !s.starts_with('0') && s.bytes().all(|c|c.is_ascii_digit());
-            if !id(guild)||!id(channel) {return None}
+            if !id(guild)||!id(channel) {return vec![]}
             let path=format!("/channels/{guild}/{channel}");
-            Some(DeskShortcut {
-                app:matches!(system,"macos"|"windows"|"linux").then(||format!("discord://-{path}")),
-                web:format!("https://discord.com{path}"),
-            })
+            let mut attempts=vec![];
+            if matches!(system,"macos"|"windows"|"linux") {
+                attempts.push(DeskShortcut{target:Native,url:format!("discord://-{path}")});
+            }
+            attempts.push(DeskShortcut{target:Browser,url:format!("https://discord.com{path}")});
+            attempts
+        }
+        pub fn desk_web_target(url:&str,scheme:&str,host:&str,system:&str) -> DeskWebTarget {
+            use DeskWebTarget::*;
+            if !crate::start::browser::page_open_link(url,scheme,host) {Rejected}
+            else if system=="ios" {System}
+            else {Desktop}
         }
         pub fn desk_link_opener(url:&str,windows:bool,mac:bool) -> DeskOpener {
             if windows {
@@ -357,11 +370,15 @@ mod tests {
         assert_eq!(desk_system("ios", false, false).word, "iPhone");
         assert_eq!(desk_system("windows", true, true).title, "a browser");
         assert!(desk_system("linux", false, false).vault);
-        let link = desk_channel_shortcut("123", "456", "windows").unwrap();
-        assert_eq!(link.app.as_deref(), Some("discord://-/channels/123/456"));
-        assert_eq!(link.web, "https://discord.com/channels/123/456");
+        let link = desk_channel_shortcut("123", "456", "windows");
+        assert_eq!(link.len(), 2);
+        assert_eq!(link[0].target, DeskChannelTarget::Native);
+        assert_eq!(link[0].url, "discord://-/channels/123/456");
+        assert_eq!(link[1].target, DeskChannelTarget::Browser);
+        assert_eq!(link[1].url, "https://discord.com/channels/123/456");
         for id in ["0", "01", "123?go", "1\n", "@me"] {
-            assert!(desk_channel_shortcut(id, "456", "windows").is_none())
+            assert!(desk_channel_shortcut(id, "456", "windows").is_empty());
+            assert!(desk_channel_shortcut("123", id, "windows").is_empty());
         }
         assert_eq!(desk_link_opener("a&b", true, false).args, ["url.dll,FileProtocolHandler", "a&b"]);
         assert_eq!(desk_computer_name(Some(" "), Some("desk-1.local.")).as_deref(), Some("desk 1"));
@@ -439,5 +456,36 @@ mod tests {
         assert!(pair_relay_action(false, false, false, true, false).close);
         assert_eq!(pair_relay_action(false, true, true, true, false).delete.as_deref(), Some(r#"{"delete":true}"#));
         assert!(pair_relay_action(false, true, true, true, true).delete.is_none());
+    }
+}
+
+#[cfg(test)]
+mod channel_routes {
+    use super::*;
+
+    #[test]
+    fn only_an_approved_shortcut_can_open_an_app_before_the_browser() {
+        let mut rows = include_str!("../../vectors/desktop_settlement_v1.txt").lines().take(30);
+        for system in ["macos", "linux", "windows", "ios", "android"] {
+            for valid in [false, true] {
+                for opens in [false, true] {
+                    let attempts = desk_channel_shortcut(if valid { "123" } else { "@me" }, "456", system);
+                    let mut trace = vec![];
+                    for next in attempts {
+                        trace.push(format!("{:?}={}", next.target, next.url));
+                        if next.target == DeskChannelTarget::Native && opens {
+                            break;
+                        }
+                    }
+                    let result = if trace.is_empty() { "-".into() } else { trace.join(",") };
+                    assert_eq!(result, rows.next().unwrap());
+                }
+                let url = if valid { "https://example.org" } else { " https://example.org" };
+                let target = desk_web_target(url, "https", "example.org", system);
+                assert_eq!(format!("{target:?}"), rows.next().unwrap());
+                assert_eq!(desk_web_target("discord://-/channels/123/456", "discord", "-", system), DeskWebTarget::Rejected);
+            }
+        }
+        assert!(rows.next().is_none());
     }
 }

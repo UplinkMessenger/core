@@ -2,7 +2,11 @@
 //! host moves files. Existing records keep unknown fields and their original types.
 use crate::json::Json;
 use crate::settings::record::settings_place;
-use crate::{calls, wire};
+use crate::{calls, names, wire};
+
+names! {
+    pub enum DeskReviewAction { Service, Spaces, Current, Legacy, Trim, Commit }
+}
 
 wire! {
     pub struct DeskReviewInput {
@@ -11,8 +15,12 @@ wire! {
     }
     pub struct DeskReviewOutput {
         pub text: String,
-        pub services: Vec<String>,
-        pub move_chats: bool,
+        pub writes: Vec<DeskReviewMove>,
+        pub rollback: Vec<u32>,
+    }
+    pub struct DeskReviewMove {
+        pub action:DeskReviewAction,
+        pub service:Option<String>,
     }
     pub struct DeskReviewDirectory {
         pub path: String,
@@ -129,17 +137,27 @@ calls! {
                     }
                 }
             }
-            let services=if rooms {vec![]} else {
+            let mut writes=vec![];
+            use DeskReviewAction::*;
+            if !rooms {
                 let (next,threads)=keep_pending(chats?)?;
                 state.remove("history");
                 state.set("next",next);
                 state.set("threads",threads);
                 state.set("buddies","[]");
-                ["discord","slack","messenger","instagram","twitter","matrix"].into_iter().map(String::from).collect()
-            };
+                for name in ["discord","slack","messenger","instagram","twitter","matrix"] {
+                    writes.push(DeskReviewMove{action:Service,service:Some(name.into())});
+                }
+            }
+            // Reverse only moves that actually succeeded. Commit replaces the
+            // standalone record atomically and always ends the transaction.
+            let actions=if rooms {vec![Spaces,Trim]} else {vec![Spaces,Current,Legacy]};
+            writes.extend(actions.into_iter().map(|action|DeskReviewMove{action,service:None}));
+            let rollback=(0..writes.len() as u32).rev().collect();
+            writes.push(DeskReviewMove{action:Commit,service:None});
             prefs.0.retain(|(key,_)|!room_key(key) && (rooms || !account_key(key)));
             state.set("prefs",Json::Map(prefs));
-            Some(DeskReviewOutput{text:Json::Map(state).to_string(),services,move_chats:!rooms})
+            Some(DeskReviewOutput{text:Json::Map(state).to_string(),writes,rollback})
         }
     }
 }
@@ -168,5 +186,23 @@ mod tests {
         assert!(rooms.text.contains("circles") && rooms.text.contains("history") && !rooms.text.contains("voice_seen"));
         assert_eq!(desk_review_memberships(state, "a", "d").as_deref(), Some("[1]"));
         assert_eq!(desk_review_memberships(state, "a", "other").as_deref(), Some("[]"));
+    }
+}
+
+#[cfg(test)]
+mod order {
+    use super::*;
+    #[test]
+    fn commit_is_last_and_rollback_skips_absent_stores() {
+        let mut rows=include_str!("../../vectors/desktop_review_v1.txt").lines();
+        for rooms in [false,true] {
+            let plan=desk_review_output(r#"{"prefs":{"acct_address":"me"}}"#,rooms,None,None,Some(br#"{"threads":[]}"#)).unwrap();
+            let names=plan.writes.iter().map(|op|op.service.clone().unwrap_or_else(||format!("{:?}",op.action))).collect::<Vec<_>>();
+            assert_eq!(names.join(","),rows.next().unwrap());
+            for missing in [vec![],vec!["Legacy","discord","Spaces"],vec!["Current","Spaces","Trim","instagram"]] {
+                let rolled=plan.rollback.iter().map(|&i|names[i as usize].as_str()).filter(|name|!missing.contains(name)).collect::<Vec<_>>();
+                assert_eq!(rolled.join(","),rows.next().unwrap());
+            }
+        }
     }
 }

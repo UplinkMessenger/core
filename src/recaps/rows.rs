@@ -4,10 +4,30 @@ use super::day::{self, Card, Chat, Line, Of, Said};
 use super::requests::RecapSource;
 use super::{asked, names_in};
 use crate::json::Json;
-use crate::{calls, wire};
+use crate::{calls, names, wire};
 use std::collections::HashSet;
 
+names! {
+    pub enum RecapCaption { Body, Missing, Sticker, Picture, Video, Audio, File, Empty }
+    pub enum RecapByline { You, Sender, Title, Blank, Address }
+    pub enum RecapImage { Thumb, Original, None }
+    pub enum RecapFocus { Remove, Keep, Remember, Request }
+}
 wire! {
+    pub struct RecapPhoneMessage {
+        pub mine:bool,pub address:String,pub body:bool,pub missing:bool,pub parts:Vec<RecapPhonePart>,
+    }
+    pub struct RecapPhonePart {pub mime:String,pub name:Option<String>}
+    pub struct RecapPhoneLine {
+        pub person:Option<u32>,pub caption:RecapCaption,pub assets:Vec<RecapPhoneAsset>,
+    }
+    pub struct RecapPhoneAsset {pub kind:String,pub part:bool}
+    pub struct RecapAttribution {
+        pub mine:bool,pub named:bool,pub mentioned:bool,pub mentions:Vec<String>,pub media:Vec<RecapMedium>,
+    }
+    pub struct RecapMedium {pub kind:String,pub thumb:bool}
+    pub struct RecapIllustration {pub kind:String,pub image:RecapImage}
+    pub struct RecapCredit {pub byline:RecapByline,pub tagged:bool,pub assets:Vec<RecapIllustration>}
     pub struct RecapChatRows<'a> {
         pub network: &'a str,
         pub source: &'a str,
@@ -71,8 +91,11 @@ wire! {
     }
     pub struct RecapDemand {
         pub worth: bool,
-        pub answered: bool,
-        pub replies: bool,
+        pub local: bool,
+        pub desktop: bool,
+        pub focused: bool,
+        pub replied: bool,
+        pub refresh: bool,
     }
     pub struct RecapProgress {
         pub done: u32,
@@ -80,6 +103,8 @@ wire! {
         pub sentence: Option<u32>,
         pub reply: Option<u32>,
         pub finished: bool,
+        pub thinking: bool,
+        pub refresh: bool,
     }
 }
 
@@ -194,17 +219,72 @@ calls! {
         pub fn recap_tail(count:u32,most:u32,summary:bool)->u32 {
             count.saturating_sub(if summary {most.min(asked::MOST as u32)}else{most})
         }
-        /// Completed sentences count even when the model declined to supply an answer.
-        pub fn recap_progress(cards:Vec<RecapDemand>,model:bool)->RecapProgress {
-            let mut plan=RecapProgress{done:0,total:0,sentence:None,reply:None,finished:model};
+        /// Use the same media classification as the SMS reader. Only the first
+        /// part contributes a fallback caption, but all parts can be opened.
+        pub fn recap_phone_lines(people:Vec<&str>,heic:bool,rows:Vec<RecapPhoneMessage>)->Vec<RecapPhoneLine>{
+            use crate::texts::adapter::sms_media;
+            use RecapCaption::*;
+            rows.into_iter().map(|row|{
+                let person=if row.mine {None} else {super::sources::person(&row.address,&people)};
+                let mut caption=if row.body {Body} else if row.missing {Missing} else {Empty};
+                let assets=row.parts.into_iter().enumerate().map(|(i,a)|{
+                    let m=sms_media(&a.mime,a.name.as_deref(),heic);
+                    if i==0 && caption==Empty {
+                        caption=if m.sticker {Sticker} else if m.image {Picture}
+                        else if m.video {Video} else if m.audio {Audio} else {File};
+                    }
+                    let kind=if m.image {"photo"}else if m.video {"video"}else{"file"};
+                    RecapPhoneAsset{kind:kind.into(),part:m.image}
+                }).collect();
+                RecapPhoneLine{person,caption,assets}
+            }).collect()
+        }
+        /// Day cards omit unknown names in a group. The weekly transcript
+        /// uses the provider id to distinguish unnamed authors. Attachment
+        /// paths and translated names stay on the device.
+        pub fn recap_credits(weekly:bool,group:bool,me:Option<&str>,rows:Vec<RecapAttribution>)->Vec<RecapCredit>{
+            let me=me.filter(|who|!who.is_empty());
+            rows.into_iter().map(|row|{
+                let byline=if row.mine {RecapByline::You}
+                    else if row.named {RecapByline::Sender}
+                    else if !group {RecapByline::Title}
+                    else if weekly {RecapByline::Address}
+                    else {RecapByline::Blank};
+                let tagged=row.mentioned || me.is_some_and(|id|row.mentions.iter().any(|who|who==id));
+                let assets=row.media.into_iter().map(|medium|{
+                    let kind=if medium.kind=="sticker" {"photo".to_owned()} else {medium.kind};
+                    let image=if medium.thumb {RecapImage::Thumb}
+                        else if kind=="photo" {RecapImage::Original} else {RecapImage::None};
+                    RecapIllustration{kind,image}
+                }).collect();
+                RecapCredit{byline,tagged,assets}
+            }).collect()
+        }
+        /// Each visible control owns one request, even when two controls
+        /// are watching the same reply. A null last author also covers blur.
+        pub fn recap_focus(gone:bool,last_mine:Option<bool>,same:bool,cached:bool)->RecapFocus {
+            if gone || !super::sources::recap_offer_replies(last_mine) {RecapFocus::Remove}
+            else if same {RecapFocus::Keep}
+            else if cached {RecapFocus::Remember}
+            else {RecapFocus::Request}
+        }
+        /// A local attempt counts even on a null result. A desktop answer
+        /// covers the same work, but never answers a request for replies.
+        pub fn recap_progress(cards:Vec<RecapDemand>,model:bool,making:bool)->RecapProgress {
+            let mut plan=RecapProgress{done:0,total:0,sentence:None,reply:None,finished:false,thinking:false,refresh:false};
             for (i,c) in cards.into_iter().enumerate() {
                 if c.worth {
                     plan.total+=1;
-                    if c.answered {plan.done+=1;}else if model && plan.sentence.is_none(){plan.sentence=Some(i as u32);}
+                    if c.local || c.desktop {plan.done+=1;}
+                    else if model && plan.sentence.is_none(){
+                        plan.sentence=Some(i as u32);
+                        plan.refresh=c.refresh;
+                    }
                 }
-                if c.replies && plan.reply.is_none(){plan.reply=Some(i as u32);}
+                if c.focused && !c.replied && plan.reply.is_none(){plan.reply=Some(i as u32);}
             }
             plan.finished=model && plan.sentence.is_none() && plan.reply.is_none();
+            plan.thinking=making && plan.sentence.is_some();
             plan
         }
     }
@@ -215,6 +295,119 @@ mod tests {
     use super::*;
     use crate::json;
     use crate::recaps::tests::{n, s};
+    #[test]
+    fn replay_phone_captions_and_authors() {
+        use RecapCaption::*;
+        for (mask, expected) in include_str!("../../vectors/recap_phone_lines_v1.txt").lines().enumerate() {
+            let b = |n: usize| mask & (1usize << n) != 0;
+            let people = if b(2) { vec!["A"] } else { vec!["A", "B"] };
+            let (mime, name) = [("image/png", "p"), ("image/png", "ghost-sticker.png"), ("video/mp4", "v"), ("audio/ogg", "a")][mask >> 5];
+            let row = RecapPhoneMessage {
+                mine: b(0),
+                address: if b(1) { "A" } else { "Z" }.into(),
+                body: b(3),
+                missing: b(4),
+                parts: vec![RecapPhonePart { mime: mime.into(), name: Some(name.into()) }],
+            };
+            let p = recap_phone_lines(people, true, vec![row]).pop().unwrap();
+            let who = if b(0) {
+                "you"
+            } else if p.person.is_some() {
+                "name"
+            } else {
+                "address"
+            };
+            let caption = match p.caption {
+                Body => "body",
+                Missing => "missing",
+                Sticker => "sticker",
+                Picture => "picture",
+                Video => "video",
+                Audio => "audio",
+                File => "file",
+                Empty => "empty",
+            };
+            let asset = &p.assets[0];
+            assert_eq!(expected, format!("{who}|{caption}|{}|{}", asset.kind, asset.part));
+        }
+    }
+
+    #[test]
+    fn replay_linked_card_authors_and_assets() {
+        let mut data = include_str!("../../vectors/recap_event_v1.txt").lines();
+        for mask in 0..256usize {
+            let b = |n: usize| mask & (1usize << n) != 0;
+            let me = if b(4) {
+                Some("me")
+            } else if b(5) {
+                Some("")
+            } else {
+                None
+            };
+            let mentions = if b(6) { vec!["other".into(), "me".into(), "".into()] } else { vec!["other".into()] };
+            let row = RecapAttribution { mine: b(0), named: b(1), mentioned: b(7), mentions, media: vec![] };
+            let p = recap_credits(b(3), b(2), me, vec![row]).pop().unwrap();
+            let who = match p.byline {
+                RecapByline::You => "you",
+                RecapByline::Sender => "person",
+                RecapByline::Title => "title",
+                RecapByline::Blank => "blank",
+                RecapByline::Address => "address",
+            };
+            assert_eq!(data.next().unwrap(), format!("{who}|{}", p.tagged));
+        }
+        let mut media = vec![];
+        for kind in ["photo", "sticker", "video", "audio", "file", "link", ""] {
+            for thumb in [false, true] {
+                media.push(RecapMedium { kind: kind.into(), thumb });
+            }
+        }
+        let row = RecapAttribution { mine: false, named: false, mentioned: false, mentions: vec![], media };
+        for asset in recap_credits(false, true, None, vec![row]).pop().unwrap().assets {
+            let path = match asset.image {
+                RecapImage::Thumb => "small",
+                RecapImage::Original => "full",
+                RecapImage::None => "null",
+            };
+            assert_eq!(data.next().unwrap(), format!("{}|{path}", asset.kind));
+        }
+        assert!(data.next().is_none());
+    }
+
+    #[test]
+    fn replay_focus_and_waiting() {
+        for (mask, row) in include_str!("../../vectors/recap_queue_v1.txt").lines().enumerate() {
+            let has = |n: usize| mask & (1usize << n) != 0;
+            let focus = recap_focus(has(0), has(1).then(|| !has(2)), has(3), has(4));
+            let action = match focus {
+                RecapFocus::Remove => "remove",
+                RecapFocus::Keep => "keep",
+                RecapFocus::Remember => "remember",
+                RecapFocus::Request => "request",
+            };
+            let p = recap_progress(
+                vec![RecapDemand { worth: has(0), local: has(1), desktop: has(2), focused: has(3), replied: has(4), refresh: has(7) }],
+                has(5),
+                has(6),
+            );
+            assert_eq!(
+                row,
+                format!("{mask}|{action}|{}|{}|{}|{}|{}|{}", p.sentence.is_some(), p.reply.is_some(), p.done == 1, p.thinking, p.refresh, p.finished)
+            );
+        }
+    }
+
+    #[test]
+    fn only_the_chosen_sentence_bypasses_cache() {
+        let waiting = |refresh| RecapDemand { worth: true, local: false, desktop: false, focused: true, replied: false, refresh };
+        let p = recap_progress(vec![waiting(false), waiting(true)], true, true);
+        assert_eq!(p.sentence, Some(0));
+        assert_eq!(p.reply, Some(0));
+        assert!(!p.refresh);
+        assert!(p.thinking);
+        assert!(!p.finished);
+    }
+
     #[test]
     fn dart_rows() {
         // Original _textCard and _conversations with a fixed snippet and 168 histories.
@@ -245,16 +438,16 @@ mod tests {
                 .collect();
             let source = if net == "text" { "text:1".into() } else { format!("net:{net}:c") };
             let cards = recap_select(RecapChatRows {
-            network: net,
-            source: &source,
-            title: "chat",
-            at: 111,
-            unread: n(unread) as u32,
-            mentions: n(mentions) as u32,
-            snippet: true,
-            since: 90,
-            rows,
-        });
+                network: net,
+                source: &source,
+                title: "chat",
+                at: 111,
+                unread: n(unread) as u32,
+                mentions: n(mentions) as u32,
+                snippet: true,
+                since: 90,
+                rows,
+            });
             let got = Json::List(
                 cards
                     .into_iter()

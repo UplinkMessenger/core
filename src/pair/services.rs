@@ -1,18 +1,39 @@
 //! Desktop requests that depend on a phone capability. The same fallback is used for
 //! a missing feature and a lost connection only when callers accept the same answer.
 use super::texts::PairIndex;
+use crate::helpers::google::views::{GmRoute, GmRouteFacts, gm_route};
 use crate::json::Json;
 use crate::linked::{said, whole, word};
 use crate::{calls, json, names, wire};
 use std::collections::HashSet;
 
 names! {
+    pub enum PairCapabilityEffect { Assign, Refresh, Notify }
     pub enum PairInitialAction { Propagate, Queue, KeepRead, LocalDraft, Address, Empty }
     pub enum PairListFetch { Cache, Page, All, Refresh }
     pub enum PairUpdateTask { Skip, Check, Restart }
 }
 
 wire! {
+    pub struct PairCapabilityChange {
+        pub caps: Vec<String>,
+        pub effects: Vec<PairCapabilityEffect>,
+    }
+    pub struct PairProviderPlan {
+        pub route: GmRoute,
+        pub dismiss: Option<i64>,
+        pub limit: i64,
+        pub archived: bool,
+    }
+    pub struct PairInstalledUpdate<'a> {
+        pub app: &'a str,
+        pub installed: Option<&'a str>,
+        pub phase: Option<&'a str>,
+        pub progress: Option<f64>,
+        pub available: Option<&'a str>,
+        pub error: Option<&'a str>,
+        pub source: Option<&'a str>,
+    }
     pub struct PairInitialError {
         pub action: PairInitialAction,
         pub state: Option<String>,
@@ -73,6 +94,37 @@ pub(super) fn text_request(key: &str, addresses: Vec<String>, body: &str, thread
 
 calls! {
     now {
+        /// Dismiss a locally read notification even when the phone owns
+        /// the thread or its mark request will fail. A Google page folds
+        /// the entire phone page, while a missing message limit means 50.
+        pub fn pair_provider_plan(method: &str, facts: GmRouteFacts, thread: Option<i64>, limit: Option<i64>, archived: bool) -> PairProviderPlan {
+            let route = gm_route(method, facts);
+            PairProviderPlan {
+                route, dismiss: if method == "markRead" {thread} else {None},
+                limit: if route == GmRoute::Messages { limit.unwrap_or(50) } else { 0 },
+                archived: route == GmRoute::Page && archived,
+            }
+        }
+        /// No reply means a lost connection. A JSON null reply means an
+        /// older phone without the capabilities method. Only changes wake
+        /// the translation cache and then the views that depend on it.
+        pub fn pair_capability_change(previous: Vec<&str>, reply: Option<&str>) -> Option<PairCapabilityChange> {
+            use PairCapabilityEffect::*;
+            let caps = pair_capabilities(previous, reply?)?;
+            Some(PairCapabilityChange { caps, effects: vec![Assign, Refresh, Notify] })
+        }
+        /// Desktop update state in the phone channel's original shape.
+        /// An unavailable host has exactly the two disabled-state fields.
+        pub fn pair_update_snapshot(update: PairInstalledUpdate<'_>) -> String {
+            let (Some(current), Some(phase)) = (update.installed, update.phase) else {
+                return json!({"phase":"disabled","current":update.app}).to_string()
+            };
+            let view = pair_update_view(phase, update.progress.unwrap_or_default());
+            json!({
+                "phase":view.phase, "current":current, "available":update.available,
+                "progress":view.progress, "error":update.error, "auto":true, "canInstall":view.can_install, "source":update.source
+            }).to_string()
+        }
         /// Initial sends and receipts queue only after loss of the link.
         /// Refusals propagate here even though replay settles refused work.
         pub fn pair_initial_error(method: &str, offline: bool) -> PairInitialError {
@@ -397,5 +449,67 @@ mod tests {
         assert_eq!(pair_video_copy(4, 10, "MOV"), "4-10.mov");
         assert_eq!(pair_video_copy(4, 10, "../x"), "4-10.mp4");
         assert_eq!(pair_video_evict(vec![2, 1, 4, 5, 7]), [2]);
+    }
+
+    #[test]
+    fn linked_reads_dismiss_before_either_provider_and_pages_request_all_rows() {
+        let facts = |owns| GmRouteFacts {
+            paired: true,
+            inactive: false,
+            owns,
+            part: false,
+            direct: false,
+            group: false,
+            cached: None,
+            files: false,
+            selected: None,
+            offset: 0,
+            local: false,
+        };
+        for own in [false, true] {
+            let plan = pair_provider_plan("markRead", facts(own), Some(5), None, false);
+            assert_eq!(plan.dismiss, Some(5));
+            assert_eq!(plan.route, if own { GmRoute::Read } else { GmRoute::Phone });
+            let page = pair_provider_plan("conversationsPage", facts(own), None, Some(30), true);
+            assert_eq!(page.route, GmRoute::Page);
+            assert!(page.archived && page.dismiss.is_none());
+            assert_eq!(page.limit, 0);
+        }
+        let messages = pair_provider_plan("messages", facts(true), Some(-1), None, true);
+        assert_eq!(messages.route, GmRoute::Messages);
+        assert_eq!(messages.limit, 50);
+        assert!(messages.dismiss.is_none());
+        assert_eq!(pair_provider_plan("messages", facts(true), Some(-1), Some(125), false).limit, 125);
+    }
+
+    #[test]
+    fn desktop_updates_keep_the_phone_shape_and_capabilities_refresh_in_order() {
+        use PairCapabilityEffect::*;
+        assert!(pair_capability_change(vec!["a"], None).is_none());
+        assert!(pair_capability_change(vec!["a"], Some(r#"["a"]"#)).is_none());
+        let old = pair_capability_change(vec!["a"], Some("null")).unwrap();
+        assert!(old.caps.is_empty());
+        assert_eq!(old.effects, [Assign, Refresh, Notify]);
+        let next = pair_capability_change(vec![], Some(r#"["translate"]"#)).unwrap();
+        assert_eq!(next.caps, ["translate"]);
+        assert_eq!(next.effects, old.effects);
+        let mut update = PairInstalledUpdate {
+            app: "app",
+            installed: None,
+            phase: None,
+            progress: Some(0.5),
+            available: Some("2"),
+            error: None,
+            source: Some("host"),
+        };
+        assert_eq!(pair_update_snapshot(update.clone()), r#"{"phase":"disabled","current":"app"}"#);
+        update.installed = Some("1");
+        update.phase = Some("manual");
+        assert_eq!(
+            pair_update_snapshot(update.clone()),
+            r#"{"phase":"available","current":"1","available":"2","progress":null,"error":null,"auto":true,"canInstall":false,"source":"host"}"#
+        );
+        update.phase = Some("downloading");
+        assert!(pair_update_snapshot(update).contains(r#""progress":0.5"#));
     }
 }

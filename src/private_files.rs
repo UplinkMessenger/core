@@ -4,6 +4,9 @@ use crate::{calls, names, wire};
 use std::collections::HashSet;
 
 names! {
+    pub enum PrivateAccessModel { Posix, WindowsAcl, IosSandbox }
+    pub enum PrivateVaultOp { Keep, Retire, Forget }
+    pub enum PrivateVaultStep { Local, Verify, InspectFolder, Marker, Scrub, DeleteVault }
     pub enum PrivateFileOp {
         Owner, CheckParent, CreateParent, CheckDirectory, SecureDirectory, SecureDirectoryAcl,
         CheckTarget, CreateTemp, CheckFile, Chmod, CheckMode, SecureAcl, CheckAcl,
@@ -14,6 +17,10 @@ names! {
 }
 
 wire! {
+    pub struct PrivateCommand {
+        pub label:String,
+        pub args:Vec<String>,
+    }
     pub struct PrivateOwner {
         pub account:String,
         pub sid:String,
@@ -210,6 +217,43 @@ fn acl(path: &str, owner: &PrivateOwner, folder: bool, enforce: bool, reply: Opt
 
 calls! {
     now {
+        /// The legacy Windows override explicitly chooses POSIX when false,
+        /// even if the host normally uses a sandbox.
+        pub fn private_access(system:&str,windows:Option<bool>) -> PrivateAccessModel {
+            use PrivateAccessModel::*;
+            match windows {
+                Some(true)=>WindowsAcl,
+                Some(false)=>Posix,
+                None=>match system {"windows"=>WindowsAcl,"ios"=>IosSandbox,_=>Posix},
+            }
+        }
+        /// A folder may already be closed. A newly created temporary file is
+        /// always restricted before use, regardless of its initial mode.
+        pub fn private_chmod(path:&str,directory:bool,prior:Option<i64>) -> Option<PrivateCommand> {
+            if directory && prior.is_some_and(|mode|private_mode(mode,true).is_none()) {return None}
+            let mode=if directory {"700"} else {"600"};
+            Some(PrivateCommand{label:format!("chmod {mode}"),args:vec![mode.into(),private_chmod_arg(path)]})
+        }
+        pub fn private_owner_command() -> PrivateCommand {
+            PrivateCommand{label:"whoami /user".into(),args:["/user","/fo","csv","/nh"].map(String::from).to_vec()}
+        }
+        /// Never inspect or retire a legacy secret until the new vault copy
+        /// has been verified. A valid marker ends the plan at InspectFolder.
+        pub fn private_vault_plan(op:PrivateVaultOp,vault:bool,system:&str,markers:Option<bool>) -> Vec<PrivateVaultStep> {
+            use PrivateVaultOp::*;
+            use PrivateVaultStep::*;
+            let markers=markers.unwrap_or(matches!(system,"windows"|"linux"));
+            match op {
+                Keep if !vault => vec![Local],
+                Keep if markers => vec![Verify,InspectFolder,Marker],
+                Keep => vec![Verify,Scrub],
+                Retire if markers => vec![Marker],
+                Retire => vec![Scrub],
+                Forget if vault => vec![DeleteVault,Scrub],
+                Forget => vec![Scrub],
+            }
+        }
+
         /// One write order for both synchronous and asynchronous hosts. Following Replace the
         /// file operations refer to the destination. Temp cleanup belongs only to its creator.
         pub fn private_operations(windows:bool, sandbox:bool, write:bool, secure_parent:bool) -> Vec<PrivateFileOp> {
@@ -401,5 +445,51 @@ mod tests {
             assert!(private_collision(false, Some(code)))
         }
         assert!(!private_collision(false, Some(5)));
+    }
+}
+
+#[cfg(test)]
+mod permissions {
+    use super::*;
+    #[test]
+    fn command_arguments_marker_paths_and_overrides_match_the_device() {
+        let mut rows=include_str!("../vectors/desktop_permissions_v1.txt").lines();
+        for system in ["macos","ios","windows","linux"] {
+            for windows in [None,Some(false),Some(true)] {
+                assert_eq!(format!("{:?}",private_access(system,windows)),rows.next().unwrap());
+            }
+        }
+        for directory in [false,true] {
+            for prior in [None,Some(0o700),Some(0o600),Some(0o40700),Some(0o644)] {
+                for path in ["-x","key"] {
+                    let command=private_chmod(path,directory,prior);
+                    let got=command.map_or_else(||"-".into(),|v|format!("{} {}",v.label,v.args.join(" ")));
+                    assert_eq!(got,rows.next().unwrap());
+                }
+            }
+        }
+        use PrivateVaultOp::*;
+        use PrivateVaultStep::*;
+        for vault in [false,true] {
+            for marked in [false,true] {
+                for left in [false,true] {
+                    for op in [Keep,Retire,Forget] {
+                        let mut seen=vec![];
+                        for step in private_vault_plan(op,vault,"macos",Some(marked)) {
+                            if step==InspectFolder && !left {continue}
+                            seen.push(format!("{step:?}"));
+                            if step==InspectFolder {break}
+                        }
+                        assert_eq!(seen.join(","),rows.next().unwrap());
+                    }
+                }
+            }
+        }
+        assert_eq!(private_vault_plan(Keep,true,"linux",None),[Verify,InspectFolder,Marker]);
+        assert_eq!(private_vault_plan(Keep,true,"windows",None),[Verify,InspectFolder,Marker]);
+        assert_eq!(private_vault_plan(Keep,true,"ios",None),[Verify,Scrub]);
+        let command=private_owner_command();
+        assert_eq!(format!("{}|{}",command.label,command.args.join(",")),rows.next().unwrap());
+        assert!(rows.next().is_none());
     }
 }
