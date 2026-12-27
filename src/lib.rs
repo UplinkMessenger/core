@@ -60,6 +60,12 @@ mod themes;
 mod time;
 pub mod update;
 mod work;
+#[path = "work/page.rs"]
+mod work_page;
+#[path = "clone/page.rs"]
+mod copy_page;
+#[path = "sign_ins/work_page.rs"]
+mod work_login;
 
 /// Every part's calls. A new part is added here, and nowhere else.
 static PARTS: &[&[&[calls::Call]]] = &[
@@ -69,6 +75,9 @@ static PARTS: &[&[&[calls::Call]]] = &[
     work::notion::CALLS,
     work::notion::personal::CALLS,
     work::services::CALLS,
+    work_page::CALLS,
+    copy_page::CALLS,
+    work_login::CALLS,
     search::ROWS,
     search::PEOPLE,
     search::SETTINGS,
