@@ -258,7 +258,7 @@ impl Kept {
     pub fn want(&mut self, owner: &str, why: Why, all: Vec<(Kind, String)>, now: i64) {
         let mut wants = Vec::new();
         for (kind, text) in all {
-            let recap = matches!(kind, Kind::Day | Kind::Section | Kind::Actions);
+            let recap = kind.is_recap();
             if !allowed(&self.choices, kind, why) || units::trim(&text).is_empty() || recap && !asked::has_content(&text) {
                 continue;
             }
@@ -409,7 +409,7 @@ impl Kept {
         // The least of them makes up tasks where it is asked for them.
         let small = want.kind == Kind::Day && self.model == MODELS[0];
         let told = if small { Some(asked::in_brief(language)) } else { asked::instructions(want.kind, &want.text, language) };
-        let code = if want.kind == Kind::Actions { "" } else { code };
+        let code = if want.kind.localized() { code.as_str() } else { "" };
         Do::Ask { ticket: self.tickets, kind: want.kind, text: want.text.clone(), told, language: code.into(), pressed: want.why == Why::Pressed }
     }
 

@@ -18,7 +18,8 @@ wire! {
     pub struct RecapTextStatus {pub at:i64,pub unread:bool}
     pub struct RecapTextChange {pub keep:bool,pub read:bool}
 
-    pub struct RecapCircleTarget {pub key:String,pub rooms:Vec<RecapChatState>}
+    pub struct RecapRoomAccess {pub hangout:bool,pub archived:bool,pub snoozed:bool,pub outside:Option<bool>}
+    pub struct RecapCircleTarget {pub key:String,pub rooms:Vec<RecapRoomAccess>}
     pub struct RecapTextTarget {pub key:String,pub state:RecapChatState}
     pub struct RecapDestinations {
         pub home:bool,pub cards:Vec<String>,pub linked:Vec<String>,pub spaces:Vec<String>,
@@ -88,7 +89,7 @@ calls! {
             let mut plan=RecapDestinationPlan{linked,spaces,circles:vec![],texts:vec![]};
             if !input.home{return plan}
             for (i,circle) in input.circles.into_iter().enumerate(){
-                if seen.insert(circle.key) && let Some(room)=circle.rooms.into_iter().position(recap_open_chat){
+                if seen.insert(circle.key) && let Some(room)=circle.rooms.into_iter().position(recap_open_room){
                     plan.circles.push(RecapCircleChoice{circle:i as u32,room:room as u32});
                 }
             }
@@ -169,17 +170,26 @@ calls! {
         pub fn recap_channels(rows:Vec<RecapChannelStatus>)->Vec<u32>{
             rows.iter().enumerate().filter_map(|(i,r)|(r.member&&!r.archived&&r.named).then_some(i as u32)).collect()
         }
+        /// Only blends have an outside-membership signal. Retain circle and
+        /// room positions even for empty circles, without opening a history.
+        pub fn recap_open_room(room:RecapRoomAccess)->bool{
+            room.hangout && !room.archived && !room.snoozed && room.outside!=Some(true)
+        }
+        pub fn recap_circle_rooms(circles:Vec<Vec<RecapRoomAccess>>)->Vec<Vec<u32>>{
+            circles.into_iter().map(|rooms| rooms.into_iter().enumerate()
+                .filter_map(|(i,room)|recap_open_room(room).then_some(i as u32)).collect()).collect()
+        }
         pub fn recap_week_rooms(rows:Vec<RecapWeekSpace>)->Vec<u32>{
             let mut seen=HashSet::new();
             rows.into_iter().enumerate().filter_map(|(i,r)|{
-                (r.reachable && seen.insert(r.seed) && recap_open_chat(r.state)).then_some(i as u32)
+                ((r.resolved || !r.grouped) && seen.insert(r.seed) && recap_open_room(r.state)).then_some(i as u32)
             }).collect()
         }
     }
 }
 wire! {
     pub struct RecapChannelStatus {pub member:bool,pub archived:bool,pub named:bool,}
-    pub struct RecapWeekSpace {pub seed:String,pub reachable:bool,pub state:RecapChatState,}
+    pub struct RecapWeekSpace {pub seed:String,pub grouped:bool,pub resolved:bool,pub state:RecapRoomAccess,}
 }
 
 #[cfg(test)]
@@ -231,7 +241,7 @@ mod tests {
                 }
             }
             let state = |visible: bool| RecapChatState { hidden: !visible, ..open() };
-            let circle = |key: &str, active: Vec<bool>| RecapCircleTarget { key: key.into(), rooms: active.into_iter().map(state).collect() };
+            let circle = |key: &str, active: Vec<bool>| RecapCircleTarget { key: key.into(), rooms: active.into_iter().map(room_access).collect() };
             let result = recap_destinations(RecapDestinations {
                 home: !has(0),
                 cards,
@@ -368,9 +378,27 @@ mod tests {
         let plans = recap_candidates(source, vec![row]);
         assert_eq!(plans, [RecapRoomPlan { index: 0, list: false, read: false, direct: true }]);
     }
+    fn room_access(visible: bool) -> RecapRoomAccess {
+        RecapRoomAccess { hangout: visible, archived: false, snoozed: false, outside: None }
+    }
+
+    #[test]
+    fn daily_and_weekly_room_access() {
+        for (mask, line) in include_str!("../../vectors/recap_rooms_v2.txt").lines().enumerate() {
+            let b = |n: usize| mask & (1usize << n) != 0;
+            let state = RecapRoomAccess { hangout: b(0), outside: b(1).then(|| b(2)), archived: b(3), snoozed: b(4) };
+            let allowed = recap_open_room(state.clone());
+            let circles = recap_circle_rooms(vec![vec![], vec![room_access(false), state.clone()]]);
+            assert_eq!(circles[0], Vec::<u32>::new());
+            assert_eq!(circles[1], if allowed { vec![1] } else { vec![] });
+            let weekly = recap_week_rooms(vec![RecapWeekSpace { seed: "r".into(), resolved: b(5), grouped: b(6), state }]);
+            assert_eq!(line, format!("{allowed}|{}", !weekly.is_empty()));
+        }
+    }
+
     #[test]
     fn a_blocked_room_cannot_reappear_as_a_duplicate() {
-        let room = |id: &str, hidden| RecapWeekSpace { seed: id.into(), reachable: true, state: RecapChatState { hidden, ..open() } };
+        let room = |id: &str, hidden: bool| RecapWeekSpace { seed: id.into(), grouped: true, resolved: true, state: room_access(!hidden) };
         assert_eq!(recap_week_rooms(vec![room("one", true), room("two", false), room("one", false)]), [1]);
         let person = |id: &str, state: &str| RecapIdentity { id: id.into(), state: state.into() };
         assert_eq!(recap_blocked_ids(vec![person("a", "yes"), person("a", "blocked"), person("b", "blocked")]), ["b"]);

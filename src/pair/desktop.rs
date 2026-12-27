@@ -4,12 +4,16 @@ use super::outside::{mode, pair_label};
 use crate::json::Json;
 use crate::text::units;
 use crate::time::{MINUTE, SECOND};
-use crate::{calls, json, wire};
+use crate::{calls, json, names, wire};
 use std::collections::HashSet;
 
 pub(super) const OFFER_LIFE: i64 = 10 * MINUTE;
 pub(super) const HEARTBEAT: i64 = 20 * SECOND;
 pub(super) const HELLO: i64 = 8 * SECOND;
+
+names! {
+    pub enum PairFallback { Skip, Open, Recheck }
+}
 
 wire! {
     /// Milliseconds for the host's socket and cache timers. The normal
@@ -47,6 +51,8 @@ wire! {
         pub live: &'a str,
         pub held: Option<&'a str>,
         pub closed: bool,
+        pub joined: bool,
+        pub peer: bool,
     }
     /// Try supplied addresses first, the last known host next, then discovered peers.
     pub struct PairHosts<'a> {
@@ -61,6 +67,7 @@ wire! {
         pub url: Option<String>,
         pub token: Option<String>,
         pub try_relay: bool,
+        pub fallback: PairFallback,
     }
     pub struct PairTimeout {
         pub connect: i64,
@@ -100,6 +107,16 @@ fn relay_url(key: &[u8], how: &str, relay: &str) -> Option<String> {
         return None;
     }
     Some(format!("{}/{}", relay.trim_end_matches('/'), pair_label(key, "relay channel")?))
+}
+
+impl PairRoute<'_> {
+    fn channel(&self, key: Option<&[u8]>) -> Option<String> {
+        relay_url(key.filter(|_| !self.refused)?, self.how, self.relay)
+    }
+
+    fn admits(&self, url: Option<&str>) -> bool {
+        self.live.is_empty() && self.joined && self.peer && !self.closed && url.is_some() && self.held == url
+    }
 }
 
 calls! {
@@ -166,10 +183,9 @@ calls! {
             previous: Option<PairBackoff>, now: i64, interval: i64, upgrade: i64,
             key: Option<&[u8]>, route: PairRoute<'_>, hosts: PairHosts<'_>,
         ) -> PairLook {
-            let PairRoute { how, relay, refused, live, held, closed } = route;
+            let PairRoute { how, live, held, closed, .. } = route;
             let mut next = previous.unwrap_or_else(||pair_backoff(None, false));
-            let key = key.filter(|_| !refused);
-            let url = key.and_then(|k|relay_url(k,how,relay));
+            let url = route.channel(key);
             let close = held.is_some() && (closed || held != url.as_deref());
             if close && held == url.as_deref() {
                 next.failures = next.failures.saturating_add(1);
@@ -180,11 +196,25 @@ calls! {
                 key.and_then(|k|pair_label(k,"relay token"))
             } else { None };
             let upgrading = live == "relay" && now.saturating_sub(next.upgraded) >= upgrade;
-            let local = if key.is_some() && how != "relay" && (live.is_empty() || upgrading) {
+            let local = if key.is_some() && !route.refused && how != "relay" && (live.is_empty() || upgrading) {
                 if upgrading { next.upgraded = now }
                 peers(hosts)
             } else { vec![] };
-            PairLook { next, local, close, token, try_relay: url.is_some() && live.is_empty(), url }
+            let try_relay = url.is_some() && live.is_empty();
+            let fallback = if try_relay && !local.is_empty() {
+                PairFallback::Recheck
+            } else if route.admits(url.as_deref()) {
+                PairFallback::Open
+            } else {
+                PairFallback::Skip
+            };
+            PairLook { next, local, close, token, try_relay, fallback, url }
+        }
+        /// While a LAN socket was pending, either side could change mode,
+        /// leave, or replace the channel. Recheck only the current route.
+        /// Never spend a second retry budget or rediscover local peers.
+        pub fn pair_link_fallback(key: Option<&[u8]>, route: PairRoute<'_>) -> bool {
+            route.admits(route.channel(key).as_deref())
         }
         /// A ready fallback gives all local addresses a single connect budget.
         pub fn pair_timeout(pairing: bool, live: bool, joined: bool, peer: bool, elapsed: i64, connect: i64, hello: i64) -> Option<PairTimeout> {
@@ -255,7 +285,7 @@ mod tests {
                 3_000_000,
                 15_000_000,
                 Some(&key),
-                PairRoute { how: "both", relay: " wss://r/// ", refused: false, live, held, closed },
+                PairRoute { how: "both", relay: " wss://r/// ", refused: false, live, held, closed, joined: false, peer: false },
                 PairHosts { given: vec!["a:1".into()], remembered: None, found: vec![] },
             )
         };
@@ -268,7 +298,7 @@ mod tests {
             3_000_000,
             15_000_000,
             Some(&key),
-            PairRoute { how: "local", relay: "wss://r", refused: false, live: "", held, closed: false },
+            PairRoute { how: "local", relay: "wss://r", refused: false, live: "", held, closed: false, joined: false, peer: false },
             PairHosts { given: vec![], remembered: None, found: vec![] },
         );
         assert!(local.close && !local.try_relay && local.url.is_none());
@@ -279,5 +309,52 @@ mod tests {
         let upgrade = look(Some(later.next), 15_000_000, "relay", held, false);
         assert!(!upgrade.try_relay && !upgrade.local.is_empty());
         assert!(look(Some(upgrade.next), 16_000_000, "relay", held, false).local.is_empty());
+    }
+
+    #[test]
+    fn fallback_rechecks_the_live_channel_without_restarting_the_search() {
+        let book = Json::read(include_str!("../../vectors/phone_link_handoffs.json")).unwrap();
+        let cases = book.get("fallback").unwrap().list().unwrap();
+        assert_eq!(cases.len(), 56);
+        let key = [7; 32];
+        let url = relay_url(&key, "both", "wss://relay").unwrap();
+        for row in cases {
+            let data = row.list().unwrap();
+            let flag = |i: usize| data[i].bool().unwrap();
+            let route = data[1].str().unwrap();
+            let input = PairRoute {
+                how: if route == "local" { "local" } else { "both" },
+                relay: "wss://relay",
+                refused: route == "refused",
+                live: if route == "live" { "local" } else { "" },
+                held: match route {
+                    "missing" => None,
+                    "other" => Some("wss://other/old"),
+                    _ => Some(url.as_str()),
+                },
+                closed: route == "closed",
+                joined: flag(2),
+                peer: flag(3),
+            };
+            let hosts = PairHosts { given: if flag(0) { vec!["a:1".into()] } else { vec![] }, remembered: None, found: vec![] };
+            let plan = pair_look(None, 1, 3_000_000, 15_000_000, Some(&key), input.clone(), hosts);
+            assert_eq!(plan.try_relay, flag(4), "{row}");
+            if route == "refused" {
+                assert!(plan.local.is_empty());
+            }
+            let can_open = match plan.fallback {
+                PairFallback::Skip => false,
+                PairFallback::Open => {
+                    assert!(!flag(0));
+                    true
+                }
+                PairFallback::Recheck => {
+                    assert!(flag(0));
+                    pair_link_fallback(Some(&key), input.clone())
+                }
+            };
+            assert_eq!(can_open, flag(5), "{row}");
+            assert!(!pair_link_fallback(None, input));
+        }
     }
 }

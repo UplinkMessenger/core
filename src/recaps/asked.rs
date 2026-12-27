@@ -28,6 +28,15 @@ pub enum Kind {
 impl Kind {
     pub const ALL: [Self; 5] = [Self::Unread, Self::Message, Self::Day, Self::Section, Self::Actions];
 
+    pub(super) fn is_recap(self) -> bool {
+        matches!(self, Self::Day | Self::Section | Self::Actions)
+    }
+
+    /// A list of message numbers remains valid when the output language changes.
+    pub(super) fn localized(self) -> bool {
+        self != Self::Actions
+    }
+
     /// What the person's devices call it among themselves.
     pub fn word(self) -> &'static str {
         match self {
@@ -54,7 +63,7 @@ pub(super) fn output(language: Language) -> String {
 /// What a request is known by, on each of a person's devices.
 pub fn name(kind: Kind, text: &str, language: &str) -> String {
     let mut all = vec!["recap-v1", kind.word(), text];
-    if kind != Kind::Actions && !language.is_empty() {
+    if kind.localized() && !language.is_empty() {
         all.push(language);
     }
     hex(&sha256(json::Json::from(all).to_string().as_bytes()))

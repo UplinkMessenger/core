@@ -13,7 +13,9 @@ wire! {
     pub struct LocalActivity {
         pub waiting:bool,pub resting:bool,pub count:u32,
     }
+    pub struct RecapKindPolicy {pub name:String,pub recap:bool,pub localized:bool}
     pub struct LocalSettings {
+        pub kinds:Vec<RecapKindPolicy>,
         pub timeout:u32,pub poll:u32,pub show:u32,pub cache:u32,pub schema:String,pub batch:String,
         pub most:u32,pub fewest:u32,pub long:u32,pub replies:u32,pub background_rest:i64,
     }
@@ -42,7 +44,7 @@ calls! {
             let lang=(!code.is_empty()).then_some((code,language));
             let summary=Kind::of(kind);
             let brief=summary==Some(Kind::Day) && model==Some("qwen25");
-            let recap=matches!(summary,Some(Kind::Actions|Kind::Day|Kind::Section));
+            let recap=summary.is_some_and(Kind::is_recap);
             let system=match summary{
                 None=>REPLY.to_owned(),
                 Some(_) if brief=>asked::in_brief(lang),
@@ -63,7 +65,10 @@ calls! {
             (!result.is_empty()).then(||result.to_owned())
         }
         pub fn recap_local_settings()->LocalSettings {
-            LocalSettings{timeout:20_000,poll:250,show:PROGRESS_MICROS,cache:CACHE,schema:SCHEMA.into(),batch:super::device::BATCH.into(),
+            let kinds=Kind::ALL.into_iter().map(|kind|RecapKindPolicy{
+                name:kind.word().into(),recap:kind.is_recap(),localized:kind.localized(),
+            }).collect();
+            LocalSettings{kinds,timeout:20_000,poll:250,show:PROGRESS_MICROS,cache:CACHE,schema:SCHEMA.into(),batch:super::device::BATCH.into(),
                 most:asked::MOST as u32,fewest:day::FEWEST as u32,long:day::LONG as u32,replies:12,background_rest:kept::BACKGROUND_REST}
         }
         pub fn recap_body(line:&str)->String{asked::body(line).to_owned()}
@@ -115,6 +120,18 @@ calls! {
 mod tests {
     use super::*;
     use crate::json::Json;
+    #[test]
+    fn request_policy_matches_the_recorded_kind_and_language_changes() {
+        let data = Json::read(include_str!("../../vectors/recap_kind_v8.json")).unwrap();
+        let kinds = recap_local_settings().kinds;
+        for row in data.list().unwrap() {
+            let [name, recap, language, current, allowed] = row.list().unwrap() else { panic!() };
+            let policy = kinds.iter().find(|p| Some(p.name.as_str()) == name.str()).unwrap();
+            assert_eq!(Some(policy.recap), recap.bool());
+            assert_eq!(Some(!policy.localized || language == current), allowed.bool());
+        }
+    }
+
     #[test]
     fn sharing_and_upgrade_match_the_device() {
         let cases = Json::read(include_str!("../../vectors/recap_sharing_v1.json")).unwrap();

@@ -1,13 +1,20 @@
 //! Decisions where the running account meets the device's model and preferences.
 //! A host keeps listeners, file and inference handles, and invokes callbacks.
-use super::device::{RecapConnection, RecapProducer, recap_connection, recap_waiters};
+use super::device::{RecapConnection, RecapProducer, RecapRead, recap_connection, recap_visible, recap_waiters};
 use super::engine::RecapConfig;
-use super::local::{RecapMailbox, recap_mailbox};
+use super::local::{RecapMailbox, RecapUnreadPlan, RecapUnreadState, recap_ignore, recap_mailbox, recap_unread_plan};
 use crate::assistant::models::{self, ModelChange, ModelJob, ModelManagement, ModelRun, ModelSelection};
 use crate::text::units;
 use crate::{calls, names, wire};
 
 wire! {
+    pub struct RecapUnreadInput {
+        pub unread:bool,pub muted:bool,pub blocked:bool,pub people:Vec<bool>,
+        pub enabled:bool,pub front:bool,pub reading:bool,pub newest:i64,pub held:Option<i64>,pub status:String,
+    }
+    pub struct RecapUnreadCache {
+        pub current:bool,pub model:bool,pub receiving:bool,pub kind:String,pub received:bool,pub answered:bool,
+    }
     pub struct RecapDigest { pub name:String, pub reset:bool, pub drop:u32 }
     pub struct RecapRetry { pub model:String, pub until:i64 }
     pub struct RecapInference {
@@ -59,6 +66,19 @@ wire! {
 
 calls! {
     now {
+        /// Each digest has one entry. Check it against its actual source,
+        /// avoiding separate remote and local reads and never copying the answer.
+        pub fn recap_unread_view(input:RecapUnreadInput,digest:bool,cache:Option<RecapUnreadCache>)->RecapUnreadPlan {
+            let saved=cache.is_some_and(|row|row.answered && recap_visible(RecapRead {
+                current:row.current,model:row.model,receiving:row.receiving,remote:row.received,
+                received:row.received,kind:Some(row.kind),expected:super::asked::Kind::Unread.word().into(),
+            }));
+            recap_unread_plan(RecapUnreadState{
+                unread:input.unread,ignored:recap_ignore(input.muted,input.blocked,input.people),
+                enabled:input.enabled,front:input.front,newest:input.newest,held:input.held,reading:input.reading,
+                digest,saved,available:input.status=="available",
+            })
+        }
         /// Resolve a miss in the isolate's transcript cache. A hit can be
         /// promoted locally without sending a transcript across the bridge.
         pub fn recap_digest(kind:&str,text:&str,code:&str,previous:Option<&str>,count:u32)->RecapDigest {
@@ -402,6 +422,42 @@ mod tests {
             }
             keys.push_back((code, n));
             assert_eq!(Some(keys.len() as i64), v[5].int());
+        }
+    }
+    #[test]
+    fn unread_visibility_read_and_retry_match_the_recorded_host() {
+        let traces = Json::read(include_str!("../../vectors/recap_unread_v8.json")).unwrap();
+        for row in traces.list().unwrap() {
+            let v = row.list().unwrap();
+            let mask = v[0].int().unwrap();
+            let bit = |i: u32| mask & (1_i64 << i) != 0;
+            let input = RecapUnreadInput {
+                unread: bit(0),
+                muted: bit(1),
+                blocked: bit(2),
+                people: vec![bit(3)],
+                enabled: bit(4),
+                front: bit(5),
+                reading: bit(6),
+                newest: 100,
+                held: Some(if bit(7) { 100 } else { 50 }),
+                status: if bit(9) { "available" } else { "downloadable" }.into(),
+            };
+            let mut outcomes = 0;
+            for i in 0..4 {
+                let cache = (i != 0 && bit(8)).then(|| RecapUnreadCache {
+                    current: bit(10),
+                    model: bit(11),
+                    receiving: bit(12),
+                    kind: if bit(13) { "conversation" } else { "message" }.into(),
+                    received: i == 1,
+                    answered: i != 3,
+                });
+                let plan = recap_unread_view(input.clone(), bit(8), cache);
+                let flags = i64::from(plan.display) | (i64::from(plan.generate) << 1) | (i64::from(plan.read) << 2);
+                outcomes |= flags << (3 * i);
+            }
+            assert_eq!(Some(outcomes), v[1].int(), "{mask}");
         }
     }
 }

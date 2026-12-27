@@ -247,6 +247,12 @@ calls! {
             let via=if relay.is_empty() {"local"} else {mode};
             DeskPairChoice{mode:mode.into(),relay:relay.into(),via:via.into(),probe_ms:(!relay.is_empty()).then_some(500)}
         }
+        /// Linked chats travel between paired devices even without a signed-in
+        /// desktop account. Evaluate the current address for each candidate,
+        /// including after the same window signs out.
+        pub fn desk_share_list(key: &str, links: &str, account: &str) -> bool {
+            key == links || !account.is_empty()
+        }
         pub fn desk_account_offer(paired:bool,own:bool,prior:Option<bool>)->DeskAccountOffer {
             DeskAccountOffer{read:paired && own && prior.is_none(),key:"account_offered".into(),value:"1".into()}
         }
@@ -627,5 +633,25 @@ mod controls {
             assert_eq!(format!("{:?}",desk_update_button(phase)),rows.next().unwrap());
         }
         assert!(rows.next().is_none());
+    }
+}
+
+#[cfg(test)]
+mod list_access {
+    use super::*;
+
+    #[test]
+    fn pairing_alone_permits_only_the_exact_links_key() {
+        // Recorded from the original desktop callback across sign-in,
+        // account replacement and sign-out, without reinstalling it.
+        let mut rows = include_str!("../../vectors/desktop_access_v1.txt").lines();
+        let keys = ["inbox_links", "inbox_slack_pinned", "inbox_links ", "inbox_LINKS", ""];
+        for account in [None, Some(""), Some("first"), Some("second"), Some(""), Some(" "), Some("")] {
+            let allowed = keys.map(|key| desk_share_list(key, "inbox_links", account.unwrap_or_default()).to_string());
+            assert_eq!(allowed.join("|"), rows.next().unwrap());
+        }
+        assert!(rows.next().is_none());
+        assert!(desk_share_list("different", "different", ""));
+        assert!(!desk_share_list("inbox_links", "different", ""));
     }
 }

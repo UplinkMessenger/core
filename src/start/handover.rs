@@ -6,6 +6,8 @@ use crate::{calls, names, wire};
 use std::collections::HashSet;
 
 names! {
+    pub enum DeskProfileSource { Inspect, Local, Companion, Adopted }
+    pub enum DeskHandoverAction { Identity, Profile, Sync, Done, Flush, Restart }
     pub enum DeskExchangeEvent { Flush, Joined, Finish, Synced }
     pub enum HandoverStep { Idle, Waiting, Old, Adopt, Check, Exchange }
     pub enum CopyKey { Keep, Replace, Clear }
@@ -13,6 +15,24 @@ names! {
 }
 
 wire! {
+    pub struct DeskProfileOrigin {
+        /// None if not paired. Otherwise, whether this pairing has already
+        /// received an identity. An unpaired launch never reads the marker.
+        pub adoption: Option<bool>,
+        pub review: bool,
+        pub mac: bool,
+        pub vault: bool,
+        pub default_dir: bool,
+    }
+    pub struct DeskOpening {
+        pub source: DeskProfileSource,
+        pub prepare_review: bool,
+        pub phone_texts: bool,
+    }
+    pub struct DeskAcceptance {
+        pub steps: Vec<DeskHandoverAction>,
+        pub sync: Kept,
+    }
     pub struct DeskExchange {
         pub busy:bool,
         pub settled:bool,
@@ -47,6 +67,33 @@ wire! {
 
 calls! {
     now {
+        /// Before reading a local profile, check whether this pairing has
+        /// already taken the phone's identity. Only an unadopted profile
+        /// may run Review recovery, and only before its first read.
+        pub fn desk_opening(origin: DeskProfileOrigin, username: Option<&str>) -> DeskOpening {
+            use DeskProfileSource::*;
+            let DeskProfileOrigin { adoption, review, mac, vault, default_dir } = origin;
+            let linked = adoption.is_some();
+            let adopted = adoption == Some(true);
+            let source = match username {
+                _ if adopted => Adopted,
+                None => Inspect,
+                Some(name) if super::choices::computer_alone(linked, adopted, !name.is_empty()) => Local,
+                Some(_) => Companion,
+            };
+            let prepare_review = username.is_none() && crate::look::launch::desk_review_allowed(review, mac, adopted, vault, default_dir);
+            DeskOpening { source, prepare_review, phone_texts: linked && source == Local }
+        }
+        /// Finish the first transfer in order. If an earlier write fails,
+        /// the host never reaches restart. The account restore marker must
+        /// be durable along with the copied name before leaving this process.
+        pub fn desk_accept_identity(scalar: &str) -> Option<DeskAcceptance> {
+            use DeskHandoverAction::*;
+            crate::look::launch::desk_handover_ready(scalar).then(|| DeskAcceptance {
+                steps: vec![Identity, Profile, Sync, Done, Flush, Restart],
+                sync: Kept { name: "desktop_initial_sync".into(), value: "account".into() },
+            })
+        }
         /// An intervening disconnection invalidates the phone's stamp even
         /// during an exchange. Retry requests alone do not change that stamp.
         pub fn desk_meet(input:DeskMeeting) -> DeskTurn {
@@ -195,6 +242,56 @@ mod settlement {
                     }
                 }
             }
+        }
+        assert!(rows.next().is_none());
+    }
+}
+
+#[cfg(test)]
+mod opening {
+    use super::*;
+
+    #[test]
+    fn choose_the_call_source_before_touching_the_local_profile() {
+        let mut rows = include_str!("../../vectors/desktop_opening_v1.txt").lines();
+        for paired in [false, true] {
+            for marked in [false, true] {
+                for username in ["", "robin", " "] {
+                    for mode in ["ordinary", "review", "vault", "elsewhere", "linux"] {
+                        let origin = DeskProfileOrigin {
+                            adoption: paired.then_some(marked),
+                            review: mode != "ordinary",
+                            mac: mode != "linux",
+                            vault: mode == "vault",
+                            default_dir: mode != "elsewhere",
+                        };
+                        let first = desk_opening(origin.clone(), None);
+                        let after = desk_opening(origin, Some(username));
+                        assert!(!first.phone_texts);
+                        assert!(!after.prepare_review);
+                        let line = format!("{}|{:?}|{:?}|{}", first.prepare_review, first.source, after.source, after.phone_texts);
+                        assert_eq!(line, rows.next().unwrap());
+                    }
+                }
+            }
+        }
+        assert_eq!(rows.count(), 5);
+    }
+
+    #[test]
+    fn relaunch_only_after_identity_profile_and_sync_marker_have_flushed() {
+        let mut rows = include_str!("../../vectors/desktop_opening_v1.txt").lines().skip(60);
+        for scalar in [String::new(), "a".repeat(63), "a".repeat(64), "a".repeat(65), "📘".repeat(32)] {
+            let Some(plan) = desk_accept_identity(&scalar) else {
+                assert_eq!(rows.next(), Some("failed"));
+                continue;
+            };
+            let trace = plan.steps.iter().map(|step| match step {
+                DeskHandoverAction::Sync => format!("{}={}", plan.sync.name, plan.sync.value),
+                DeskHandoverAction::Done => "done".into(),
+                _ => format!("{step:?}"),
+            }).collect::<Vec<_>>();
+            assert_eq!(trace.join("|"), rows.next().unwrap());
         }
         assert!(rows.next().is_none());
     }

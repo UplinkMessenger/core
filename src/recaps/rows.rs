@@ -79,7 +79,13 @@ wire! {
         pub unread: u32,
         pub last: i64,
     }
+    pub struct RecapEdits {
+        pub known: Vec<String>,
+        pub previous: Vec<String>,
+        pub choices: Vec<RecapVisibility>,
+    }
     pub struct RecapSources {
+        pub changed: bool,
         pub enabled: String,
         pub hidden: String,
         pub ids: Vec<String>,
@@ -200,14 +206,22 @@ calls! {
             }).collect()
         }
         /// Only the public room id or workspace key belongs in a preference.
-        pub fn recap_sources(community:&str,raw:&str,changes:Vec<RecapVisibility>)->RecapSources {
+        /// A choice applies only to a currently listed source. Keep old
+        /// exclusions for temporarily inaccessible rooms, even if the list
+        /// changed while the source picker was open.
+        pub fn recap_sources(community:&str,raw:&str,edits:Option<RecapEdits>)->RecapSources {
             let (enabled,hidden)=day::page_keys(community);
             let mut ids=names_in(raw);
-            for change in changes {
-                if change.shown {ids.remove(&change.id);} else {ids.insert(change.id);}
-            }
+            let changed=edits.is_some_and(|edits|{
+                let known:HashSet<_>=edits.known.into_iter().collect();
+                for change in edits.choices {
+                    if !known.contains(&change.id){continue}
+                    if change.shown {ids.remove(&change.id);} else {ids.insert(change.id);}
+                }
+                ids!=edits.previous.into_iter().collect()
+            });
             let raw=Json::List(ids.iter().cloned().map(Json::from).collect()).to_string();
-            RecapSources{enabled,hidden,ids:ids.into_iter().collect(),raw}
+            RecapSources{changed,enabled,hidden,ids:ids.into_iter().collect(),raw}
         }
         pub fn recap_writers(lines:Vec<RecapSource>)->Vec<String>{
             let mut seen=HashSet::new();
@@ -295,6 +309,26 @@ mod tests {
     use super::*;
     use crate::json;
     use crate::recaps::tests::{n, s};
+    #[test]
+    fn only_listed_sources_can_change() {
+        let data = include_str!("../../vectors/recap_sources_v2.txt");
+        for (mask, line) in data.lines().enumerate() {
+            let b = |n: usize| mask & (1usize << n) != 0;
+            let mut row = line.split('|');
+            let raw = row.next().unwrap();
+            let original = recap_sources("team", raw, None);
+            assert!(!original.changed);
+            let known = ["a", "b"].into_iter().enumerate().filter(|(i, _)| b(i + 3)).map(|(_, id)| id.to_owned()).collect();
+            let choices = [("a", b(5)), ("b", b(6)), ("hidden", true), ("unknown", false)]
+                .into_iter()
+                .map(|(id, shown)| RecapVisibility { id: id.into(), shown })
+                .collect();
+            let result = recap_sources("team", raw, Some(RecapEdits { previous: original.ids, known, choices }));
+            assert_eq!(row.next().unwrap(), result.changed.to_string());
+            assert_eq!(row.next().unwrap(), result.raw);
+        }
+    }
+
     #[test]
     fn replay_phone_captions_and_authors() {
         use RecapCaption::*;

@@ -1,7 +1,7 @@
 //! Desktop side effects for pairing. The host gives identity and liveness of
 //! handles at the instant an asynchronous socket or store operation completes.
 use super::PairSave;
-use super::desktop::PairPeer;
+use super::desktop::{PairPeer, pair_mode};
 use super::outside::{mode, pair_length};
 use crate::json::Json;
 use crate::linked::said;
@@ -15,7 +15,13 @@ names! {
     pub enum DeskErase { Done, Verify, Failed }
     pub enum PairStoreReason { Metadata, Key, Pairing, Mode, LocalClear, PeerClear }
     pub enum PairStoreAction { Skip, Save, Clear }
+    pub enum PairReleaseOp { Cancel, DropOffer, Close, Notify, Look, TellPhone, ReleaseRelay, DrainSession }
     pub enum PairRemoval { Ignore, Look, Refuse, Forget, SayGoodbye }
+    /// Ordered effects on the currently selected session and its UI.
+    pub enum PairLinkOp {
+        Digits, Remember, Announce, Clean, Persist, Connected, Notify, Offer, Cancelled, Close, Forget, Forward, Look, DeferMode,
+        ClearCode, Retry, Committed, Track, SwitchChannel
+    }
     pub enum PairGesture { Digits, Confirm, Confirmed, Lost, Expired, Failed, Saved }
     pub enum PairNotice { Pass, Ignore, Prompt, Confirmed, Cancel, OfferMode, ChangeMode, Forget }
     pub enum PairCommit { Close, Forget, Acknowledge, Material, Proceed }
@@ -59,6 +65,7 @@ wire! {
     pub struct PairRemovalOrder {
         pub close_first: bool,
         pub reason: PairStoreReason,
+        pub goodbye: Vec<PairReleaseOp>,
     }
     pub struct PairRemovalState {
         pub disposed: bool,
@@ -94,6 +101,12 @@ wire! {
         pub adopt: bool,
         pub refused: bool,
     }
+    pub struct PairLinkUpdate {
+        pub effects: Vec<PairLinkOp>,
+        pub prompt: Option<PairPrompt>,
+        pub name: Option<String>,
+        pub mode: Option<String>,
+    }
     pub struct PairWelcome {
         pub name: Option<String>,
         pub mode: Option<String>,
@@ -107,6 +120,24 @@ wire! {
         pub dial: bool,
         pub close: bool,
         pub delete: Option<String>,
+    }
+}
+
+fn pairing(phase: Option<&str>) -> bool {
+    matches!(phase, Some("showing" | "code"))
+}
+
+fn comparing(phase: Option<&str>) -> bool {
+    phase == Some("code")
+}
+
+impl PairLinkUpdate {
+    fn new(effects: Vec<PairLinkOp>) -> Self {
+        Self { effects, prompt: None, name: None, mode: None }
+    }
+
+    fn advance(&mut self, prompt: Option<PairPrompt>, gesture: PairGesture) {
+        self.prompt = prompt.and_then(|p| pair_prompt(&p.phase, p.mine, p.theirs, gesture));
     }
 }
 
@@ -214,10 +245,10 @@ calls! {
             Some(PairPrompt {phase:phase.into(),mine,theirs})
         }
         pub fn pair_client(phase: Option<&str>, live: bool, phone: bool, unpairing: bool, shown: bool) -> PairClient {
-            let pairing=matches!(phase,Some("showing"|"code"));
+            let pairing=pairing(phase);
             let ping=live && !pairing;
             PairClient {
-                pairing, comparing:phase==Some("code"), finished:matches!(phase,Some("done"|"failed")),
+                pairing, comparing:comparing(phase), finished:matches!(phase,Some("done"|"failed")),
                 ping, request:ping && phone, look:pairing || !unpairing, dial:pairing || phone,
                 online:(live || shown) && phase.is_none(),
             }
@@ -255,6 +286,89 @@ calls! {
                 _=>Pass,
             }
         }
+        /// A pending mode chosen locally wins over an old phone greeting.
+        /// Announce it before saving metadata or admitting queued work.
+        pub fn pair_link_ready(ready: &str, prompt: Option<PairPrompt>, dirty: bool) -> PairLinkUpdate {
+            use PairLinkOp::*;
+            let is_pairing = pairing(prompt.as_ref().map(|p|p.phase.as_str()));
+            let welcome = pair_welcome(ready, is_pairing, dirty);
+            let mut out = PairLinkUpdate::new(vec![]);
+            out.name = welcome.name;
+            out.mode = welcome.mode;
+            if is_pairing {
+                out.advance(prompt, PairGesture::Digits);
+                out.effects.push(Digits);
+            } else {
+                out.effects.push(Remember);
+                if welcome.announce { out.effects.extend([Announce, Clean]); }
+                out.effects.extend([Persist, Connected]);
+            }
+            out.effects.push(Notify);
+            out
+        }
+        /// While comparing digits, even an unrecognized event is only a
+        /// prompt refresh. A paired mode change must be kept before retrying.
+        pub fn pair_link_notice(prompt: Option<PairPrompt>, event: &str, how: Option<&str>, phone: bool, unpairing: bool) -> PairLinkUpdate {
+            use PairLinkOp::*;
+            let comparing = comparing(prompt.as_ref().map(|p|p.phase.as_str()));
+            let mut out = PairLinkUpdate::new(vec![]);
+            match pair_notice(comparing,event,how,phone,unpairing) {
+                PairNotice::Prompt => out.effects.push(Notify),
+                PairNotice::OfferMode => {
+                    out.mode=how.map(str::to_owned);
+                    out.effects.extend([Offer, Notify]);
+                }
+                PairNotice::Confirmed => {
+                    out.advance(prompt, PairGesture::Confirmed);
+                    out.effects.push(Notify);
+                }
+                PairNotice::Cancel => {
+                    out.advance(prompt, PairGesture::Failed);
+                    out.effects.extend([Cancelled, Close, Notify]);
+                }
+                PairNotice::Forget => out.effects.push(Forget),
+                PairNotice::ChangeMode => {
+                    out.mode=how.map(str::to_owned);
+                    out.effects.extend([Remember, Persist, Notify, Look]);
+                }
+                PairNotice::Pass => out.effects.push(Forward),
+                PairNotice::Ignore => {}
+            }
+            out
+        }
+        /// A lost comparison returns to the same offer. Other phases,
+        /// including the completed prompt, retain their displayed state.
+        pub fn pair_link_lost(prompt: Option<PairPrompt>) -> PairLinkUpdate {
+            use PairLinkOp::*;
+            let mut out = PairLinkUpdate::new(vec![]);
+            out.advance(prompt, PairGesture::Lost);
+            if out.prompt.is_some() { out.effects.push(ClearCode); }
+            out.effects.extend([Notify, Retry]);
+            out
+        }
+        /// After the identity store commits, only a local connection
+        /// permitted by the chosen mode survives pairing.
+        pub fn pair_link_paired(prompt: PairPrompt, via: &str, how: &str) -> PairLinkUpdate {
+            use PairLinkOp::*;
+            let mut out = PairLinkUpdate::new(vec![Committed, Notify, Track]);
+            out.advance(Some(prompt), PairGesture::Saved);
+            if pair_resume(via, how) {
+                out.effects.extend([Connected, Look]);
+            } else {
+                out.effects.push(SwitchChannel);
+            }
+            out
+        }
+        /// The transport is observed after the mode write finishes. Tell
+        /// the phone before dropping a transport disallowed by that write.
+        pub fn pair_link_mode(how: &str, via: Option<&str>) -> PairLinkUpdate {
+            use PairLinkOp::*;
+            let mut out = PairLinkUpdate::new(vec![if via.is_some() { Announce } else { DeferMode }]);
+            out.mode = Some(how.to_owned());
+            if pair_mode(how, None, via).disconnect { out.effects.push(Close); }
+            out.effects.extend([Notify, Look]);
+            out
+        }
         /// Recheck at the head of the store queue. A clear addresses the whole
         /// generation, a save also has to refer to the very same phone.
         pub fn pair_persist(reason: PairStoreReason, current: bool, same_phone: bool) -> PairStorePlan {
@@ -267,11 +381,24 @@ calls! {
             };
             PairStorePlan { action, propagate: matches!(reason, Key | Pairing | Mode | LocalClear) }
         }
+        /// A QR offer has no active comparison to cancel on the phone.
+        /// During comparison the cancel is queued before releasing the offer.
+        pub fn pair_cancel_order(phase: &str) -> Vec<PairReleaseOp> {
+            use PairReleaseOp::*;
+            let mut steps = Vec::new();
+            if comparing(Some(phase)) { steps.push(Cancel); }
+            steps.extend([DropOffer, Close, Notify, Look]);
+            steps
+        }
         /// A peer that has already forgotten us must be disconnected immediately.
         /// Local removal can still fail, so keep that connection until the key is gone.
         pub fn pair_removal_order(peer: bool) -> PairRemovalOrder {
+            use PairReleaseOp::*;
             PairRemovalOrder {
                 close_first: peer,
+                // The phone's goodbye travels over the channel being deleted.
+                // Start draining the session alongside the relay close.
+                goodbye: if peer { vec![] } else { vec![TellPhone, ReleaseRelay, DrainSession] },
                 reason: if peer { PairStoreReason::PeerClear } else { PairStoreReason::LocalClear },
             }
         }
@@ -349,8 +476,15 @@ mod tests {
             assert_eq!(plan.action, if clear { Clear } else { Save });
             assert_eq!(plan.propagate, !matches!(reason, Metadata | PeerClear));
         }
-        assert_eq!(pair_removal_order(true), PairRemovalOrder { close_first: true, reason: PeerClear });
-        assert_eq!(pair_removal_order(false), PairRemovalOrder { close_first: false, reason: LocalClear });
+        assert_eq!(pair_removal_order(true), PairRemovalOrder { close_first: true, reason: PeerClear, goodbye: vec![] });
+        assert_eq!(
+            pair_removal_order(false),
+            PairRemovalOrder {
+                close_first: false,
+                reason: LocalClear,
+                goodbye: vec![PairReleaseOp::TellPhone, PairReleaseOp::ReleaseRelay, PairReleaseOp::DrainSession]
+            }
+        );
         let live = || PairRemovalState { disposed: false, started: true, current: true, same_phone: true };
         assert_eq!(pair_removed(false, true, live()), SayGoodbye);
         assert_eq!(pair_removed(false, false, live()), Look);
@@ -487,5 +621,72 @@ mod channel_routes {
             }
         }
         assert!(rows.next().is_none());
+    }
+
+    #[test]
+    fn handoffs_match_the_desktop_effect_order_and_prompt_transitions() {
+        let book = Json::read(include_str!("../../vectors/phone_link_handoffs.json")).unwrap();
+        let cases = book.get("handoffs").unwrap().list().unwrap();
+        assert_eq!(cases.len(), 80);
+        for row in cases {
+            let prompt = row.get_text("phase").map(|phase| PairPrompt { phase, mine: true, theirs: false });
+            let flag = |key| row.get(key).and_then(Json::bool).unwrap();
+            let text = |key| row.get_str(key).unwrap();
+            let update = match text("event") {
+                "ready" => pair_link_ready(&row.get("ready").unwrap().to_string(), prompt, flag("dirty")),
+                "notice" => pair_link_notice(prompt, text("eventName"), row.get_str("how"), flag("phone"), flag("unpairing")),
+                "lost" => pair_link_lost(prompt),
+                "paired" => pair_link_paired(prompt.unwrap(), text("via"), text("how")),
+                "mode" => pair_link_mode(text("how"), row.get_str("via")),
+                other => panic!("unknown recorded event {other}"),
+            };
+            let expected: Vec<_> = row.get("effects").unwrap().list().unwrap().iter().map(|v| PairLinkOp::named(v.str().unwrap()).unwrap()).collect();
+            assert_eq!(update.effects, expected, "{row}");
+            assert_eq!(update.prompt.as_ref().map(|p| p.phase.as_str()), row.get_str("next"), "{row}");
+            assert_eq!(update.mode.as_deref(), row.get_str("mode"), "{row}");
+            assert_eq!(update.name.as_deref(), row.get_str("name"), "{row}");
+            if let Some(p) = update.prompt {
+                match (text("event"), row.get_str("eventName")) {
+                    ("ready" | "lost", _) => assert!(!p.mine && !p.theirs),
+                    ("notice", Some("confirmed")) | ("paired", _) => assert!(p.mine && p.theirs),
+                    _ => assert!(p.mine && !p.theirs),
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn cancellation_and_local_goodbye_precede_their_respective_channel_closures() {
+        let book = Json::read(include_str!("../../vectors/phone_link_handoffs.json")).unwrap();
+        let cases = book.get("release").unwrap().list().unwrap();
+        assert_eq!(cases.len(), 8);
+        for row in cases {
+            let data = row.list().unwrap();
+            let expected: Vec<_> = data.last().unwrap().list().unwrap().iter().map(|v| v.str().unwrap()).collect();
+            let mut actions = Vec::<String>::new();
+            if data[0].str() == Some("cancel") {
+                actions.extend(pair_cancel_order(data[1].str().unwrap()).iter().map(|action| format!("{action:?}")));
+            } else {
+                let peer = data[1].bool().unwrap();
+                let cleared = data[2].bool().unwrap();
+                let order = pair_removal_order(peer);
+                if order.close_first {
+                    actions.extend(["detach", "notify", "close"].map(String::from));
+                }
+                actions.push("clear".into());
+                let state = PairRemovalState { disposed: false, started: true, current: true, same_phone: true };
+                match pair_removed(peer, cleared, state) {
+                    PairRemoval::Refuse => actions.push("refuse".into()),
+                    PairRemoval::Look => actions.push("look".into()),
+                    PairRemoval::Forget => actions.push("discard".into()),
+                    PairRemoval::SayGoodbye => {
+                        actions.extend(["detach", "discard"].map(String::from));
+                        actions.extend(order.goodbye.iter().map(|action| format!("{action:?}")));
+                    }
+                    PairRemoval::Ignore => {}
+                }
+            }
+            assert_eq!(actions, expected, "{row}");
+        }
     }
 }
