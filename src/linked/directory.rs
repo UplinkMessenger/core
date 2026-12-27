@@ -1,13 +1,41 @@
 //! A service's existing conversations, the local roster and an explicit remote lookup.
 //! Only the last may disclose the query outside this device. Results never add trusted contacts.
+use super::accounts::LinkedView;
 use super::lists::{DirectChat, RosterTeam, linked_accepts_lookup, linked_directory, linked_directs, linked_matches};
-use super::{LinkedService, flag, word};
+use super::{LinkedGroupChange, LinkedService, flag, word};
 use crate::json::Json;
 use crate::text::units;
 use crate::{calls, json, wire};
 use std::collections::{HashMap, HashSet};
 
 wire! {
+    pub struct LocalConversation<'a> {
+        pub id: &'a str,
+        pub target: Option<&'a str>,
+        pub group: bool,
+        pub service: bool,
+        pub stranger: bool,
+        pub cold: bool,
+    }
+    pub struct LinkedIdentity {
+        pub name: String,
+        pub username: String,
+    }
+    pub struct DirectoryReply<'a> {
+        pub view: LinkedView,
+        pub before: Option<&'a str>,
+        pub current: Option<&'a str>,
+        pub hidden: Vec<&'a str>,
+        pub people: Vec<&'a str>,
+    }
+    pub struct LinkedCheck {
+        pub active: bool,
+        pub original: i64,
+        pub current: i64,
+        pub ready: bool,
+        pub allowed: bool,
+    }
+
     pub struct LinkedListRow {
         pub at: i64,
         pub off: bool,
@@ -71,8 +99,74 @@ fn handle(name: &str) -> Option<String> {
     (!name.is_empty()).then(|| if name.starts_with('@') { name.into() } else { format!("@{name}") })
 }
 
+impl LocalConversation<'_> {
+    fn direct(&self) -> bool {
+        !(self.group || self.service || self.stranger || self.cold)
+    }
+}
+
 calls! {
     now {
+        /// Keep the position of the first saved contact but the details of the last. Conversations
+        /// fill gaps, never overwrite a saved contact. Both the chat and the person must be visible.
+        pub fn linked_local_directory(contacts: Vec<String>, chats: Vec<LocalConversation>, hidden: Vec<&str>) -> Vec<u32> {
+            let hidden: HashSet<_> = hidden.into_iter().collect();
+            let mut slots = HashMap::new();
+            let mut result = vec![];
+            for (i, id) in contacts.iter().enumerate() {
+                if hidden.contains(id.as_str()) { continue }
+                let slot = *slots.entry(id.as_str()).or_insert_with(|| { result.push(0); result.len() - 1 });
+                result[slot] = i as u32;
+            }
+            for (i, chat) in chats.iter().enumerate() {
+                let Some(person) = chat.target else { continue };
+                if !chat.direct() || hidden.contains(chat.id) || hidden.contains(person) || slots.contains_key(chat.id) { continue }
+                slots.entry(person).or_insert_with(|| { result.push((contacts.len() + i) as u32); result.len() - 1 });
+            }
+            result
+        }
+        pub fn linked_contact_allowed(view: LinkedView, network: &str, source: &str, hidden: bool) -> bool {
+            view == LinkedView::Ready && network == source && !hidden
+        }
+        pub fn linked_existing_direct(chat: LocalConversation, same: bool) -> Option<String> {
+            (same && chat.direct()).then(|| chat.id.into())
+        }
+        pub fn linked_direct_result(chat: Option<&str>, refused: bool, hidden: bool) -> Option<String> {
+            chat.filter(|_| !refused && !hidden).map(str::to_owned)
+        }
+        pub fn linked_lookup_reply(reply: DirectoryReply) -> Vec<u32> {
+            if reply.view != LinkedView::Ready || reply.before != reply.current { return vec![] }
+            let hidden: HashSet<_> = reply.hidden.into_iter().collect();
+            reply.people.iter().enumerate().filter(|(_, id)| !hidden.contains(**id)).map(|(i, _)| i as u32).collect()
+        }
+        pub fn linked_profile_allowed(supported: bool, view: LinkedView, user: &str, username: &str) -> bool {
+            supported && view == LinkedView::Ready && !(user.is_empty() && username.is_empty())
+        }
+        pub fn linked_identity(name: &str, phone: &str, handle: &str) -> LinkedIdentity {
+            LinkedIdentity { name: if name == phone { String::new() } else { name.into() }, username: handle.strip_prefix('@').unwrap_or(handle).into() }
+        }
+        pub fn linked_no_change(change: LinkedGroupChange) -> bool {
+            change.title.is_none() && change.description.is_none() && change.picture.is_none() && change.timer.is_none()
+                && change.add.is_empty() && change.remove.is_empty() && change.admin.is_empty() && change.unadmin.is_empty()
+                && change.admins_write.is_none() && change.admins_edit.is_none() && change.admins_add.is_none() && !change.leave
+        }
+        pub fn linked_personal(network: &str) -> bool {
+            !matches!(network, "slack" | "discord")
+        }
+        pub fn linked_enabled(official: bool, view: LinkedView, choice: &str) -> bool {
+            official || super::start::linked_started_here(view) || choice == "on"
+        }
+        pub fn linked_can_connect(soon: bool, enabled: bool, view: LinkedView, wanting: bool, fetching: bool) -> bool {
+            !soon && (enabled || view != LinkedView::Unavailable || wanting || fetching)
+        }
+        pub fn linked_wants_helper(view: LinkedView, offered: bool) -> bool {
+            view == LinkedView::Unavailable && offered
+        }
+        /// Recheck on both sides of each asynchronous read, including the trip to the core.
+        pub fn linked_snapshot_current(check: LinkedCheck) -> bool {
+            check.active && check.original == check.current && check.ready && check.allowed
+        }
+
         /// Use the displayed time, including any sub-millisecond part of a local message.
         pub fn linked_chat_order(rows: Vec<LinkedListRow>, archived: bool) -> Vec<u32> {
             let mut picked: Vec<_> = rows.iter().enumerate()
@@ -258,5 +352,27 @@ mod tests {
         assert_eq!(roster_choice(book, None, "a", true), None);
         assert!(roster_lookup(LinkedService::Discord, "@amy", Some("x"), vec!["a"]).is_none());
         assert_eq!(roster_lookup(LinkedService::Slack, " @amy ", Some("a"), vec!["a"]).unwrap().args, r#"{"query":"amy","team":"a"}"#);
+    }
+}
+
+#[cfg(test)]
+mod local_tests {
+    use super::*;
+    #[test]
+    fn local_directory_keeps_contact_order_and_rejects_hidden_or_cold_chats() {
+        let chat = |id, target, cold| LocalConversation { id, target: Some(target), group: false, service: false, stranger: false, cold };
+        let saved = vec!["a".into(), "b".into(), "a".into()];
+        let chats = vec![chat("one", "a", false), chat("two", "c", true), chat("three", "d", false), chat("four", "e", false)];
+        assert_eq!(linked_local_directory(saved, chats, vec!["b", "three"]), [2, 6]);
+        assert!(!linked_contact_allowed(LinkedView::Ready, "a", "b", false));
+        assert!(
+            linked_lookup_reply(DirectoryReply { view: LinkedView::Ready, before: Some("a"), current: Some("b"), hidden: vec![], people: vec!["a"] })
+                .is_empty()
+        );
+        let id = linked_identity("123", "123", "@@other");
+        assert_eq!((id.name.as_str(), id.username.as_str()), ("", "@other"));
+        assert!(!linked_snapshot_current(LinkedCheck { active: true, original: 0, current: 1, ready: true, allowed: true }));
+        assert!(linked_enabled(false, LinkedView::SigningIn, ""));
+        assert!(!linked_can_connect(true, true, LinkedView::Ready, true, true));
     }
 }

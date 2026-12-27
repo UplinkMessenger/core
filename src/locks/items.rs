@@ -49,7 +49,10 @@ pub struct Grant {
 /// What a person does with their vault.
 pub enum Act {
     /// Makes a collection of this name.
-    Collect(String),
+    Collect {
+        id: String,
+        name: String,
+    },
     /// Puts an item in, or in the place of the one with its id.
     Save(Item),
     Delete(String),
@@ -261,11 +264,11 @@ impl Items {
     /// Does it to what is in memory; none where it may not be. `account` is whose vault it is.
     pub fn act(&mut self, act: Act, account: &str, now: i64) -> Option<Did> {
         match act {
-            Act::Collect(name) => {
+            Act::Collect { id, name } => {
                 let name = units::trim(&name);
                 let is_new = !self.collections().any(|(_, had)| had == name);
-                let fits = is_new && (1..=60).contains(&units::length(name));
-                fits.then(|| self.put("folders", &new_id(), name.into()))?;
+                let fits = is_id(&id) && is_new && (1..=60).contains(&units::length(name)) && !self.collections().any(|(had, _)| had == id);
+                fits.then(|| self.put("folders", &id, name.into()))?;
                 Some(Did::default())
             }
             Act::Save(mut item) => {

@@ -11,6 +11,10 @@ use crate::time::{DAY, HOUR, MINUTE, SECOND, day};
 use crate::{calls, friends, json, wire};
 use std::collections::{BTreeMap, BTreeSet, HashSet, VecDeque};
 
+const INDEX: &str = "ldg";
+const RELAY_FILE: &str = "ldg_relay";
+pub(super) const ROUTE_FILE: &str = "used";
+
 const WEEK: i64 = 7 * DAY;
 const MOST: usize = 500;
 const WANT: usize = 64;
@@ -20,6 +24,21 @@ const AGAIN: &str = "ledger again";
 const EVERY: i64 = 15 * MINUTE;
 
 wire! {
+    pub struct NetworkFolder<'a> {
+        pub os: &'a str,
+        pub base: Option<&'a str>,
+        pub local: Option<&'a str>,
+        pub cache: Option<&'a str>,
+        pub home: Option<&'a str>,
+        pub mode: &'a str,
+        pub name: &'a str,
+    }
+    pub struct NetworkFiles {
+        pub index: String,
+        pub relay: String,
+        pub routes: String,
+    }
+
     /// What checking this relay over direct links showed.
     pub struct RelayRecord {
         pub url: String,
@@ -45,10 +64,40 @@ wire! {
 
 calls! {
     now {
+        pub fn network_files() -> NetworkFiles {
+            NetworkFiles { index: INDEX.into(), relay: RELAY_FILE.into(), routes: ROUTE_FILE.into() }
+        }
+        pub fn ledger_book(id: &str) -> String { format!("{INDEX}.{id}") }
+        pub fn network_folder(host: NetworkFolder) -> Option<String> {
+            let name = if host.mode == "release" || matches!(host.os, "android" | "ios") {
+                host.name.into()
+            } else {
+                format!("{}-{}", host.name, host.mode)
+            };
+            match host.os {
+                "android" | "ios" | "macos" => host.base.filter(|p| !p.is_empty()).map(|p| format!("{p}/{name}")),
+                "windows" => host.local.filter(|p| !p.is_empty()).map(|p| format!(r"{p}\Ghost Messaging\{name}")),
+                "linux" => host.cache.map(str::to_owned).or_else(|| host.home.map(|p| format!("{p}/.cache")))
+                    .filter(|p| !p.is_empty()).map(|p| format!("{p}/ghost-messaging/{name}")),
+                _ => None,
+            }
+        }
+        /// Each unmatched UTF-16 unit was replaced separately by the mobile app's old regular expression.
+        pub fn network_filename(name: &str) -> String {
+            let safe: String = name.encode_utf16().map(|u| {
+                u8::try_from(u).ok().filter(|c| c.is_ascii_alphanumeric() || b"._-".contains(c)).map_or('_', char::from)
+            }).collect();
+            if safe.bytes().all(|c| c == b'.') { format!("_{safe}") } else { safe }
+        }
+        /// Empty writes remove the old file. Other writes are first flushed next to it.
+        pub fn network_write_path(path: &str, length: i64, sequence: i64) -> Option<String> {
+            (length > 0).then(|| format!("{path}.{sequence}.next"))
+        }
+
         /// The files outside backups named by the ledger's index.
         pub fn ledger_files(index: &str) -> Vec<String> {
-            let mut files: Vec<_> = accounts(&read(index)).map(|id| format!("ldg.{id}")).collect();
-            files.extend(["ldg".into(), "ldg_relay".into()]);
+            let mut files: Vec<_> = accounts(&read(index)).map(ledger_book).collect();
+            files.extend([INDEX.into(), RELAY_FILE.into()]);
             files
         }
     }
@@ -335,7 +384,7 @@ impl Ledger {
     fn open(device: &str, now: i64, files: &[Kept]) -> Self {
         let files: BTreeMap<_, _> = files.iter().map(|f| (f.name.as_str(), f.value.as_str())).collect();
         let get = |name: &str| read(files.get(name).copied().unwrap_or_default());
-        let index = get("ldg");
+        let index = get(INDEX);
         let saved = accounts(&index).map(String::from).collect();
         let mut l = Self { device: device.into(), today: now, saved, ..Self::default() };
         if index.get_str("d") != Some(device) {
@@ -349,12 +398,12 @@ impl Ledger {
             }
         }
         for id in &l.saved {
-            let mut b = Book::read(&get(&format!("ldg.{id}")));
+            let mut b = Book::read(&get(&ledger_book(id)));
             b.trim(now);
             l.books.insert(id.clone(), b);
             l.dirty.insert(id.clone());
         }
-        let relay = get("ldg_relay");
+        let relay = get(RELAY_FILE);
         l.sessions = list(&relay, "s").iter().filter_map(Session::read).take(300).collect();
         l.relays = relay.get("r").into_iter().flat_map(Json::members).take(4).map(|(url, r)| (url.clone(), Record::read(r))).collect();
         l
@@ -369,17 +418,17 @@ impl Ledger {
                 None if self.saved.contains(who) => String::new(),
                 _ => continue,
             };
-            files.push(Kept { name: format!("ldg.{who}"), value });
+            files.push(Kept { name: ledger_book(who), value });
         }
         self.saved = books;
         self.dirty.clear();
         let since = Map(self.since.iter().map(|(id, at)| (id.clone(), Json::Int(*at))).collect());
         let index = json!({"d":self.device.as_str(),"f":self.saved.iter().cloned().collect::<Vec<_>>(),"k":since})
             .and("p", (self.paused > 0).then_some(self.paused));
-        files.push(Kept { name: "ldg".into(), value: index.to_string() });
+        files.push(Kept { name: INDEX.into(), value: index.to_string() });
         if self.relay_dirty {
             let relay = json!({"s":self.sessions.iter().map(Session::write).collect::<Vec<_>>(),"r":Map(self.relays.iter().map(|(u,r)|(u.clone(),r.write())).collect())});
-            files.push(Kept { name: "ldg_relay".into(), value: relay.to_string() });
+            files.push(Kept { name: RELAY_FILE.into(), value: relay.to_string() });
             self.relay_dirty = false;
         }
         files
@@ -880,5 +929,23 @@ mod tests {
             assert!(dif(&mut c, &id, 1, &json!({"want":vec!["x";64]})).is_some());
         }
         assert!(dif(&mut c, &id, 1, &json!({"want":vec!["x"]})).is_none());
+    }
+}
+
+#[cfg(test)]
+mod file_tests {
+    use super::*;
+    #[test]
+    fn legacy_locations_and_sanitization_are_stable() {
+        let host = |os| NetworkFolder { os, base: Some("/a"), local: Some("C:"), cache: None, home: Some("/user"), mode: "debug", name: "ledger" };
+        assert_eq!(network_folder(host("ios")).as_deref(), Some("/a/ledger"));
+        assert_eq!(network_folder(host("windows")).as_deref(), Some(r"C:\Ghost Messaging\ledger-debug"));
+        assert_eq!(network_folder(host("linux")).as_deref(), Some("/user/.cache/ghost-messaging/ledger-debug"));
+        assert_eq!(network_folder(NetworkFolder { cache: Some(""), ..host("linux") }), None);
+        assert_eq!(network_filename(""), "_");
+        assert_eq!(network_filename(".."), "_..");
+        assert_eq!(network_filename("a/b 🔑"), "a_b___");
+        assert_eq!(network_write_path("a", 0, 1), None);
+        assert_eq!(network_write_path("a", 4, 1).as_deref(), Some("a.1.next"));
     }
 }

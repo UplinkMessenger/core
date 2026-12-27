@@ -24,6 +24,7 @@ const PAID: &str = "wallet_paid";
 
 names! {
     /// Why something about money didn't happen, or not as it was to. `said` beside it is empty where nothing else is told.
+    pub enum WalletOperation { Own, Peer, Sign }
     pub enum MoneyNo {
         /// A chain or a relay wasn't reached, or said nothing that can be read.
         Silent,
@@ -136,6 +137,21 @@ wire! {
         /// What a call to a contract does; empty for a plain transfer.
         pub what: String,
     }
+    pub struct WalletSetup {
+        pub project: String, pub agent: String, pub kind: String, pub app: String, pub phone: bool,
+    }
+    pub struct WalletAccess {
+        pub own: bool, pub ready: bool, pub opens: Option<String>,
+    }
+    pub struct WalletFailure {
+        pub unsure: bool, pub reconnect: bool,
+    }
+    pub struct WalletHolds {
+        pub count: u32, pub show: Option<bool>,
+    }
+    pub struct WalletReceipt {
+        pub hash: String, pub written: bool,
+    }
     pub struct WalletPeer {
         pub topic: String,
         pub name: String,
@@ -198,6 +214,76 @@ wire! {
 
 calls! {
     now {
+        pub fn wallet_setup(os: &str, project: &str) -> WalletSetup {
+            let kind = match os { "android" => "packageName", "ios" => "bundleId", _ => "" };
+            let phone = !kind.is_empty();
+            WalletSetup {
+                project: if os == "web" { String::new() } else { project.into() },
+                agent: if os == "web" { String::new() } else { format!("wc-2/uplink-dart-1.0.0/{os}/{os}") },
+                kind: kind.into(),
+                app: if phone { "com.infamousvague.ghostmessaging".into() } else { String::new() },
+                phone,
+            }
+        }
+        pub fn wallet_preferences() -> Vec<String> {
+            vec![PAID.into(), FRIENDS.into(), MINE.into()]
+        }
+        pub fn wallet_access(key: bool, selected: bool, connected: bool, phone: bool, opens: Option<&str>) -> WalletAccess {
+            let own = key && selected;
+            WalletAccess { own, ready: key || connected, opens: opens.filter(|_| phone && !own).map(String::from) }
+        }
+        pub fn wallet_assets(own: bool, chain: i64) -> Vec<String> {
+            let assets = if own { BUILT_IN } else { CONNECTED };
+            assets.into_iter().filter(|asset| asset.chain.id == chain).map(Asset::id).collect()
+        }
+        pub fn wallet_address_on(selected: Option<i64>, address: Option<&str>, chain: i64) -> Option<String> {
+            address.filter(|_| selected == Some(chain)).map(String::from)
+        }
+        pub fn wallet_can_connect(project: &str, web: bool) -> bool {
+            !web && connect::valid_project(project)
+        }
+        pub fn wallet_dial_refused(problem: &str) -> bool {
+            problem.contains("not upgraded")
+        }
+        pub fn wallet_reload(account: Option<&str>, before: Option<&str>) -> bool {
+            account != before
+        }
+        pub fn wallet_accept_key(read: u32, latest: u32, made: Option<&str>, kept: Option<&str>) -> bool {
+            read == latest && made != kept
+        }
+        pub fn wallet_holds(count: u32, on: bool, begun: bool) -> WalletHolds {
+            let next = if on { count.saturating_add(1) } else { count.saturating_sub(1) };
+            WalletHolds { count: next, show: (begun && next != count).then_some(on) }
+        }
+        pub fn wallet_balance_coin(selected: Option<i64>, address: Option<&str>, chain: i64, coin: Option<&str>) -> Option<String> {
+            wallet_address_on(selected, address, chain)?;
+            if let Some(coin) = coin { return Some(coin.into()); }
+            Asset::on(chain, None).map(Asset::id)
+        }
+        pub fn wallet_relay_fault(no: MoneyNo) -> bool {
+            no == MoneyNo::Stardust
+        }
+        pub fn wallet_can_pay(own: bool, approves: bool) -> bool {
+            !own || approves
+        }
+        pub fn wallet_receipt(hash: &str, chat: &str, fault: Option<MoneyNo>) -> Option<WalletReceipt> {
+            match fault {
+                None => Some(WalletReceipt { hash: hash.into(), written: !chat.is_empty() }),
+                Some(MoneyNo::Unwritten) => Some(WalletReceipt { hash: hash.into(), written: false }),
+                _ => None,
+            }
+        }
+        /// Whether the person must check before trying again. A wallet that goes silent after being asked to
+        /// transfer can still approve it later. A request to sign, on its own, can never move coins.
+        pub fn wallet_failure(operation: WalletOperation, no: MoneyNo) -> WalletFailure {
+            use MoneyNo::*;
+            let unsure = match operation {
+                WalletOperation::Own => no == Unsure,
+                WalletOperation::Peer => !matches!(no, Silent | Refused | Declined | NotItsCoin | NoWallet | NoAccount | Reconnect | Ended | TurnedAway),
+                WalletOperation::Sign => false,
+            };
+            WalletFailure { unsure, reconnect: operation == WalletOperation::Sign && no == Reconnect }
+        }
         pub fn wallet_project(project: &str) -> bool {
             connect::valid_project(project)
         }
@@ -300,6 +386,11 @@ calls! {
             let book = Book::kept(core.kept(FRIENDS), core.kept(MINE));
             core.money.wallet = Wallet { payments: Some(payments), book, may_keep: kept.is_some(), ..Wallet::default() };
             run(core);
+        }
+        /// Reattach local handles after a running core starts over.
+        pub fn wallet_restore_view(core: &mut Core, address: Option<&str>, holds: u32) {
+            if address.is_some() { wallet_own(core, address); }
+            for _ in 0..holds { wallet_shown(core, true); }
         }
         /// The address of the account's own wallet, whose key is at hand; none once the account was left.
         pub fn wallet_own(core: &mut Core, address: Option<&str>) {
@@ -709,5 +800,55 @@ fn line(core: &mut Core, what: connect::Do) {
         }
         connect::Do::NotConnected(why) => wallet.problem = Some(why),
         connect::Do::Changed | connect::Do::Answer(..) => {}
+    }
+}
+
+#[cfg(test)]
+mod device_tests {
+    use super::*;
+
+    #[test]
+    fn setup_and_failure_flags_match_the_old_wallet() {
+        let trace = Json::read(include_str!("../../vectors/wallet_host_v1.json")).unwrap();
+        for row in trace.list().unwrap() {
+            match row.list().unwrap() {
+                [os, project, agent, kind, app] => {
+                    let setup = wallet_setup(os.str().unwrap(), "project");
+                    assert_eq!(Some(setup.project.as_str()), project.str());
+                    assert_eq!(Some(setup.agent.as_str()), agent.str());
+                    assert_eq!(Some(setup.kind.as_str()), kind.str());
+                    assert_eq!(Some(setup.app.as_str()), app.str());
+                    assert_eq!(setup.phone, !setup.kind.is_empty());
+                }
+                [operation, no, unsure, reconnect] => {
+                    let result =
+                        wallet_failure(WalletOperation::named(operation.str().unwrap()).unwrap(), MoneyNo::named(no.str().unwrap()).unwrap());
+                    assert_eq!(Some(result.unsure), unsure.bool(), "{row}");
+                    assert_eq!(Some(result.reconnect), reconnect.bool(), "{row}");
+                }
+                _ => panic!(),
+            }
+        }
+    }
+
+    #[test]
+    fn keys_follow_the_latest_account_and_holds_follow_the_pages() {
+        assert!(!wallet_accept_key(2, 3, Some("other"), Some("mine")));
+        assert!(!wallet_accept_key(3, 3, Some("mine"), Some("mine")));
+        assert!(wallet_accept_key(3, 3, None, Some("mine")));
+        assert_eq!(wallet_holds(0, false, true).show, None);
+        assert_eq!(wallet_holds(0, true, false).count, 1);
+        assert_eq!(wallet_holds(1, false, true).show, Some(false));
+        assert_eq!(wallet_access(true, true, true, true, Some("link")).opens, None);
+        assert_eq!(wallet_balance_coin(Some(143), Some("mine"), 143, None), Some("143".into()));
+        assert_eq!(wallet_balance_coin(Some(143), Some("mine"), 143, Some("143:usdc")), Some("143:usdc".into()));
+        assert_eq!(wallet_balance_coin(Some(143), None, 143, None), None);
+        assert_eq!(wallet_balance_coin(Some(143), Some("mine"), 10143, None), None);
+        assert!(wallet_relay_fault(MoneyNo::Stardust));
+        assert!(!wallet_relay_fault(MoneyNo::NoAnswer));
+        assert!(!wallet_can_pay(true, false));
+        assert!(wallet_receipt("hash", "chat", None).unwrap().written);
+        assert!(!wallet_receipt("hash", "chat", Some(MoneyNo::Unwritten)).unwrap().written);
+        assert_eq!(wallet_receipt("hash", "chat", Some(MoneyNo::Unsure)), None);
     }
 }

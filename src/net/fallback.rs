@@ -43,6 +43,13 @@ wire! {
 
 calls! {
     now {
+        /// A two-hop route still needs a live Direct transport which may dial other devices.
+        pub fn circle_fallback_direct(chosen: bool, helpers_only: bool, on: Option<bool>) -> bool {
+            chosen && !helpers_only && on == Some(true)
+        }
+        pub fn circle_hop_for(hop: Option<CircleHop>, url: &str) -> Option<CircleHop> {
+            hop.filter(|it| it.url == url)
+        }
         /// Whether a circle's relays may still be gone over one to the other, as its grants are now.
         pub fn circle_hop_holds(hop: CircleHop, now: CirclesReach) -> bool {
             let is = |it: &RelayOfCircle, name: Option<&str>, device: &str| it.direct == device && name.is_none_or(|name| it.name == name);

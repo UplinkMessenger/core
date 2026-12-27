@@ -36,6 +36,16 @@ names! {
     pub enum SpaceWriters { People, Both, Agents }
 }
 
+impl SpaceWriters {
+    pub fn from_wire(wire: Option<&str>) -> Self {
+        match wire {
+            Some("h" | "human") => SpaceWriters::People,
+            Some("a" | "agents") => SpaceWriters::Agents,
+            _ => SpaceWriters::Both,
+        }
+    }
+}
+
 impl SpaceKind {
     pub fn word(self) -> &'static str {
         ["voice", "text", "files", "open"][self as usize]
@@ -116,11 +126,7 @@ impl Space {
     }
 
     pub fn writers(&self) -> SpaceWriters {
-        match self.rest.get("agm").and_then(Json::str) {
-            Some("h" | "human") => SpaceWriters::People,
-            Some("a" | "agents") => SpaceWriters::Agents,
-            _ => SpaceWriters::Both,
-        }
+        SpaceWriters::from_wire(self.rest.get("agm").and_then(Json::str))
     }
 
     /// When it was opened to the web; 0 once it was closed.

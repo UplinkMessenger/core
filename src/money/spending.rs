@@ -66,6 +66,17 @@ wire! {
         pub paid: Option<FirstMessage>,
         pub ask: bool,
     }
+    pub struct StardustAnnouncement {
+        pub said: String,
+        pub load_wallet: bool,
+    }
+    pub struct StardustReceipt {
+        pub done: bool,
+        pub owned: bool,
+        pub tx: String,
+        pub error: Option<String>,
+        pub changed: bool,
+    }
     pub struct StardustNow {
         /// The wallet of this device is the account's, so that Stardust can be spent here; or the account has another.
         pub linked_here: bool,
@@ -82,6 +93,35 @@ wire! {
 
 calls! {
     now {
+        /// The balance remains visible on iOS, where buying and sending are unavailable.
+        pub fn stardust_spends_here(ios: bool) -> bool {
+            !ios
+        }
+        pub fn stardust_account_changed(account: &str, previous: &str) -> bool {
+            !account.is_empty() && account != previous
+        }
+        /// Replay the snapshot after a restart. Only an account on chain without a wallet tries to link automatically.
+        pub fn stardust_announcement(chain: Option<OnChain>, previous: Option<&str>, again: bool) -> Option<StardustAnnouncement> {
+            let load_wallet = chain.as_ref().is_some_and(|it| it.wallet.is_none());
+            let said = chain.map(stardust_kept).unwrap_or_default();
+            (again || previous != Some(said.as_str())).then_some(StardustAnnouncement { said, load_wallet })
+        }
+        /// A transaction which has been sent but is not final still has a hash. Never invite a second spend for it.
+        pub fn stardust_receipt(shop: bool, fault: Option<MoneyNo>, said: &str) -> StardustReceipt {
+            let changed = shop && fault == Some(MoneyNo::Changed);
+            let error = match fault {
+                None | Some(MoneyNo::Owned | MoneyNo::Underway) => None,
+                Some(MoneyNo::Stardust) if shop && said == "chain" => Some("moving"),
+                Some(MoneyNo::Stardust) => Some(said),
+                _ if changed => Some("changed"),
+                _ => Some("unreachable"),
+            };
+            StardustReceipt {
+                done: matches!(fault, None | Some(MoneyNo::Owned)), owned: fault == Some(MoneyNo::Owned),
+                tx: if matches!(fault, None | Some(MoneyNo::Underway)) { said.into() } else { String::new() },
+                error: error.map(String::from), changed,
+            }
+        }
         /// A negative answer from the relay also counts as an answer. Only a new payment warrants another look.
         pub fn first_message_check(store: bool, state: &str, asker: &str, payment: &str, known: Vec<AskerPaid>) -> FirstMessageCheck {
             if store || state != "invited" || payment.is_empty() {
@@ -413,6 +453,65 @@ impl Spending {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn spend_and_shop_faults_replay_the_host_receipts() {
+        let trace = Json::read(include_str!("../../vectors/host_gates_v1.json")).unwrap();
+        for case in trace.get("phones").unwrap().list().unwrap() {
+            let [ios, spends] = case.list().unwrap() else { panic!() };
+            assert_eq!(Some(stardust_spends_here(ios.bool().unwrap())), spends.bool());
+        }
+        for case in trace.get("receipts").unwrap().list().unwrap() {
+            let [shop, fault, said, done, owned, tx, error, changed] = case.list().unwrap() else { panic!() };
+            let no = MoneyNo::named(fault.str().unwrap()).unwrap();
+            let actual = stardust_receipt(shop.bool().unwrap(), Some(no), said.str().unwrap());
+            assert_eq!(Some(actual.done), done.bool(), "{case}");
+            assert_eq!(Some(actual.owned), owned.bool(), "{case}");
+            assert_eq!(Some(actual.tx.as_str()), tx.str(), "{case}");
+            assert_eq!(actual.error.as_deref(), error.str(), "{case}");
+            assert_eq!(Some(actual.changed), changed.bool(), "{case}");
+        }
+        let sent = stardust_receipt(true, None, "hash");
+        assert!(sent.done && !sent.owned && sent.error.is_none());
+        assert_eq!(sent.tx, "hash");
+    }
+
+    #[test]
+    fn wallet_load_and_account_notifications_follow_the_host_order() {
+        let trace = Json::read(include_str!("../../vectors/host_gates_v1.json")).unwrap();
+        for case in trace.get("announcements").unwrap().list().unwrap() {
+            let [on, wallet, previous, who, again, expected] = case.list().unwrap() else { panic!() };
+            let account = who.str().unwrap();
+            let chain = on.bool().unwrap().then(|| OnChain {
+                chain: 10143,
+                token: "token".into(),
+                wallet: wallet.str().map(String::from),
+                balance: 0,
+                coming: 0,
+                spending: 0,
+                locked: 0,
+                held: vec![],
+            });
+            // The recording uses a marker in place of the wire encoder. Use the real encoding in both snapshots.
+            let marker = if chain.is_some() { wallet.str().unwrap_or("empty") } else { "" };
+            let encoded = chain.as_ref().map(|it| it.write().to_string()).unwrap_or_default();
+            let previous = previous.str().map(|value| if value == marker { encoded.as_str() } else { value });
+            let mut log = vec![];
+            if let Some(next) = stardust_announcement(chain, previous, again.bool().unwrap()) {
+                assert_eq!(next.said, encoded);
+                if stardust_account_changed(account, "old") {
+                    log.push(format!("in:{account}"));
+                    log.push(format!("shop:{account}"));
+                }
+                log.push(format!("say:{marker}"));
+                if next.load_wallet {
+                    log.push("load".into());
+                }
+                log.push("notify".into());
+            }
+            assert_eq!(&Json::from(log), expected, "{case}");
+        }
+    }
+
     #[test]
     fn only_look_up_an_unanswered_invitation_once_per_payment() {
         let known = || vec![AskerPaid { asker: "jo".into(), id: "one".into(), paid: None }];

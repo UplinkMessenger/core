@@ -44,6 +44,7 @@ wire! {
         pub phase: TransferPhase,
         pub digits: Option<String>,
         pub other_relay: Option<String>,
+        pub take: bool,
     }
 }
 
@@ -151,7 +152,8 @@ calls! {
                 Phase::Failed => TransferPhase::Failed,
                 Phase::Unreachable => TransferPhase::Unreachable,
             };
-            Some(TransferView {phase,digits,other_relay})
+            let take = phase == TransferPhase::Done && matches!(core.transfer.end.as_ref(), Some(End::Shows(_)));
+            Some(TransferView {phase,digits,other_relay,take})
         }
     }
     feed {

@@ -6,6 +6,8 @@
 //! route has for them, which may be what the admin of some group wrote.
 mod answers;
 mod copies;
+mod device;
+use device::{FriendDevice, FriendFilePeer, FriendFileTarget, FriendPresence, FriendReminder, FriendsWatch};
 pub mod groups;
 mod history;
 mod marks;
@@ -29,10 +31,28 @@ use outside::{Routes, Stands, envelope, is_true, to_friend_now};
 use std::collections::BTreeMap;
 
 wire! {
+    pub struct FriendWakePlan {
+        pub kind: String,
+        pub ack: bool,
+        pub metered: bool,
+        pub sealed: bool,
+        pub via: String,
+    }
     pub struct FriendRoute {
         pub up: bool,
         pub metered: bool,
         pub linked: Option<bool>,
+    }
+    pub struct FriendListing {
+        pub key: String,
+        pub state: String,
+        pub id: Option<String>,
+        pub installs: Vec<String>,
+        pub friend: bool,
+    }
+    pub struct FriendsDirectory {
+        pub offered: bool,
+        pub records: Vec<FriendListing>,
     }
     pub struct FriendNow {
         /// As the record has it, a number or `@username`.
@@ -54,6 +74,24 @@ wire! {
 
 calls! {
     now {
+        pub fn friend_card_limit() -> u32 { crate::signed::FileCard::LIMIT as u32 }
+        pub fn friend_file_target(address: &str, shown: Vec<FriendFilePeer>) -> Option<FriendFileTarget> {
+            device::target(address, shown)
+        }
+        pub fn friends_watch(known: bool, username: Option<&str>, friends: Vec<FriendPresence>) -> FriendsWatch {
+            device::watch(known, username, friends)
+        }
+        pub fn friend_device(words: bool, remote: bool, android: bool) -> FriendDevice {
+            device::device(words, remote, android)
+        }
+        pub fn friends_warn_move(me: Option<&str>, retired: bool, told: &str) -> Option<String> {
+            me.filter(|&id| retired && told != id).map(str::to_owned)
+        }
+        pub fn friend_reminder(chat: &str, id: Option<&str>, title: &str, words: &str) -> FriendReminder {
+            device::reminder(chat, id, title, words)
+        }
+        /// Eviction precedes lookup, including when this request is a replay.
+        pub fn friends_drop_write(remembered: u32) -> bool { remembered > 1000 }
         /// A paired computer can be a device before signing in itself.
         pub fn own_device_present(signed_in: bool, holds_key: bool) -> bool {
             signed_in || holds_key
@@ -69,6 +107,27 @@ calls! {
             if device.is_empty() || hub.is_empty() { return None; }
             listed.map(str::to_owned).or_else(|| linked.contains(&hub).then(String::new))
         }
+        pub fn friends_kept_names() -> Vec<String> {
+            [texts::OUT, texts::IN, standing::SEEN].into_iter().chain(OF_THE_ACCOUNT.iter().copied()).map(String::from).collect()
+        }
+        pub fn friends_visible_choice(name: &str) -> bool {
+            name.starts_with("history_") || name == standing::SEEN
+        }
+        pub fn friends_probe_timeout() -> i64 {
+            5 * SECOND
+        }
+        pub fn friend_sends_tune(address: &str) -> bool {
+            address.starts_with('@')
+        }
+        pub fn friend_standing_name(stands: Stands) -> String {
+            match stands {
+                Stands::Want => "want",
+                Stands::Asked => "asked",
+                Stands::Invited => "invited",
+                Stands::Yes => "yes",
+                Stands::Nothing => "",
+            }.into()
+        }
         pub fn friend_address_key(address: &str) -> String {
             standing::digits(address)
         }
@@ -80,6 +139,16 @@ calls! {
         }
         pub fn friends_probe(first: Option<&str>) -> bool {
             first.is_some_and(|s| s.contains("\"hello\""))
+        }
+        /// Wake is a content-free signal on the phone carrier only.
+        pub fn friend_wake_plan() -> FriendWakePlan {
+            FriendWakePlan { kind: "wake".into(), ack: false, metered: true, sealed: false, via: "sms".into() }
+        }
+        pub fn friend_history_note(name: &str, local_time: &str) -> crate::running::Kept {
+            let name = crate::text::units::trim(name);
+            let name = if name.is_empty() { "a device" } else { name };
+            let day: String = local_time.chars().take(10).collect();
+            crate::running::Kept { name: "history_note".into(), value: format!("History sent to {name} on {day}") }
         }
         pub fn friends_look_needed(offered: bool, enabled: bool) -> bool {
             !offered && enabled
@@ -183,6 +252,11 @@ calls! {
         }
     }
     feed {
+        /// A complete display snapshot from the very same records that select
+        /// the owners of installs. A phone only attaches names and photos to it.
+        pub fn friends_directory(core: &Core, first: bool) -> Option<FriendsDirectory> {
+            core.friends.people.directory(first, core.friends.offered())
+        }
         /// Where everyone stands, once the records have been read, and again each time they are.
         pub fn friends(core: &Core, first: bool) -> Option<FriendsNow> {
             core.friends.people.news(first, core.friends.offered())
@@ -463,4 +537,20 @@ fn heard_typing(core: &mut Core, address: &str, id: &str, envelope: &Envelope) {
 /// A name some other device gave, where it is one: never a long text.
 fn is_name(name: &str) -> bool {
     !name.is_empty() && units::length(name) <= 64
+}
+
+#[cfg(test)]
+mod handoff_note_tests {
+    use super::*;
+    #[test]
+    fn a_wake_has_no_payload_or_ack_and_history_keeps_the_local_day() {
+        let wake = friend_wake_plan();
+        assert_eq!(wake.kind, "wake");
+        assert_eq!(wake.via, "sms");
+        assert!(wake.metered && !wake.sealed && !wake.ack);
+        let note = friend_history_note("  Phone ", "2026-01-20T23:59:59");
+        assert_eq!(note.name, "history_note");
+        assert_eq!(note.value, "History sent to Phone on 2026-01-20");
+        assert_eq!(friend_history_note(" ", "2026-01-01").value, "History sent to a device on 2026-01-01");
+    }
 }

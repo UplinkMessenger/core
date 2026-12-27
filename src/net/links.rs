@@ -17,6 +17,12 @@ use crate::{calls, names, wire};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 wire! {
+    pub struct RelaySocketDelays {
+        pub probe: u32,
+        pub ping: u32,
+        pub browser: u32,
+    }
+
     pub struct LinkAbout<'a> {
         /// One that no link had before.
         pub link: u32,
@@ -29,6 +35,26 @@ wire! {
         /// Whether it is kept how far its rooms were taken in.
         pub keeps: bool,
         pub pace: Option<LinkPace>,
+    }
+    pub struct LinkLimits {
+        pub batch: u32,
+        pub pause: u32,
+        pub nudge: i64,
+        pub mark: i64,
+        pub alive: i64,
+        pub places: Vec<String>,
+    }
+    pub struct LinkChange {
+        pub id: String,
+        pub here: bool,
+        pub away: bool,
+        pub busy: bool,
+        pub seen: Option<i64>,
+    }
+    pub struct LinkUpdate {
+        pub link: u32,
+        pub presence: Vec<LinkChange>,
+        pub deliveries: Vec<LinkPerson>,
     }
     /// A link as it stands, and what its relay last said of itself.
     pub struct LinkNow {
@@ -48,6 +74,8 @@ wire! {
         pub asks_pass: bool,
         /// Where its rooms are: empty for the relay itself, none where it does not say.
         pub rooms: Option<String>,
+        pub rooms_at: Option<String>,
+        pub pass_refused: Option<String>,
         /// Addresses that help two devices find a way to each other.
         pub helpers: Vec<String>,
         /// By the clock here; 0 where that is not known.
@@ -150,7 +178,41 @@ names! {
 
 calls! {
     now {
+        pub fn link_limits() -> LinkLimits {
+            let pace = crate::relays::link::PACE;
+            LinkLimits {
+                batch: 64, pause: 512, nudge: pace.nudge, mark: pace.mark,
+                alive: 5 * crate::time::SECOND, places: PLACES.map(String::from).to_vec(),
+            }
+        }
+        pub fn link_mode_named(mode: &str) -> LinkMode {
+            match mode {
+                "away" => LinkMode::Away,
+                "busy" => LinkMode::Busy,
+                "invisible" => LinkMode::Invisible,
+                _ => LinkMode::Online,
+            }
+        }
+        pub fn link_latest(heard: i64, at: i64, current: bool, up: bool) -> i64 {
+            if current && up { heard.max(at) } else { heard }
+        }
+        pub fn link_can_send_room(up: bool, joins: bool) -> bool {
+            up && joins
+        }
+        /// Carry the latest grants over to a new connection without replacing
+        /// the original token or forgetting earlier grants.
+        pub fn link_join_grants(previous: Option<&str>, grants: &str) -> Option<String> {
+            let Json::Map(mut ro) = Json::read(previous?)? else { return None };
+            let Json::Map(more) = Json::read(grants)? else { return None };
+            for (name, value) in more.0 {
+                ro.set(&name, value);
+            }
+            Some(Json::Map(ro).to_string())
+        }
         /// The host that a sign-in at this address is bound to.
+        pub fn relay_socket_delays() -> RelaySocketDelays {
+            RelaySocketDelays { probe: 8_000, ping: 25_000, browser: 10_000 }
+        }
         pub fn link_host(url: &str) -> String {
             host_of(url)
         }
@@ -306,6 +368,21 @@ calls! {
             let all: Vec<_> = core.net.links.all.values().filter(|one| news(one)).filter_map(|one| one.shown.clone()).collect();
             (first || !all.is_empty()).then_some(all)
         }
+        /// A send receipt alone must not notify the presence listeners.
+        pub fn link_updates(core: &Core, first: bool) -> Option<Vec<LinkUpdate>> {
+            let mut all = vec![];
+            for (&link, one) in &core.net.links.all {
+                let ids: Vec<_> = if first { one.link.people().collect() } else { one.people.iter().collect() };
+                let deliveries: Vec<_> = ids.into_iter().filter_map(|id| person(link, &one.link, id)).collect();
+                if deliveries.is_empty() { continue; }
+                let presence = deliveries.iter().filter_map(|row| {
+                    let before = if first { None } else { one.visible.get(&row.id).copied() };
+                    change(before.unwrap_or_default(), row)
+                }).collect();
+                all.push(LinkUpdate { link, presence, deliveries });
+            }
+            (!all.is_empty()).then_some(all)
+        }
         /// Everyone a relay was asked about, or something was sent to.
         pub fn link_people(core: &Core, first: bool) -> Option<Vec<LinkPerson>> {
             let mut all = Vec::new();
@@ -334,6 +411,16 @@ pub struct Links {
     asked: HashMap<(u32, Asked), Yes>,
 }
 
+type Visible = (bool, bool, bool, i64);
+
+fn change(was: Visible, row: &LinkPerson) -> Option<LinkChange> {
+    let seen = (row.seen > 0 && row.seen != was.3).then_some(row.seen);
+    if (row.here, row.away, row.busy) == (was.0, was.1, was.2) && seen.is_none() {
+        return None;
+    }
+    Some(LinkChange { id: row.id.clone(), here: row.here, away: row.away, busy: row.busy, seen })
+}
+
 struct One {
     link: Link,
     keeps: bool,
@@ -342,6 +429,7 @@ struct One {
     touched: bool,
     shown: Option<LinkNow>,
     people: HashSet<String>,
+    visible: HashMap<String, Visible>,
 }
 
 /// What a relay was asked: whether a packet is kept, or whether the connection is there.
@@ -395,7 +483,12 @@ impl Links {
     pub fn settle(&mut self) {
         for one in self.all.values_mut() {
             one.touched = false;
-            one.people.clear();
+            for id in one.people.drain() {
+                if let Some(person) = one.link.person(&id) {
+                    let seen = if person.seen > 0 { person.seen } else { one.visible.get(&id).map_or(0, |it| it.3) };
+                    one.visible.insert(id, (person.here, person.away, person.busy, seen));
+                }
+            }
         }
     }
 }
@@ -411,7 +504,7 @@ pub fn make(core: &mut Core, about: LinkAbout, set: impl FnOnce(&mut Link)) {
         link.places = places.filter_map(|(name, at)| Some((name.into(), at.parse().ok()?))).collect();
     }
     set(&mut link);
-    let one = One { link, keeps: about.keeps, touched: true, shown: None, people: HashSet::new() };
+    let one = One { link, keeps: about.keeps, touched: true, shown: None, people: HashSet::new(), visible: HashMap::new() };
     core.net.links.all.insert(about.link, one);
 }
 
@@ -643,6 +736,13 @@ fn shown(number: u32, link: &Link) -> LinkNow {
         hosted: hello.hosted,
         asks_pass: hello.asks_pass,
         rooms: welcome.rooms.clone(),
+        rooms_at: welcome.rooms.as_ref().map(|s| if s.is_empty() { link.url.clone() } else { s.clone() }),
+        pass_refused: match trouble {
+            Some(LinkTrouble::PassNeeded) => Some("needed".into()),
+            Some(LinkTrouble::PassWrong) => Some("wrong".into()),
+            Some(LinkTrouble::PassBusy) => Some("busy".into()),
+            _ => None,
+        },
         helpers: welcome.helpers.clone(),
         signed_in_at: link.signed_in_at,
         started_at: link.started_at,
@@ -654,4 +754,35 @@ fn person(link: u32, on: &Link, id: &str) -> Option<LinkPerson> {
     let it = on.person(id)?;
     let (here, away, busy, seen, crossed, waiting, refused) = (it.here, it.away, it.busy, it.seen, it.crossed, it.waiting, it.refused.map(no));
     Some(LinkPerson { link, id: id.into(), here, away, busy, seen, crossed, waiting, refused })
+}
+
+
+#[test]
+fn only_a_change_in_presence_notifies_the_phone() {
+    use crate::json;
+    let recorded = Json::read(include_str!("../../vectors/hub_presence_v1.json")).unwrap();
+    let mut visible = BTreeMap::<String, Visible>::new();
+    let mut count = 0i64;
+    for pair in recorded.list().unwrap() {
+        let [input, expected] = pair.list().unwrap() else { panic!() };
+        let [id, here, away, busy, seen, crossed, waiting, refused] = input.list().unwrap() else { panic!() };
+        let id = id.str().unwrap().to_owned();
+        let row = LinkPerson {
+            link: 1, id: id.clone(), here: here.bool().unwrap(), away: away.bool().unwrap(),
+            busy: busy.bool().unwrap(), seen: seen.int().unwrap(), crossed: crossed.bool().unwrap(),
+            waiting: waiting.bool().unwrap(), refused: refused.str().map(|_| NotSent::Busy),
+        };
+        let was = visible.get(&id).copied().unwrap_or_default();
+        if let Some(next) = change(was, &row) {
+            visible.insert(id.clone(), (next.here, next.away, next.busy, next.seen.unwrap_or(was.3)));
+            count += 1;
+        }
+        let selected = |f: fn(&Visible) -> bool| visible.iter().filter(|(_, state)| f(state)).map(|(id, _)| id.clone()).collect::<Vec<_>>();
+        let seen = visible.get(&id).map(|it| it.3).filter(|&at| at > 0);
+        let actual = json!([count, selected(|it| it.0), selected(|it| it.1), selected(|it| it.2), seen, row.crossed, row.waiting, row.refused.map(|_| "busy")]);
+        assert_eq!(actual, *expected);
+    }
+    assert_eq!(link_latest(300, 500, false, true), 300);
+    assert_eq!(link_latest(300, 200, true, true), 300);
+    assert_eq!(link_join_grants(Some(r#"{"old":1,"a":1}"#), r#"{"a":2}"#).as_deref(), Some(r#"{"old":1,"a":2}"#));
 }

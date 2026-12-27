@@ -5,6 +5,10 @@ use crate::text::{base64, units};
 use crate::{calls, json, wire};
 
 wire! {
+    pub struct ProfileLimits {
+        pub connect: u32, pub open: u32, pub authorize: u32, pub verify: u32,
+    }
+
     pub struct ProfileAttempt {
         pub state: String, pub verifier: String, pub query: String,
     }
@@ -20,6 +24,13 @@ const LOOPBACK: &str = "127.0.0.1";
 
 calls! {
     now {
+        pub fn profile_limits() -> ProfileLimits {
+            ProfileLimits { connect: 12, open: 15, authorize: 300, verify: 30 }
+        }
+        pub fn profile_accepts(status: i64, size: i64) -> bool {
+            status == 200 && (0..=128 * 1024).contains(&size)
+        }
+
         pub fn profile_client(client: &str) -> bool {
             (15..=22).contains(&client.len()) && client.bytes().all(|c| c.is_ascii_digit())
         }
@@ -88,5 +99,18 @@ mod tests {
         assert_eq!(profile_arrived(5000, "a", arrival.clone()).as_deref(), Some(""));
         arrival.received = true;
         assert_eq!(profile_arrived(5000, "a", arrival), None);
+    }
+}
+
+#[cfg(test)]
+mod response_tests {
+    use super::*;
+
+    #[test]
+    fn only_bounded_complete_successes_are_profile_responses() {
+        assert!(profile_accepts(200, 131072));
+        assert!(!profile_accepts(200, 131073));
+        assert!(!profile_accepts(302, 0));
+        assert_eq!(profile_limits().authorize, 300);
     }
 }

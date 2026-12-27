@@ -7,6 +7,16 @@ use crate::{calls, json, wire};
 use zeroize::Zeroizing;
 
 wire! {
+    /// Host timer delays in milliseconds.
+    pub struct VaultTimings {
+        pub activity: i64,
+        pub focus: i64,
+        pub clipboard: i64,
+    }
+    pub struct VaultCollection {
+        pub number: i64,
+        pub id: String,
+    }
     pub struct VaultCard {
         pub id: String,
         pub once: bool,
@@ -16,8 +26,21 @@ wire! {
 
 calls! {
     now {
+        pub fn vault_timings() -> VaultTimings {
+            VaultTimings { activity: 1_000, focus: 5_000, clipboard: 30_000 }
+        }
         pub fn vault_lifetimes() -> Vec<i64> {
             items::LASTS.to_vec()
+        }
+        pub fn vault_device(web: bool, own_network: bool) -> bool {
+            !web && own_network
+        }
+        /// Reject unrelated or unprotected traffic before consulting the secure store.
+        pub fn vault_packet(kind: &str, encrypted: bool, peer_key: bool) -> bool {
+            kind == vault::KIND && encrypted && peer_key
+        }
+        pub fn vault_peer(active: bool, verified: bool, known_key: bool) -> bool {
+            active && verified && known_key
         }
         pub fn vault_host(reviewed: bool, approved: bool, paused: bool, feature: bool) -> bool {
             reviewed && approved && !paused && feature
@@ -33,6 +56,9 @@ calls! {
         }
         pub fn vault_id() -> String {
             items::new_id()
+        }
+        pub fn vault_available(account: &str, busy: bool) -> bool {
+            !busy && items::is_id(account)
         }
         pub fn vault_name(account: &str) -> Option<String> {
             items::is_id(account).then(|| vault::name(account))
@@ -88,8 +114,12 @@ calls! {
                 run(core)
             }
         }
-        pub fn vault_collect(core: &mut Core, name: &str) -> i64 {
-            act(core, Act::Collect(name.into()))
+        /// Reserve the identifier with the request. A later collection can be committed before the host
+        /// resumes, so the last key in a view is not a receipt for a particular request.
+        pub fn vault_collect(core: &mut Core, name: &str) -> VaultCollection {
+            let id = items::new_id();
+            let number = act(core, Act::Collect { id: id.clone(), name: name.into() });
+            VaultCollection { number, id }
         }
         pub fn vault_save(core: &mut Core, id: &str, title: &str, kind: &str, user: &str, value: &str, folder: Option<&str>) -> i64 {
             act(

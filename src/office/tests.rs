@@ -161,3 +161,46 @@ fn the_open_chat_has_its_own_clock_and_visibility_probes_do_not_wait_on_the_serv
     assert_eq!(back.iter().filter(|ev| ev["io"]["what"] == "wake").count(), 2);
     assert_eq!(back.last().unwrap()["reply"], 6);
 }
+
+#[test]
+fn public_settings_and_legacy_frames_have_the_same_protocol() {
+    let start = read(&office_boot(OfficeBoot {
+        id: "teams",
+        client: "app",
+        session: "saved",
+        secret: Some("other"),
+        visible: Some(true),
+        folder: Some("/tmp"),
+        options: None,
+    }));
+    assert!(start.get("clientSecret").is_none());
+    assert!(office_compatible(&start["version"].to_string()));
+    assert_eq!(start["session"], "saved");
+    let reply = bridge::frame(json!({"reply":3, "permission":"needs permission"}));
+    assert_eq!(reply.action, bridge::OfficeAction::Permission);
+    assert_eq!(reply.key, 3);
+    let mut office = Office::default();
+    let bad = office.frames(NOW, json!({"reply":2,"io":{"what":"delete"}})).pop().unwrap();
+    assert_eq!(bridge::frame(bad).action, bridge::OfficeAction::Lost);
+    let mut http = json!({"token":"access","body":{"value":4},"proxy":"did:abc"});
+    bridge::http(&mut http);
+    assert_eq!(http["headers"]["authorization"], "Bearer access");
+    assert_eq!(http["headers"]["atproto-proxy"], "did:abc");
+    assert_eq!(read(field(&http, "content")), http["body"]);
+}
+
+// The initial projection and the private, in-process request in
+// inbox_bluesky_test.dart:118 and inbox_mastodon_test.dart:87.
+#[test]
+fn social_clients_start_with_the_credential_form_and_visible_setting() {
+    assert!(office_plan("teams", "", "").initial.is_none());
+    for id in ["bluesky", "mastodon"] {
+        let view = read(&office_plan(id, "", "").initial.unwrap());
+        assert_eq!(view["state"], "signedOut");
+        assert_eq!(view["step"], "credentials");
+        let boot = office_boot(OfficeBoot {
+            id, client: "", session: "saved", secret: None, visible: Some(true), folder: None, options: Some(r#"{"site":"loopback"}"#),
+        });
+        assert_eq!(read(&boot), json!({"provider":id,"session":"saved","visible":true,"site":"loopback"}));
+    }
+}

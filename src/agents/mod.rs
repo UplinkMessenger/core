@@ -27,10 +27,29 @@ const RECORDS: &str = "agents_records_v2";
 const REVOKED: &str = "agents_revoked_v2";
 
 names! {
+    pub enum AgentSend {
+        Prepare, Resolve, CheckRate, ReadKey, Connect, Recheck, Visibility, Bind, CheckAgain, Deliver, Record,
+        Empty, Denied, Limited, NoKey, NoRoom, LostAccess, NoReply, NoThread, Refused
+    }
     pub enum AgentPostFault { ReplyUnknown, ThreadUnknown }
 }
 
 wire! {
+    pub struct AgentWriters {
+        pub writers: crate::circles::SpaceWriters, pub humans: bool, pub agents: bool,
+    }
+    pub struct AgentNotice {
+        pub agent: String, pub person: String, pub key: String, pub at: i64, pub signature: String,
+    }
+    pub struct AgentOptions {
+        pub person: String, pub ends: Option<i64>,
+    }
+    pub struct AgentSecretSlot {
+        pub name: String, pub token: bool,
+    }
+    pub struct AgentSecrets {
+        pub key: String, pub token: String,
+    }
     pub struct AgentTarget {
         pub space: String,
         pub circle: String,
@@ -42,6 +61,7 @@ wire! {
     pub struct AgentRecord {
         pub id: String,
         pub metadata: String,
+        pub credential: Option<String>,
         pub paper: String,
         pub created: i64,
         pub revoked: bool,
@@ -89,6 +109,22 @@ wire! {
         pub agents:Vec<AgentRecord>,
         pub revoked:Vec<String>,
     }
+    pub struct AgentScope {
+        pub circle: u32, pub space: u32,
+    }
+    pub struct AgentAvailability {
+        pub revoked: bool, pub token: bool, pub ends: Option<i64>,
+    }
+    pub struct AgentCursor<'a> {
+        pub most: i64, pub after: Option<i64>, pub after_id: Option<&'a str>, pub ahead: bool,
+        pub thread: Option<&'a str>, pub exclude_self: bool, pub agent: &'a str,
+    }
+    pub struct AgentQuote {
+        pub id: String, pub text: String, pub by: String, pub name: String, pub inside: bool,
+    }
+    pub struct AgentDraft {
+        pub keep: Vec<String>, pub fault: Option<AgentPostFault>, pub reply: Option<AgentQuote>,
+    }
     pub struct AgentLine {
         pub id:String,
         pub by:String,
@@ -98,7 +134,9 @@ wire! {
     pub struct AgentCircle {
         pub seed:String,
         pub record:String,
-        pub out:bool,
+        pub person_out:bool,
+        pub agent_out:bool,
+        pub spaces:Vec<String>,
     }
 }
 
@@ -108,8 +146,103 @@ fn paper(text: &str) -> Option<Paper> {
 
 calls! {
     now {
+        pub fn agent_join_within() -> i64 {
+            15_000
+        }
+        /// Sleep in milliseconds, testing the deadline at the host clock's microsecond precision.
+        pub fn agent_join_delay(reached: bool, remaining_us: i64) -> Option<i64> {
+            (!reached && remaining_us > 0).then_some(150)
+        }
+        pub fn agent_writers(mode: Option<&str>) -> AgentWriters {
+            use crate::circles::SpaceWriters;
+            let writers = SpaceWriters::from_wire(mode);
+            AgentWriters { writers, humans: writers != SpaceWriters::Agents, agents: writers != SpaceWriters::People }
+        }
+        pub fn agent_badge(text: &str) -> Option<String> {
+            // Include the defaults in the display copy only, keeping signed text (including split UTF-16 names) intact.
+            let it = paper(text)?;
+            let mut fields = it.to_json().into_map();
+            fields.set("all", it.is_everywhere());
+            fields.set("c", it.circles);
+            fields.set("sp", it.spaces);
+            fields.set("k", it.kind);
+            fields.set("h", it.hue);
+            Some(Json::from(fields).to_string())
+        }
+        pub fn agent_pair(person: &str, agent: &str) -> String {
+            format!("{person}:{agent}")
+        }
+        /// Read the envelope; verifying the signature is a separate operation.
+        pub fn agent_notice(text: &str) -> Option<AgentNotice> {
+            let it = Revocation::read(&Json::read(text)?)?;
+            Some(AgentNotice { agent: it.agent, person: it.person, key: it.key, at: it.at, signature: it.signature })
+        }
+        pub fn agent_notice_text(it: AgentNotice) -> String {
+            Revocation { agent: it.agent, person: it.person, key: it.key, at: it.at, signature: it.signature }.to_json().to_string()
+        }
+        pub fn agent_proof_text(text: &str, signature: Option<&str>) -> Option<String> {
+            Some(Proof { paper: paper(text)?, over: signature.map(String::from) }.to_json().to_string())
+        }
+        pub fn agent_options(name: Option<&str>, shown: &str, username: Option<&str>, now: i64, micros: Option<i64>) -> Option<AgentOptions> {
+            if micros.is_some_and(|it| it <= 0) { return None; }
+            let name = units::trim(name.unwrap_or(shown));
+            let person = if name.is_empty() { username.unwrap_or("Member") } else { name };
+            let ends = micros.map(|it| now.wrapping_add(it / 1000));
+            Some(AgentOptions { person: person.into(), ends })
+        }
+        pub fn agent_secrets(agent: &str) -> AgentSecrets {
+            AgentSecrets { key: format!("agent_key_{agent}"), token: format!("agent_tok_{agent}") }
+        }
+        /// Store the key before the bearer token. Forget in the same order when revoked or a save fails.
+        pub fn agent_storage(agent: &str) -> Vec<AgentSecretSlot> {
+            let slots = agent_secrets(agent);
+            vec![AgentSecretSlot { name: slots.key, token: false }, AgentSecretSlot { name: slots.token, token: true }]
+        }
+        pub fn agent_private_key(text: Option<&str>) -> Option<Vec<u8>> {
+            let key = units::trim(text?);
+            if !is_hex(key, 64) { return None; }
+            crate::files::unhex(key)
+        }
+        pub fn agent_loaded_token(text: Option<&str>) -> Option<String> {
+            text.map(units::trim).filter(|token| !token.is_empty()).map(String::from)
+        }
+        pub fn agent_may_revoke(signer: Option<&str>, person: &str) -> bool {
+            signer == Some(person)
+        }
+        pub fn agent_notify_room(mode: &str, opened: bool) -> bool {
+            opened && agent_writers(Some(mode)).agents
+        }
+        pub fn agent_is_revoked(person: &str, owner: Option<&str>, revoked: bool, when: Option<i64>, heard: Option<i64>, at: Option<i64>) -> bool {
+            agent_revoked(revoked && owner == Some(person), when, heard, at)
+        }
+        /// Resolve again after opening a room and after the asynchronous signer, before handing it the message.
+        pub fn agent_send_step(after: Option<AgentSend>, ok: bool, fault: Option<AgentPostFault>) -> AgentSend {
+            use AgentSend::*;
+            match after {
+                None => Prepare,
+                Some(Prepare) => if ok { Resolve } else { Empty },
+                Some(Resolve) => if ok { CheckRate } else { Denied },
+                Some(CheckRate) => if ok { ReadKey } else { Limited },
+                Some(ReadKey) => if ok { Connect } else { NoKey },
+                Some(Connect) => if ok { Recheck } else { NoRoom },
+                Some(Recheck) => if ok { Visibility } else { LostAccess },
+                Some(Visibility) => match fault {
+                    Some(AgentPostFault::ReplyUnknown) => NoReply,
+                    Some(AgentPostFault::ThreadUnknown) => NoThread,
+                    None => Bind,
+                },
+                Some(Bind) => CheckAgain,
+                Some(CheckAgain) => if ok { Deliver } else { LostAccess },
+                Some(Deliver) => if ok { Record } else { Refused },
+                Some(done) => done,
+            }
+        }
+        pub fn agent_preferences() -> Vec<String> {
+            vec![RECORDS.into(), REVOKED.into()]
+        }
         /// Last use changes only the agent screen. Adding, removing or revoking one changes Settings too.
-        pub fn agent_usage_only(text: &str, shown: Vec<AgentSummary>) -> bool {
+        pub fn agent_usage_only(name: &str, text: &str, shown: Vec<AgentSummary>) -> bool {
+            if name != RECORDS { return false; }
             let Some(Json::List(rows)) = Json::read(text) else { return false };
             rows.len() == shown.len()
                 && rows.iter().zip(shown).all(|(row, old)| {
@@ -118,6 +251,9 @@ calls! {
         }
         pub fn agent_active(revoked: bool, token: bool, ends: Option<i64>, now: i64) -> bool {
             !revoked && token && !agent_expired(ends, now)
+        }
+        pub fn agent_available(agents: Vec<AgentAvailability>, now: i64) -> Vec<u32> {
+            agents.into_iter().enumerate().filter_map(|(i, it)| agent_active(it.revoked, it.token, it.ends, now).then_some(i as u32)).collect()
         }
         pub fn agent_expired(ends: Option<i64>, now: i64) -> bool {
             ends.is_some_and(|end| now >= end)
@@ -171,6 +307,17 @@ calls! {
                 plan.quote = original.map(|m| units::start(&m.text, 140));
             }
             plan
+        }
+        pub fn agent_message_id() -> String {
+            crate::files::hex(&crate::crypto::random::<8>())
+        }
+        /// Prefer the local copy of a quoted message. The visibility of the thread root always belongs to the local room.
+        pub fn agent_draft(open: bool, local: bool, reply: Option<&str>, thread: Option<&str>, here: Option<AgentQuote>, there: Option<AgentQuote>, root: Option<AgentOriginal>) -> AgentDraft {
+            let quoted = here.or(there);
+            let original = quoted.as_ref().map(|m| AgentOriginal { id: m.id.clone(), text: m.text.clone(), inside: m.inside });
+            let plan = agent_post(open, local, reply, thread, original, root);
+            let reply = quoted.zip(plan.quote).map(|(m, text)| AgentQuote { text, ..m });
+            AgentDraft { keep: plan.keep, fault: plan.fault, reply }
         }
         /// Make a scoped paper and the exact bytes for the person's signer.
         pub fn agent_issue(grant: AgentGrant) -> Option<AgentIssue> {
@@ -235,42 +382,36 @@ calls! {
             Agents::new_token().to_string()
         }
         /// Where this paper lets its holder read and write, in the order of the circles and spaces given.
-        pub fn agent_spaces(text: &str, circles: Vec<AgentCircle>, now: i64) -> Vec<Vec<String>> {
+        pub fn agent_spaces(text: &str, circles: Vec<AgentCircle>, now: i64, active: bool, revoked: bool) -> Vec<AgentScope> {
+            if !active || revoked { return vec![]; }
             let Some(paper) = paper(text).filter(|it| it.is_on(now) && it.holds()) else { return vec![] };
-            circles
-                .into_iter()
-                .map(|circle| {
-                    let mut spaces = Vec::new();
-                    if !circle.out
-                        && let Some(record) = Json::read(&circle.record).and_then(|it| Record::read(&it))
-                    {
-                        for space in &record.spaces {
-                            let place = Place { circle: &circle.seed, record: &record, space };
-                            if place.for_agent(&paper, &paper.person, |_| false) {
-                                spaces.push(space.seed.clone())
-                            }
-                        }
+            let mut places = Vec::new();
+            for (i, circle) in circles.into_iter().enumerate() {
+                if circle.agent_out || circle.person_out { continue; }
+                let Some(record) = Json::read(&circle.record).and_then(|it| Record::read(&it)) else { continue };
+                let allowed: std::collections::BTreeSet<_> = record.spaces.iter().filter_map(|space| {
+                    let place = Place { circle: &circle.seed, record: &record, space };
+                    place.for_agent(&paper, &paper.person, |_| false).then_some(space.seed.as_str())
+                }).collect();
+                for (j, seed) in circle.spaces.iter().enumerate() {
+                    if allowed.contains(seed.as_str()) {
+                        places.push(AgentScope { circle: i as u32, space: j as u32 });
                     }
-                    spaces
-                })
-                .collect()
+                }
+            }
+            places
         }
-        /// Page after filtering by thread, writer and cursor.
-        pub fn agent_read(
-            messages: Vec<AgentLine>,
-            most: i64,
-            after: Option<i64>,
-            after_id: &str,
-            ahead: bool,
-            thread: Option<&str>,
-            but: Option<&str>,
-        ) -> Vec<String> {
-            let reading = Reading { most: most.clamp(1, 200) as usize, after: after.map(|at| (at, after_id)), ahead, thread, but };
-            reading
+        /// Page after filtering by thread, writer and cursor. Return handles into the original room order.
+        pub fn agent_read(messages: Vec<AgentLine>, cursor: AgentCursor) -> Vec<u32> {
+            let reading = Reading {
+                most: cursor.most.clamp(1, 200) as usize,
+                after: cursor.after.map(|at| (at, cursor.after_id.unwrap_or_default())),
+                ahead: cursor.ahead, thread: cursor.thread, but: cursor.exclude_self.then_some(cursor.agent),
+            };
+            let shown: std::collections::BTreeSet<_> = reading
                 .of(messages.iter().map(|it| Line { id: &it.id, by: &it.by, at: it.at, thread: it.thread.as_deref() }))
-                .into_iter()
-                .map(str::to_owned)
-                .collect()
+                .into_iter().collect();
+            messages.iter().enumerate().filter_map(|(i, m)| shown.contains(m.id.as_str()).then_some(i as u32)).collect()
         }
     }
     turn {
@@ -330,6 +471,7 @@ calls! {
             AgentBook {
                 agents: core.agents.all().iter().map(|it| AgentRecord {
                     id: it.paper.agent.clone(), metadata:it.json().to_string(), paper:it.paper.to_json().to_string(),
+                    credential: (!it.revoked).then(|| it.paper.agent.clone()),
                     created:it.made, revoked:it.revoked, revoked_at:it.revoked_at, used:it.used,
                 }).collect(),
                 revoked: core.agents.revoked().map(|it| it.to_json().to_string()).collect(),

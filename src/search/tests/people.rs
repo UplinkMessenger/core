@@ -140,3 +140,29 @@ fn no_contacts_are_too_odd_or_too_many() {
     let many: Vec<_> = (0..20_000).map(|at| on("slack", &at.to_string(), "Maya Chen", "")).collect();
     assert_eq!(gather(&[], &many).len(), 20_000);
 }
+
+#[test]
+fn sources_and_aliases_match_the_device_directory() {
+    let plan = contact_request("   Jo ", "slack", true, true, vec!["telegram", "slack"], true);
+    assert_eq!((plan.query.as_str(), plan.networks, plan.delay, plan.timeout, plan.phone), ("Jo", vec![1], 180, 8000, false));
+    let reset = contact_request("", "slack", true, false, vec!["telegram"], false);
+    assert_eq!((reset.filter.as_str(), reset.networks, reset.phone, reset.remember), ("all", vec![], true, true));
+    let row = |address: &str, name: &str, label: &str| DirectoryPhone {
+        address: Some(address.into()),
+        name: Some(name.into()),
+        photo: None,
+        label: Some(label.into()),
+    };
+    let book = vec![row("+15551112222", "Jo", "Home"), row("@jo", "Alias", ""), row("+15551112222", "Jo", "Mobile")];
+    let phone = contact_phone(book, vec![FriendReading { address: "+1 555 111 2222".into(), person: None }]);
+    assert_eq!(phone.len(), 1);
+    assert_eq!((phone[0].name.as_deref(), phone[0].label.as_deref(), phone[0].is_friend), (Some("Jo"), Some("Mobile"), true));
+    let key = |network, workspace, id| ContactDirectoryKey { network, workspace: Some(workspace), id };
+    let source = DirectorySource {
+        source: "slack",
+        hidden: vec!["gone"],
+        local: 2,
+        contacts: vec![key("slack", "a", "1"), key("slack", "b", "1"), key("slack", "a", "1"), key("slack", "a", "gone"), key("x", "a", "2")],
+    };
+    assert_eq!(contact_order(vec![source]), [2, 1]);
+}

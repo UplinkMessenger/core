@@ -202,6 +202,7 @@ class In {
   }
 
   int u8() => _bytes[_next(1)];
+  int u16() => _data.getUint16(_next(2), Endian.little);
   bool flag() => u8() == 1;
   int i32() => _data.getInt32(_next(4), Endian.little);
   int u32() => _data.getUint32(_next(4), Endian.little);

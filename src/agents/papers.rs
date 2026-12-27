@@ -257,9 +257,12 @@ impl Revocation {
 
     /// The one `j` is, where the person signed it.
     pub fn check(j: &Json) -> Option<Self> {
+        Self::read(j).filter(Self::holds)
+    }
+
+    pub fn read(j: &Json) -> Option<Self> {
         let of = |key| Some(j.get_str(key)?.to_owned());
-        let it = Self { agent: of("a")?, person: of("p")?, key: of("k")?, at: j.get("at")?.int()?, signature: of("s")? };
-        it.holds().then_some(it)
+        Some(Self { agent: of("a")?, person: of("p")?, key: of("k")?, at: j.get("at")?.int()?, signature: of("s")? })
     }
 
     pub fn holds(&self) -> bool {

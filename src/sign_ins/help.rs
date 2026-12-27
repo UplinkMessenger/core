@@ -1,5 +1,4 @@
 //! One account's sign-in helpers and connection checks. Only the earliest of the three wakes needs a device timer.
-#![expect(clippy::too_many_arguments, reason = "sign_in_step preserves the generated named arguments used by several account adapters")]
 use super::checks::{self, Answer, Checks, Do};
 use super::switches::Switches;
 use crate::{calls, names, wire};
@@ -11,6 +10,9 @@ pub struct Help {
     pub approval: Approval,
     pub codes: Codes,
     pub checks: Checks,
+    // The system clock can lag the timer that fired (notably on a simulated device).
+    #[serde(default)]
+    floor: i64,
 }
 
 pub enum Action {
@@ -21,7 +23,7 @@ pub enum Action {
 
 impl Help {
     pub fn new(was_in: &str, in_on: &str, draws: bool, name: &str) -> Self {
-        Self { approval: Approval::new(was_in, in_on), codes: Codes::new(draws, name), checks: Checks::default() }
+        Self { approval: Approval::new(was_in, in_on), codes: Codes::new(draws, name), checks: Checks::default(), floor: 0 }
     }
 
     #[cfg(test)]
@@ -105,6 +107,11 @@ wire! {
         pub draws: bool,
         pub name: String,
     }
+    pub struct HelpComputer {
+        pub kind: String,
+        pub patience: i64,
+        pub forgotten: i64,
+    }
     pub struct HelpCode {
         pub id: String,
         pub service: String,
@@ -135,6 +142,7 @@ wire! {
         pub asking: bool,
         pub links: Vec<HelpLink>,
         pub wake: Option<i64>,
+        pub wait_ms: Option<i64>,
     }
     pub struct HelpChoice {
         pub wanted: bool,
@@ -162,6 +170,13 @@ impl From<HelpAnswer> for Answer {
 }
 
 impl Help {
+    fn time(&mut self, event: HelpEvent, clock: i64) -> i64 {
+        if event == HelpEvent::Wake && let Some(deadline) = self.wake() {
+            self.floor = deadline;
+        }
+        clock.max(self.floor)
+    }
+
     fn finish(&mut self, now: i64) -> HelpStep {
         use HelpTask as Task;
         let mut jobs = Vec::new();
@@ -205,15 +220,25 @@ impl Help {
         let shown = self.codes.shown().map(|code| HelpCode {
             id: code.id.clone(), service: code.service.clone(), code: code.code.clone(), from: code.from.clone(),
         });
+        let wake = self.wake();
         HelpStep {
             memory: serde_json::to_vec(self).unwrap_or_default(), jobs, links, shown, on: self.codes.on().map(str::to_owned),
-            asking: self.codes.asking(), wake: self.wake(),
+            asking: self.codes.asking(), wake, wait_ms: wake.map(|at| at.saturating_sub(now)),
         }
     }
 }
 
 calls! {
     now {
+        pub fn help_computer() -> HelpComputer {
+            HelpComputer {
+                kind: Codes::KIND.into(), patience: super::exchanges::PATIENCE, forgotten: super::exchanges::FORGOTTEN,
+            }
+        }
+        /// A computer accepts a code only from an authenticated device of this account.
+        pub fn help_code_from(sealed: bool, own: bool, me: Option<&str>, peer: &str, kind: &str) -> bool {
+            sealed && own && me == Some(peer) && kind == Codes::KIND
+        }
         pub fn sign_in_network(interfaces: Vec<&str>) -> bool {
             interfaces.into_iter().any(checks::is_network)
         }
@@ -239,6 +264,7 @@ calls! {
                 first.checks.online = true;
                 first
             });
+            let now = help.time(event, now);
             if let Some(tg) = telegram {
                 let asks = match tg.step.as_str() {
                     "none" => Asks::Nothing,
@@ -294,6 +320,33 @@ calls! {
 mod tests {
     use super::*;
     use crate::sign_ins::checks::Answer;
+
+    #[test]
+    fn computer_only_hears_its_own_account() {
+        let info = help_computer();
+        let kind = info.kind.as_str();
+        assert_eq!((kind, info.patience, info.forgotten), ("code-mine", 6000, 180000));
+        assert!(help_code_from(true, true, Some("a"), "a", kind));
+        assert!(!help_code_from(false, true, Some("a"), "a", kind));
+        assert!(!help_code_from(true, false, Some("a"), "a", kind));
+        assert!(!help_code_from(true, true, Some("a"), "b", kind));
+        assert!(!help_code_from(true, true, None, "b", kind));
+        assert!(!help_code_from(true, true, Some("a"), "a", "other"));
+    }
+
+    #[test]
+    fn a_timer_is_authoritative_when_the_device_clock_lags() {
+        let mut help = Help::new("", "", false, "phone");
+        help.codes.show("signal", "sgnl://linkdevice?test", 10);
+        let first = help.finish(10);
+        assert_eq!((first.wake, first.wait_ms), (Some(6010), Some(6000)));
+        let mut help: Help = serde_json::from_slice(&first.memory).unwrap();
+        let now = help.time(HelpEvent::Wake, 20);
+        help.tick(now);
+        assert!(!help.codes.asking());
+        assert_eq!(help.time(HelpEvent::CodeShow, 30), 6010);
+        assert_eq!(help.time(HelpEvent::Seen, 7000), 7000);
+    }
 
     fn healthy() -> Option<Answer> {
         Some(Answer { connected: true, answered: true, ..Answer::default() })

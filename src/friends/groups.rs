@@ -8,7 +8,7 @@
 //! name it first had, so that nothing is kept twice. Of a change to the group what goes is the group as it is then.
 use super::outside::{GroupMember, GroupRecord, NetSent, envelope, is_true, number, says, says_some, to_friend, to_friend_now};
 use super::{resend_after, texts};
-use crate::calls;
+use crate::{calls, wire};
 use crate::chats::ChatState;
 use crate::crypto::random;
 use crate::files::{hex, is_hex};
@@ -23,8 +23,73 @@ use crate::text::units;
 use crate::time::DAY;
 use std::collections::{BTreeMap, HashSet, VecDeque};
 
+wire! {
+    /// A native phone keeps who the member is and how to show them separately.
+    pub struct PhoneMember {
+        pub id: String,
+        pub key: String,
+        pub address: String,
+        pub shown: String,
+        pub name: Option<String>,
+        pub photo: Option<String>,
+        pub admin: bool,
+        pub me: bool,
+    }
+    pub struct PhoneGroup {
+        pub id: String,
+        pub name: String,
+        pub v: i64,
+        pub thread: i64,
+        pub gone: bool,
+        pub members: Vec<PhoneMember>,
+    }
+}
+
+fn phone_member(m: &Json) -> Option<PhoneMember> {
+    let address = m.maybe_str("address")?.unwrap_or_default();
+    Some(PhoneMember {
+        id: m.get_text("id")?,
+        key: m.maybe_str("key")?.unwrap_or_default(),
+        shown: m.maybe_str("shown")?.unwrap_or_else(|| address.clone()),
+        address,
+        name: m.maybe_str("name")?,
+        photo: m.maybe_str("photo")?,
+        admin: m.get("admin").and_then(Json::bool) == Some(true),
+        me: m.get("me").and_then(Json::bool) == Some(true),
+    })
+}
+
 calls! {
     now {
+        pub fn phone_group_shown(text: &str) -> Option<PhoneGroup> {
+            let j = Json::read(text)?;
+            let number = |name, fallback| match j.get(name) {
+                None | Some(Json::Null) => Some(fallback),
+                Some(value) => value.whole(),
+            };
+            let rows = match j.get("members") {
+                None | Some(Json::Null) => &[][..],
+                Some(value) => value.list()?,
+            };
+            Some(PhoneGroup {
+                id: j.get_text("id")?, name: j.maybe_str("name")?.unwrap_or_default(),
+                v: number("v", 1)?, thread: number("thread", -1)?,
+                gone: j.get("gone").and_then(Json::bool) == Some(true),
+                members: rows.iter().map(phone_member).collect::<Option<_>>()?,
+            })
+        }
+        pub fn phone_group_person(text: &str) -> Option<PhoneMember> {
+            phone_member(&Json::read(text)?)
+        }
+        pub fn phone_group_stand_in(shown: &str) -> bool {
+            shown.ends_with("@member.ghost-sms.com")
+        }
+        pub fn phone_group_admin(gone: bool, mine: Option<bool>) -> bool {
+            !gone && mine == Some(true)
+        }
+        pub fn phone_group_owed_name() -> String {
+            OWED.into()
+        }
         /// The member the native phone names in a draft or in reply to Add.
         pub fn phone_group_member(text: &str, me: Option<&str>) -> Option<GroupMember> {
             draft_member(&Json::read(text)?, me, &[])
@@ -642,4 +707,20 @@ fn differences(before: &GroupRecord, now: &GroupRecord, who: &str) -> Vec<String
         lines.push(if it.admin { format!("{who} made {name} an admin") } else { format!("{name} is no longer an admin") });
     }
     lines
+}
+
+
+#[test]
+fn phone_records_keep_the_listed_address_apart_from_its_stand_in() {
+    let old = Json::read(include_str!("../../vectors/groups_display_v1.json")).unwrap();
+    for row in old.list().unwrap() {
+        let [input, expected] = row.list().unwrap() else { panic!() };
+        let g = phone_group_shown(&input.to_string()).unwrap();
+        let admin = phone_group_admin(g.gone, g.members.iter().find(|it| it.me).map(|it| it.admin));
+        let members = g.members.into_iter().map(|m| {
+            let stand = phone_group_stand_in(&m.shown);
+            json!([m.id, m.key, m.address, m.shown, m.name, m.photo, m.me, m.admin, stand])
+        }).collect::<Vec<_>>();
+        assert_eq!(json!([g.id, g.name, g.v, g.thread, g.gone, admin, members]), *expected);
+    }
 }

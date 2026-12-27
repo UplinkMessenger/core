@@ -1,12 +1,37 @@
 //! The helper's workspace replies. The UI draws the rows and supplies localized errors.
+mod adapter;
+mod helper;
+use super::Cookie;
+use super::directory::{DirectChoice, RosterContact};
+use adapter::{
+    HelperAttempt, HelperChange, HelperDirect, HelperNotice, HelperPageResult, HelperProfile, HelperRevision, HelperSave, HelperScope, HelperSetting,
+    HelperUpdate, HelperVoiceList,
+};
+mod voice;
+use super::LinkedRefusal;
+use super::directory::DirectoryQuery;
 use super::{Account, LinkedService, flag, word};
 use crate::json::Json;
 use crate::{calls, names, wire};
+use helper::{HelperDestination, HelperOffer, HelperResult, HelperSession};
+use voice::{DiscordCall, DiscordChannel, DiscordPerson, DiscordResult, DiscordSignal};
 
 names! {
     pub enum ArchiveFault { Invalid, Repeated }
+    pub enum HelperRequest { Roles, Threads, Emoji, Voice }
+    pub enum VoiceRefresh { Change, Finish }
+    pub enum HelperTransfer { Send, Check, Unsupported, Changed, Incomplete, Done }
 }
 wire! {
+    pub struct HelperVoicePlan {
+        pub read: bool, pub again: bool,
+    }
+    pub struct HelperRole {
+        pub id: String, pub name: String,
+    }
+    pub struct HelperGuard {
+        pub disposed: bool, pub session: bool, pub ready: bool, pub access: bool, pub allowed: bool,
+    }
     pub struct ThreadAccess<'a> {
         pub actions: bool,
         pub ready: bool,
@@ -66,6 +91,103 @@ wire! {
 
 calls! {
     now {
+        pub fn linked_helper_attempts(network: Option<LinkedService>, values: Vec<String>, cookies: Vec<Cookie>, passcode: Option<String>) -> Vec<HelperAttempt> {
+            adapter::attempts(network,values,cookies,passcode)
+        }
+        pub fn linked_helper_results(attempts: Vec<HelperPageResult>) -> HelperPageResult { adapter::result(attempts) }
+        pub fn linked_helper_update(previous: Option<HelperRevision>, change: HelperChange, whole: bool, count: u32, presence: bool) -> HelperUpdate {
+            adapter::update(previous,change,whole,count,presence)
+        }
+        pub fn linked_helper_scope(choose: bool, ready: bool, teams: Vec<String>, off: &str, hidden: &str) -> HelperScope {
+            adapter::scope(choose,ready,teams,off,hidden)
+        }
+        pub fn linked_helper_save(choose: bool, setting: HelperSetting, kept: &str, team: &str, on: bool) -> Option<HelperSave> {
+            adapter::set(choose,setting,kept,team,on)
+        }
+        pub fn linked_helper_contacts(rows: Vec<HelperDirect>) -> Vec<RosterContact> { rows.into_iter().map(adapter::contact).collect() }
+        pub fn linked_helper_open(input: HelperProfile) -> Option<DirectChoice> { adapter::open(input) }
+        pub fn linked_helper_opened(current: bool, refusal: Option<LinkedRefusal>, directory: bool, ready: bool, hidden: bool) -> bool {
+            current && refusal != Some(LinkedRefusal::Unsure) && (!directory || ready && !hidden)
+        }
+        pub fn linked_helper_observes(workspaces: bool, empty: bool, leaving: bool, active: bool) -> bool {
+            workspaces && !empty && !leaving && active
+        }
+        pub fn linked_helper_event(event: &str, team: Option<&str>) -> HelperNotice {
+            HelperNotice { cloned:event=="clone_wait", changed:(event=="voice_states").then(||team.unwrap_or_default().into()) }
+        }
+        pub fn linked_helper_voice(raw: &str) -> HelperVoiceList { adapter::channels(raw) }
+        pub fn linked_helper_personal(workspaces: bool, personal: Option<bool>, usual: bool) -> bool {
+            if workspaces {personal.unwrap_or(false)} else {usual}
+        }
+        pub fn linked_helper_search(query: &str) -> bool { !crate::text::units::trim(query).is_empty() }
+        pub fn linked_helper_offer(network: Option<LinkedService>) -> HelperOffer { helper::offer(network) }
+        pub fn linked_helper_session(input: HelperSession) -> HelperResult { helper::session(input) }
+        pub fn linked_helper_destination(check: HelperDestination) -> Option<LinkedRefusal> { helper::destination(check) }
+        /// An asynchronous read belongs to the same account, access epoch and still enabled scope.
+        pub fn linked_helper_current(guard: HelperGuard) -> bool {
+            !guard.disposed && guard.session && guard.ready && guard.access && guard.allowed
+        }
+        pub fn linked_helper_transfer(workspaces: bool, reply: bool, current: bool, accepted: Option<bool>) -> HelperTransfer {
+            use HelperTransfer::*;
+            match accepted {
+                Some(false) if !current => Incomplete,
+                Some(true) if !current => Done,
+                Some(_) => Send,
+                None if !workspaces && reply => Unsupported,
+                None if !current => Changed,
+                None if workspaces => Check,
+                None => Send,
+            }
+        }
+        pub fn linked_helper_self(network: Option<LinkedService>, member: Option<&str>, me: Option<&str>) -> Option<String> {
+            member.filter(|s| network == Some(LinkedService::Slack) && !s.is_empty()).or(me).map(Into::into)
+        }
+        pub fn linked_helper_page(page: Option<&str>, id: &str, ready: bool, deleted: bool) -> Option<String> {
+            super::accounts::linked_page(page.filter(|_| ready && !deleted)?, id)
+        }
+        pub fn linked_helper_request(kind: HelperRequest, team: &str) -> DirectoryQuery {
+            use HelperRequest::*;
+            let op = match kind { Roles => "mention_roles", Threads => "thread_directory", Emoji => "emoji", Voice => "voice_channels" };
+            DirectoryQuery { op: op.into(), team: Some(team.into()), args: crate::json!({"team":team}).to_string() }
+        }
+        pub fn linked_helper_archive(team: &str, actor: &str, parent: &str, private: bool, cursor: &str) -> DirectoryQuery {
+            let mut body = crate::json!({"team":team, "actor":actor, "to":parent, "private":private}).into_map();
+            if !cursor.is_empty() { body.set("cursor", cursor); }
+            DirectoryQuery { op: "archived_threads".into(), team: Some(team.into()), args: Json::Map(body).to_string() }
+        }
+        pub fn linked_helper_roles(raw: &str) -> Vec<HelperRole> {
+            let Ok(serde_json::Value::Object(roles)) = serde_json::from_str(raw) else { return vec![] };
+            roles.into_iter().filter_map(|(id, name)| Some(HelperRole { id, name: name.as_str()?.into() })).collect()
+        }
+        /// Keep just one follow-up request for any number of voice changes during a read.
+        pub fn linked_voice_refresh(event: VoiceRefresh, reading: bool, listed: bool, changed: bool) -> HelperVoicePlan {
+            match event {
+                VoiceRefresh::Change => HelperVoicePlan { read: !reading && listed, again: reading },
+                VoiceRefresh::Finish => HelperVoicePlan { read: changed, again: false },
+            }
+        }
+        pub fn linked_helper_child(team: Option<&str>, message: &str) -> String {
+            format!("guild:{}:{message}", team.unwrap_or("null"))
+        }
+        pub fn linked_helper_access(chat: &str, team: Option<&str>, lost: Vec<&str>) -> bool {
+            lost.contains(&chat) || team.is_some_and(|t| lost.contains(&t))
+        }
+        pub fn linked_helper_files(several: bool) -> String {
+            if several { "sessions.json" } else { "session.json" }.into()
+        }
+        pub fn linked_helper_channels(channels: Vec<&str>, members: Vec<bool>, all: bool) -> Vec<String> {
+            channels.into_iter().zip(members).filter(|(_, member)| all || *member).map(|(id, _)| id.to_owned()).collect()
+        }
+        pub fn discord_member(user: &str) -> String { voice::member(user) }
+        pub fn discord_user(member: &str) -> Option<String> { voice::user(member).map(Into::into) }
+        pub fn discord_call(guild: &str, channel: &str) -> DiscordCall { voice::call(guild, channel) }
+        pub fn discord_person(raw: &str) -> DiscordPerson { voice::from_json(raw) }
+        pub fn discord_channels(raw: &str) -> Vec<DiscordChannel> { voice::channels(raw) }
+        pub fn discord_full(limit: i64, users: Vec<&str>, me: &str) -> bool {
+            limit > 0 && users.len() as i64 >= limit && !users.contains(&me)
+        }
+        pub fn discord_signal(input: DiscordSignal) -> DiscordResult { voice::advance(input) }
+
         /// Hiding a server takes it off the rail. A voice channel there can still be in use.
         pub fn linked_workspace_queries(
             network: Option<LinkedService>, mentions: bool, synced: bool, hidden: bool, ready: bool,
@@ -199,11 +321,7 @@ pub(super) fn notices(account: &Account, now: i64, line: &str, fresh: bool) -> V
             notice.account = workspace.me.clone();
             notice.purge = channel.as_ref().is_none_or(|c| !c.member) || !account.is_synced(&workspace.id);
             let muted = workspace.muted && super::workspaces::holds(workspace.muted_until, now);
-            notice.allowed = !notice.purge
-                && workspace.connected
-                && !account.is_hidden(&workspace.id)
-                && !muted
-                && channel.is_some_and(|c| !c.muted);
+            notice.allowed = !notice.purge && workspace.connected && !account.is_hidden(&workspace.id) && !muted && channel.is_some_and(|c| !c.muted);
             Some(notice)
         })
         .collect()
@@ -225,7 +343,11 @@ mod tests {
         }
         for row in cases["threads"].as_array().unwrap() {
             let case = row[0].as_str().unwrap();
-            let actor = match case { "noTeam" | "guest" => "", "notMe" => "other", _ => "me" };
+            let actor = match case {
+                "noTeam" | "guest" => "",
+                "notMe" => "other",
+                _ => "me",
+            };
             let allowed = linked_thread_access(ThreadAccess {
                 actions: case != "noActions",
                 ready: case != "out",
@@ -268,5 +390,30 @@ mod tests {
         let got = linked_observed(said, true);
         assert_eq!((got[0].message.as_str(), got[0].revision.as_str()), ("7", r#"["reply","8"]"#));
         assert!(linked_observed(said, false).is_empty());
+    }
+}
+
+#[cfg(test)]
+mod helper_requests {
+    use super::*;
+    #[test]
+    fn one_follow_up_even_when_the_first_list_is_pending() {
+        let first = linked_voice_refresh(VoiceRefresh::Change, true, false, false);
+        assert!(first.again && !first.read);
+        let second = linked_voice_refresh(VoiceRefresh::Change, true, false, first.again);
+        assert!(second.again && !second.read);
+        let done = linked_voice_refresh(VoiceRefresh::Finish, false, true, second.again);
+        assert!(done.read && !done.again);
+    }
+    #[test]
+    fn requests_and_transfer_boundaries() {
+        let request = linked_helper_archive("1", "me", "guild:1:2", false, "");
+        assert_eq!(request.op, "archived_threads");
+        assert!(Json::read(&request.args).unwrap().get("cursor").is_none());
+        assert_eq!(linked_helper_transfer(true, true, false, Some(false)), HelperTransfer::Incomplete);
+        assert_eq!(linked_helper_transfer(true, true, false, Some(true)), HelperTransfer::Done);
+        assert_eq!(linked_helper_transfer(false, true, true, None), HelperTransfer::Unsupported);
+        assert!(linked_helper_access("guild:1:2", Some("1"), vec!["1"]));
+        assert_eq!(linked_helper_self(Some(LinkedService::Slack), Some("local"), Some("me")).as_deref(), Some("local"));
     }
 }

@@ -23,6 +23,15 @@ wire! {
 }
 calls! {
     now {
+        pub fn part_watched(key: &str, prefixes: Vec<&str>) -> bool {
+            prefixes.into_iter().any(|prefix| key.starts_with(prefix))
+        }
+        pub fn part_missing(prefixes: Vec<&str>) -> String {
+            if prefixes.is_empty() { "\0".into() } else { String::new() }
+        }
+        pub fn part_needs_read(account: &str) -> bool {
+            !account.is_empty()
+        }
         pub fn part_candidates(candidates: Vec<PartCandidate>, prefixes: Vec<String>, read: bool) -> String {
             let mut result = Map::default();
             for c in candidates {
@@ -560,6 +569,15 @@ fn take(part: &str, incoming: &Json, here: &Json) -> Json {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn quiet_writes_match_only_registered_prefixes() {
+        assert!(part_watched("chat_name", vec!["chat_", "rooms_"]));
+        assert!(!part_watched("other_chat_name", vec!["chat_", "rooms_"]));
+        assert_eq!(part_missing(vec![]), "\0");
+        assert_eq!(part_missing(vec!["chat_"]), "");
+        assert!(!part_needs_read(""));
+    }
     use crate::account::testing::{int, list, text};
 
     #[test]

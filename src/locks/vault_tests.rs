@@ -133,6 +133,10 @@ fn it_is_kept_byte_for_byte() {
         for step in rows(&day, "steps") {
             let op = row(step.get("op").unwrap());
             let word = |at: usize| op[at].str().unwrap().to_owned();
+            // Collection requests now reserve their ID when built, before they enter the queue.
+            if let Some(random) = step.get("random") {
+                fix(&bytes(random));
+            }
             let act = match op[0].str().unwrap() {
                 "again" => {
                     let now = me.vault().wake().unwrap();
@@ -146,7 +150,7 @@ fn it_is_kept_byte_for_byte() {
                     assert_eq!(grants, rows(&step, "grants").iter().map(|it| it.get_str("id").unwrap().to_owned()).collect::<Vec<_>>());
                     continue;
                 }
-                "collect" => Act::Collect(word(1)),
+                "collect" => collect(word(1)),
                 "save" => Act::Save(read(&op[1])),
                 "delete" => Act::Delete(word(1)),
                 "revoke" => Act::Revoke(word(1)),
@@ -161,9 +165,6 @@ fn it_is_kept_byte_for_byte() {
             // Everyone of the shares is spoken with, to see who is told.
             let friends: BTreeSet<_> = me.vault().items().grants().map(|it| it.friend).collect();
             me.vault().speak_with(friends);
-            if let Some(random) = step.get("random") {
-                fix(&bytes(random));
-            }
             let had = me.record.clone();
             let (went, _) = me.act(act, number(&step, "now"));
             assert_eq!(went, yes(&step, "went"), "{step}");
@@ -216,10 +217,10 @@ fn a_save_that_fails_shuts_it_and_never_loses_what_was_kept() {
         let [fresh, how, went, shut, files] = row(&one) else { panic!() };
         let (mut me, how) = (Device::new(ME, &[]), how.str().unwrap());
         if *fresh != true.into() {
-            assert!(me.act(Act::Collect("one".into()), NOW).0);
+            assert!(me.act(collect("one".into()), NOW).0);
         }
         let had = me.record.clone();
-        me.vault().act(Act::Collect("two".into()), NOW);
+        me.vault().act(collect("two".into()), NOW);
         let [Do::Save { slot, sealed, record }] = &me.vault().todo()[..] else { panic!() };
         me.files[usize::from(*slot)] = Some(sealed.clone());
         let there = match how {
@@ -449,7 +450,7 @@ fn a_share_for_once_is_spent_before_it_is_answered() {
 fn a_friend_who_asks_over_and_over_waits_once() {
     let (mut me, mut maya, _) = two(false);
     let get = maya.sent.pop().unwrap().1;
-    me.vault().act(Act::Collect("home".into()), NOW);
+    me.vault().act(collect("home".into()), NOW);
     (0..50).for_each(|_| me.vault().heard(MAYA, &get, NOW));
     assert!(me.sent.is_empty(), "what was begun is kept first");
     me.work(NOW);
@@ -460,7 +461,7 @@ fn a_friend_who_asks_over_and_over_waits_once() {
 fn whoever_shares_the_collection_an_item_leaves_is_told() {
     let mut me = Device::new(ME, &[MAYA, BEN]);
     for name in ["home", "work"] {
-        assert!(me.act(Act::Collect(name.into()), NOW).0);
+        assert!(me.act(collect(name.into()), NOW).0);
     }
     let of: Vec<_> = me.vault().items().collections().map(|(id, _)| id.to_owned()).collect();
     let (id, other) = (new_id(), new_id());
@@ -542,9 +543,9 @@ fn it_shuts_when_nobody_touches_it() {
 #[test]
 fn what_waits_is_done_in_its_turn_or_not_at_all() {
     let mut me = Device::new(ME, &[]);
-    let first = me.vault().act(Act::Collect("one".into()), NOW);
-    let second = me.vault().act(Act::Collect("one".into()), NOW);
-    let third = me.vault().act(Act::Collect("two".into()), NOW);
+    let first = me.vault().act(collect("one".into()), NOW);
+    let second = me.vault().act(collect("one".into()), NOW);
+    let third = me.vault().act(collect("two".into()), NOW);
     assert_eq!(me.vault().todo().len(), 1, "one is written at a time");
     me.vault().shut(Why::Left);
     me.work(NOW);
@@ -552,7 +553,7 @@ fn what_waits_is_done_in_its_turn_or_not_at_all() {
     // What was being written is finished, and nothing goes on from it; a first one whose key was not taken is cleared away.
     me.vault().saved(Saved { went: false, there: Some(None) }, NOW);
     assert!(matches!(me.vault().todo()[..], [Do::Delete(0)]));
-    let after = me.vault().act(Act::Collect("three".into()), NOW);
+    let after = me.vault().act(collect("three".into()), NOW);
     me.done.clear();
     me.work(NOW);
     assert_eq!(me.done, [(after, false, None)]);
@@ -561,7 +562,7 @@ fn what_waits_is_done_in_its_turn_or_not_at_all() {
 #[test]
 fn a_collection_holds_twelve_and_a_vault_eight_mebibytes() {
     let mut me = Device::new(ME, &[]);
-    assert!(me.act(Act::Collect("home".into()), NOW).0);
+    assert!(me.act(collect("home".into()), NOW).0);
     let home = me.vault().items().collections().next().unwrap().0.to_owned();
     let ids: Vec<_> = (0..13).map(|_| new_id()).collect();
     for (at, id) in ids.iter().enumerate() {
@@ -582,7 +583,7 @@ fn a_collection_holds_twelve_and_a_vault_eight_mebibytes() {
         me.files[usize::from(slot)] = Some(file);
         assert_eq!(me.open(NOW), opens);
         if opens {
-            assert_eq!(me.act(Act::Collect("one more".into()), NOW).0, fits);
+            assert_eq!(me.act(collect("one more".into()), NOW).0, fits);
             assert_eq!(me.shut, (!fits).then_some(Why::NotKept));
         }
     }
@@ -593,7 +594,7 @@ fn what_a_later_version_keeps_stays() {
     let text = r#"{"items":{},"later":[1,"ü"],"folders":{"a":"b"},"grants":{"g":{"id":"g","later":true}}}"#;
     let mut items = Items::read(text.as_bytes()).unwrap();
     assert_eq!(items.text().as_str(), text);
-    assert!(items.act(Act::Collect("c".into()), ME, NOW).is_some());
+    assert!(items.act(collect("c".into()), ME, NOW).is_some());
     assert!(items.text().contains(r#""later":[1,"ü"]"#) && items.text().contains(r#""later":true"#));
     for text in ["", "[]", "{}", r#"{"items":{},"folders":{}}"#, r#"{"items":[],"folders":{},"grants":{}}"#] {
         assert!(Items::read(text.as_bytes()).is_none(), "{text}");
@@ -698,4 +699,61 @@ fn the_list_shows_only_items_whose_slot_and_record_were_kept() {
     device.turn(|core| vault_saved(core, false, false, None));
     assert!(vault_items(&device.core, true).unwrap().is_empty());
     assert!(device.kept.is_empty());
+}
+
+fn collect(name: String) -> Act {
+    Act::Collect { id: super::items::new_id(), name }
+}
+
+#[test]
+fn queued_collections_use_their_own_reserved_id() {
+    use super::outside::{vault_available, vault_collect, vault_items, vault_open, vault_saved};
+    use crate::running::QUESTIONS;
+    use crate::wire::{In, Take};
+
+    assert!(!vault_available(ME, true));
+    assert!(!vault_available("broken", false));
+    let mut device = crate::running::tests::Device::new([]);
+    device.now = NOW;
+    assert!(device.turn(|core| vault_open(core, ME, None, None)));
+    let first = device.turn(|core| vault_collect(core, "one"));
+    let second = device.turn(|core| vault_collect(core, "two"));
+    assert_ne!(first.number, second.number);
+    assert_ne!(first.id, second.id);
+    for (folder, name) in [(first, "one"), (second, "two")] {
+        let write = device.asked.iter().rev().find(|q| QUESTIONS[q.question as usize].name == "vault_write").unwrap();
+        let mut data = In::new(&write.given);
+        u8::take(&mut data).unwrap();
+        <&[u8]>::take(&mut data).unwrap();
+        let record = String::take(&mut data).unwrap();
+        device.turn(|core| vault_saved(core, true, true, Some(&record)));
+        let view = Json::read(&vault_items(&device.core, true).unwrap()).unwrap();
+        assert_eq!(view.get("folders").unwrap().get_str(&folder.id), Some(name));
+    }
+}
+
+#[test]
+fn vault_transport_requires_the_native_network_a_protected_packet_and_a_verified_peer() {
+    use super::outside::{vault_device, vault_packet, vault_peer};
+    let trace = Json::read(include_str!("../../vectors/host_gates_v1.json")).unwrap();
+    for case in row(trace.get("devices").unwrap()) {
+        let [web, network, answer] = row(case) else { panic!() };
+        assert_eq!(Some(vault_device(web.bool().unwrap(), network.bool().unwrap())), answer.bool(), "{case}");
+    }
+    for case in row(trace.get("packets").unwrap()) {
+        let [kind, sealed, key, verified, answer] = row(case) else { panic!() };
+        let accept = vault_packet(kind.str().unwrap(), sealed.bool().unwrap(), key.bool().unwrap()) && verified.bool().unwrap();
+        assert_eq!(Some(accept), answer.bool(), "{case}");
+    }
+    for case in row(trace.get("peers").unwrap()) {
+        let [active, trusted, key, answer] = row(case) else { panic!() };
+        let accept = vault_peer(active.bool().unwrap(), trusted.bool().unwrap(), key.bool().unwrap());
+        assert_eq!(Some(accept), answer.bool(), "{case}");
+    }
+}
+
+#[test]
+fn vault_activity_focus_and_clipboard_delays_match_the_screen() {
+    let timers = super::outside::vault_timings();
+    assert_eq!((timers.activity, timers.focus, timers.clipboard), (1_000, 5_000, 30_000));
 }

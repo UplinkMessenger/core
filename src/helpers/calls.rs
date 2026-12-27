@@ -1,6 +1,13 @@
 //! What a person does with a whole account: signing in, each network in its own way, and the people, groups and lists that
 //! only some networks have. What came of something with a number is told by [`linked_did`](crate::running::linked_did);
 //! how a sign-in goes is in the account's own feed.
+mod host;
+use host::{PhoneLink, SignalSource};
+use super::LinkedSigning;
+use host::{MatrixRedirect, MatrixCallback, MatrixDirect, MatrixDestination};
+use host::{TdSettings, TdInput, TdView, TdChoice, TdApproval, TdAnswer, TdFailure, TdDelivery, TdMark, TdPresence, TdChanges, TdFace};
+use crate::sign_ins::help::HelpChoice;
+use super::telegram::LinkedSeen;
 use super::matrix::Matrix;
 use super::telegram::Telegram;
 use super::{Helper, Spoken, kept};
@@ -11,6 +18,43 @@ use crate::running::Core;
 
 calls! {
     now {
+        pub fn matrix_redirect(port: u32) -> MatrixRedirect { host::redirect(port) }
+        pub fn matrix_callback(expected: &str, path: &str, token: Option<&str>) -> MatrixCallback { host::callback(expected, path, token) }
+        pub fn matrix_destination(input: MatrixDirect) -> MatrixDestination { host::direct(input) }
+        pub fn matrix_credentials(state: &str) -> bool { matches!(state, "signedOut" | "signingIn") }
+        pub fn matrix_wait_done(link: Option<&str>) -> bool { link.is_none_or(|s| !s.is_empty()) }
+        pub fn matrix_sender(name: &str, from: &str) -> String { if name.is_empty() { from } else { name }.into() }
+        pub fn matrix_attachment(invite: bool, file: bool) -> bool { !invite && file }
+        pub fn td_settings() -> TdSettings { host::settings() }
+        pub fn td_configured(api_id: i64, has_hash: bool) -> bool { api_id != 0 && has_hash }
+        pub fn td_view(input: TdInput) -> TdView { host::view(input) }
+        pub fn td_choice(input: TdChoice) -> HelpChoice { host::choice(input) }
+        pub fn td_approval(sealed: bool, own: bool, me: Option<&str>, peer: &str, kind: &str, hello: &str) -> TdApproval {
+            host::approval(sealed, own, me, peer, kind, hello)
+        }
+        pub fn td_answer(raw: &str, ready: bool, account: Option<&str>) -> TdAnswer { host::answer(raw, ready, account) }
+        pub fn td_failure(words: Option<&str>) -> TdFailure { host::failure(words) }
+        pub fn td_delivery(raw: &str) -> Option<TdDelivery> { host::delivery(raw) }
+        pub fn td_sender(from: &str) -> String { if from.starts_with('-') { "" } else { from }.into() }
+        pub fn td_mark(path: &str, folder: &str, resolved: Option<&str>, marked: bool) -> TdMark {
+            host::mark(path, folder, resolved, marked)
+        }
+        pub fn td_key(number: &str) -> String { host::key(number) }
+        pub fn td_presence(it: LinkedSeen, now: i64) -> TdPresence { host::presence(&it, now) }
+        pub fn td_changes(faces: Vec<TdFace>, files: Vec<&str>, seen: Vec<LinkedSeen>, old: Vec<Option<LinkedSeen>>, whole: bool, now: i64) -> TdChanges {
+            host::changes(faces, files, &seen, &old, whole, now)
+        }
+        pub fn td_face(missing: bool, active: bool, known: bool, asked: bool) -> bool { missing && active && known && !asked }
+        pub fn td_lookup(query: &str) -> bool {
+            let text = crate::text::units::trim(query);
+            if text.starts_with('+') { crate::linked::lists::linked_lookup_number(query).is_some() }
+            else { crate::linked::lists::linked_accepts_lookup(text.strip_prefix('@').unwrap_or(text)) }
+        }
+        pub fn phone_link(state: &str, signing: Option<LinkedSigning>, failed: bool) -> PhoneLink {
+            host::phone(state, signing, failed)
+        }
+        pub fn whatsapp_portable(jid: Option<&str>) -> Option<String> { host::portable(jid) }
+        pub fn signal_sources(dir: &str) -> Vec<SignalSource> { host::signal_sources(dir) }
         pub fn signal_can_find(query: &str) -> bool {
             <super::signal::Signal as super::phone::Phone>::sought(query).is_some()
         }

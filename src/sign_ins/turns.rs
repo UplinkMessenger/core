@@ -8,6 +8,7 @@ use super::switches::{self, Here, Switches};
 use crate::account::copies::{self, Found, Over};
 use crate::account::{KeptNot, Thing};
 use crate::json::Json;
+use crate::linked::Cookie;
 use crate::running::{
     Core, Engine, account_said, network_sign_in, network_start, networks_here, pack_fetch, passcode_ask, phone_ask, plugin_turn, switches_here,
 };
@@ -15,6 +16,15 @@ use crate::{calls, wire};
 use std::mem::take;
 
 wire! {
+    /// The host's view of a session. The persisted record is always read and written by SignIn.
+    pub struct SessionPacket {
+        pub cookies: Vec<Cookie>,
+        pub at: i64,
+        pub agent: String,
+        pub site: String,
+        pub others: Vec<String>,
+    }
+
     /// How the plugins stand on this device.
     pub struct SwitchesHere {
         /// The account signed in to; empty for none.
@@ -214,12 +224,34 @@ fn written(went: Result<(), KeptNot>) -> Result<(), No> {
 
 calls! {
     now {
+        pub fn sign_in_unpack(text: &str) -> Option<SessionPacket> {
+            let sign = SignIn::read(&Json::read(text)?)?;
+            Some(SessionPacket {
+                cookies: sign.cookies.into_iter().map(|(name, value)| Cookie { name, value }).collect(),
+                at: sign.at, agent: sign.agent, site: sign.site,
+                others: sign.others.iter().map(|one| Json::from(one.json(None)).to_string()).collect(),
+            })
+        }
+        pub fn sign_in_pack(packet: SessionPacket, from: Option<&str>) -> String {
+            let sign = SignIn {
+                cookies: packet.cookies.into_iter().map(|c| (c.name, c.value)).collect(),
+                at: packet.at, agent: packet.agent, site: packet.site,
+                others: packet.others.iter().filter_map(|text| SignIn::read(&Json::read(text)?)).collect(),
+            };
+            Json::from(sign.json(from)).to_string()
+        }
+
         pub fn sign_in_switch(value: &str, by: &str) -> NetworkOff {
             match (value, by) {
                 ("off", "hand") => NetworkOff::ByHand,
                 ("off", _) => NetworkOff::Settled,
                 _ => NetworkOff::No,
             }
+        }
+        /// Recheck at dispatch and after enabling. A different sign-in may have
+        /// already brought up the helper before the device handles SwitchOn.
+        pub fn network_start_wait(state: NetworkState) -> Option<i64> {
+            network_listener_wait(state == NetworkState::Unavailable)
         }
         /// The host can release its startup listener when the sign-in stops waiting.
         pub fn network_listener_wait(unavailable: bool) -> Option<i64> {
@@ -370,7 +402,27 @@ mod link_tests {
         use NetworkOff::*;
         assert_eq!(switches, [[No; 3], [No; 3], [Settled, ByHand, Settled]]);
         assert_eq!(super::super::every(false), 120_000);
+        assert_eq!(network_start_wait(NetworkState::Unavailable), Some(10_000));
+        for state in [NetworkState::Ready, NetworkState::SigningIn, NetworkState::SignedOut] {
+            assert!(network_start_wait(state).is_none());
+        }
         assert_eq!(network_listener_wait(true), Some(10_000));
         assert_eq!(network_listener_wait(false), None);
+    }
+}
+
+#[cfg(test)]
+mod packet_tests {
+    use super::*;
+
+    #[test]
+    fn reads_legacy_sessions_and_writes_origin_only_on_the_primary_record() {
+        let raw = r#"{"cookies":{"a":"b"},"at":1,"others":[null,{"cookies":{"w":"z"},"site":"work"}]}"#;
+        let packet = sign_in_unpack(raw).unwrap();
+        assert_eq!(packet.others.len(), 1);
+        let output = sign_in_pack(packet, Some("Mac"));
+        assert_eq!(output, r#"{"cookies":{"a":"b"},"at":1,"from":"Mac","others":[{"cookies":{"w":"z"},"site":"work"}]}"#);
+        assert!(sign_in_unpack(r#"{"cookies":{}}"#).is_none());
+        assert!(sign_in_unpack(r#"{"gone":42}"#).is_none());
     }
 }

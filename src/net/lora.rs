@@ -4,11 +4,14 @@ use crate::crypto::random;
 use crate::files::hex;
 use crate::packets::{Name, packet::Packet};
 use crate::running::{self, Core};
+use crate::relays::link::LinkPhase;
 use crate::time::{MINUTE, SECOND};
 use crate::{calls, names, wire};
 use std::collections::VecDeque;
 
 const ROUTE: &str = "lora";
+pub(super) const PACKET: usize = 200;
+pub(super) const PARTS: usize = 6;
 const STATE: &str = "lora: board";
 const LOOK: &str = "lora: friends";
 const EVERYONE: u32 = u32::MAX;
@@ -37,7 +40,13 @@ wire! {
         pub peer: String,
         pub node: u32,
     }
+    pub struct RadioLimits {
+        pub packet: u32,
+        pub parts: u32,
+        pub live: bool,
+    }
     pub struct RadioNow {
+        pub phase: LinkPhase,
         pub state: RadioState,
         pub mine: Option<u32>,
         pub heard: Vec<RadioNode>,
@@ -46,6 +55,12 @@ wire! {
 
 calls! {
     now {
+        pub fn radio_limits() -> RadioLimits {
+            RadioLimits { packet: PACKET as u32, parts: PARTS as u32, live: false }
+        }
+        pub fn radio_reaches(up: bool, keyed: bool) -> bool {
+            up && keyed
+        }
         /// A USB board never replaces a chosen board elsewhere.
         pub fn radio_plug(kept: &str, has_route: bool, up: bool) -> RadioPlug {
             if !matches!(kept, "" | "usb") {
@@ -96,7 +111,13 @@ calls! {
         pub fn lora_now(core: &Core) -> RadioNow {
             let radio = &core.net.lora;
             let heard = radio.heard.iter().map(|(id, node)| RadioNode { peer: hex(id), node: *node }).collect();
-            RadioNow { state: radio.state, mine: radio.mine, heard }
+            let phase = match radio.state {
+                RadioState::Off => LinkPhase::Off,
+                RadioState::Connecting => LinkPhase::Connecting,
+                RadioState::Up => LinkPhase::Up,
+                _ => LinkPhase::Down,
+            };
+            RadioNow { state: radio.state, phase, mine: radio.mine, heard }
         }
     }
 }

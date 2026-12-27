@@ -4,16 +4,63 @@
 use super::friend::{ASKED, BLOCKED, CONTESTED, Friend, INVITED, YES};
 use super::introductions::{IntroRole, IntroRow};
 use super::list::{self, Gone};
+use super::{No, WalletSaid};
 use crate::account::profile::links::Link;
 use crate::files::hex;
 use crate::json::{Json, Map};
 use crate::running::{Core, Kept};
 use crate::signed::{is_username, tidy_username};
 use crate::text::units;
-use crate::{calls, json, wire};
+use crate::{calls, json, names, wire};
 use std::collections::{BTreeMap, HashSet};
 
+names! {
+    pub enum BuddySaveState { Idle, Waiting, Writing, Again }
+    pub enum BuddySaveEvent { Changed, Begin, Finish }
+    pub enum BuddyCommand {
+        List, Introductions, Lookup, Add, Accept, Decline, Remove, Block, Unblock, Share, Activity, Unknown,
+    }
+    pub enum BuddyFound { Nobody, You, Someone, Elsewhere }
+    pub enum BuddyIntroAction { Ask, Offer, Accept, Close }
+}
 wire! {
+    pub struct BuddyIdentities {
+        pub first: Vec<u32>,
+        pub blocked: Vec<String>,
+    }
+    pub struct BuddySaveStep {
+        pub state: BuddySaveState,
+        pub schedule: bool,
+    }
+    pub struct BuddyIntroCommand {
+        pub action: BuddyIntroAction,
+        pub id: String,
+        pub question: String,
+        pub friends: Vec<String>,
+        pub candidate: String,
+        pub note: String,
+    }
+    pub struct BuddyCall {
+        pub command: BuddyCommand,
+        pub id: String,
+        pub username: String,
+        pub key: String,
+        pub prefix: Option<String>,
+        pub activity: String,
+        pub stamp: Option<String>,
+        pub introductions: bool,
+    }
+    pub struct BuddyReply {
+        pub cards: Option<Vec<BuddyCard>>,
+        pub snapshot: Option<String>,
+        pub changed: bool,
+        pub buddy: Option<BuddyCard>,
+        pub stamp: Option<String>,
+        pub found: BuddyFound,
+        pub activity: Option<String>,
+        pub introductions: Option<String>,
+    }
+
     pub struct BuddyCard {
         pub username: String,
         pub id: String,
@@ -39,6 +86,7 @@ wire! {
         pub state: String,
         pub at: i64,
         pub beyond: bool,
+        pub was: Vec<String>,
     }
     pub struct BuddyName {
         pub username: String,
@@ -56,6 +104,8 @@ wire! {
         pub shown: Vec<u32>,
         pub rooms: Vec<u32>,
         pub names: Vec<BuddyName>,
+        pub blocked_addresses: Vec<String>,
+        pub formerly: Vec<String>,
     }
     pub struct PairedIntroductions {
         pub owner: String,
@@ -233,6 +283,191 @@ fn desktop_due(core: &mut Core) {
 
 calls! {
     now {
+        /// Only one write may run and one may wait. A waiting write takes the
+        /// latest snapshot when the key store becomes available, even on failure.
+        pub fn buddy_save_step(state: BuddySaveState, event: BuddySaveEvent) -> BuddySaveStep {
+            use BuddySaveEvent::*;
+            use BuddySaveState::*;
+            let (state, schedule) = match (state, event) {
+                (Idle, Changed) => (Waiting, true),
+                (Writing, Changed) => (Again, true),
+                (Waiting, Begin) => (Writing, false),
+                (Writing, Finish) => (Idle, false),
+                (Again, Finish) => (Waiting, false),
+                _ => (state, false),
+            };
+            BuddySaveStep { state, schedule }
+        }
+        pub fn buddy_waiting(requests: u32, items: Vec<IntroRow>) -> u32 {
+            requests + items.iter().filter(|item| {
+                super::choices::introduction_waits(item.role, !item.note.is_empty(), item.approved, item.connected)
+            }).count() as u32
+        }
+        pub fn buddy_intros_open(open: bool, mine: &str, current: &str) -> bool {
+            open && mine == current
+        }
+        /// A successful introduction leads to a chat only while the agreed
+        /// username still leads to the same accepted account.
+        pub fn buddy_intro_peer(id: &str, items: Vec<IntroRow>, standing: Vec<Kept>) -> Option<String> {
+            let item = items.into_iter().find(|it| it.id == id)?;
+            let name = tidy_username(&item.username);
+            (!item.peer.is_empty() && standing.iter().any(|s| s.name == name && s.value == item.peer)).then_some(item.peer)
+        }
+        pub fn buddy_intro_request(owner: Option<&str>, mine: &str, command: BuddyIntroCommand) -> String {
+            use BuddyIntroAction::*;
+            let action = match command.action {
+                Ask => "ask",
+                Offer => "offer",
+                Accept => "accept",
+                Close => "close",
+            };
+            let mut data = json!({"action":action, "owner":owner, "mine":mine}).into_map();
+            match command.action {
+                Ask => {
+                    data.set("q", units::trim(&command.question));
+                    data.set("ids", super::introductions::recipients(command.friends));
+                }
+                Offer => {
+                    data.set("id", command.id);
+                    data.set("candidate", command.candidate);
+                    data.set("note", command.note);
+                }
+                Accept | Close => data.set("id", command.id),
+            }
+            Json::Map(data).to_string()
+        }
+        pub fn buddy_kept_names(owner: Option<&str>) -> Vec<String> {
+            let mut keys = ["buddies_gone", "me_untold", "name_watch", "friend_devices"].map(String::from).to_vec();
+            if let Some(id) = owner {
+                keys.extend(["vouches", "introductions", "buddies_wallet", "buddies_home_told2"].map(|key| format!("{key}:{id}")));
+            }
+            keys
+        }
+        pub fn buddy_wallet(wallet: Option<WalletSaid>, chain: i64) -> Option<String> {
+            wallet.filter(|w| w.chain == chain).map(|w| w.address)
+        }
+        pub fn buddy_found(no: Option<No>) -> Option<BuddyFound> {
+            Some(match no {
+                None => BuddyFound::Someone,
+                Some(No::You) => BuddyFound::You,
+                Some(No::Elsewhere) => BuddyFound::Elsewhere,
+                Some(No::Trouble) => return None,
+                _ => BuddyFound::Nobody,
+            })
+        }
+        /// Requests sent by a paired computer use the original short field names.
+        pub fn buddy_phone_request(
+            command: BuddyCommand, id: Option<&str>, username: Option<&str>, key: Option<&str>, extra: Option<&str>, stamp: Option<&str>,
+        ) -> String {
+            use BuddyCommand::*;
+            let id = id.unwrap_or_default();
+            let u = username.unwrap_or_default();
+            let extra = extra.and_then(Json::read);
+            match command {
+                List => json!({"op":"list"}).and("have",stamp),
+                Introductions => {
+                    let mut request = json!({"op":"introductions"}).into_map();
+                    request.0.extend(extra.unwrap_or_default().into_map().0);
+                    Json::Map(request)
+                }
+                Lookup => json!({"op":"lookup","u":u}),
+                Add => json!({"op":"add","u":u}).and("kp",key),
+                Accept => json!({"op":"accept","id":id}),
+                Decline => json!({"op":"decline","id":id}),
+                Remove => json!({"op":"remove","id":id}),
+                Block => json!({"op":"block","id":id,"u":u,"k":key.unwrap_or_default()}),
+                Unblock => json!({"op":"unblock","id":id}),
+                Share => json!({"op":"share"}),
+                Activity => json!({"op":"ga","ga":extra}),
+                Unknown => Json::default(),
+            }.to_string()
+        }
+        /// A remote introduction must still be for this account and username.
+        pub fn buddy_intro_command(request: &str, owner: Option<&str>, mine: &str, available: bool) -> Option<BuddyIntroCommand> {
+            let j = Json::read(request)?;
+            let right = match j.get("owner") {
+                None | Some(Json::Null) => owner.is_none(),
+                Some(value) => owner.is_some() && owner == value.str(),
+            };
+            if !available || !right || j.get_str("mine") != Some(mine) { return None; }
+            use BuddyIntroAction::*;
+            let id = j.get_text("id");
+            let action = match j.get_str("action")? {
+                "ask" if j.get_str("q").is_some() && j.get("ids")?.list().is_some() => Ask,
+                "offer" if id.is_some() && j.get_str("candidate").is_some() && j.get_str("note").is_some() => Offer,
+                "accept" if id.is_some() => Accept,
+                "close" if id.is_some() => Close,
+                _ => return None,
+            };
+            Some(BuddyIntroCommand {
+                action, id: id.unwrap_or_default(), candidate: text(&j, "candidate"), note: text(&j, "note"),
+                question: text(&j, "q"),
+                friends: j.get("ids").and_then(Json::list).unwrap_or_default().iter().filter_map(Json::str).map(str::to_owned).collect(),
+            })
+        }
+        pub fn buddy_phone_read(request: &str) -> BuddyCall {
+            use BuddyCommand::*;
+            let j = Json::read(request).unwrap_or_default();
+            let command = match j.get_str("op") {
+                Some("list") => List,
+                Some("introductions") => Introductions,
+                Some("lookup") => Lookup,
+                Some("add") => Add,
+                Some("accept") => Accept,
+                Some("decline") => Decline,
+                Some("remove") => Remove,
+                Some("block") => Block,
+                Some("unblock") => Unblock,
+                Some("share") => Share,
+                Some("ga") => Activity,
+                _ => Unknown,
+            };
+            let id = if command != Block && j.get("id").is_none_or(Json::is_null) { "null".into() } else { text(&j, "id") };
+            BuddyCall {
+                command, id, username: text(&j, "u"), key: text(&j, "k"), prefix: j.get_text("kp"),
+                activity: j.get("ga").unwrap_or(&Json::Null).to_string(), stamp: j.get_text("have"),
+                introductions: matches!(command, List | Introductions),
+            }
+        }
+        /// Lists can be stamped. A lookup or an accepted friend returns only the
+        /// requested result and the list, never the phone's activity or introductions.
+        pub fn buddy_phone_answer(
+            request: BuddyCall, cards: Vec<BuddyCard>, found: Option<&str>, buddy: Option<BuddyCard>, activity: &str, introductions: &str,
+        ) -> String {
+            use BuddyCommand::*;
+            let list = cards.into_iter().map(|b| b.write(false)).collect::<Vec<_>>();
+            let intro = matches!(request.command, List | Introductions).then(|| Json::read(introductions).unwrap_or_default());
+            let answer = match request.command {
+                Lookup => json!({"found":found,"list":list}),
+                Add | Accept => json!({"buddy":buddy.map(|it| it.write(false)),"list":list}),
+                _ => json!({"list":list,"ga":Json::read(activity)}).and("introductions", intro),
+            }.to_string();
+            if request.command == List {
+                crate::pair::texts::pair_stamped(request.stamp.as_deref(), &answer).unwrap_or(answer)
+            } else {
+                answer
+            }
+        }
+        pub fn buddy_desktop_read(answer: &str, previous: Option<&str>) -> BuddyReply {
+            let j = Json::read(answer).unwrap_or_default();
+            let list = j.get("list").filter(|it| it.list().is_some());
+            let snapshot = list.map(ToString::to_string);
+            let changed = snapshot.is_some() && snapshot.as_deref() != previous;
+            let found = match j.get_str("found") {
+                Some("someone") => BuddyFound::Someone,
+                Some("you") => BuddyFound::You,
+                Some("elsewhere") => BuddyFound::Elsewhere,
+                _ => BuddyFound::Nobody,
+            };
+            BuddyReply {
+                cards: list.and_then(Json::list).map(|all| all.iter().filter_map(BuddyCard::read).collect()),
+                snapshot, changed, found,
+                buddy: j.get("buddy").and_then(BuddyCard::read),
+                stamp: j.get_text("stamp"),
+                activity: j.get("ga").filter(|it| it.map().is_some()).map(ToString::to_string),
+                introductions: j.get("introductions").map(ToString::to_string),
+            }
+        }
         pub fn buddy_card(text: &str) -> Option<BuddyCard> {
             BuddyCard::read(&Json::read(text)?)
         }
@@ -344,7 +579,24 @@ calls! {
                 at.blocked_address = at.blocked.is_some() && at.address.is_none();
             }
             let rooms = shown.iter().copied().filter(|&i| !all[i as usize].beyond).collect();
-            BuddyIndex { friends, invited, asked, blocked, contested, shown, rooms, names: names.into_values().collect() }
+            let blocked_addresses = blocked.iter().filter_map(|&i| {
+                let name = &all[i as usize].username;
+                names.get(&name.to_lowercase()).filter(|it| it.blocked_address).map(|_| format!("@{name}"))
+            }).collect();
+            let formerly = all.into_iter().flat_map(|b| b.was).collect();
+            BuddyIndex { friends, invited, asked, blocked, contested, shown, rooms, names: names.into_values().collect(), blocked_addresses, formerly }
+        }
+        /// A duplicate identity keeps the first row's block status.
+        pub fn buddy_identities(people: Vec<Kept>) -> BuddyIdentities {
+            let first = buddy_id_indices(people.iter().map(|it| it.name.as_str()).collect());
+            let blocked = first.iter().map(|&i| &people[i as usize]).filter(|p| p.value == BLOCKED).map(|p| p.name.clone()).collect();
+            BuddyIdentities { first, blocked }
+        }
+        pub fn buddy_checked(check: &str) -> bool {
+            check == super::friend::THEIRS
+        }
+        pub fn buddy_apart(beyond: bool, talks: bool) -> bool {
+            beyond && talks
         }
         pub fn buddy_id_indices(ids: Vec<&str>) -> Vec<u32> {
             let mut seen = HashSet::new();
@@ -381,6 +633,15 @@ calls! {
     }
     turn {
         /// Start once the initial list has arrived. Stop when the paired view closes.
+        /// Device changes affect directory lookup sharing. An unchanged share
+        /// must not republish this profile on every contact lookup.
+        pub fn buddy_profile_devices(core: &mut Core, index: u32, count: u32) {
+            let share = Some((index, count));
+            if core.people.profile_devices != share {
+                core.people.profile_devices = share;
+                crate::me::profile_devices(core, index, count);
+            }
+        }
         pub fn desktop_friends_poll(core: &mut Core, open: bool) {
             if open {
                 core.later(POLL, POLL_EVERY, desktop_due);
@@ -406,6 +667,129 @@ mod tests {
     /// Recorded with Flutter before switching the paired desktop and the phone record adapters.
     fn before() -> Json {
         Json::read(include_str!("../../vectors/people_desktop_v1.json")).unwrap()
+    }
+
+    /// Standalone host callbacks and delayed key-store writes, captured before the move.
+    fn updates() -> Json {
+        Json::read(include_str!("../../vectors/people_updates_v1.json")).unwrap()
+    }
+
+    #[test]
+    fn a_block_belongs_to_the_first_record_and_a_check_to_its_request() {
+        let cases: serde_json::Value = serde_json::from_str(include_str!("../../vectors/net_handles_v1.json")).unwrap();
+        for row in cases["flags"].as_array().unwrap() {
+            let person = |state: &str| Kept { name: "maya".into(), value: state.into() };
+            let ids = buddy_identities(vec![person(row[0].as_str().unwrap()), person(BLOCKED)]);
+            assert_eq!(ids.first, [0]);
+            assert_eq!(!ids.blocked.is_empty(), row[4]);
+            assert_eq!(buddy_checked(row[1].as_str().unwrap()), row[5]);
+            assert_eq!(buddy_apart(row[2].as_bool().unwrap(), row[3].as_bool().unwrap()), row[6]);
+        }
+    }
+
+    #[test]
+    fn profile_changes_and_images_are_not_announced_twice() {
+        use crate::people::outside::{MyPictures, MyProfile, ProfilePart};
+        let mut old: Option<MyProfile> = None;
+        for row in updates().get("profiles").unwrap().list().unwrap() {
+            let [u, n, index, count, p, at, changed] = row.list().unwrap() else { panic!() };
+            let picture = p.str().unwrap();
+            let pictures = (old.as_ref().and_then(|it| it.pictures.as_ref()).map(|it| it.picture.as_str()) != Some(picture))
+                .then(|| MyPictures { picture: picture.into(), sharp: String::new(), banner: String::new() });
+            let next = MyProfile {
+                username: u.str().unwrap().into(), name: n.str().unwrap().into(), bio: String::new(), status: String::new(),
+                links: "{}".into(), cosmetics: "{}".into(), own: "[]".into(), pictures,
+                parts: vec![ProfilePart { part: "words".into(), at: at.int().unwrap() }],
+                device: index.int().unwrap() as u32, devices: count.int().unwrap() as u32,
+            };
+            assert_eq!(Some(crate::people::profile_changed(&mut old, next)), changed.bool());
+            assert_eq!(old.as_ref().unwrap().pictures.as_ref().unwrap().picture, picture);
+        }
+    }
+
+    #[test]
+    fn a_slow_store_coalesces_bursts_without_losing_the_last_change() {
+        use BuddySaveEvent::*;
+        let mut state = BuddySaveState::Idle;
+        let (mut latest, mut saved) = (String::new(), Vec::new());
+        for row in updates().get("saves").unwrap().list().unwrap() {
+            let [event, queued, writes] = row.list().unwrap() else { panic!() };
+            let action = match event.str().unwrap() {
+                "start" => Begin,
+                "finish" => Finish,
+                update => { latest = update.to_owned(); Changed }
+            };
+            let step = buddy_save_step(state, action);
+            assert_eq!(Some(step.schedule), queued.bool());
+            if action == Begin && state == BuddySaveState::Waiting { saved.push(latest.clone()); }
+            state = step.state;
+            if action == Finish && state == BuddySaveState::Waiting {
+                state = buddy_save_step(state, Begin).state;
+                saved.push(latest.clone());
+            }
+            assert_eq!(Json::from(saved.clone()), *writes);
+        }
+        assert_eq!(state, BuddySaveState::Idle);
+    }
+
+    #[test]
+    fn desktop_introductions_match_the_active_name_and_current_friend() {
+        let data = updates();
+        for row in data.get("introductions").unwrap().list().unwrap() {
+            let mut command = buddy_intro_command(&row.to_string(), Some("acct"), "maya", true).unwrap();
+            if command.action == BuddyIntroAction::Ask {
+                command.question = "  hello?  ".into();
+                command.friends.insert(2, "a".into());
+            }
+            assert_eq!(buddy_intro_request(Some("acct"), "maya", command), row.to_string());
+        }
+        for row in data.get("available").unwrap().list().unwrap() {
+            let [open, current, matched, available, peer] = row.list().unwrap() else { panic!() };
+            let visible = buddy_intros_open(open.bool().unwrap(), "maya", current.str().unwrap());
+            assert_eq!(Some(visible), available.bool());
+            let intro = json!({"id":"q","at":1_i64,"role":"mutual","q":"hello?","friend":"c","name":"cee","username":"bob","match":matched.str().unwrap()});
+            let items = if visible { vec![introduction(&intro).unwrap()] } else { vec![] };
+            assert_eq!(buddy_waiting(2, items.clone()), if visible { 3 } else { 2 });
+            let standing = vec![Kept { name: "bob".into(), value: "a".into() }];
+            assert_eq!(buddy_intro_peer("q", items, standing).as_deref(), peer.str());
+        }
+    }
+
+    #[test]
+    fn paired_commands_keep_their_original_payloads_and_list_only_stamp() {
+        use BuddyCommand::*;
+        let records = Json::read(include_str!("../../vectors/people_commands_v1.json")).unwrap();
+        for row in records.list().unwrap() {
+            let [ask, log, answer] = row.list().unwrap() else { panic!() };
+            let request = buddy_phone_read(&ask.to_string());
+            let first = log.list().unwrap().first();
+            match request.command {
+                List => assert_eq!(first, Some(&json!(["stamp",request.stamp.clone()]))),
+                Lookup => assert_eq!(first, Some(&json!(["lookup",request.username.as_str()]))),
+                Block => assert_eq!(first, Some(&json!(["block",request.id.as_str(),request.username.as_str(),request.key.as_str()]))),
+                Add => assert_eq!(first, Some(&json!(["add",request.username.as_str(),request.prefix.clone()]))),
+                Activity => assert_eq!(first, Some(&json!(["ga",Json::read(&request.activity)]))),
+                Unknown => assert!(first.is_none()),
+                _ => assert_eq!(first.and_then(Json::str), ask.get_str("op")),
+            }
+            let cards = answer.get("list").unwrap().list().unwrap().iter().filter_map(BuddyCard::read).collect();
+            let buddy = answer.get("buddy").and_then(BuddyCard::read);
+            let reply = buddy_phone_answer(request.clone(), cards, answer.get_str("found"), buddy, r#"{"game":"one"}"#, r#"{"owner":"a"}"#);
+            let mut actual = Json::read(&reply).unwrap().into_map();
+            if request.command == List {
+                actual.remove("stamp");
+            }
+            assert_eq!(Json::Map(actual), *answer);
+            let read = buddy_desktop_read(&reply, None);
+            assert!(read.changed);
+            assert!(!buddy_desktop_read(&reply, read.snapshot.as_deref()).changed);
+            assert_eq!(read.cards.unwrap().len(), 1);
+            assert_eq!(read.introductions.is_some(), request.introductions);
+        }
+        let add = buddy_phone_request(Add, None, Some("sam"), Some("ab"), None, None);
+        assert_eq!(add, r#"{"op":"add","u":"sam","kp":"ab"}"#);
+        let empty = buddy_desktop_read(r#"{"same":1,"stamp":"abc"}"#, None);
+        assert!(!empty.changed && empty.cards.is_none() && empty.stamp.as_deref() == Some("abc"));
     }
 
     #[test]
@@ -459,6 +843,7 @@ mod tests {
                     state: j.get_text("s").unwrap(),
                     at: j.get("a").unwrap().int().unwrap(),
                     beyond: false,
+                    was: vec![],
                 })
                 .collect(),
         );
@@ -486,6 +871,10 @@ mod tests {
     fn paired_introductions_expose_only_the_previous_screen_fields() {
         let recorded = before();
         let [input, expected] = recorded.get("introduced").unwrap().list().unwrap() else { panic!() };
+        let ask = r#"{"owner":"owner","mine":"maya","action":"ask","q":"What?","ids":["one",12]}"#;
+        assert_eq!(buddy_intro_command(ask, Some("owner"), "maya", true).unwrap().friends, ["one"]);
+        assert!(buddy_intro_command(ask, Some("wrong"), "maya", true).is_none());
+        assert!(buddy_intro_command(ask, Some("owner"), "maya", false).is_none());
         let old = json!({"owner":"owner","mine":"maya","items":input.clone()});
         let read = buddy_introductions_read(&old.to_string()).unwrap();
         assert_eq!(buddy_introductions(&read.owner, &read.mine, read.items), expected.to_string());

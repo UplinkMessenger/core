@@ -50,8 +50,131 @@ wire! {
     }
 }
 
+wire! {
+    /// One read of the phone book, including incomplete rows a phone can return.
+    pub struct DirectoryPhone {
+        pub address: Option<String>,
+        pub name: Option<String>,
+        pub photo: Option<String>,
+        pub label: Option<String>,
+    }
+    pub struct FriendReading {
+        pub address: String,
+        pub person: Option<DirectoryPhone>,
+    }
+    pub struct DirectorySource<'a> {
+        pub source: &'a str,
+        pub hidden: Vec<&'a str>,
+        pub local: u32,
+        pub contacts: Vec<ContactDirectoryKey<'a>>,
+    }
+    pub struct ContactDirectoryKey<'a> {
+        pub network: &'a str,
+        pub workspace: Option<&'a str>,
+        pub id: &'a str,
+    }
+    pub struct ContactRequest {
+        pub query: String,
+        pub filter: String,
+        pub filters: bool,
+        pub phone: bool,
+        pub remember: bool,
+        pub networks: Vec<u32>,
+        pub delay: u32,
+        pub timeout: u32,
+    }
+}
+
+/// The phone can return a number twice under different names. Replace an identical
+/// entry in place, then use the last alias with matching digits for a friend.
+fn phone_directory(book: Vec<DirectoryPhone>, friends: Vec<FriendReading>) -> Vec<SearchPhoned> {
+    use crate::friends::friend_address_key as digits;
+    let mut places = HashMap::new();
+    let mut rows: Vec<&DirectoryPhone> = Vec::new();
+    for contact in &book {
+        let pos = places.entry((&contact.address, &contact.name)).or_insert(rows.len());
+        if *pos == rows.len() {
+            rows.push(contact);
+        } else {
+            rows[*pos] = contact;
+        }
+    }
+    let by_number: HashMap<_, _> = rows.iter().map(|row| (digits(row.address.as_deref().unwrap_or("")), *row)).collect();
+    let mut known = HashSet::new();
+    let mut out = Vec::with_capacity(friends.len() + rows.len());
+    for friend in friends {
+        let key = digits(&friend.address);
+        let found = by_number.get(&key);
+        known.insert(key);
+        let p = friend.person;
+        out.push(SearchPhoned {
+            address: p.as_ref().and_then(|v| v.address.clone()).or_else(|| found.and_then(|v| v.address.clone())).unwrap_or(friend.address),
+            name: p.as_ref().and_then(|v| v.name.clone()).or_else(|| found.and_then(|v| v.name.clone())),
+            photo: p.and_then(|v| v.photo).or_else(|| found.and_then(|v| v.photo.clone())),
+            label: found.and_then(|v| v.label.clone()),
+            is_friend: true,
+        });
+    }
+    for row in rows {
+        let Some(address) = &row.address else { continue };
+        if address.is_empty() || address.starts_with('@') || known.contains(&digits(address)) {
+            continue;
+        }
+        out.push(SearchPhoned {
+            address: address.clone(),
+            name: row.name.clone(),
+            photo: row.photo.clone(),
+            label: row.label.clone(),
+            is_friend: false,
+        });
+    }
+    out
+}
+
 calls! {
     now {
+        /// Re-evaluate a selected source when a device, permission or linked account changes.
+        pub fn contact_request(typed: &str, filter: &str, phone: bool, friends: bool, networks: Vec<&str>, typing: bool) -> ContactRequest {
+            let filters = friends || !networks.is_empty();
+            let filter = if filters && (filter == "friends" || (filter == "phone" && phone) || networks.contains(&filter)) { filter } else { "all" };
+            let query = units::trim(typed);
+            let sources = networks.iter().enumerate()
+                .filter(|(_, id)| !query.is_empty() && (filter == "all" || **id == filter))
+                .map(|(i, _)| i as u32).collect();
+            ContactRequest {
+                query: query.into(), filter: filter.into(), filters,
+                phone: phone && matches!(filter, "all" | "phone" | "friends"),
+                remember: query.is_empty(), networks: sources,
+                delay: if typing && !query.is_empty() { 180 } else { 0 }, timeout: 8_000,
+            }
+        }
+        pub fn contact_phone(book: Vec<DirectoryPhone>, friends: Vec<FriendReading>) -> Vec<SearchPhoned> {
+            phone_directory(book, friends)
+        }
+        /// Remote matches replace local contacts in place, scoped to the same workspace.
+        /// A late reply may neither unhide someone nor claim to be another network.
+        pub fn contact_order(sources: Vec<DirectorySource>) -> Vec<u32> {
+            let mut order = vec![];
+            let mut base = 0;
+            for source in sources {
+                let mut positions = HashMap::new();
+                let hidden: HashSet<_> = source.hidden.into_iter().collect();
+                for (i, c) in source.contacts.iter().enumerate() {
+                    if i >= source.local as usize && (c.network != source.source || c.id.is_empty() || hidden.contains(c.id)) {
+                        continue;
+                    }
+                    let pos = positions.entry((c.network, c.workspace, c.id)).or_insert(order.len());
+                    let index = base + i as u32;
+                    if *pos == order.len() {
+                        order.push(index);
+                    } else {
+                        order[*pos] = index;
+                    }
+                }
+                base += source.contacts.len() as u32;
+            }
+            order
+        }
         /// The contacts as their page lists them, each person once and friends first. `friends` are those by username, who
         /// are added where nobody listed has theirs. `on_phone` are the numbers the phone itself found for what was typed.
         /// `whom` is `all`, `phone`, `friends` or a network.

@@ -47,6 +47,9 @@ wire! {
     pub struct ProfileWrites {
         pub first: Vec<ToKeep>, pub after: Vec<ToKeep>, pub friends: String,
     }
+    pub struct RecoverySchedule {
+        pub dropped: bool, pub underway: bool, pub at_start: bool, pub first: Option<i64>, pub retry: Option<i64>,
+    }
     pub struct RecoveryFolder {
         pub name: String, pub parent: Option<String>,
     }
@@ -328,6 +331,19 @@ calls! {
                 None => RecoveryFolder { name: path.into(), parent: None },
             }
         }
+        /// A completed record still needs to be checked once at startup. An account change invalidates
+        /// both the record and any retry, including a retry that had been waiting for the routes to start.
+        pub fn recovery_schedule(since: u32, left: u32, done: Option<bool>, again_micros: i64) -> RecoverySchedule {
+            let dropped = since != left;
+            let underway = !dropped && done == Some(false);
+            RecoverySchedule {
+                dropped, underway, at_start: !dropped && done.is_some(),
+                first: underway.then_some(afresh::FIRST_TURN), retry: underway.then_some(again_micros),
+            }
+        }
+        pub fn recovery_owned(address: &str, words: Option<&str>) -> bool {
+            words.is_some_and(|words| account_part_of(address, words))
+        }
         pub fn recovery_status(kept: &str) -> Option<RecoveryStatus> {
             afresh::status(kept)
         }
@@ -500,6 +516,21 @@ fn profile_forget(standalone: bool, empty: Vec<ToKeep>, kept: Vec<ToKeep>) -> Pr
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_recovery_timer_belongs_to_one_installation() {
+        let pending = recovery_schedule(1, 1, Some(false), 125);
+        assert!(pending.at_start && pending.underway);
+        assert_eq!(pending.retry, Some(125));
+        assert_eq!(pending.first, Some(afresh::FIRST_TURN));
+        let completed = recovery_schedule(1, 1, Some(true), 125);
+        assert!(completed.at_start && !completed.underway);
+        assert_eq!(completed.retry, None);
+        let moved = recovery_schedule(1, 2, Some(false), 125);
+        assert!(moved.dropped && !moved.at_start && !moved.underway);
+        assert_eq!(moved.first, None);
+        assert!(!recovery_schedule(1, 1, None, 125).at_start);
+    }
 
     #[test]
     fn the_relay_is_checked_and_reconnected_as_the_dart_host_did() {

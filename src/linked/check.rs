@@ -34,6 +34,10 @@ names! {
 }
 
 wire! {
+    pub struct CheckEntry {
+        pub stand: CheckStand, pub title: String, pub question: Option<CheckQuestion>,
+        pub tries: u32, pub at: i64, pub judged: i64, pub tried: i64,
+    }
     pub struct CheckQuestion {
         pub kind: CheckKind,
         pub text: String,
@@ -44,6 +48,16 @@ wire! {
 
 calls! {
     now {
+        pub fn check_marker() -> String { MARK.into() }
+        pub fn check_retry() -> i64 { RETRY_AFTER }
+        pub fn check_key(network:&str) -> String { format!("humancheck_{network}") }
+        pub fn check_read(raw:&str) -> Option<CheckQuestion> { CheckQuestion::read(&Json::read(raw)?) }
+        pub fn check_kind(kind:&str) -> CheckKind { CheckKind::named(kind).unwrap_or(CheckKind::Riddle) }
+        pub fn check_encode(question:CheckQuestion) -> String { question.json().to_string() }
+        pub fn check_entry(row:CheckEntry) -> String {
+            let CheckEntry { stand, title, question, tries, at, judged, tried } = row;
+            Held { stand, title, question, tries, at, judged, tried, doing: Doing::Nothing }.json().to_string()
+        }
         /// The question for a chat; `tries` wrong answers came before it.
         pub fn check_question(network: &str, chat: &str, tries: u32) -> CheckQuestion {
             question(network, chat, tries)
@@ -329,7 +343,7 @@ impl HumanCheck {
     /// What is to be kept now, by the name it is kept under.
     pub fn changed(&mut self) -> Vec<(String, String)> {
         let changed = std::mem::take(&mut self.changed);
-        changed.iter().filter_map(|network| Some((format!("humancheck_{network}"), self.guards.get(network)?.text()))).collect()
+        changed.iter().filter_map(|network| Some((check_key(network), self.guards.get(network)?.text()))).collect()
     }
 
     /// The chats of a network that are held, or were, by their ids.

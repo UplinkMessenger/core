@@ -99,7 +99,11 @@ impl Blocked {
 }
 
 use crate::text::units;
-use crate::{calls, wire};
+use crate::{calls, names, wire};
+
+names! {
+    pub enum ListWriteMode { Background, Inline, Stop }
+}
 
 wire! {
     pub struct BlockedPerson {
@@ -111,6 +115,12 @@ wire! {
         pub who: String,
         pub names: String,
         pub seen: String,
+    }
+    pub struct LinkedListWrite {
+        pub key: String,
+        pub value: String,
+        pub local: bool,
+        pub redraw: bool,
     }
     pub struct DirectChat {
         pub team: Option<String>,
@@ -148,8 +158,28 @@ impl Blocked {
     }
 }
 
+pub(crate) fn linked_list_key(network: &str, what: &str) -> String {
+    format!("inbox_{network}_{what}")
+}
+
 calls! {
     now {
+        /// A burst of list writes is coalesced, but a continuous stream cannot defer it indefinitely.
+        pub fn linked_write_after(elapsed: i64, wait: Option<i64>, most: Option<i64>) -> i64 {
+            most.unwrap_or(10_000_000).saturating_sub(elapsed).min(wait.unwrap_or(2_000_000)).max(0)
+        }
+        /// Count UTF-16 units as the old writer did, even where chunks split a UTF-8 sequence.
+        pub fn linked_write_units(chunk: &[u8]) -> u32 {
+            chunk.iter().map(|&b| match b { 0x80..=0xbf => 0, 0xf0.. => 2, _ => 1 }).sum()
+        }
+        /// The same directory lets the host replace the destination atomically.
+        pub fn linked_write_beside(path: &str, now: i64) -> String {
+            format!("{path}.{now}.tmp")
+        }
+        pub fn linked_write_mode(failures: u32) -> ListWriteMode {
+            match failures { 0 => ListWriteMode::Background, 1 => ListWriteMode::Inline, _ => ListWriteMode::Stop }
+        }
+
         /// All chats hidden from the main list. Archived chats can still be found in the directory.
         pub fn linked_excluded(archived: &str, deleted: &str, blocked: &str, held: Vec<String>) -> Vec<String> {
             let mut ids = held;
@@ -159,6 +189,20 @@ calls! {
             ids
         }
         /// A list, in the order the person put things there.
+        /// Use the same id selection for the archived page, shown chats, and deleted messages.
+        pub fn linked_list_indices(ids: Vec<&str>, chosen: Vec<&str>, only: bool) -> Vec<u32> {
+            let chosen: HashSet<_> = chosen.into_iter().collect();
+            ids.into_iter().enumerate().filter(|(_, id)| chosen.contains(id) == only).map(|(i, _)| i as u32).collect()
+        }
+        /// Only the network's last report stays local. Names and blocked ids go to the other devices.
+        pub fn linked_block_writes(network: &str, old: LinkedBlocks, next: LinkedBlocks, remote: bool) -> Vec<LinkedListWrite> {
+            let mut writes = vec![];
+            let mut put = |what, value, local, redraw| writes.push(LinkedListWrite { key: linked_list_key(network, what), value, local, redraw });
+            if next.names != old.names { put("blocked_names", next.names, false, false); }
+            if next.who != old.who { put("blocked", next.who, false, true); }
+            if remote { put("blocked_seen", next.seen, true, false); }
+            writes
+        }
         pub fn linked_list(kept: &str) -> Vec<String> {
             listed(kept).into_iter().map(String::from).collect()
         }
@@ -345,5 +389,37 @@ mod tests {
         assert!(linked_accepts_lookup(" 🪴 "));
         assert!(!linked_accepts_lookup(&"x".repeat(101)));
         assert_eq!(linked_workspace_set("z, a", "b", true).as_deref(), Some("a,b,z"));
+    }
+}
+
+#[cfg(test)]
+mod selection_tests {
+    use super::*;
+
+    #[test]
+    fn repeated_writes_are_bounded_and_multibyte_chunks_keep_the_old_count() {
+        assert_eq!(linked_write_after(0, None, None), 2_000_000);
+        assert_eq!(linked_write_after(240_000, Some(100_000), Some(250_000)), 10_000);
+        assert_eq!(linked_write_after(260_000, Some(100_000), Some(250_000)), 0);
+        let bytes = "é🔑".as_bytes();
+        assert_eq!(linked_write_units(&bytes[..3]) + linked_write_units(&bytes[3..]), 3);
+        assert_eq!(linked_write_beside("/a/b", 2), "/a/b.2.tmp");
+        assert_eq!(linked_write_mode(0), ListWriteMode::Background);
+        assert_eq!(linked_write_mode(1), ListWriteMode::Inline);
+        assert_eq!(linked_write_mode(2), ListWriteMode::Stop);
+    }
+
+    #[test]
+    fn old_block_keys_and_list_membership_are_unchanged() {
+        let ids = vec!["three", "one", "two"];
+        assert_eq!(linked_list_indices(ids.clone(), vec!["one"], true), [1]);
+        assert_eq!(linked_list_indices(ids, vec!["one"], false), [0, 2]);
+        let old = LinkedBlocks { who: "one".into(), names: "".into(), seen: "".into() };
+        let next = LinkedBlocks { who: "two".into(), names: "".into(), seen: "two".into() };
+        let writes = linked_block_writes("signal", old, next, true);
+        assert!(writes[0].redraw && !writes[0].local);
+        assert_eq!(writes[0].key, "inbox_signal_blocked");
+        assert_eq!(writes[1].key, "inbox_signal_blocked_seen");
+        assert!(writes[1].local && !writes[1].redraw);
     }
 }

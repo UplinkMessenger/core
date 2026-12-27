@@ -3,7 +3,7 @@
 //! Its v1 views and replies still use the same JSON as the original, independently shipped helper.
 mod auth;
 mod bridge;
-use bridge::{OfficeLetter, OfficePlan, OfficeTarget};
+use bridge::{OfficeBoot, OfficeFrame, OfficeLetter, OfficePlan, OfficeTarget};
 mod directory;
 mod messages;
 mod social;
@@ -164,6 +164,7 @@ impl State {
     }
     fn io(&mut self, mut task: Value) {
         if matches!(field(&task, "what"), "http" | "download") {
+            bridge::http(&mut task);
             task["connect"] = json!(10_000);
             task["empty"] = json!(!self.google && !self.is_social() && task["method"] == "POST" && task["form"].is_null() && task["body"].is_null());
         }
@@ -265,7 +266,7 @@ impl Client {
 
     async fn dispatch(&self, q: Value) {
         let op = field(&q, "op");
-        let social = if op == "start" { matches!(field(&q, "provider"), "mastodon" | "bluesky") } else { self.state().is_social() };
+        let social = if op == "start" { social::provider(field(&q, "provider")) } else { self.state().is_social() };
         if social && !matches!(op, "watch" | "visible") {
             return self.social_dispatch(&q).await;
         }
@@ -363,6 +364,14 @@ calls! {
         pub fn mastodon_server(said:&str)->String{social::server(said)}
         pub fn social_delete(id:&str,mine:bool)->bool{id=="mastodon"&&mine}
         pub fn office_plan(id:&str,client:&str,temp:&str)->OfficePlan{bridge::plan(id,client,temp)}
+        pub fn office_version()->u32{ VERSION as u32 }
+        pub fn office_compatible(reply:&str)->bool{read(reply)==VERSION}
+        pub fn office_boot(input:OfficeBoot)->String{bridge::boot(input)}
+        pub fn office_beside(id:&str,release:bool,pinned:bool,windows:bool,cwd:&str)->Vec<String>{
+            if release || pinned { return vec![]; }
+            let suffix=if windows{".exe"}else{""};
+            vec![format!("{cwd}/build/adapters/{id}-sidecar{suffix}")]
+        }
         pub fn office_letter(seq:u32,op:&str,args:&str)->OfficeLetter{bridge::letter(seq,op,args)}
         pub fn office_target(id:&str,network:&str,contact:&str,hidden:bool)->OfficeTarget{
             if !contact.starts_with("users/"){OfficeTarget::Existing}
@@ -388,6 +397,11 @@ calls! {
         pub fn office_threads(google:bool,group:bool)->bool{google&&group}
     }
     turn{
+        /// Pipe frames are checked and classified here, including v1 permission replies.
+        pub fn office_frames(core:&mut Core, seat:u32, input:&str)->Vec<OfficeFrame>{
+            let now=core.now;
+            core.office.0.entry(seat).or_default().frames(now,read(input)).into_iter().map(bridge::frame).collect()
+        }
         /// A v1 command or a socket, timer or file result. Replies, changes and work for this adapter only.
         pub fn office_turn(core:&mut Core, seat:u32, input:&str)->Vec<String>{
             let q=read(input);

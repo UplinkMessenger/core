@@ -37,7 +37,7 @@ crate::wire! {
     }
 }
 
-const PACE: LinkPace = LinkPace { retry: 3_000, nudge: 3_000, mark: 2_000 };
+pub(crate) const PACE: LinkPace = LinkPace { retry: 3_000, nudge: 3_000, mark: 2_000 };
 
 names! {
     /// How a connection to a relay stands.

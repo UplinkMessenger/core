@@ -14,10 +14,12 @@ pub mod lan;
 pub mod ledger;
 pub mod links;
 pub mod lora;
+pub mod mesh;
 pub mod moves;
 pub mod node;
 pub mod outside;
 pub mod own;
+pub mod socks;
 pub mod start;
 #[cfg(test)]
 pub mod tests;
@@ -138,6 +140,27 @@ calls! {
         pub fn net_post_quantum(core: &mut Core, on: bool) {
             core.net.board.packets.prekeys.wants_pq = on;
         }
+        /// A host address book is a snapshot. Rows without keys are absent,
+        /// not tombstones for an earlier key of the same account. Avoid refreshing
+        /// every Direct card and LAN connection when nothing changed.
+        pub fn net_book(core: &mut Core, peers: Vec<NetKey>) {
+            let mut keys = std::collections::HashMap::new();
+            for peer in peers {
+                if let (Some(who), Some(key)) = (digits(peer.who), peer.key) {
+                    if let Ok(key) = <[u8; 32]>::try_from(key) {
+                        keys.insert(who, key);
+                    } else {
+                        keys.remove(&who);
+                    }
+                }
+            }
+            if keys != core.net.board.keys {
+                core.net.board.keys = keys;
+                direct::keys(core);
+                lan::lan_refresh(core);
+            }
+        }
+
         /// The keys that changed of the people this account knows, itself among them; with `whole` all there are.
         pub fn net_keys(core: &mut Core, whole: bool, keys: Vec<NetKey>) {
             let held = &mut core.net.board.keys;
@@ -278,6 +301,7 @@ impl Engine for Net {
         self.using.settle();
         self.fallback.settle();
         self.start.loads.clear();
+        self.ways.tor_due = false;
         self.devices.1 = false;
     }
 }

@@ -52,6 +52,11 @@ wire! {
         pub notification: bool,
         pub kind: String,
     }
+    pub struct PendingFriend {
+        pub saved: Option<String>,
+        pub check: bool,
+        pub fresh: bool,
+    }
     pub struct InstallInvite {
         pub saved: Option<String>,
         pub mark: bool,
@@ -158,6 +163,15 @@ calls! {
         pub fn join_address(text: &str) -> String { normalise(text).into_owned() }
 
         /// The clipboard is marked even when a direct link has already won.
+        pub fn pending_friend_key() -> String { "pending_friend_invite".into() }
+        pub fn pending_friend(saved: &str, fresh: bool, web: bool, held: bool) -> PendingFriend {
+            let plan = install_invite(saved, false, fresh, held, false);
+            // Even with a saved link, mark the install as checked without reading the clipboard.
+            PendingFriend { saved: plan.saved, check: fresh && !web, fresh: plan.read }
+        }
+        pub fn pending_friend_clear(held: Option<&str>) -> bool {
+            held.and_then(add_link_read).is_some_and(|add| add.referral.is_some())
+        }
         pub fn install_invite(saved: &str, checked: bool, fresh: bool, held_add: bool, held_circle: bool) -> InstallInvite {
             let saved = (!held_add && add_link_read(saved).is_some_and(|add| add.referral.is_some())).then(|| saved.into());
             let read = !checked && fresh && !held_circle && !held_add && saved.is_none();

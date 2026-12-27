@@ -310,14 +310,14 @@ fn picks(paths: Vec<String>, sizes: Vec<i64>, windows: bool, assistant: bool, dr
     if paths.is_empty() {
         return problem("empty");
     }
-    if paths.len() > 5 && (!assistant || drop) {
+    if paths.len() > crate::signed::FileCard::LIMIT && (!assistant || drop) {
         return problem("many");
     }
     if drop && paths.len() != sizes.len() {
         return problem("size");
     }
     let mut picks = vec![];
-    for (i, path) in paths.into_iter().take(5).enumerate() {
+    for (i, path) in paths.into_iter().take(crate::signed::FileCard::LIMIT).enumerate() {
         let copy = !drop && path.starts_with("content:");
         let name = path.rsplit(|c| c == '/' || windows && c == '\\').next().unwrap_or_default();
         let mut name = file::clean_name(name);

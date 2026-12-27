@@ -3,6 +3,8 @@
 //! start as well, since any program of the person's can write to where it is kept.
 //!
 //! Whoever runs this fetches, reads and moves the files: each [`HelperStep`] is done and then told of.
+mod device;
+use device::{HelperDevice, HelperProgram, HelperPaths, HelperPermissions, HelperLocal, HelperChoice, HelperFetchProgress, HelperKeys, HelperCleanup, HelperRuntime, HelperLife};
 use crate::{names, wire};
 use std::collections::{BTreeMap, VecDeque};
 
@@ -231,6 +233,33 @@ impl Store {
 
 calls! {
     now {
+        pub fn helper_device(os: &str, version: &str) -> HelperDevice { device::device(os, version) }
+        pub fn helper_paths(input: HelperPaths) -> Vec<String> { device::paths(input) }
+        pub fn helper_program(binary: String, args: Vec<String>, android: bool) -> HelperProgram { device::program(binary, args, android) }
+        pub fn helper_permissions(os: &str, mode: i64) -> Option<HelperPermissions> { device::permissions(os, mode) }
+        pub fn helper_local(expected: Option<i64>, size: Option<i64>) -> HelperLocal {
+            let kept = expected.is_some() && size == expected;
+            HelperLocal { kept, wanting: expected.is_some() && !kept }
+        }
+        pub fn helper_pick(name: &str, release: bool, beside: Option<&str>, offered: bool, fetch: bool, kept: bool) -> HelperChoice {
+            device::choose(name, release, beside, offered, fetch, kept)
+        }
+        pub fn helper_fetch_progress(got: i64, bytes: i64, elapsed: i64) -> HelperFetchProgress {
+            HelperFetchProgress { part:(got as f64 / bytes.max(1) as f64).clamp(0.0,1.0), tell:elapsed > 200_000 }
+        }
+        pub fn helper_keys(network: &str, stored: Option<&str>, locked: Option<bool>, made: Option<&str>) -> HelperKeys {
+            device::keys(network, stored, locked, made)
+        }
+        pub fn helper_key_line(key: &[u8]) -> String { device::line(key) }
+        pub fn helper_cleanup(session: bool, head: Option<&[u8]>, body: Option<&str>, files: Option<bool>) -> HelperCleanup {
+            device::cleanup(session, head, body, files)
+        }
+        pub fn helper_life(input: HelperRuntime) -> HelperLife { device::life(input) }
+        pub fn helper_recovered(away: bool, back: bool, stopped: bool) -> bool { away && back && stopped }
+        pub fn helper_clear_left(choice: Option<&str>, signed_out: bool, empty: bool) -> bool {
+            choice.map_or(signed_out && empty, |kept| kept == "off")
+        }
+        pub fn helper_retire(path: &str, keep: &str) -> bool { !path.ends_with(keep) }
         /// Pins built into an Android release. Only shared libraries can be started by its linker.
         pub fn helper_android(words: &str) -> Vec<PinnedHelper> {
             words.split(',').filter_map(|one| {

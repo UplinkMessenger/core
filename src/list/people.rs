@@ -1,8 +1,6 @@
 //! Which chats are one person's, as the person said on any of their devices, and the one row those are drawn as.
 use super::Row;
-#[cfg(test)]
 use crate::crypto::random;
-#[cfg(test)]
 use crate::files::hex;
 use crate::text::units;
 use std::collections::HashMap;
@@ -116,7 +114,6 @@ impl Links {
     }
 
     /// Makes both one person's, with all that either is linked to already. Whose.
-    #[cfg(test)]
     pub fn link(&mut self, one: &str, other: &str, now: i64) -> String {
         self.link_as(one, other, || hex(&random::<6>()), now)
     }

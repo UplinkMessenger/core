@@ -7,6 +7,7 @@
 #![allow(dead_code)] // until the app asks it
 pub mod access;
 pub mod install;
+pub mod upkeep;
 pub mod shared_parts;
 mod afresh;
 #[cfg(test)]

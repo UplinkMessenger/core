@@ -5,6 +5,7 @@ use crate::crypto::{self, derive, hmac, random, same};
 use crate::files::hex;
 use crate::packets::{Name, packet::MOST};
 use crate::running::{self, Core};
+use crate::relays::link::LinkPhase;
 use crate::time::{HOUR, MINUTE, SECOND};
 use crate::{calls, names, wire};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -12,6 +13,7 @@ use std::net::Ipv4Addr;
 use zeroize::Zeroizing;
 
 const ROUTE: &str = "lan";
+const FRAME_LIMIT: usize = 64 * 1024;
 const BEAT: &str = "lan: beat";
 const WAKE: &str = "lan: lines";
 const CHANGE: &str = "lan: change";
@@ -47,6 +49,8 @@ wire! {
     }
     pub struct LanNow {
         pub state: LanState,
+        pub phase: LinkPhase,
+        pub linked: Vec<String>,
         pub seen: u32,
         pub links: Vec<LanLink>,
         pub reachable: Vec<String>,
@@ -57,6 +61,11 @@ wire! {
 }
 
 calls! {
+    now {
+        pub fn lan_reached(last: u32, now: u32) -> bool {
+            now != 0 && now != last
+        }
+    }
     turn {
         /// Applies the person's choice, how they are shown, and whether the app is away.
         pub fn lan_start(core: &mut Core, wanted: bool, computer: bool, invisible: bool, away: bool) {
@@ -147,6 +156,18 @@ calls! {
             schedule(core);
             super::run(core);
         }
+        /// The device has a framed socket already. The byte-oriented reader
+        /// and this entry share the same frame bounds and processing.
+        pub fn lan_frame(core: &mut Core, session: u32, line: u32, frame: &[u8]) {
+            if !current(core, session) || !core.net.lan.lines.iter().any(|it| it.id == line) {
+                return;
+            }
+            if frame.is_empty() || frame.len() > FRAME_LIMIT || !receive(core, line, frame) {
+                close(core, line);
+            }
+            schedule(core);
+            super::run(core);
+        }
         pub fn lan_closed(core: &mut Core, session: u32, line: u32) {
             if current(core, session) {
                 close(core, line);
@@ -167,7 +188,14 @@ calls! {
             let reachable = peers.iter().map(|id| hex(id)).collect();
             let others = linked.keys().any(|(id, _)| *id != lan.me);
             let links = linked.into_iter().map(|((id, _), addr)| LanLink { peer: hex(&id), address: addr.to_string() }).collect();
-            LanNow { state: lan.state, seen: seen as u32, links, reachable, changed: lan.changed, others }
+            let phase = match lan.state {
+                LanState::Off => LinkPhase::Off,
+                LanState::Connecting => LinkPhase::Connecting,
+                LanState::Up => LinkPhase::Up,
+                _ => LinkPhase::Down,
+            };
+            let linked = lan.links().filter_map(|it| it.device.as_ref()).map(|(id, _)| hex(id)).collect();
+            LanNow { state: lan.state, phase, seen: seen as u32, linked, links, reachable, changed: lan.changed, others }
         }
     }
 }
@@ -500,7 +528,7 @@ impl Line {
             fill(4, &mut self.held)?;
         }
         let n = u32::from_be_bytes(self.held[..4].try_into().ok()?) as usize;
-        if n > 64 * 1024 {
+        if n > FRAME_LIMIT {
             return Some(Vec::new());
         }
         fill(4 + n, &mut self.held)?;

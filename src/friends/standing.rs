@@ -12,7 +12,7 @@ use crate::time::MINUTE;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// Kept once a relay has answered this device.
-const SEEN: &str = "friends_seen";
+pub(super) const SEEN: &str = "friends_seen";
 /// How often the records are read again for someone none of them names, the relay is looked for, and someone who is no
 /// friend is told so.
 const READ_AGAIN: i64 = 15 * SECOND;
@@ -52,6 +52,7 @@ pub struct People {
 }
 
 struct Person {
+    position: usize,
     record: FriendRecord,
     installs: Vec<String>,
     news: bool,
@@ -155,16 +156,33 @@ impl People {
         self.listed = records.listed.into_iter().collect();
         self.blocked = records.blocked.iter().map(|it| it.to_lowercase()).collect();
         let mut had = std::mem::take(&mut self.all);
-        for record in records.all {
+        for (position, record) in records.all.into_iter().enumerate() {
             let key = digits(&record.address);
+            let position = self.all.get(&key).map_or(position, |previous| previous.position);
             let installs: Vec<_> = record.installs().filter(|id| record.on && self.by_id.get(*id) == Some(&key)).cloned().collect();
             let news = had
                 .remove(&key)
                 .is_none_or(|had| had.news || (&had.record.address, had.record.stands, &had.installs) != (&record.address, record.stands, &installs));
-            self.all.insert(key, Person { record, installs, news });
+            self.all.insert(key, Person { position, record, installs, news });
         }
         self.gone.extend(had.into_values().map(|it| it.record.address));
         (self.known, self.read) = (true, true);
+    }
+
+    pub fn directory(&self, first: bool, offered: bool) -> Option<super::FriendsDirectory> {
+        if !self.known || !(first || self.read || !self.gone.is_empty() || offered != self.offered_before || self.all.values().any(|it| it.news)) {
+            return None;
+        }
+        let mut all = self.all.iter().collect::<Vec<_>>();
+        all.sort_unstable_by_key(|(_, it)| it.position);
+        let records = all.into_iter().map(|(key, person)| super::FriendListing {
+            key: key.clone(),
+            state: super::friend_standing_name(person.record.stands),
+            id: person.record.id.clone().filter(|_| person.record.on),
+            installs: person.installs.clone(),
+            friend: person.record.on && person.record.stands == Stands::Yes,
+        }).collect();
+        Some(super::FriendsDirectory { offered, records })
     }
 
     pub fn news(&self, first: bool, offered: bool) -> Option<FriendsNow> {
@@ -416,4 +434,24 @@ fn no_friend(core: &mut Core, from: &str, envelope: &Envelope) {
     }
     people.told.insert(from.into(), now);
     tell(core, from, "end", false);
+}
+
+
+#[test]
+fn the_phone_list_keeps_first_position_and_the_install_owner_used_by_the_core() {
+    let row = |address: &str, on: bool, id: &str| FriendRecord {
+        address: address.into(), on, stands: Stands::Yes, id: Some(id.into()), others: vec![],
+    };
+    let mut people = People::default();
+    people.take(FriendRecords {
+        all: vec![row("@Zed", true, "old"), row("1234567890", true, "a"), row("@zed", true, "a"), row("@off", false, "b")],
+        listed: vec![], blocked: vec![],
+    }, true);
+    let all = people.directory(true, true).unwrap().records;
+    assert_eq!(all[0].key, "@zed");
+    assert!(all[0].installs.is_empty());
+    assert_eq!(all[1].installs, ["a"]);
+    assert!(!all[2].friend && all[2].id.is_none());
+    people.settle(true);
+    assert!(people.directory(false, true).is_none());
 }

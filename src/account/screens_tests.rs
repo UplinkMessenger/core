@@ -275,6 +275,8 @@ fn compared_on_both_screens_and_received_only_once() {
     pass(&mut phone, &mut new);
     pass(&mut new, &mut phone);
     assert_eq!(transfer_view(&phone.core, 1).unwrap().phase, TransferPhase::Done);
+    assert!(!transfer_view(&phone.core, 1).unwrap().take);
+    assert!(transfer_view(&new.core, 1).unwrap().take);
     assert!(new.turn(|c| transfer_take(c, 1)).is_some_and(|got| got == words.text()));
     assert!(new.turn(|c| transfer_take(c, 1)).is_none());
 }

@@ -626,3 +626,90 @@ fn historical_revocations_use_the_first_available_notice() {
 fn a_delegation_expires_at_its_deadline() {
     assert_eq!([None, Some(1), Some(2), Some(3)].map(|end| super::agent_expired(end, 2)), [false, true, true, false]);
 }
+
+#[test]
+fn mode_and_notice_views_keep_old_wire_readers() {
+    use super::{agent_notice, agent_notice_text, agent_pair, agent_writers};
+    let trace = Json::read(include_str!("../../vectors/agent_views_v1.json")).unwrap();
+    for case in row(&trace) {
+        match row(case) {
+            [wire, mode, humans, agents] => {
+                let view = agent_writers(wire.str());
+                assert_eq!(view.writers, agent_writers(mode.str()).writers);
+                assert_eq!(Some(view.humans), humans.bool());
+                assert_eq!(Some(view.agents), agents.bool());
+            }
+            [notice, pair] => {
+                let got = agent_notice(&notice.to_string());
+                assert_eq!(got.as_ref().map(|it| agent_pair(&it.person, &it.agent)).as_deref(), pair.str());
+                if let Some(got) = got {
+                    // The reader accepts any key order. The original Dart writer always
+                    // emitted the timestamp before the signature, even for reordered input.
+                    let encoded = agent_notice_text(got);
+                    assert_eq!(encoded, r#"{"a":"first","p":"last","k":"key","at":3,"s":"sig"}"#);
+                    assert_eq!(agent_notice(&encoded), agent_notice(&notice.to_string()));
+                }
+            }
+            _ => panic!(),
+        }
+    }
+}
+
+#[test]
+fn posting_rechecks_access_before_and_after_signing() {
+    use super::AgentSend::*;
+    use super::{AgentPostFault, agent_options, agent_private_key, agent_send_step};
+    let mut next = agent_send_step(None, true, None);
+    for expected in [Prepare, Resolve, CheckRate, ReadKey, Connect, Recheck, Visibility, Bind, CheckAgain, Deliver, Record] {
+        assert_eq!(next, expected);
+        next = agent_send_step(Some(next), true, None);
+    }
+    for check in [Recheck, CheckAgain] {
+        assert_eq!(agent_send_step(Some(check), false, None), LostAccess);
+    }
+    assert_eq!(agent_send_step(Some(Visibility), true, Some(AgentPostFault::ReplyUnknown)), NoReply);
+    assert_eq!(agent_send_step(Some(Visibility), true, Some(AgentPostFault::ThreadUnknown)), NoThread);
+    assert_eq!(agent_send_step(Some(Deliver), false, None), Refused);
+    assert_eq!(agent_private_key(Some(&"A".repeat(64))), None);
+    assert_eq!(agent_private_key(Some(&format!(" {} ", "a".repeat(64)))), Some(vec![0xaa; 32]));
+    assert!(agent_options(None, "name", None, 1, Some(0)).is_none());
+    let options = agent_options(Some(" "), "shown", Some("member"), 1, Some(3900)).unwrap();
+    assert_eq!((options.person.as_str(), options.ends), ("member", Some(4)));
+}
+
+#[test]
+fn room_handles_follow_the_filtered_order_and_prefer_local_quotes() {
+    use super::{AgentAvailability, AgentCursor, AgentLine, AgentQuote, agent_available, agent_draft, agent_read};
+    let all = ["me", "ann", "ben"]
+        .into_iter()
+        .enumerate()
+        .map(|(i, by)| AgentLine { id: i.to_string(), by: by.to_string(), at: i as i64, thread: None })
+        .collect();
+    let cursor = AgentCursor { most: 1, after: Some(-1), after_id: None, ahead: true, thread: None, exclude_self: true, agent: "me" };
+    assert_eq!(agent_read(all, cursor), [1, 2]);
+    let one = |revoked, ends| AgentAvailability { revoked, token: true, ends };
+    assert_eq!(agent_available(vec![one(true, None), one(false, Some(2)), one(false, None)], 2), [2]);
+    let quote = |text: &str| Some(AgentQuote { id: "id".into(), by: "ann".into(), name: "Ann".into(), text: text.into(), inside: true });
+    let draft = agent_draft(true, true, Some("id"), None, quote("local"), quote("remote"), None);
+    assert_eq!(draft.keep, ["id"]);
+    assert_eq!(draft.reply.unwrap().text, "local");
+}
+
+#[test]
+fn keychain_write_order_is_stable() {
+    let slots = super::agent_storage("one");
+    assert_eq!(slots.len(), 2);
+    assert_eq!((slots[0].name.as_str(), slots[0].token), ("agent_key_one", false));
+    assert_eq!((slots[1].name.as_str(), slots[1].token), ("agent_tok_one", true));
+}
+
+#[test]
+fn room_waits_match_the_host_clock() {
+    let trace = Json::read(include_str!("../../vectors/host_gates_v1.json")).unwrap();
+    assert_eq!(trace.get("joinMs").unwrap().int(), Some(super::agent_join_within()));
+    for case in row(trace.get("waits").unwrap()) {
+        let [reached, now, answer] = row(case) else { panic!() };
+        let remaining = 123 - now.int().unwrap();
+        assert_eq!(super::agent_join_delay(reached.bool().unwrap(), remaining), answer.int(), "{case}");
+    }
+}

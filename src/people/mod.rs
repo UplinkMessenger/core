@@ -48,6 +48,7 @@ pub struct People {
     pub ready: bool,
     /// A paired desktop owes a fresh request for the phone's list this turn.
     desktop_due: bool,
+    profile_devices: Option<(u32, u32)>,
     /// Whether they are nobody's: it is not known yet whose, or the account left this device. There are no introductions
     /// then, and no names are asked about.
     nobodys: bool,
@@ -122,6 +123,8 @@ wire! {
         pub whole: bool,
         /// A changed list that needs to reach the phone's key store.
         pub save: bool,
+        /// Authoritative order after applying this batch of row and media changes.
+        pub order: Vec<String>,
         pub friends: Vec<FriendRow>,
         /// Who is to be taken out of it before those are put in.
         pub gone: Vec<String>,
@@ -251,11 +254,12 @@ calls! {
         }
         /// What this account says of itself, whenever something of it changed.
         pub fn people_mine(core: &mut Core, mine: MyProfile) {
-            let had = core.people.mine.take();
-            let renamed = had.as_ref().is_some_and(|it| it.username != mine.username);
-            let pictures = mine.pictures.or_else(|| had.and_then(|it| it.pictures));
-            core.people.names.lookups.share(mine.devices);
-            core.people.mine = Some(MyProfile { pictures, ..mine });
+            let renamed = core.people.mine.as_ref().is_some_and(|it| it.username != mine.username);
+            let devices = mine.devices;
+            if !profile_changed(&mut core.people.mine, mine) {
+                return;
+            }
+            core.people.names.lookups.share(devices);
             if renamed {
                 name_watch::renamed(core);
             }
@@ -377,10 +381,21 @@ calls! {
             let people = &core.people;
             let friends = Some(people).filter(|it| it.ready)?.rows(first);
             (first || !friends.is_empty() || !people.left.is_empty()).then(|| FriendList {
-                whole:first, save:!first && people.changed_for_disk(), friends, gone: people.left.clone(),
+                whole: first, save: !first && people.changed_for_disk(),
+                order: people.all.iter().map(|it| it.friend.id.clone()).collect(),
+                friends, gone: people.left.clone(),
             })
         }
     }
+}
+
+/// A host can repeat its snapshot on every lookup. Pictures are sent separately
+/// only when they change. Compare the other fields without copying that media.
+fn profile_changed(old: &mut Option<MyProfile>, next: MyProfile) -> bool {
+    let previous = old.as_mut().and_then(|it| it.pictures.take());
+    let changed = next.pictures.is_some() || old.as_ref() != Some(&next);
+    *old = Some(MyProfile { pictures: next.pictures.or(previous), ..next });
+    changed
 }
 
 /// The kinds of envelope that are for here, besides what each device says as it comes.

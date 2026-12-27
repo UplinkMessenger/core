@@ -10,6 +10,12 @@ names! {
 }
 
 wire! {
+    pub struct GuardReturn {
+        pub proceed: bool, pub pending: Vec<GuardPending>,
+    }
+    pub struct GuardSelection {
+        pub watch: bool, pub show: bool, pub first: bool,
+    }
     pub struct GuardRequest<'a> {
         pub network: &'a str,
         pub kept: &'a str,
@@ -24,6 +30,7 @@ wire! {
     pub struct GuardSnapshot {
         pub since: Option<i64>,
         pub chats: Vec<GuardRecord>,
+        pub held: Vec<String>,
     }
     pub struct GuardRecord {
         pub id: String,
@@ -41,6 +48,7 @@ wire! {
         pub pending: Vec<GuardPending>,
         pub fetch: Vec<String>,
         pub say: Option<String>,
+        pub notify: bool,
         pub wake: Option<i64>,
     }
     pub struct GuardQuestion {
@@ -58,18 +66,40 @@ impl GuardQuestion {
 
 calls! {
     now {
+        pub fn guard_selection(soon: bool, chosen: bool, since: Option<i64>) -> GuardSelection {
+            GuardSelection { watch: !soon, show: !soon && chosen, first: !soon && chosen && since.is_none() }
+        }
+        /// The host identifies the same list without copying its chats over the bridge.
+        pub fn guard_due(chosen: bool, ready: bool, same: bool, now: i64, due: Option<i64>) -> bool {
+            chosen && ready && (!same || due.is_some_and(|when| when <= now))
+        }
+        /// A late fetch may no longer start a challenge. A completed send is
+        /// recorded even if the user switched the plugin off while it was out.
+        pub fn guard_return(chat: &str, pending: Vec<GuardPending>, sent: bool, same: bool, ready: bool, chosen: bool) -> GuardReturn {
+            let proceed = same && (sent || ready && chosen);
+            GuardReturn { proceed, pending: pending.into_iter().filter(|p| proceed || p.chat != chat).collect() }
+        }
+        pub fn guard_apply(body: GuardRequest, events: Vec<bool>) -> GuardChange {
+            let mut input = body;
+            if let Some(lines) = input.lines.as_mut() {
+                let mut events = events.into_iter();
+                lines.retain(|_| !events.next().unwrap_or_default());
+            }
+            guard_step(input)
+        }
         /// How long to wait for the network to return a held conversation.
         pub fn guard_fetch_for() -> i64 { check::FETCH_FOR }
         /// What the held list can show immediately, including while a network is offline.
         pub fn guard_snapshot(network: &str, kept: &str) -> GuardSnapshot {
             let mut guard = HumanCheck::default();
             guard.guard(network, kept);
-            let chats = guard.chats(network).map(|(id,row)| GuardRecord {
+            let chats: Vec<_> = guard.chats(network).map(|(id,row)| GuardRecord {
                 id: id.clone(), title: row.title.clone(), stand: row.stand, held: row.stand.is_held(),
                 question: row.question.clone().map(|q| GuardQuestion { kind:q.kind, text:q.text, answers:q.answers }),
                 tries: row.tries, at: row.at, judged: row.judged, tried:row.tried,
             }).collect();
-            GuardSnapshot { since: guard.since(network), chats }
+            let held = chats.iter().filter(|row| row.held).map(|row| row.id.clone()).collect();
+            GuardSnapshot { since: guard.since(network), chats, held }
         }
         /// Most recent first across all the guarded networks.
         pub fn guard_order(times: Vec<i64>) -> Vec<u32> {
@@ -117,7 +147,31 @@ calls! {
             // a fetch changes what the next review will read, even if the network said nothing.
             let changed = step == GuardStep::Review && (kept.is_some() || !fetch.is_empty());
             let wake = if changed { Some(now) } else { guard.wake_at(network) };
-            GuardChange { kept, pending: guard.pending(network), fetch, say, wake }
+            let notify = kept.is_some() || say.is_some();
+            GuardChange { kept, pending: guard.pending(network), fetch, say, wake, notify }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // human_check_test.dart:186, 294, 360 and 373. A late answer cannot
+    // cause a challenge after sign-out or a change of guarding choices.
+    #[test]
+    fn late_fetches_and_a_renewed_choice() {
+        let pending = || vec![GuardPending { chat: "a".into(), at: 1, asking: None }, GuardPending { chat: "b".into(), at: 1, asking: None }];
+        let off = guard_return("a",pending(),false,true,true,false);
+        assert!(!off.proceed);
+        assert_eq!(off.pending.len(), 1);
+        assert_eq!(off.pending[0].chat, "b");
+        assert!(!guard_return("a",pending(),true,false,true,true).proceed);
+        assert!(guard_return("a",pending(),true,true,true,false).proceed);
+        assert!(guard_selection(false,true,None).first);
+        assert!(!guard_due(true,true,true,20,None));
+        assert!(!guard_due(true,true,true,20,Some(21)));
+        assert!(guard_due(true,true,true,21,Some(21)));
+        assert!(guard_due(true,true,false,20,None));
     }
 }

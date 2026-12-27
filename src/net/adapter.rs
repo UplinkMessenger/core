@@ -12,6 +12,9 @@ use crate::time::SECOND;
 use crate::{calls, names, wire};
 use std::collections::{HashMap, HashSet};
 
+const MAX_WAITING: u32 = 128;
+const MAX_LINES: u32 = 256;
+
 names! {
     pub enum RelaySampleAction { Read, Refine, Finish }
     pub enum NetworkLoad {
@@ -37,6 +40,10 @@ wire! {
         pub count: i64,
         pub refine: bool,
         pub choose_after: i64,
+    }
+    pub struct RelayVote {
+        pub index: i64,
+        pub cost: Option<i64>,
     }
     pub struct RelayCost {
         pub index: i64,
@@ -96,6 +103,15 @@ wire! {
         pub batches: Vec<PeerBatch>,
         pub rows: Vec<u32>,
     }
+    pub struct BoardLine {
+        pub number: u32,
+        pub last: u32,
+        pub evict: bool,
+    }
+    pub struct BoardArrival {
+        pub attempt: u32,
+        pub delay: i64,
+    }
     pub struct RouteCandidate {
         pub id: String,
         pub named: bool,
@@ -121,6 +137,14 @@ calls! {
         pub fn relay_probe_cost(url: &str, ms: i64, mesh: &str) -> Option<i64> {
             let onward = if url == OFFICIAL[0].mesh() { 0 } else { relay_onward(mesh)? };
             Some(ms.wrapping_add(onward))
+        }
+        /// A failed probe still counts as an answer. Refinement and final
+        /// completion can report the same socket, whose first vote wins.
+        pub fn relay_choices_due(count: i64, current: i64, votes: Vec<RelayVote>, expired: bool) -> Option<Vec<i64>> {
+            let mut seen = HashSet::new();
+            let costs = votes.into_iter().filter(|v| seen.insert(v.index))
+                .filter_map(|v| Some(RelayCost { index: v.index, cost: v.cost? })).collect();
+            (expired || seen.len() as i64 == count).then(|| relay_finalists(current, costs))
         }
         /// Compare the same relay in use and the two fastest other paths to the box.
         /// Equal costs retain the order the answers came back.
@@ -301,13 +325,24 @@ calls! {
             let next = trim(previous).parse::<i64>().unwrap_or(0).wrapping_add(1);
             Some(Kept { name: "seen_whole".into(), value: next.to_string() })
         }
+        /// Callers know the recipient, then the address book, then just the id.
+        /// The first known handle remains the fallback when none can reach them.
+        pub fn board_peer(reaches: Vec<bool>) -> u32 {
+            reaches.into_iter().position(|can| can).unwrap_or(0) as u32
+        }
+        /// A live handle keeps its number. Only a fresh handle can displace
+        /// the one that has been quiet longest.
+        pub fn board_line(number: Option<u32>, last: u32, held: u32) -> BoardLine {
+            let next = number.unwrap_or_else(|| last.wrapping_add(1).max(1));
+            BoardLine { number: next, last: if number.is_some() { last } else { next }, evict: number.is_none() && held >= MAX_LINES }
+        }
         pub fn board_defaults() -> BoardDefaults {
             BoardDefaults {
                 order: ["hub", "p2p", "lan", "sms"].into_iter().map(String::from).collect(),
-                waiting: 128,
+                waiting: MAX_WAITING,
                 used: board::USED_MOST as u32,
                 small: board::SMALL as u32,
-                lines: 256,
+                lines: MAX_LINES,
                 recent: 30,
             }
         }
@@ -317,6 +352,7 @@ calls! {
             order: Vec<String>,
             off: Vec<String>,
             sending: bool,
+            starting: bool,
             metered: bool,
             only: Option<Vec<String>>,
         ) -> Vec<u32> {
@@ -326,7 +362,7 @@ calls! {
                     let take = if sending {
                         r.up && !off.contains(&r.id) && board::allows(&r.id, r.named, r.metered, metered, only.as_deref())
                     } else {
-                        !r.named
+                        !r.named && (!starting || !off.contains(&r.id))
                     };
                     take.then_some(i)
                 })
@@ -334,9 +370,13 @@ calls! {
             rows.sort_by_key(|&i| board::rank(&order, &routes[i as usize].id));
             rows
         }
+        /// Only the Direct route can produce a backlog that would hold up other routes.
+        pub fn board_arrival(live_links: bool, waiting: u32) -> Option<BoardArrival> {
+            (!live_links || waiting < MAX_WAITING).then_some(BoardArrival { attempt: 0, delay: 0 })
+        }
         /// A failed core cannot schedule its own delivery. Its host holds the packet while it restarts.
-        pub fn board_redeliver(failed: u32) -> Option<i64> {
-            (failed < 9).then(|| SECOND << failed)
+        pub fn board_redeliver(failed: u32) -> Option<BoardArrival> {
+            (failed < 9).then(|| BoardArrival { attempt: failed + 1, delay: SECOND << failed })
         }
     }
     turn {
@@ -375,6 +415,74 @@ mod tests {
     /// Flutter answers recorded before moving the choices from Net and Switchboard.
     fn before() -> Json {
         Json::read(include_str!("../../vectors/net_adapter_v1.json")).unwrap()
+    }
+
+    #[test]
+    fn peer_fallback_and_the_live_line_limit_follow_the_old_handles() {
+        let cases: serde_json::Value = serde_json::from_str(include_str!("../../vectors/net_handles_v1.json")).unwrap();
+        for row in cases["peers"].as_array().unwrap() {
+            let mut handles = match row[0].as_str().unwrap() {
+                "x" => vec![0, 2],
+                "y" => vec![1],
+                _ => vec![],
+            };
+            if row[1].as_bool().unwrap() { handles.push(3); }
+            handles.push(4);
+            let mask = row[2].as_i64().unwrap();
+            let index = board_peer(handles.iter().map(|&i| mask & (1 << i) != 0).collect());
+            assert_eq!(handles[index as usize], row[3]);
+        }
+        let mut held: Vec<(u64, u32)> = (0..254).map(|i| (i, i as u32 + 1)).collect();
+        let mut last = 254;
+        for row in cases["lines"].as_array().unwrap() {
+            if let Some(key) = row[0].as_u64() {
+                let number = held.iter().position(|(k, _)| *k == key).map(|i| held.remove(i).1);
+                let plan = board_line(number, last, held.len() as u32);
+                if plan.evict { held.remove(0); }
+                last = plan.last;
+                held.push((key, plan.number));
+                assert_eq!(plan.number, row[1]);
+            } else {
+                assert_eq!(row[1], 0);
+            }
+            assert_eq!(held[0].0, row[2]);
+            assert_eq!(held.len(), row[3]);
+        }
+    }
+
+    #[test]
+    fn address_book_changes_match_the_old_switchboard() {
+        use crate::net::{NetKey, net_book};
+        let recorded = Json::read(include_str!("../../vectors/net_startup_v1.json")).unwrap();
+        let mut core = Core::default();
+        let mut expected = HashMap::new();
+        for row in recorded.get("keys").unwrap().list().unwrap() {
+            let [book, changes] = row.list().unwrap() else { panic!() };
+            for change in changes.list().unwrap() {
+                let [id, value] = change.list().unwrap() else { panic!() };
+                let id = [id.str().unwrap().parse::<u8>().unwrap(); 16];
+                if let Some(value) = value.int() {
+                    expected.insert(id, [value as u8; 32]);
+                } else {
+                    expected.remove(&id);
+                }
+            }
+            let rows = book.list().unwrap().iter().map(|entry| {
+                let [id, value] = entry.list().unwrap() else { panic!() };
+                (crate::files::hex(&[id.int().unwrap() as u8; 16]), value.int().map(|v| [v as u8; 32]))
+            }).collect::<Vec<_>>();
+            net_book(&mut core, rows.iter().map(|(who, key)| NetKey { who, key: key.as_ref().map(|k| k.as_slice()) }).collect());
+            assert_eq!(core.net.board.keys, expected);
+        }
+    }
+
+    #[test]
+    fn an_unanswered_relay_can_only_hold_open_other_probes_until_the_deadline() {
+        let votes = vec![RelayVote { index: 1, cost: None }, RelayVote { index: 2, cost: Some(8) }, RelayVote { index: 2, cost: None }];
+        assert_eq!(relay_choices_due(3, 0, votes.clone(), false), None);
+        assert_eq!(relay_choices_due(3, 0, votes.clone(), true), Some(vec![0, 2]));
+        assert_eq!(relay_choices_due(2, 0, votes, false), Some(vec![0, 2]));
+        assert_eq!(super::super::using::relay_round_current(vec![&OFFICIAL[1].hub(), &OFFICIAL[0].hub()], "wss://gogho.st/hub"), 1);
     }
 
     #[test]
@@ -488,11 +596,13 @@ mod tests {
                 ids.iter().map(|&id| RouteCandidate { id: id.into(), named: id == "named", metered: id == "sms", up: id != "down" }).collect();
             let off = if off.bool().unwrap() { vec!["hub".into()] } else { vec![] };
             let only = only.list().map(|ids| ids.iter().map(|id| id.str().unwrap().into()).collect());
-            let rows = board_candidates(routes, defaults.order.clone(), off, true, metered.bool().unwrap(), only);
+            let rows = board_candidates(routes, defaults.order.clone(), off, true, false, metered.bool().unwrap(), only);
             assert_eq!(Json::from(rows.into_iter().map(|i| ids[i as usize]).collect::<Vec<_>>()), *want);
         }
-        assert_eq!(board_redeliver(0), Some(SECOND));
-        assert_eq!(board_redeliver(8), Some(256 * SECOND));
+        assert!(board_arrival(true, defaults.waiting).is_none());
+        assert!(board_arrival(false, defaults.waiting).is_some());
+        assert_eq!(board_redeliver(0), Some(BoardArrival { attempt: 1, delay: SECOND }));
+        assert_eq!(board_redeliver(8), Some(BoardArrival { attempt: 9, delay: 256 * SECOND }));
         assert_eq!(board_redeliver(9), None);
     }
 

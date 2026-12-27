@@ -11,6 +11,18 @@ use crate::{calls, wire};
 use std::collections::{HashMap, HashSet};
 
 wire! {
+    pub struct NoticeReading<'a> {
+        pub id: &'a str,
+        pub unread: i64,
+        pub previous: Option<i64>,
+    }
+    pub struct NoticeDelta {
+        pub index: u32,
+        pub key: String,
+        pub was: i64,
+        pub event: bool,
+    }
+
     pub struct IncomingAlert<'a> {
         pub network: &'a str,
         pub chat: LinkedChat,
@@ -124,6 +136,16 @@ impl InThread for ThreadItem<'_> {
 
 calls! {
     now {
+        /// Allocate notification keys and ask for helper-specific events only for changed rows.
+        pub fn inbox_deltas(network: &str, rows: Vec<NoticeReading>) -> Vec<NoticeDelta> {
+            rows.iter().enumerate().filter_map(|(i, row)| {
+                let was = row.previous.unwrap_or_default();
+                (was != row.unread).then(|| NoticeDelta {
+                    index: i as u32, key: format!("{network}:{}", row.id), was, event: row.unread > was,
+                })
+            }).collect()
+        }
+
         /// A changed count from a synchronous list. The host keeps the previous count and the last target.
         pub fn inbox_change(alert: IncomingAlert) -> AlertUpdate {
             let IncomingAlert { network, chat, was, since, event, quiet, prior, screen } = alert;
@@ -170,7 +192,7 @@ calls! {
             }).collect();
             ThreadPositions {timeline:places(index.chat),strays:places(index.strays),threads}
         }
-        pub fn inbox_list_key(network: &str, what: &str) -> String { format!("inbox_{network}_{what}") }
+        pub fn inbox_list_key(network: &str, what: &str) -> String { lists::linked_list_key(network, what) }
         pub fn inbox_listed(kept: &str) -> Vec<String> { lists::listed(kept).into_iter().map(Into::into).collect() }
         pub fn inbox_list_with(kept: &str, id: &str, present: bool) -> String { lists::list_with(kept,id,present) }
         pub fn inbox_scam(network: &str, chat: LinkedChat) -> Option<ScamReason> {
@@ -266,5 +288,21 @@ calls! {
 fn save(core: &mut Core) {
     for (key, value) in core.notices.guard.changed() {
         core.keep(&key, value);
+    }
+}
+
+#[cfg(test)]
+mod delta_tests {
+    use super::*;
+
+    #[test]
+    fn only_changes_request_a_key_and_only_increases_request_the_latest_message() {
+        let row = |id, unread, previous| NoticeReading { id, unread, previous };
+        let deltas = inbox_deltas("slack", vec![row("a", 1, Some(1)), row("b", 0, Some(2)), row("c", 2, None)]);
+        assert_eq!(deltas.len(), 2);
+        assert_eq!(deltas[0].key, "slack:b");
+        assert!(!deltas[0].event);
+        assert_eq!(deltas[1].index, 2);
+        assert!(deltas[1].event);
     }
 }

@@ -1,5 +1,6 @@
 //! A single history over several services. Its ids keep the original network and chat
 //! so replies and edits still go there after the writer switches to another service.
+use super::MediaKind;
 use crate::list::people::{Way, way};
 use crate::{calls, names, wire};
 
@@ -11,6 +12,24 @@ names! {
 }
 
 wire! {
+    pub struct MergedSms<'a> {
+        pub kind: &'a str,
+        pub id: i64,
+    }
+    pub struct MergedThread<'a> {
+        pub address: &'a str,
+        pub thread: Option<i64>,
+    }
+    pub struct MergedPart {
+        pub path: String,
+        pub present: bool,
+    }
+
+    pub struct MergedWriter {
+        pub files: bool,
+        pub reply: bool,
+        pub react: bool,
+    }
     pub struct MergedAddress {
         pub network: Option<String>,
         pub chat: String,
@@ -34,6 +53,8 @@ wire! {
         pub via: Option<String>,
     }
     pub struct MergedEntry {
+        /// Phone rows already have file numbers for this view. Each service has a separate namespace.
+        pub renumber: bool,
         pub source: u32,
         pub index: u32,
         pub id: String,
@@ -75,6 +96,66 @@ wire! {
 
 calls! {
     now {
+        /// These are capabilities of the selected writer, independent of the message being edited.
+        pub fn merged_writer(address: Option<&str>, service: Option<MergedWriter>) -> MergedWriter {
+            let none = MergedWriter { files: false, reply: false, react: false };
+            match address.and_then(|key| merged_address(key, false)) {
+                Some(place) if place.network.is_none() => MergedWriter { files: true, ..none },
+                Some(_) => service.unwrap_or(none),
+                None => none,
+            }
+        }
+        pub fn merged_held(held: Vec<Option<bool>>) -> bool {
+            held.into_iter().flatten().all(|loaded| loaded)
+        }
+        /// Watching two conversations on one service needs a network-wide invalidation. Its
+        /// per-chat cache may evict the other conversation while this one is being read.
+        pub fn merged_shared_sources(keys: Vec<&str>) -> Vec<bool> {
+            let sources = keys.into_iter().map(|key| merged_address(key, false)).collect::<Vec<_>>();
+            sources.iter().map(|source| {
+                source.as_ref().is_some_and(|it| it.network.is_some() &&
+                    sources.iter().flatten().any(|other| it.network == other.network && it.chat != other.chat))
+            }).collect()
+        }
+
+        pub fn linked_media_kind(mime: &str, sticker: bool) -> MediaKind {
+            MediaKind::of(mime, sticker)
+        }
+        pub fn merged_sms_media(mime: &str, name: Option<&str>, heic: bool) -> MediaKind {
+            let media = crate::texts::adapter::sms_media(mime, name, heic);
+            match media {
+                m if m.image && m.sticker => MediaKind::Sticker,
+                m if m.image => MediaKind::Photo,
+                m if m.video => MediaKind::Video,
+                m if m.audio => MediaKind::Audio,
+                _ => MediaKind::File,
+            }
+        }
+        pub fn merged_card_part(message: i64, index: u32) -> i64 {
+            crate::signed::FileCard::part_key(message, index)
+        }
+        /// The phone gives newest first. Keep pending rows available to original-message lookup only.
+        pub fn merged_sms_rows(rows: Vec<MergedSms>, original: Option<&str>) -> Vec<u32> {
+            let rows = rows.iter().enumerate().rev();
+            if let Some(original) = original {
+                return rows.filter(|(_, m)| format!("{}{}", m.kind, m.id) == original)
+                    .take(1).map(|(i, _)| i as u32).collect();
+            }
+            rows.filter(|(_, m)| m.kind != "pending").map(|(i, _)| i as u32).collect()
+        }
+        pub fn merged_threads(loaded: Vec<MergedThread>, thread: i64) -> Vec<String> {
+            loaded.into_iter().filter(|r| r.thread == Some(thread)).map(|r| r.address.into()).collect()
+        }
+        pub fn merged_part(tmp: &str, separator: &str, id: i64, size: Option<i64>) -> MergedPart {
+            let path = format!("{tmp}{separator}ghost-text-files{separator}{id}{separator}part");
+            MergedPart { path, present: size.is_some_and(|n| n > 0) }
+        }
+        /// Recheck the membership when the person replies. A message from a chat moved to
+        /// another person must not be addressed using the old conversation.
+        pub fn merged_reply(key: &str, person: &str, current: Option<&str>) -> Option<MergedKey> {
+            merged_key(key).filter(|_| current == Some(person))
+        }
+
         /// Groups sometimes have only one writer. They never replace that writer's private conversation.
         pub fn merged_private(people: u32, group: bool) -> bool {
             people == 1 && !group
@@ -121,6 +202,7 @@ calls! {
                 for (index, m) in s.messages.into_iter().enumerate() {
                     let via = m.via.filter(|_| place.network.is_none()).unwrap_or_else(|| place.via.clone());
                     let entry = MergedEntry {
+                        renumber: place.network.is_some(),
                         source: source as u32,
                         index: index as u32,
                         id: key(m.id),
@@ -190,6 +272,12 @@ mod tests {
         ]);
         assert_eq!(all.iter().map(|e| (e.source, e.index)).collect::<Vec<_>>(), [(1, 0), (0, 0), (0, 1), (1, 1)]);
         assert_eq!(all[0].via, "uplink");
+        assert!(!all[0].renumber && all[1].renumber);
+        assert!(merged_writer(Some("text:@amy"), None).files);
+        assert!(!merged_writer(Some("text:@amy"), None).react);
+        assert!(!merged_writer(None, None).files);
+        assert_eq!(merged_shared_sources(vec!["discord:a", "text:a", "discord:b", "text:b"]), [true, false, true, false]);
+        assert!(!merged_held(vec![None, Some(false)]));
         assert_eq!(merged_key(&all[1].id), Some(MergedKey { address: "discord:guild:1".into(), id: "a\u{1e}b".into() }));
         assert_eq!(all[1].reply.as_deref(), Some("discord:guild:1\u{1e}r"));
         assert!(merged_address("linked:id", false).is_none());
@@ -252,5 +340,24 @@ mod tests {
             }
         }
         assert_eq!(actual, "------------------rsrrrr");
+    }
+}
+
+#[cfg(test)]
+mod phone_tests {
+    use super::*;
+    #[test]
+    fn phone_message_identity_and_cached_parts_survive_reopening() {
+        let rows = || vec![MergedSms { kind: "sms", id: 3 }, MergedSms { kind: "pending", id: 2 }, MergedSms { kind: "net", id: 1 }];
+        assert_eq!(merged_sms_rows(rows(), None), [2, 0]);
+        assert_eq!(merged_sms_rows(rows(), Some("net1")), [2]);
+        assert_eq!(merged_card_part(7, 4), -40);
+        assert_eq!(merged_card_part(8, 0), -41);
+        let part = merged_part("/t", "/", 3, Some(0));
+        assert_eq!(part.path, "/t/ghost-text-files/3/part");
+        assert!(!part.present);
+        assert!(merged_part("/t", "/", 3, Some(1)).present);
+        assert_eq!(merged_sms_media("application/ogg", None, false), MediaKind::Audio);
+        assert!(merged_reply("text:@a\u{1e}net1", "one", Some("two")).is_none());
     }
 }

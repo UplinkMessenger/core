@@ -5,6 +5,11 @@ use crate::list::people::{Links, merge};
 use crate::{calls, wire};
 
 wire! {
+    pub struct ChatLinkResult {
+        pub kept: String,
+        pub person: String,
+    }
+
     /// Someone with chats on several networks.
     pub struct ChatPerson {
         pub id: String,
@@ -19,6 +24,12 @@ wire! {
 
 calls! {
     now {
+        pub fn chat_link(kept: &str, chat: &str, other: &str, now: i64) -> ChatLinkResult {
+            let mut links = read(kept);
+            let person = links.link(chat, other, now);
+            ChatLinkResult { kept: links.text().into(), person }
+        }
+
         /// Every person with a chat linked, by what is kept.
         pub fn chat_people(kept: &str) -> Vec<ChatPerson> {
             let links = read(kept);
@@ -63,4 +74,19 @@ fn read(kept: &str) -> Links {
     let mut links = Links::default();
     links.read(kept);
     links
+}
+
+#[cfg(test)]
+mod link_tests {
+    use super::*;
+
+    #[test]
+    fn a_second_link_keeps_the_person_and_the_original_twelve_hex_digit_format() {
+        let first = chat_link("", "telegram:t-kev", "discord:d-kev", 1);
+        assert_eq!(first.person.len(), 12);
+        assert!(first.person.bytes().all(|b| b.is_ascii_hexdigit()));
+        let next = chat_link(&first.kept, "text:kevin", "discord:d-kev", 2);
+        assert_eq!(next.person, first.person);
+        assert_eq!(chat_people(&next.kept)[0].chats.len(), 3);
+    }
 }

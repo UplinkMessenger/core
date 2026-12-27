@@ -20,7 +20,7 @@ names! {
     pub enum EntryAct {
         Ask, Stretch, Wait, Choose, Secret, Become, Take, Turn, Opened, Done, WipeInbox,
         SwitchKeys, Moved, Tell, Unanswered, Refused, Nobody, NeedsCode, NeedsApproval, MustWait,
-        WrongPassword, Unreadable, NotListed, BadWords, NeedsPassword, SameWords, WrongAccount,
+        WrongPassword, Unreadable, NotListed, BadWords, NeedsPassword, SameWords, WrongAccount, SaveRecovery, PauseSharing, MoveOwner,
     }
 }
 
@@ -162,6 +162,16 @@ impl EntryStep {
             Why::NotListed => Self::new(NotListed),
         }
     }
+    fn steps(batch: Vec<Do>, now: i64) -> Vec<Self> {
+        let mut steps = Vec::with_capacity(batch.len());
+        for step in batch {
+            if matches!(&step, Do::Take(_) | Do::Turn { moved: true, .. }) {
+                steps.push(Self::new(EntryAct::PauseSharing));
+            }
+            steps.push(Self::step(step, now));
+        }
+        steps
+    }
     fn step(step: Do, now: i64) -> Self {
         use EntryAct::*;
         match step {
@@ -170,10 +180,11 @@ impl EntryStep {
             Do::Wait(at) => Self { number: Some(at.saturating_sub(now)), ..Self::new(Wait) },
             Do::WipeInbox => Self::new(WipeInbox),
             Do::Choose(name, value) => Self { name: name.into(), ..Self::with(Choose, value) },
+            Do::Keep(afresh::KEPT, value) => Self::with(SaveRecovery, value),
             Do::Keep(name, value) => Self { name: name.into(), ..Self::with(Secret, value) },
             Do::Become(identity) => Self::with(Become, hex(&identity)),
             Do::Take(_) => Self::new(Take),
-            Do::Turn { to, moved } => Self { name: to, yes: moved, ..Self::new(Turn) },
+            Do::Turn { to, moved } => Self { name: to, ..Self::new(if moved { MoveOwner } else { Turn }) },
             Do::Opened(it) => Self::opened(*it),
             Do::Done { again } => Self { yes: again, ..Self::new(Done) },
             Do::Not(why) => Self::no(why),
@@ -193,7 +204,7 @@ fn give(core: &mut Core, work: u32, entry: Entry, steps: Vec<Do>) -> Vec<EntrySt
     if steps.iter().any(|it| matches!(it, Do::Ask(_) | Do::Wait(_) | Do::Stretch(_))) {
         core.account.entries.insert(work, entry);
     }
-    steps.into_iter().map(|it| EntryStep::step(it, core.now)).collect()
+    EntryStep::steps(steps, core.now)
 }
 
 fn join(core: &mut Core, work: u32, mut joining: Joining) -> Vec<EntryStep> {
@@ -222,13 +233,13 @@ fn over(core: &mut Core, work: u32, mut it: Afresh, here: RecoveryHere) -> Vec<E
             afresh::Do::Ask(ask) => out.push(Do::Ask(ask)),
             afresh::Do::Step(step) => out.push(step),
             afresh::Do::Switch => {
-                let mut steps: Vec<_> = out.into_iter().map(|step| EntryStep::step(step, core.now)).collect();
+                let mut steps: Vec<_> = EntryStep::steps(out, core.now);
                 steps.push(EntryStep::new(EntryAct::SwitchKeys));
                 core.account.entries.insert(work, Entry::Over(it, here));
                 return steps;
             }
             afresh::Do::Moved(moved) => {
-                let mut steps: Vec<_> = out.into_iter().map(|step| EntryStep::step(step, core.now)).collect();
+                let mut steps: Vec<_> = EntryStep::steps(out, core.now);
                 steps.push(EntryStep::with(EntryAct::Moved, moved.to_json().to_string()));
                 if let Some([old, new]) = it.files() {
                     steps.push(EntryStep { key: Some(Private(hex(&new).into())), ..EntryStep::with(EntryAct::Tell, hex(&old)) });
@@ -526,7 +537,7 @@ mod tests {
                 let friends = RecoveryTold { names: friends, told: a, total: 4 };
                 let circles = RecoveryTold { names: circles, told: b, total: 3 };
                 let steps = recovery_told(&mut core, 2, friends, circles, computers, &files, true);
-                assert_eq!(steps[0].act, EntryAct::Secret);
+                assert_eq!(steps[0].act, EntryAct::SaveRecovery);
                 let saved = read(&steps[0].value.0);
                 assert_eq!(saved.get("drive"), Some(&read(&files)));
                 assert_eq!(saved.get("friendsOf").and_then(Json::int), Some(4));
@@ -536,6 +547,13 @@ mod tests {
             assert!(!core.account.entries.contains_key(&2));
             assert_eq!(Json::from(events), *expected);
         }
+    }
+
+    #[test]
+    fn sharing_pauses_before_a_move_but_not_before_an_ordinary_turn() {
+        let batch = vec![Do::Turn { to: "one".into(), moved: false }, Do::Turn { to: "two".into(), moved: true }];
+        let acts: Vec<_> = EntryStep::steps(batch, 0).into_iter().map(|s| s.act).collect();
+        assert_eq!(acts, [EntryAct::Turn, EntryAct::PauseSharing, EntryAct::MoveOwner]);
     }
 
     #[test]

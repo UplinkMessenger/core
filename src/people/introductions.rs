@@ -452,15 +452,15 @@ fn tell_stops(core: &mut Core) {
     }
 }
 
+pub(super) fn recipients(friends: Vec<String>) -> Vec<String> {
+    let mut seen = std::collections::HashSet::new();
+    friends.into_iter().filter(|id| seen.insert(id.clone())).collect()
+}
+
 /// Puts a question to friends: whether they know somebody for it.
 pub fn ask(core: &mut Core, number: u32, question: &str, friends: Vec<String>) {
     let (now, question) = (core.now, units::trim(question).to_owned());
-    let friends = friends.into_iter().fold(Vec::new(), |mut all, id| {
-        if !all.contains(&id) {
-            all.push(id);
-        }
-        all
-    });
+    let friends = recipients(friends);
     if !is_text(&question, QUESTION) || !(1..=FRIENDS).contains(&friends.len()) {
         return friend_did(core, number, Did::no(No::Question));
     }

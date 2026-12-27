@@ -208,8 +208,11 @@ calls! {
             let Some(other) = other else { return true };
             !other.online && own.seen > other.seen
         }
+        pub fn friend_signs_here(paired: bool, signs: bool) -> bool {
+            !paired && signs
+        }
         pub fn friend_can_vouch(paired: bool, signs: bool, state: &str) -> bool {
-            !paired && signs && state == YES
+            friend_signs_here(paired, signs) && state == YES
         }
         /// Subscriptions in the order opened. Looking at a live card again leaves it in place.
         pub fn friend_vouch_watch(id: &str, watching: Vec<&str>) -> Option<VouchWatch> {

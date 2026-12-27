@@ -35,6 +35,28 @@ wire! {
         pub hide:bool,
         pub address:bool,
     }
+    pub struct WorkspaceSlot<'a> {
+        pub category_position: i64,
+        pub category_id: &'a str,
+        pub position: i64,
+        pub parent: &'a str,
+        pub chat: &'a str,
+        pub thread: bool,
+        pub name: &'a str,
+    }
+    pub struct WorkspaceBadgeRow<'a> {
+        pub team: Option<&'a str>,
+        pub unread: i64,
+        pub muted: bool,
+        pub kind: &'a str,
+        pub mentions: i64,
+    }
+    pub struct WorkspaceBadgeCount {
+        pub team: String,
+        pub unread: i64,
+        pub mentions: i64,
+    }
+
     /// Chats come first. A joined channel known only to the directory has no chat yet.
     pub struct WorkspaceRow {
         pub id:String,
@@ -93,16 +115,30 @@ wire! {
     }
 }
 
+impl<'a> From<&'a LinkedChannel> for WorkspaceSlot<'a> {
+    fn from(c: &'a LinkedChannel) -> Self {
+        Self {
+            category_position: c.category_position,
+            category_id: &c.category_id,
+            position: c.position,
+            parent: &c.parent,
+            chat: &c.chat,
+            thread: c.thread,
+            name: &c.name,
+        }
+    }
+}
+
 /// A Discord thread follows its channel at the same service position.
-fn channel_order(a: &LinkedChannel, b: &LinkedChannel) -> std::cmp::Ordering {
-    fn base(channel: &LinkedChannel) -> &str {
-        if channel.thread { &channel.parent } else { &channel.chat }
+fn channel_order(a: WorkspaceSlot<'_>, b: WorkspaceSlot<'_>) -> std::cmp::Ordering {
+    fn base<'a>(c: &WorkspaceSlot<'a>) -> &'a str {
+        if c.thread { c.parent } else { c.chat }
     }
     a.category_position
         .cmp(&b.category_position)
-        .then_with(|| units::order(&a.category_id, &b.category_id))
+        .then_with(|| units::order(a.category_id, b.category_id))
         .then_with(|| a.position.cmp(&b.position))
-        .then_with(|| units::order(base(a), base(b)))
+        .then_with(|| units::order(base(&a), base(&b)))
         .then_with(|| a.thread.cmp(&b.thread))
         .then_with(|| units::order(&a.name.to_lowercase(), &b.name.to_lowercase()))
 }
@@ -137,7 +173,7 @@ fn page(layout: &str, rows: Vec<WorkspaceRow>, voice: Vec<WorkspaceVoice>) -> Wo
     direct.sort_by_key(|r| Reverse(r.1));
     if categorized {
         channels.sort_by(|a, b| match (&a.channel, &b.channel) {
-            (Some(a), Some(b)) => channel_order(a, b),
+            (Some(a), Some(b)) => channel_order(a.into(), b.into()),
             _ => b.channel.is_some().cmp(&a.channel.is_some()),
         });
     } else {
@@ -211,6 +247,32 @@ fn person(p: WorkspaceMemberRow, admins: bool, remove: bool) -> WorkspacePerson 
 
 calls! {
     now {
+        pub fn workspace_compare(a: WorkspaceSlot, b: WorkspaceSlot) -> i64 {
+            channel_order(a, b) as i64
+        }
+        pub fn workspace_is_muted(muted: bool, until: Option<i64>, now: i64) -> bool {
+            muted && until.is_none_or(|end| end > now)
+        }
+        pub fn workspace_only(network: &str, synced: bool, hidden: bool, kind: &str) -> bool {
+            network != "slack" || !synced || hidden || !matches!(kind, "dm" | "group")
+        }
+        pub fn workspace_rail(enabled: bool, ready: bool, hidden: Vec<bool>) -> Vec<u32> {
+            if !enabled || !ready { return Vec::new() }
+            hidden.iter().enumerate().filter(|(_, h)| !**h).map(|(i, _)| i as u32).collect()
+        }
+        /// One unread per chat. A direct message counts towards mentions in full.
+        pub fn workspace_badges(rows: Vec<WorkspaceBadgeRow>) -> Vec<WorkspaceBadgeCount> {
+            let mut counts = std::collections::BTreeMap::new();
+            for row in rows {
+                let Some(team) = row.team else { continue };
+                if row.unread <= 0 || row.muted { continue }
+                let count = counts.entry(team).or_insert_with(|| WorkspaceBadgeCount { team: team.into(), unread: 0, mentions: 0 });
+                count.unread += 1;
+                count.mentions += if matches!(row.kind, "dm" | "group") { row.unread } else { row.mentions };
+            }
+            counts.into_values().collect()
+        }
+
         /// A Slack channel's name is limited in UTF-16 units.
         pub fn workspace_channel_name(words: &str) -> String {
             let lower = units::trim(words).to_lowercase();
@@ -504,5 +566,23 @@ mod panel_tests {
         assert_eq!(workspace_move_before(vec!["a".into(), "b".into()], "a").as_deref(), Some("b"));
         assert_eq!(workspace_open_count(vec![true, false, false]), 2);
         assert_eq!(workspace_pinners(vec![vec![], vec!["pins".into()]]), vec![1]);
+    }
+}
+
+#[cfg(test)]
+mod sidebar_tests {
+    use super::*;
+
+    #[test]
+    fn muted_channels_direct_counts_and_hidden_slack_groups() {
+        let row = |kind, unread, muted| WorkspaceBadgeRow { team: Some("team"), unread, muted, kind, mentions: 1 };
+        let counts = workspace_badges(vec![row("dm", 2, false), row("channel", 3, false), row("dm", 7, true), row("group", 0, false)]);
+        assert_eq!((counts[0].unread, counts[0].mentions), (2, 3));
+        assert_eq!(workspace_rail(true, true, vec![true, false, true]), [1]);
+        assert!(!workspace_is_muted(true, Some(12), 12));
+        assert!(workspace_is_muted(true, None, 12));
+        assert!(workspace_only("discord", true, false, "dm"));
+        assert!(workspace_only("slack", true, true, "dm"));
+        assert!(!workspace_only("slack", true, false, "group"));
     }
 }

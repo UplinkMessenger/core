@@ -1,7 +1,7 @@
 //! The network's choices, which routes to start, and what the device keeps of their use.
 use super::{
     board::{self, RouteUsed},
-    direct, links, visits,
+    NetDevice, direct, links, own::OwnHow, visits,
 };
 use crate::crypto::{derive, random, seal};
 use crate::files::{hex, is_hex};
@@ -15,7 +15,7 @@ use crate::relays::{
 };
 use crate::running::{self, Core, Kept};
 use crate::time::{DAY, MINUTE, SECOND};
-use crate::{calls, json, wire};
+use crate::{calls, json, names, wire};
 use std::collections::BTreeSet;
 use zeroize::Zeroizing;
 
@@ -26,15 +26,24 @@ const PLACES: &str = "routes: places";
 const DIRECT: &str = "net_direct";
 const LAN: &str = "net_lan";
 
+names! {
+    pub enum NetworkPreference { Enabled, HelpersOnly, PostQuantum }
+    pub enum NetworkTarget { Direct, Lan, Carrier }
+}
+
 wire! {
-    pub struct NetworkPlanInput {
-        pub on: bool,
-        pub hosting: bool,
-        pub direct: bool,
-        pub routes: Vec<String>,
+    pub struct NetworkSwitch {
+        pub target: NetworkTarget,
+        pub choice: Kept,
         pub disabled: Vec<String>,
-        pub peers: Vec<String>,
-        pub watch: Vec<String>,
+    }
+    pub struct NetworkRadio {
+        pub choice: Kept,
+        pub needs_link: bool,
+    }
+    pub struct NetworkSiblings {
+        pub pq: bool,
+        pub keys: Option<Vec<NetDevice>>,
     }
     pub struct DeviceName {
         pub device: String,
@@ -46,7 +55,21 @@ wire! {
         pub state: String,
         pub friend: String,
     }
+    pub struct NetworkHardware {
+        pub direct_default: bool,
+        pub direct: bool,
+        pub lan: bool,
+        pub tunnel: bool,
+        pub vpn: bool,
+    }
+    pub struct NetworkStartup {
+        pub direct: bool,
+        pub contacts: bool,
+        pub off: Vec<String>,
+    }
     pub struct NetworkChoices {
+        pub direct_chosen: bool,
+        pub contacts: bool,
         pub on: bool,
         pub hub: String,
         pub off: Vec<String>,
@@ -55,10 +78,25 @@ wire! {
         pub pq: bool,
         pub helpers_only: bool,
     }
-    pub struct RoutePlan {
-        pub start: Vec<String>,
-        pub stop: Vec<String>,
+    pub struct NetworkPlanInput {
+        pub on: bool,
+        pub hosting: bool,
+        pub direct: bool,
+        pub wants: Vec<String>,
+        pub routes: Vec<String>,
+        pub disabled: Vec<String>,
+        pub peers: Vec<String>,
         pub watch: Vec<String>,
+    }
+    pub struct RoutePlan {
+        /// One instruction per handle, in the order reported by the adapter.
+        pub active: Vec<bool>,
+        pub watch: Vec<String>,
+    }
+    pub struct MapRelayGrant {
+        pub name: String,
+        pub addr: String,
+        pub circle: String,
     }
     pub struct CirclePlace {
         pub name: String,
@@ -71,27 +109,70 @@ wire! {
 
 calls! {
     now {
+        pub fn circle_map_interval() -> i64 {
+            MINUTE
+        }
+        /// A shared relay is labelled with the first circle that took it in.
+        pub fn circle_map_grants(grants: Vec<MapRelayGrant>) -> Vec<MapRelayGrant> {
+            let mut grants = grants;
+            let mut seen = BTreeSet::new();
+            grants.retain(|r| seen.insert(r.name.clone()));
+            grants
+        }
+        /// A failed dial keeps the last point, marked down. A greeting without
+        /// a location withdraws the point when the probe can distinguish it.
+        pub fn circle_map_sighting(grant: MapRelayGrant, old: Option<RelayAt>, answered: bool, place: Option<RelayAt>, ms: Option<i64>) -> Option<CirclePlace> {
+            let place = if answered { place } else { old }?;
+            Some(CirclePlace { name: grant.name, circle: grant.circle, place, up: answered, ms: ms.filter(|_| answered) })
+        }
         /// Direct and LAN have their own choices. Hiding the address leaves the choice of Direct intact.
-        pub fn network_choices(kept: Vec<Kept>, home: &str, direct_by_default: bool, hidden: bool) -> NetworkChoices {
+        pub fn network_choice_names() -> Vec<String> {
+            ["net_on", "net_hub", "net_off", DIRECT, LAN, "fs_pq", "p2p_helpers_only"].into_iter().map(String::from).collect()
+        }
+        pub fn network_install_names() -> Vec<String> {
+            ["hub_device", "hub_device_was", "p2p_id", "p2p_card", "p2p_told"].into_iter().map(String::from).collect()
+        }
+        pub fn network_local(paired: bool, own: bool) -> bool {
+            !paired || own
+        }
+        pub fn network_choices(kept: Vec<Kept>, home: &str, hardware: NetworkHardware) -> NetworkChoices {
             let get = |key: &str| kept.iter().find(|x| x.name == key).map(|x| x.value.as_str()).unwrap_or_default();
             let own = get("net_hub").trim();
             let hub = if own.is_empty() || former_hub(own) { home } else { own };
             let off = off(get("net_off"));
-            let direct = !hidden
+            let direct_chosen = !(hardware.tunnel || hardware.vpn)
                 && match get(DIRECT) {
                     "on" => true,
                     "off" => false,
-                    _ => direct_by_default,
+                    _ => hardware.direct_default,
                 };
+            let direct = direct_chosen && hardware.direct;
+            let lan = hardware.lan && get(LAN) == "on";
             NetworkChoices {
+                direct_chosen,
+                contacts: direct || lan,
                 on: get("net_on") != "off",
                 hub: hub.into(),
                 off,
                 direct,
-                lan: get(LAN) == "on",
+                lan,
                 pq: get("fs_pq") != "off",
                 helpers_only: get("p2p_helpers_only") == "on",
             }
+        }
+        /// The settings can change while the system opens its stores. Never create a
+        /// Direct node unless selected both before and after that wait. Keep the off
+        /// list tied to the routes actually attached, even if choices change again.
+        pub fn network_startup(wanted: bool, made: Option<bool>, lan: bool, choices: NetworkChoices) -> NetworkStartup {
+            let direct = made.unwrap_or(wanted && choices.direct);
+            let mut off = choices.off;
+            if !direct {
+                off.push(direct::ID.into());
+            }
+            if lan && !choices.lan {
+                off.push("lan".into());
+            }
+            NetworkStartup { direct, contacts: wanted || choices.lan, off }
         }
         pub fn former_hub(url: &str) -> bool {
             let Some((scheme, rest)) = crate::text::units::trim(url).split_once("://") else { return false };
@@ -115,27 +196,65 @@ calls! {
             let s = s.strip_prefix('+').unwrap_or(s);
             s.bytes().all(|b| b.is_ascii_digit() || b" ().-".contains(&b)) && s.bytes().filter(u8::is_ascii_digit).count() >= 7
         }
-        /// Which route choice changes, and what to put there.
-        pub fn network_set_route(id: &str, on: bool, disabled: Vec<String>) -> Kept {
-            let name = match id {
-                "p2p" => DIRECT,
-                "lan" => LAN,
-                _ => "net_off",
+        pub fn network_preference(choice: NetworkPreference, on: bool) -> Kept {
+            let name = match choice {
+                NetworkPreference::Enabled => "net_on",
+                NetworkPreference::HelpersOnly => "p2p_helpers_only",
+                NetworkPreference::PostQuantum => "fs_pq",
             };
-            let value = if name == "net_off" {
-                let mut names = off(&disabled.join(","));
-                if on {
-                    names.retain(|s| s != id);
-                } else if !names.iter().any(|s| s == id) {
-                    names.push(id.into());
+            flag(name, on)
+        }
+        /// The names requested by open views outlive a switchboard. Replay the
+        /// same snapshot on a new board, even if the request preceded sign-in.
+        pub fn network_want(held: Vec<String>, who: &str, yes: bool) -> Option<Vec<String>> {
+            let mut held = held;
+            membership(&mut held, who, yes).then_some(held)
+        }
+        /// Keep the phone's order, even when the people store was loaded later.
+        pub fn network_friends(peers: Vec<String>, friends: Vec<&str>) -> Vec<String> {
+            let friends: BTreeSet<_> = friends.into_iter().collect();
+            peers.into_iter().filter(|id| friends.contains(id.as_str())).collect()
+        }
+        pub fn network_siblings(devices: Vec<NetDevice>, locked: bool) -> NetworkSiblings {
+            let pq = devices.iter().any(|d| d.wants_pq);
+            let keys = (!locked).then(|| {
+                let mut rows = Vec::with_capacity(devices.len());
+                let mut at = std::collections::BTreeMap::new();
+                for d in devices {
+                    let pos = *at.entry(d.device.clone()).or_insert(rows.len());
+                    if pos == rows.len() { rows.push(d); } else { rows[pos] = d; }
                 }
-                names.join(",")
-            } else if on {
-                "on".into()
-            } else {
-                "off".into()
+                rows
+            });
+            NetworkSiblings { pq, keys }
+        }
+        pub fn network_own_room(room: Option<&str>) -> Option<OwnHow> {
+            match room? {
+                "live" => Some(OwnHow::Live),
+                "kept" => Some(OwnHow::Kept),
+                _ => None,
+            }
+        }
+        /// Report the trimmed place to the platform first. If it cannot make a
+        /// link, the only valid change is to remove the board altogether.
+        pub fn network_radio_place(place: &str) -> NetworkRadio {
+            let place = crate::text::units::trim(place);
+            NetworkRadio {
+                choice: Kept { name: "lora_host".into(), value: place.into() },
+                needs_link: !place.is_empty(),
+            }
+        }
+        /// Direct and LAN are tracked in the live set, never in the shared
+        /// switch named net_off, even when turned off before routes exist.
+        pub fn network_set_route(id: &str, on: bool, disabled: Vec<String>) -> NetworkSwitch {
+            let mut disabled = disabled;
+            membership(&mut disabled, id, !on);
+            let (target, choice) = match id {
+                direct::ID => (NetworkTarget::Direct, flag(DIRECT, on)),
+                "lan" => (NetworkTarget::Lan, flag(LAN, on)),
+                _ => (NetworkTarget::Carrier, Kept { name: "net_off".into(), value: off(&disabled.join(",")).join(",") }),
             };
-            Kept { name: name.into(), value }
+            NetworkSwitch { target, choice, disabled }
         }
         pub fn network_pass(kept: &str, url: &str) -> Option<String> {
             let j = Json::read(kept)?;
@@ -183,21 +302,16 @@ calls! {
                 replaced: install.replaced.map(|was| was.device),
             }
         }
-        /// Whether another part needs the relay while there are no peers.
-        pub fn network_want(core: &mut Core, who: &str, yes: bool) -> bool {
-            let wants = &mut core.net.start.wants;
-            if yes { wants.insert(who.into()) } else { wants.remove(who) }
-        }
         /// Routes to run, in order, after the keys are available.
-        pub fn network_plan(core: &mut Core, input: NetworkPlanInput) -> RoutePlan {
-            let NetworkPlanInput { on, hosting, direct, routes, disabled, peers, watch } = input;
+        pub fn network_plan(core: &mut Core, setup: NetworkPlanInput) -> RoutePlan {
+            let NetworkPlanInput { on, hosting, direct, wants, routes, disabled, peers, watch } = setup;
             let all = on && !peers.is_empty();
-            let hub = !core.net.start.wants.is_empty() || core.net.start.pair.is_some();
-            let (start, stop) = routes.into_iter().partition(|id| {
+            let hub = !wants.is_empty() || core.net.start.pair.is_some();
+            let active = routes.iter().map(|id| {
                 !disabled.contains(id) && (all || id == board::RELAY && hub || id == direct::ID && hosting && on) && (id != direct::ID || direct)
-            });
+            }).collect();
             let watch = if all { peers.into_iter().chain(watch).collect() } else { vec![] };
-            RoutePlan { start, stop, watch }
+            RoutePlan { active, watch }
         }
         /// The file of recently used routes, outside backups.
         pub fn routes_read(core: &mut Core, text: &str) {
@@ -209,7 +323,7 @@ calls! {
             core.net.start.using = false;
             core.not_later(USED);
             core.net.board.forget_used();
-            running::net_write(core, vec![Kept { name: "used".into(), value: String::new() }]);
+            running::net_write(core, vec![Kept { name: super::ledger::ROUTE_FILE.into(), value: String::new() }]);
         }
         /// Makes a short-lived room for a pairing code. The link is shown only after joining.
         pub fn pair_room_open(core: &mut Core, number: u32) {
@@ -272,7 +386,6 @@ pub struct Start {
     pub(super) loads: Vec<super::adapter::NetworkLoad>,
     names: Option<BTreeSet<String>>,
     numbers: Option<BTreeSet<String>>,
-    wants: BTreeSet<String>,
     using: bool,
     pair: Option<Pair>,
     places: Vec<CirclePlace>,
@@ -296,6 +409,19 @@ pub fn friend(core: &Core, id: &str) -> bool {
 
 pub fn contacts_known(core: &Core) -> bool {
     (core.people.ready || core.net.start.names.is_some()) && (core.friends.knows_people() || core.net.start.numbers.is_some())
+}
+
+fn flag(name: &str, on: bool) -> Kept {
+    Kept { name: name.into(), value: if on { "on" } else { "off" }.into() }
+}
+
+fn membership(held: &mut Vec<String>, id: &str, yes: bool) -> bool {
+    match (yes, held.iter().position(|s| s == id)) {
+        (true, None) => held.push(id.into()),
+        (false, Some(index)) => { held.remove(index); }
+        _ => return false,
+    }
+    true
 }
 
 fn off(text: &str) -> Vec<String> {
@@ -348,7 +474,7 @@ fn flush(core: &mut Core) {
         used.push((r.who, json!([s.then_some(r.sent_by), s.then_some(r.sent_at), c.then_some(r.came_by), c.then_some(r.came_at)])));
     }
     let value = json!({"v":1,"me":hex(&core.net.board.me()),"u":Map(used)}).to_string();
-    running::net_write(core, vec![Kept { name: "used".into(), value }]);
+    running::net_write(core, vec![Kept { name: super::ledger::ROUTE_FILE.into(), value }]);
 }
 
 struct Pair {
@@ -463,7 +589,7 @@ fn places(core: &mut Core) {
     let round = s.round;
     s.asking = 1;
     if s.looking {
-        core.later(PLACES, MINUTE, places);
+        core.later(PLACES, circle_map_interval(), places);
     }
     super::outside::circles(core, move |core, list| {
         if core.net.start.round != round {
@@ -471,37 +597,35 @@ fn places(core: &mut Core) {
         }
         core.net.start.asking = 0;
         let Some(list) = list else { return };
-        let mut seen = BTreeSet::new();
-        for circle in list.circles {
-            for relay in circle.relays {
-                let name = relay.name;
-                if !seen.insert(name.clone()) {
-                    continue;
+        let grants = list.circles.into_iter().flat_map(|circle| {
+            circle.relays.into_iter().map(move |r| MapRelayGrant {
+                name: r.name, addr: r.address, circle: circle.name.clone(),
+            })
+        }).collect();
+        let grants = circle_map_grants(grants);
+        let seen: BTreeSet<_> = grants.iter().map(|g| g.name.clone()).collect();
+        for mut grant in grants {
+            core.net.start.asking += 1;
+            let addr = std::mem::take(&mut grant.addr);
+            visits::check(core, &addr, move |core, answer| {
+                let s = &mut core.net.start;
+                if s.round != round {
+                    return;
                 }
-                let circle = circle.name.clone();
-                core.net.start.asking += 1;
-                visits::check(core, &relay.address, move |core, answer| {
-                    let s = &mut core.net.start;
-                    if s.round != round {
-                        return;
+                s.asking -= 1;
+                let place = match answer.what {
+                    Ok(Answer::Relay(r)) => r.place,
+                    _ => None,
+                };
+                let slot = s.places.iter().position(|it| it.name == grant.name);
+                let old = slot.map(|i| s.places[i].place.clone());
+                if let Some(next) = circle_map_sighting(grant, old, place.is_some(), place, Some(answer.took)) {
+                    match slot {
+                        Some(i) => s.places[i] = next,
+                        None => s.places.push(next),
                     }
-                    s.asking -= 1;
-                    let place = match answer.what {
-                        Ok(Answer::Relay(r)) => r.place,
-                        _ => None,
-                    };
-                    if let Some(old) = s.places.iter_mut().find(|it| it.name == name) {
-                        old.up = place.is_some();
-                        old.ms = old.up.then_some(answer.took);
-                        old.circle = circle;
-                        if let Some(p) = place {
-                            old.place = p;
-                        }
-                    } else if let Some(place) = place {
-                        s.places.push(CirclePlace { name, circle, place, up: true, ms: Some(answer.took) });
-                    }
-                });
-            }
+                }
+            });
         }
         core.net.start.places.retain(|p| seen.contains(&p.name));
     });
@@ -511,6 +635,24 @@ fn places(core: &mut Core) {
 mod tests {
     use super::*;
     use crate::running::tests::Device;
+    #[test]
+    fn map_keeps_the_first_grant_and_only_reuses_a_place_on_failure() {
+        let grant = |circle: &str| MapRelayGrant { name: "relay".into(), addr: "a".into(), circle: circle.into() };
+        let grants = circle_map_grants(vec![grant("first"), grant("second")]);
+        assert_eq!(grants.len(), 1);
+        assert_eq!(grants[0].circle, "first");
+        let p = RelayAt { city: "Charlotte".into(), lat: 35.2271, lon: -80.8431 };
+        let live = circle_map_sighting(grant("first"), None, true, Some(p), Some(80)).unwrap();
+        assert!(live.up);
+        assert_eq!(live.ms, Some(80));
+        let down = circle_map_sighting(grant("first"), Some(live.place), false, None, None).unwrap();
+        assert!(!down.up);
+        assert_eq!(down.ms, None);
+        assert_eq!(down.place.city, "Charlotte");
+        assert!(circle_map_sighting(grant("first"), Some(down.place), true, None, Some(30)).is_none());
+        assert_eq!(circle_map_interval(), 60_000);
+    }
+
     #[test]
     fn a_room_without_a_network_ends_on_the_deadline_or_board_reset() {
         use crate::running::QUESTIONS;
@@ -572,27 +714,92 @@ mod tests {
         assert!(!friend(&core, &who));
     }
     #[test]
+    fn startup_uses_the_selected_routes_that_were_present_during_key_loading() {
+        let recorded = Json::read(include_str!("../../vectors/net_startup_v1.json")).unwrap();
+        for row in recorded.get("startup").unwrap().list().unwrap() {
+            let [wanted, now, lan, enabled, made, contacts, off] = row.list().unwrap() else { panic!() };
+            let hardware = NetworkHardware {
+                direct_default: now.bool().unwrap(), direct: true, lan: lan.bool().unwrap(), tunnel: false, vpn: false,
+            };
+            let choices = network_choices(
+                vec![Kept { name: "net_off".into(), value: "sms".into() }, Kept {
+                    name: LAN.into(), value: if enabled.bool().unwrap() { "on" } else { "off" }.into(),
+                }],
+                "home",
+                hardware,
+            );
+            let plan = network_startup(wanted.bool().unwrap(), None, lan.bool().unwrap(), choices);
+            assert_eq!(Some(plan.direct), made.bool());
+            assert_eq!(Some(plan.contacts), contacts.bool());
+            assert_eq!(Json::from(plan.off), *off);
+        }
+        let hardware = NetworkHardware { direct_default: true, direct: false, lan: false, tunnel: false, vpn: false };
+        let picked = network_choices(vec![], "home", hardware);
+        assert!(picked.direct_chosen && !picked.direct && !picked.contacts);
+        assert!(!network_local(true, false));
+        assert!(network_local(false, false) && network_local(true, true));
+    }
+    #[test]
+    fn route_and_device_snapshots_survive_restarts() {
+        let recorded = Json::read(include_str!("../../vectors/net_replay_v1.json")).unwrap();
+        let group = |name| recorded.get(name).unwrap().list().unwrap();
+        let mut held = Vec::new();
+        for step in group("demands") {
+            let [who, yes, after] = step.list().unwrap() else { panic!() };
+            let update = network_want(held.clone(), who.str().unwrap(), yes.bool().unwrap());
+            assert_eq!(update.is_some(), Json::from(held.clone()) != *after);
+            held = update.unwrap_or(held);
+            assert_eq!(Json::from(held.clone()), *after);
+        }
+        for step in group("routes") {
+            let [id, on, after] = step.list().unwrap() else { panic!() };
+            let plan = network_set_route(id.str().unwrap(), on.bool().unwrap(), vec!["lan".into(), "hub".into(), "p2p".into()]);
+            if plan.target == NetworkTarget::Carrier {
+                assert_eq!(plan.choice.value, off(&plan.disabled.join(",")).join(","));
+            }
+            assert_eq!(Json::from(plan.disabled), *after);
+        }
+        for step in group("among") {
+            let [peers, friends, after] = step.list().unwrap() else { panic!() };
+            let peers = peers.list().unwrap().iter().map(|s| s.str().unwrap().to_owned()).collect();
+            let friends = friends.list().unwrap().iter().map(|s| s.str().unwrap()).collect();
+            assert_eq!(Json::from(network_friends(peers, friends)), *after);
+        }
+        for step in group("account") {
+            let [count, locked, pq, keys] = step.list().unwrap() else { panic!() };
+            let devices = [("d", 10, false), ("e", 12, true), ("d", 18, false)].into_iter()
+                .take(count.int().unwrap() as usize)
+                .map(|(device, made, wants_pq)| NetDevice { device: device.into(), made, wants_pq }).collect();
+            let snapshot = network_siblings(devices, locked.bool().unwrap());
+            assert_eq!(Some(snapshot.pq), pq.bool());
+            let seen = snapshot.keys.map(|all| Map(all.into_iter().map(|d| (d.device, d.made.into())).collect()));
+            assert_eq!(Json::from(seen), *keys);
+        }
+        for step in group("rooms") {
+            let [room, how] = step.list().unwrap() else { panic!() };
+            assert_eq!(network_own_room(room.str()).map(|it| it as i64), how.int());
+        }
+        for step in group("boards") {
+            let [where_, made, value] = step.list().unwrap() else { panic!() };
+            let radio = network_radio_place(where_.str().unwrap());
+            let kept = (!radio.needs_link || made.bool().unwrap()).then_some(radio.choice.value);
+            assert_eq!(kept.as_deref(), value.str());
+        }
+    }
+    #[test]
     fn only_the_relay_with_no_peers() {
         let mut core = Core::default();
-        network_want(&mut core, "test", true);
-        let plan = network_plan(
-            &mut core,
-            NetworkPlanInput {
-                on: false,
-                hosting: false,
-                direct: true,
-                routes: vec!["hub".into(), "p2p".into()],
-                disabled: vec![],
-                peers: vec![],
-                watch: vec![],
-            },
-        );
-        assert_eq!(plan.start, ["hub"]);
-        assert_eq!(plan.stop, ["p2p"]);
+        let wants = network_want(vec![], "test", true).unwrap();
+        let plan = network_plan(&mut core, NetworkPlanInput {
+            on: false, hosting: false, direct: true, wants, routes: vec!["hub".into(), "p2p".into()],
+            disabled: vec![], peers: vec![], watch: vec![],
+        });
+        assert_eq!(plan.active, [true, false]);
         let kept = vec![Kept { name: "net_off".into(), value: "p2p,sms,lan".into() }, Kept { name: "net_direct".into(), value: "on".into() }];
-        let hidden = network_choices(kept.clone(), "home", true, true);
+        let hardware = |tunnel| NetworkHardware { direct_default: true, direct: true, lan: false, tunnel, vpn: false };
+        let hidden = network_choices(kept.clone(), "home", hardware(true));
         assert_eq!(hidden.off, ["sms"]);
-        assert!(!hidden.direct && network_choices(kept, "home", true, false).direct);
+        assert!(!hidden.direct && network_choices(kept, "home", hardware(false)).direct);
     }
     #[test]
     fn the_last_route_belongs_to_this_account_for_a_week() {

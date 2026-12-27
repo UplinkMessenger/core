@@ -38,6 +38,14 @@ wire! {
         pub talks: bool,
         pub place: Option<RelayAt>,
     }
+    pub struct OfficialUpdate {
+        pub code: String,
+        pub row: Option<u32>,
+    }
+    pub struct RelayMoveChoice {
+        pub address: String,
+        pub temporary: bool,
+    }
     pub struct RelaysNow {
         /// Those that changed.
         pub relays: Vec<RelayStands>,
@@ -74,6 +82,26 @@ names! {
 }
 
 calls! {
+    now {
+        pub fn relay_listening(close: i64, listening: bool) -> Shown {
+            if close > 0 { Shown::All } else if listening { Shown::InUse } else { Shown::None }
+        }
+        pub fn relay_automatic(page: bool, enabled: bool, attached: bool) -> bool {
+            !page && enabled && attached
+        }
+        pub fn relay_official_updates(relays: Vec<RelayStands>) -> Vec<OfficialUpdate> {
+            (0u32..).zip(relays).filter_map(|(i, row)| Some(OfficialUpdate {
+                code: official(&row.hub)?.code.into(), row: row.known.then_some(i),
+            })).collect()
+        }
+        pub fn relay_round_current(hubs: Vec<&str>, using: &str) -> i64 {
+            let Some(current) = official(using) else { return -1 };
+            hubs.iter().position(|hub| official(hub) == Some(current)).map_or(-1, |i| i as i64)
+        }
+        pub fn relay_move_choice(hub: &str, home: &str, why: RelayUse) -> RelayMoveChoice {
+            RelayMoveChoice { address: if hub == home { String::new() } else { hub.into() }, temporary: why != RelayUse::Nearer }
+        }
+    }
     turn {
         /// Begins with the relays the person added. With `picks` the app looks for a nearer relay by itself from now on, as long
         /// as it may.

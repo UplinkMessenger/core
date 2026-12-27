@@ -33,6 +33,12 @@ pub struct FileCard {
 }
 
 impl FileCard {
+    /// Keep a card attachment distinct from every nonnegative phone part number.
+    pub(crate) fn part_key(message: i64, index: u32) -> i64 {
+        message.wrapping_mul(-(MOST as i64)).wrapping_sub(i64::from(index)).wrapping_sub(1)
+    }
+    pub(crate) const LIMIT: usize = MOST;
+
     /// The card that some words are. None for any others.
     pub fn read(body: &str) -> Option<Self> {
         let (line, card) = units::trim(body).split_once(MARK)?;

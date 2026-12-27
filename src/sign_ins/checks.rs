@@ -439,6 +439,12 @@ crate::names! {
 }
 
 crate::wire! {
+    pub struct ConnectionTimes {
+        pub every: i64, pub away: i64, pub longer: i64, pub probe: i64, pub unknown: bool,
+    }
+    pub struct ConnectionProbe {
+        pub eligible: bool, pub standing: u32,
+    }
     /// Continuation for a host that owns a helper process and its timer.
     pub struct HelperProgress {
         pub run: u32,
@@ -460,6 +466,20 @@ crate::wire! {
 
 crate::calls! {
     now {
+        pub fn connection_times() -> ConnectionTimes {
+            ConnectionTimes { every: EVERY[0], away: EVERY[1], longer: LONGER, probe: 5 * SECOND, unknown: true }
+        }
+        pub fn connection_probe(soon: bool, ready: bool, ping: bool, standing: Option<u32>) -> ConnectionProbe {
+            let eligible = !soon && ready && ping;
+            let standing = if eligible { standing.unwrap_or(Stands::Connecting as u32) } else { Stands::Nowhere as u32 };
+            ConnectionProbe { eligible, standing }
+        }
+        /// Already talking to the service proves the device is online without
+        /// asking the OS. If inspection fails, let each service speak for itself.
+        pub fn connection_online(connected: bool, answered: bool, interfaces: Option<Vec<&str>>) -> Option<bool> {
+            if connected && answered { return Some(true); }
+            interfaces.map(|names| names.into_iter().any(is_network))
+        }
         /// Give the process time to finish writing its session before ending it.
         pub fn helper_timing() -> HelperTiming {
             HelperTiming { input_ms: 500, exit_ms: 4 * SECOND }
@@ -511,4 +531,16 @@ fn recorded_helper_lifecycle() {
     assert!(helper_wanted(3, 3, ""));
     assert!(!helper_wanted(3, 2, "on"));
     assert!(!helper_wanted(3, 3, "off"));
+}
+
+#[cfg(test)]
+#[test]
+fn connection_checks_skip_disabled_networks_and_probe_unanswered_pings() {
+    // connection_check_test.dart:81, 104, 124, 159 and 167
+    assert_eq!(connection_probe(false,true,true,None).standing, Stands::Connecting as u32);
+    assert_eq!(connection_probe(true,true,true,Some(2)).standing, Stands::Nowhere as u32);
+    assert!(!connection_probe(false,false,true,None).eligible);
+    assert_eq!(connection_online(true,false,None), None);
+    assert_eq!(connection_online(true,true,None), Some(true));
+    assert_eq!(connection_online(false,false,Some(vec!["utun0"])), Some(false));
 }

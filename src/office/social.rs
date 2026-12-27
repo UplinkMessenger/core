@@ -10,6 +10,10 @@ const OOB: &str = "urn:ietf:wg:oauth:2.0:oob";
 const SCOPES: &str = "read write";
 const PROXY: &str = "did:web:api.bsky.chat#bsky_chat";
 
+pub(super) fn provider(id: &str) -> bool {
+    matches!(id, "bluesky" | "mastodon")
+}
+
 pub(super) fn server(said: &str) -> String {
     let mut name = units::trim(said);
     if !name.starts_with("http") {
@@ -37,7 +41,7 @@ impl State {
         self.config("provider") == "bluesky"
     }
     pub(super) fn is_social(&self) -> bool {
-        matches!(self.config("provider"), "bluesky" | "mastodon")
+        provider(self.config("provider"))
     }
 
     pub(super) fn social_view(&self, event: &mut Value) {

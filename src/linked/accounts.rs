@@ -17,6 +17,26 @@ use crate::{calls, names, wire};
 use std::collections::{BTreeMap, HashSet};
 
 wire! {
+    pub struct LinkedViewChange {
+        pub network: LinkedService,
+        pub previous: LinkedView,
+        pub standing: LinkedStanding,
+        pub signing: bool,
+        pub connected: bool,
+    }
+    pub struct LinkedTransition {
+        pub view: LinkedView,
+        pub clear_marker: bool,
+        pub clear_error: bool,
+    }
+    pub struct LinkedLoginEnd {
+        pub view: LinkedView,
+        pub accepted: bool,
+    }
+    pub struct LinkedDestinationFiles {
+        pub path: String,
+        pub incoming: String,
+    }
     pub struct SnapshotAccess {
         pub ready: bool,
         pub lost: bool,
@@ -164,6 +184,10 @@ wire! {
 }
 
 names! {
+    /// What the app displays while the helper connects and reports its account.
+    pub enum LinkedView { Unavailable, SignedOut, SigningIn, Ready }
+    pub enum LinkedPostResult { Sent, Reject, Report, Failed }
+
     /// How much of a chat the person has read.
     pub enum LinkedReading {
         /// What is in it as it is opened.
@@ -175,8 +199,75 @@ names! {
     }
 }
 
+fn linked_view(change: LinkedViewChange) -> LinkedView {
+    use LinkedView::*;
+    match change.standing {
+        LinkedStanding::Ready => Ready,
+        LinkedStanding::SignedOut if change.signing => SigningIn,
+        LinkedStanding::SignedOut => SignedOut,
+        // TDLib reports the next sign-in step on connection. Other helpers may reconnect
+        // without first signing out and the view keeps the previous account until they answer.
+        LinkedStanding::Away if change.network == LinkedService::Telegram => {
+            if change.connected {
+                SigningIn
+            } else {
+                SignedOut
+            }
+        }
+        LinkedStanding::Away if change.previous == SigningIn => SignedOut,
+        LinkedStanding::Away => change.previous,
+    }
+}
+
+fn partial_download(network: LinkedService) -> bool {
+    network == LinkedService::Signal
+}
+
 calls! {
     now {
+        /// A Matrix user id includes a server after a colon. Only an unqualified @name is a username.
+        pub fn linked_mention_name(user: &str) -> Option<String> {
+            user.strip_prefix('@').filter(|id| !id.contains(':')).map(str::to_owned)
+        }
+
+        pub fn linked_transition(change: LinkedViewChange, was_leaving: bool, leaving: bool) -> LinkedTransition {
+            let previous = change.previous;
+            let view = linked_view(change);
+            LinkedTransition { view, clear_marker: was_leaving && !leaving, clear_error: view != previous && view == LinkedView::Ready }
+        }
+        pub fn linked_login_end(view: LinkedView, failed: bool) -> LinkedLoginEnd {
+            LinkedLoginEnd {
+                view: if view == LinkedView::SigningIn { LinkedView::SignedOut } else { view },
+                accepted: view == LinkedView::Ready && !failed,
+            }
+        }
+        pub fn linked_after_logout(available: bool) -> LinkedView {
+            if available { LinkedView::SignedOut } else { LinkedView::Unavailable }
+        }
+        pub fn linked_destination_files(network: LinkedService, dir: &str, name: &str) -> LinkedDestinationFiles {
+            let path = format!("{dir}/files/{name}");
+            let incoming = if partial_download(network) { format!("{path}.part") } else { path.clone() };
+            LinkedDestinationFiles { path, incoming }
+        }
+        /// A missing body means an attachment. A blank text message must not open the chat.
+        pub fn linked_can_post(view: LinkedView, text: Option<&str>) -> bool {
+            view == LinkedView::Ready && text.is_none_or(|s| !crate::text::units::trim(s).is_empty())
+        }
+        pub fn linked_post_result(refusal: Option<LinkedRefusal>) -> LinkedPostResult {
+            use LinkedPostResult::*;
+            use LinkedRefusal::*;
+            match refusal {
+                None => Sent,
+                Some(ChatGone | MessageGone | Unknown) => Reject,
+                Some(Away | Late) => Report,
+                _ => Failed,
+            }
+        }
+        /// Only resubmit an undelivered turn, never an operation the helper answered.
+        pub fn linked_resubmit_sign_out(current: bool, attempts: u32) -> bool {
+            current && attempts == 1
+        }
+
         /// The helper is notified once, on the first file. The caption belongs to the last.
         pub fn linked_transfers(
             network: LinkedService,
@@ -211,7 +302,7 @@ calls! {
         }
         /// Only Signal can leave a partial download under the final name.
         pub fn linked_download(network: LinkedService, size: i64, present: Option<i64>) -> LinkedDownload {
-            let partial = network == LinkedService::Signal;
+            let partial = partial_download(network);
             let found = present.is_some_and(|n| !partial || n >= size);
             LinkedDownload { found, discard: present.is_some() && !found, partial }
         }
@@ -474,6 +565,22 @@ calls! {
         /// Where a file that was shown may be. None for one that wasn't.
         pub fn linked_file(core: &mut Core, network: LinkedService, file: u32) -> Option<LinkedPlace> {
             core.linked.of(network)?.account().file_place(file)
+        }
+        /// The host failed to keep its copy. Repoint only the matching attachment(s) in this chat.
+        pub fn linked_copy_failed(core: &mut Core, network: LinkedService, chat: &str, file: LinkedFile) {
+            with(core, network, |it| {
+                let ids: Vec<_> = it.held.get(chat).into_iter().flatten().flat_map(|m| &m.media)
+                    .filter(|m| m.path.as_deref() == Some(&file.kept)).map(|m| m.file).collect();
+                for id in ids {
+                    it.account_mut().file_is_here(id, &file.path);
+                }
+            });
+        }
+        /// Redraw every open chat displaying a download whose status changed.
+        pub fn linked_file_chats(core: &mut Core, network: LinkedService, file: u32) -> Vec<String> {
+            let Some(it) = core.linked.of(network) else { return Vec::new() };
+            it.held.iter().filter(|(_, lines)| lines.iter().flat_map(|m| &m.media).any(|m| m.file == file))
+                .map(|(id, _)| id.clone()).collect()
         }
         /// A file is on this device, at `path`.
         pub fn linked_file_here(core: &mut Core, network: LinkedService, file: u32, path: &str) {
@@ -1128,6 +1235,35 @@ mod transfer_tests {
         assert_eq!(one[0].file.name, "a.jpg");
         assert!(!one[0].copy);
         assert_eq!(one[0].file.kept, one[0].file.path);
+    }
+
+    #[test]
+    fn the_last_helper_status_and_post_failures_match_the_linked_account() {
+        use LinkedView::*;
+        let change = |network, previous, connected| {
+            linked_view(LinkedViewChange { network, previous, standing: LinkedStanding::Away, signing: false, connected })
+        };
+        assert_eq!(change(LinkedService::Signal, Ready, false), Ready);
+        assert_eq!(change(LinkedService::Signal, SigningIn, true), SignedOut);
+        assert_eq!(change(LinkedService::Telegram, Ready, false), SignedOut);
+        assert_eq!(change(LinkedService::Telegram, SignedOut, true), SigningIn);
+        assert_eq!(linked_mention_name("@name").as_deref(), Some("name"));
+        assert_eq!(linked_mention_name("@name:example.com"), None);
+        assert!(linked_login_end(Ready, false).accepted);
+        assert!(!linked_login_end(Ready, true).accepted);
+        assert_eq!(linked_login_end(SigningIn, false).view, SignedOut);
+        assert_eq!(linked_after_logout(false), Unavailable);
+        assert_eq!(linked_destination_files(LinkedService::Signal, "/local", "f").incoming, "/local/files/f.part");
+        assert_eq!(linked_destination_files(LinkedService::Matrix, "/local", "f").incoming, "/local/files/f");
+        assert!(linked_can_post(Ready, None));
+        assert!(!linked_can_post(Ready, Some(" \u{feff}")));
+        assert!(!linked_can_post(SigningIn, Some("hello")));
+        assert_eq!(linked_post_result(Some(LinkedRefusal::Late)), LinkedPostResult::Report);
+        assert_eq!(linked_post_result(Some(LinkedRefusal::MessageGone)), LinkedPostResult::Reject);
+        assert_eq!(linked_post_result(Some(LinkedRefusal::Told)), LinkedPostResult::Failed);
+        assert!(linked_resubmit_sign_out(true, 1));
+        assert!(!linked_resubmit_sign_out(true, 2));
+        assert!(!linked_resubmit_sign_out(false, 1));
     }
 
     #[test]

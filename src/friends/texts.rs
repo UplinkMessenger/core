@@ -265,7 +265,7 @@ pub fn send(core: &mut Core, ticket: u32, address: &str, words: &str, tune: Opti
         address: address.into(),
         to: Some(to),
         words: words.into(),
-        tune: tune.filter(|_| address.starts_with('@')).map(Into::into),
+        tune: tune.filter(|_| super::friend_sends_tune(address)).map(Into::into),
         row: 0,
         first: core.now,
         next: core.now + resend_after(1),

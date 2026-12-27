@@ -1,14 +1,31 @@
 //! Starting the networks of a device and choosing where a message goes.
+use super::accounts::LinkedView;
 use super::{LinkedRefusal, LinkedService};
 use crate::{calls, names, wire};
 
 names! {
+    pub enum LinkedStop { SignOut, Inspect, Local, Release }
+    pub enum LinkedSubset { Ready, Available, Official, Plugins }
     pub enum LinkedLoginIssue { Passcode, Empty, Missing }
     pub enum LinkedAdapter { Telegram, Bluesky, Mastodon, Signal, WhatsApp, Matrix, Teams, GoogleChat, Messenger, Instagram, Discord, Twitter, Slack }
     pub enum LinkedLaunch { Skip, Inspect, Start, KeepOff, KeepOn }
 }
 
 wire! {
+    pub struct LinkedSlot {
+        pub soon: bool,
+        pub official: bool,
+        pub ready: bool,
+    }
+    pub struct LinkedPresenceQuery {
+        pub network: Option<String>,
+        pub id: String,
+        pub digits: Option<String>,
+    }
+    pub struct PresenceSample {
+        pub online: bool,
+        pub last: Option<i64>,
+    }
     pub struct LinkedLogin {
         pub issue: Option<LinkedLoginIssue>,
         pub missing: Vec<String>,
@@ -51,6 +68,43 @@ pub(super) fn known(id: &str) -> bool {
 
 calls! {
     now {
+        pub fn linked_started_here(state: LinkedView) -> bool {
+            matches!(state, LinkedView::Ready | LinkedView::SigningIn)
+        }
+        pub fn linked_unset(official: bool, choice: &str) -> bool {
+            !official && choice.is_empty()
+        }
+        pub fn linked_subset(which: LinkedSubset, networks: Vec<LinkedSlot>) -> Vec<u32> {
+            networks.iter().enumerate().filter(|(_, n)| match which {
+                LinkedSubset::Ready => !n.soon && n.ready,
+                LinkedSubset::Available => !n.soon,
+                LinkedSubset::Official => n.official,
+                LinkedSubset::Plugins => !n.official,
+            }).map(|(i, _)| i as u32).collect()
+        }
+        /// A known network is authoritative even if it is signed out. Only an unknown prefix falls back to phone lookup.
+        pub fn linked_presence_query(address: &str) -> LinkedPresenceQuery {
+            let (network, id) = address.split_once(':').filter(|(n, _)| !n.is_empty()).unzip();
+            let digits: String = address.chars().filter(char::is_ascii_digit).collect();
+            LinkedPresenceQuery { network: network.map(str::to_owned), id: id.unwrap_or_default().into(), digits: (digits.len() >= 7).then_some(digits) }
+        }
+        pub fn linked_best_seen(seen: Vec<PresenceSample>) -> Option<u32> {
+            let mut best = None;
+            for (i, it) in seen.iter().enumerate() {
+                if it.online { return Some(i as u32); }
+                if best.is_none_or(|(_, last)| it.last > last) { best = Some((i as u32, it.last)); }
+            }
+            best.map(|(i, _)| i)
+        }
+        /// An idle helper can have a saved session even when launch failed. Removing it must not sign out other devices.
+        pub fn linked_stop(state: LinkedView, helper: bool, store: bool, kept: Option<bool>) -> LinkedStop {
+            match (state, helper && store, kept) {
+                (LinkedView::SigningIn | LinkedView::Ready, _, _) => LinkedStop::SignOut,
+                (_, true, None) => LinkedStop::Inspect,
+                (_, true, Some(true)) => LinkedStop::Local,
+                _ => LinkedStop::Release,
+            }
+        }
         /// The order on the rail is also the order in which the app offers launch slots.
         pub fn linked_adapters() -> Vec<LinkedAdapter> {
             use LinkedAdapter::*;
@@ -221,5 +275,31 @@ mod tests {
         assert!(linked_more("", false, false));
         assert_eq!(linked_reply_target(true, "child", Some("parent")), "parent");
         assert!(linked_offer(LinkedService::Discord).unwrap().by_code);
+    }
+}
+
+#[cfg(test)]
+mod presence_tests {
+    use super::*;
+
+    #[test]
+    fn a_signed_out_network_is_not_looked_up_by_number() {
+        let it = linked_presence_query("telegram:7:123456");
+        assert_eq!(it.network.as_deref(), Some("telegram"));
+        assert_eq!(it.id, "7:123456");
+        assert_eq!(linked_presence_query("+1 (555) 123-0001").digits.as_deref(), Some("15551230001"));
+        assert_eq!(linked_presence_query("123-456").digits, None);
+        let offline = |last| PresenceSample { online: false, last };
+        assert_eq!(linked_best_seen(vec![offline(None), offline(Some(5)), offline(Some(5))]), Some(1));
+        assert_eq!(linked_best_seen(vec![offline(Some(5)), PresenceSample { online: true, last: None }]), Some(1));
+        assert_eq!(linked_best_seen(vec![]), None);
+    }
+
+    #[test]
+    fn local_session_cleanup_follows_the_helper_probe() {
+        assert_eq!(linked_stop(LinkedView::SignedOut, true, true, None), LinkedStop::Inspect);
+        assert_eq!(linked_stop(LinkedView::SignedOut, true, true, Some(true)), LinkedStop::Local);
+        assert_eq!(linked_stop(LinkedView::SignedOut, true, true, Some(false)), LinkedStop::Release);
+        assert_eq!(linked_stop(LinkedView::SigningIn, false, true, None), LinkedStop::SignOut);
     }
 }

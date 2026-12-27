@@ -6,6 +6,8 @@ use crate::time::SECOND;
 use crate::{calls, names, wire};
 use std::net::IpAddr;
 
+const TOR_POLL: &str = "tunnel: read Tor progress";
+const PROXY_TIME: i64 = 120 * SECOND;
 const WAY: &str = "net_tunnel";
 const HOP: &str = "net_hop";
 const HOPS: &str = "net_hops";
@@ -25,6 +27,12 @@ names! {
         HopClosed,
         TorClosed,
         TlsOnly,
+    }
+    pub enum HopFailure {
+        Forbidden,
+        Refused,
+        TimedOut,
+        Unreached,
     }
     pub enum TunnelNo {
         Address,
@@ -48,6 +56,41 @@ names! {
 }
 
 wire! {
+    pub struct TunnelTiming {
+        pub startup: i64,
+        pub hop_connect: i64,
+        pub hop_request: i64,
+        pub direct: i64,
+        pub dial: i64,
+        pub handshake: i64,
+        pub drain: i64,
+        pub proxy: i64,
+        pub loopback: i64,
+    }
+    pub struct TunnelKeys {
+        pub way: String,
+        pub hop: String,
+        pub hops: String,
+        pub onions: String,
+        pub hub: String,
+    }
+    pub struct TunnelOpening {
+        pub way: TunnelWay,
+        pub enabled: bool,
+        pub tor: bool,
+        pub hop: Option<HopChoice>,
+    }
+    pub struct HopReply {
+        pub code: u32,
+        pub failure: HopFailure,
+    }
+    pub struct TunnelProgress {
+        pub state: String,
+        pub progress: i64,
+        pub ready: bool,
+        pub failed: bool,
+        pub poll: bool,
+    }
     pub struct OnionName {
         pub host: String,
         pub address: String,
@@ -63,8 +106,8 @@ wire! {
         pub way: TunnelWay,
         pub relay: &'a str,
         pub hop: &'a str,
-        pub known: bool,
-        pub onion: Option<&'a str>,
+        pub destinations: Vec<&'a str>,
+        pub onions: Vec<OnionName>,
         pub open: bool,
         pub vpn: bool,
     }
@@ -76,6 +119,7 @@ wire! {
         pub isolation: Option<String>,
         pub within: i64,
         pub proxy_within: i64,
+        pub carries: bool,
     }
     pub struct HopChoice {
         pub address: String,
@@ -146,6 +190,7 @@ wire! {
 
 #[derive(Default)]
 pub struct Ways {
+    pub(super) tor_due: bool,
     tunnel: bool,
     vpn: bool,
 }
@@ -153,6 +198,9 @@ pub struct Ways {
 pub(crate) fn hidden(core: &Core) -> bool {
     core.net.ways.tunnel || core.net.ways.vpn
 }
+
+mod carrier_policy;
+pub use carrier_policy::{RewardService, SmsPacketProblem};
 
 calls! {
     now {
@@ -178,12 +226,36 @@ calls! {
             rows.truncate(20);
             RecentRoutes { rows, more }
         }
+        pub fn sms_text_route() -> super::board::RouteIs<'static> {
+            carrier_policy::SMS
+        }
+        pub fn sms_text_reaches(up: bool, address: Option<&str>) -> bool {
+            up && address.is_some_and(super::start::is_sms_number)
+        }
+        /// The bridge sends one packet at a time. The switchboard partitions larger messages.
+        pub fn sms_packet_problem(address: Option<&str>, bytes: u32) -> Option<SmsPacketProblem> {
+            if !address.is_some_and(super::start::is_sms_number) { return Some(SmsPacketProblem::NoNumber); }
+            (bytes > carrier_policy::SMS.max_packet).then_some(SmsPacketProblem::TooLong)
+        }
+        /// Browser requests use the page's allowed host. Native clients use the backend.
+        pub fn reward_service(browser: bool, site: &str, backend: &str) -> RewardService {
+            carrier_policy::service(browser, site, backend)
+        }
+        pub fn reward_defaults() -> RewardRules {
+            carrier_policy::rules(&Json::Null)
+        }
+        pub fn reward_claim_path(base: &str) -> String {
+            format!("{base}/claim")
+        }
+        pub fn reward_headers(key: &[u8], time: i64, signature: &[u8]) -> Vec<crate::money::outside::WebHeader> {
+            carrier_policy::headers(key, time, signature)
+        }
         /// The bytes a hosting claim is sent and authenticated with.
         pub fn reward_claim(hub: &str, path: &str, now: i64, last: i64) -> RewardClaim {
             let body = crate::json!({"hub":hub.trim()}).to_string().into_bytes();
             let time = now.max(last.saturating_add(1));
             let sha = crate::files::hex(&crate::crypto::sha256(&body));
-            let words = crate::relays::request::words_to_sign("files", "POST", path, time, &sha);
+            let words = crate::relays::request::words_to_sign("files", carrier_policy::POST, path, time, &sha);
             RewardClaim { body, time, words }
         }
         pub fn reward_list(status: u32, body: &[u8]) -> RewardList {
@@ -198,18 +270,7 @@ calls! {
             } else {
                 None
             };
-            let row = result.get("rules").unwrap_or(&Json::Null);
-            let n = |key| row.get(key).and_then(Json::whole);
-            let rules = RewardRules {
-                daily: n("daily").unwrap_or(20),
-                per_step: n("perStep").unwrap_or(1),
-                step: n("step").unwrap_or(10 << 20),
-                most: n("most").unwrap_or(200),
-                up: row.get("up").and_then(Json::real).unwrap_or(0.9),
-                every: n("every").unwrap_or(10),
-                proofs: row.get("proofs") == Some(&Json::Bool(true)),
-                quorum: n("quorum"),
-            };
+            let rules = carrier_policy::rules(result.get("rules").unwrap_or(&Json::Null));
             let relays = result
                 .get("relays")
                 .and_then(Json::list)
@@ -243,6 +304,72 @@ calls! {
             }
         }
 
+        pub fn tunnel_timing() -> TunnelTiming {
+            TunnelTiming {
+                startup: 10 * SECOND, hop_connect: 8 * SECOND, hop_request: 10 * SECOND, direct: 15 * SECOND,
+                dial: 10 * SECOND, handshake: 10 * SECOND, drain: 5 * SECOND,
+                proxy: PROXY_TIME, loopback: 5 * SECOND,
+            }
+        }
+        pub fn tunnel_keys() -> TunnelKeys {
+            TunnelKeys { way: WAY.into(), hop: HOP.into(), hops: HOPS.into(), onions: ONIONS.into(), hub: "net_hub".into() }
+        }
+        /// The tunnel needs the host of the actual configured hub, even before the network starts.
+        pub fn tunnel_relay(kept: &str, home: &str) -> String {
+            let own = crate::text::units::trim(kept);
+            if own.is_empty() { home.into() } else { own.into() }
+        }
+        pub fn tunnel_opening(way: TunnelWay, typed: Option<&str>, kept: &str, relay: &str) -> TunnelOpening {
+            let hop = (way == TunnelWay::Hop).then(|| tunnel_hop(typed.unwrap_or(kept), relay));
+            TunnelOpening { way, enabled: way != TunnelWay::Off, tor: way == TunnelWay::Tor, hop }
+        }
+        pub fn hop_accept(closed: bool, open: u32) -> bool {
+            !closed && open < 64
+        }
+        /// Only the relay's TLS port is carried. The SOCKS reply is sent once the dial succeeds.
+        pub fn hop_port_reply(port: u32) -> u32 {
+            if port == 443 { 0 } else { 2 }
+        }
+        pub fn hop_socket(hop: &str, plain: bool, two: bool, host: &str) -> String {
+            let scheme = if plain { "ws" } else { "wss" };
+            let to = crate::relays::address::escaped(host);
+            let extra = if two { "&hops=2" } else { "" };
+            format!("{scheme}://{hop}/hop?to={to}{extra}")
+        }
+        pub fn hop_refusal(websocket: bool, status: Option<i64>, timeout: bool) -> HopReply {
+            match (websocket, status, timeout) {
+                (true, Some(403), _) => HopReply { code: 2, failure: HopFailure::Forbidden },
+                (true, _, _) => HopReply { code: 4, failure: HopFailure::Refused },
+                (_, _, true) => HopReply { code: 4, failure: HopFailure::TimedOut },
+                _ => HopReply { code: 4, failure: HopFailure::Unreached },
+            }
+        }
+        pub fn tunnel_ready(way: TunnelWay, open: bool, problem: bool, state: Option<&str>, progress: Option<i64>) -> TunnelProgress {
+            let state = state.unwrap_or(if way == TunnelWay::Tor && open { "ready" } else { "off" });
+            let progress = progress.unwrap_or(if state == "ready" { 100 } else { 0 });
+            let ready = open && match way {
+                TunnelWay::Off => false,
+                TunnelWay::Hop => !problem,
+                TunnelWay::Tor => state == "ready",
+            };
+            TunnelProgress {
+                state: state.into(), progress, ready, failed: state == "failed",
+                poll: way == TunnelWay::Tor && !matches!(state, "ready" | "failed"),
+            }
+        }
+        pub fn tunnel_probe(hop: &str) -> String {
+            let scheme = if tunnel_hop(hop, "").plain { "http" } else { "https" };
+            format!("{scheme}://{hop}/hop")
+        }
+        pub fn tunnel_probe_accepts(status: i64) -> bool {
+            status == 200
+        }
+        pub fn tunnel_needs_choices(host: &str, read: bool) -> bool {
+            !read && !tunnel_local(host)
+        }
+        pub fn tunnel_secure(scheme: &str) -> bool {
+            matches!(scheme, "https" | "wss")
+        }
         /// Read the device's choices before a connection can be made.
         pub fn tunnel_choices(way: &str, hop: &str, hops: &str, onions: &str) -> TunnelChoices {
             let way = match way {
@@ -302,21 +429,25 @@ calls! {
         pub fn tunnel_port(scheme: &str, port: u32) -> u32 {
             if port != 0 {
                 port
-            } else if matches!(scheme, "https" | "wss") {
+            } else if tunnel_secure(scheme) {
                 443
             } else {
                 80
             }
         }
+        pub fn tunnel_onion(host: &str, onions: Vec<OnionName>) -> Option<String> {
+            let host = host.to_lowercase();
+            onions.into_iter().find(|it| it.host == host).map(|it| it.address)
+        }
         pub fn tunnel_dial(exits: Exits, host: &str, scheme: &str, port: u32, direct: i64) -> DialPlan {
-            let secure = matches!(scheme, "https" | "wss");
+            let secure = tunnel_secure(scheme);
             let h = host.to_lowercase();
             let remote = !tunnel_local(&h);
             let tor = remote && exits.way == TunnelWay::Tor;
             let hop = remote
                 && exits.way == TunnelWay::Hop
                 && address(exits.hop).is_none_or(|(name, _)| name != h)
-                && (exits.relay.eq_ignore_ascii_case(&h) || exits.known);
+                && (exits.relay.eq_ignore_ascii_case(&h) || exits.destinations.contains(&h.as_str()));
             let way = if tor {
                 if exits.open { WayOut::Tor } else { WayOut::TorClosed }
             } else if hop {
@@ -333,22 +464,23 @@ calls! {
                 WayOut::Direct
             };
             let extra = if tor || h.ends_with(".onion") {
-                120 * SECOND
+                PROXY_TIME
             } else if way == WayOut::Vpn {
                 30 * SECOND
             } else {
                 0
             };
-            let proxy_within = if way == WayOut::Vpn { 30 * SECOND } else { 120 * SECOND };
-            let target = if tor { exits.onion.unwrap_or(host) } else { host };
+            let proxy_within = if way == WayOut::Vpn { 30 * SECOND } else { PROXY_TIME };
+            let onion = tor.then(|| tunnel_onion(host, exits.onions)).flatten();
             DialPlan {
                 way,
                 secure,
-                host: target.to_owned(),
+                host: onion.unwrap_or_else(|| host.to_owned()),
                 port: tunnel_port(scheme, port),
                 isolation: tor.then_some(h),
                 within: direct.saturating_add(extra),
                 proxy_within,
+                carries: !matches!(way, WayOut::Direct | WayOut::Vpn),
             }
         }
         pub fn tunnel_learn(host: &str, onion: &str) -> Option<OnionName> {
@@ -398,8 +530,19 @@ calls! {
     turn {
         /// Records the way in use before Direct is allowed to start.
         pub fn ways_open(core: &mut Core, way: TunnelWay, vpn: bool) -> bool {
-            core.net.ways = Ways { tunnel: way != TunnelWay::Off, vpn };
+            core.net.ways.tunnel = way != TunnelWay::Off;
+            core.net.ways.vpn = vpn;
             hidden(core)
+        }
+        /// Schedule only the next sample. The host reads the native library
+        /// on request, and reports whether it is still bootstrapping.
+        pub fn ways_tor_watch(core: &mut Core, poll: bool) {
+            core.net.ways.tor_due = false;
+            if poll {
+                core.later(TOR_POLL, 500, |c| c.net.ways.tor_due = true);
+            } else {
+                core.not_later(TOR_POLL);
+            }
         }
         pub fn ways_choose(core: &mut Core, way: TunnelWay, hop: &str) {
             if way == TunnelWay::Hop {
@@ -426,6 +569,11 @@ calls! {
             core.keep(ONIONS, Json::Map(all).to_string());
         }
     }
+    feed {
+        pub fn ways_tor_due(core: &Core, _first: bool) -> Option<bool> {
+            core.net.ways.tor_due.then_some(true)
+        }
+    }
 }
 
 fn address(typed: &str) -> Option<(String, Option<u16>)> {
@@ -444,6 +592,68 @@ fn address(typed: &str) -> Option<(String, Option<u16>)> {
 mod tests {
     use super::*;
     #[test]
+    fn hop_bridge_matches_the_phone() {
+        let cases: serde_json::Value = serde_json::from_str(include_str!("../../vectors/net_bridge_v1.json")).unwrap();
+        for r in cases["urls"].as_array().unwrap() {
+            let url = hop_socket(r[0].as_str().unwrap(), r[1].as_bool().unwrap(), r[2].as_bool().unwrap(), r[3].as_str().unwrap());
+            assert_eq!(url, r[4]);
+        }
+        for r in cases["limits"].as_array().unwrap() {
+            assert_eq!(hop_accept(r[0].as_bool().unwrap(), r[1].as_u64().unwrap() as u32), r[2]);
+        }
+        for r in cases["ports"].as_array().unwrap() {
+            assert_eq!(hop_port_reply(r[0].as_u64().unwrap() as u32), r[1]);
+        }
+        for r in cases["answers"].as_array().unwrap() {
+            let reply = hop_refusal(r[0].as_bool().unwrap(), r[1].as_i64(), r[2].as_bool().unwrap());
+            let words = match reply.failure {
+                HopFailure::Forbidden => "That relay doesn't carry hops to yours.",
+                HopFailure::Refused => "That relay didn't take the hop.",
+                HopFailure::TimedOut => "That relay didn't answer in time.",
+                HopFailure::Unreached => "That relay couldn't be reached.",
+            };
+            assert_eq!(reply.code, r[3]);
+            assert_eq!(words, r[4]);
+        }
+        for r in cases["chosen"].as_array().unwrap() {
+            let hub = tunnel_relay(r[0].as_str().unwrap(), "wss://home.example/hub");
+            let host = crate::relays::address::bare_host(&hub);
+            assert_eq!(host.trim_matches(['[', ']']), r[1]);
+        }
+        let t = tunnel_timing();
+        let l = crate::net::links::link_limits();
+        assert_eq!(serde_json::json!([t.direct, t.handshake, t.drain, t.dial, l.nudge, l.mark, l.alive]), cases["wait"]);
+        let k = tunnel_keys();
+        assert_eq!(serde_json::json!([k.way, k.hop, k.onions, k.hops]), cases["keys"]);
+        let choice = tunnel_opening(TunnelWay::Hop, None, "up.example", "up.example");
+        assert_eq!(choice.hop.unwrap().no, Some(TunnelNo::SameRelay));
+        assert!(!tunnel_opening(TunnelWay::Off, None, "", "").enabled);
+        assert!(tunnel_opening(TunnelWay::Tor, None, "", "").tor);
+    }
+
+    #[test]
+    fn tunnel_states_and_tor_polling_match_the_phone() {
+        let recorded: serde_json::Value = serde_json::from_str(include_str!("../../vectors/tunnel_ready_v1.json")).unwrap();
+        for row in recorded.as_array().unwrap() {
+            let way = TunnelWay::named(row[0].as_str().unwrap()).unwrap();
+            let state = row[3].as_str();
+            let now = tunnel_ready(way, row[1].as_bool().unwrap(), row[2].as_bool().unwrap(), state, state.map(|_| 45));
+            assert_eq!(now.state, row[4]);
+            assert_eq!(now.progress, row[5]);
+            assert_eq!(now.ready, row[6]);
+        }
+        let mut d = crate::running::tests::Device::new([]);
+        d.turn(|c| ways_tor_watch(c, true));
+        d.now += 499;
+        assert_eq!(d.turn(|c| ways_tor_due(c, false)), None);
+        d.now += 1;
+        assert_eq!(d.turn(|c| ways_tor_due(c, false)), Some(true));
+        d.turn(|c| ways_tor_watch(c, true));
+        d.turn(|c| ways_tor_watch(c, false));
+        d.now += 500;
+        assert_eq!(d.turn(|c| ways_tor_due(c, false)), None);
+    }
+    #[test]
     fn claims_and_uptime() {
         let claim = reward_claim(" wss://example.test/hub ", "/rewards/claim", 4, 5);
         assert_eq!(claim.body, br#"{"hub":"wss://example.test/hub"}"#);
@@ -456,13 +666,28 @@ mod tests {
     }
 
     #[test]
+    fn hop_and_onion_names_share_the_original_case_folded_lookup() {
+        let cases: serde_json::Value = serde_json::from_str(include_str!("../../vectors/net_handles_v1.json")).unwrap();
+        for row in cases["targets"].as_array().unwrap() {
+            let host = row[0].as_str().unwrap();
+            let exits = |way| Exits {
+                way, relay: "home.test", hop: "hop.test", destinations: vec!["first.test","other.test"], open: true, vpn: false,
+                onions: vec![OnionName { host: "first.test".into(), address:"secret.onion".into() },
+                    OnionName { host: "third.test".into(), address:"hidden.onion".into() }],
+            };
+            assert_eq!(tunnel_dial(exits(TunnelWay::Hop), host, "https", 0, 10).carries, row[1]);
+            assert_eq!(tunnel_dial(exits(TunnelWay::Tor), host, "https", 0, 10).host, row[2].as_str().unwrap_or(host));
+        }
+    }
+
+    #[test]
     fn recorded_dials_and_addresses() {
         let cases: serde_json::Value = serde_json::from_str(include_str!("../../vectors/ways_v1.json")).unwrap();
         for row in cases["dial"].as_array().unwrap() {
             let host = row[0].as_str().unwrap();
             let way = tunnel_choices(row[1].as_str().unwrap(), "", "", "").way;
             let exits =
-                Exits { way, relay: "a.test", hop: "b.test:8443", known: host == "c.test", onion: None, open: true, vpn: row[2].as_bool().unwrap() };
+                Exits { way, relay: "a.test", hop: "b.test:8443", destinations: vec!["c.test"], onions: vec![], open: true, vpn: row[2].as_bool().unwrap() };
             let dial = tunnel_dial(exits, host, "wss", 0, 10_000);
             assert_eq!(dial.port, 443);
             assert_eq!(tunnel_local(&host.to_lowercase()), row[3]);
@@ -476,7 +701,7 @@ mod tests {
     }
     #[test]
     fn opening_a_tunnel_keeps_its_destinations() {
-        let exits = |way, open| Exits { way, relay: "relay.test", hop: "hop.test", known: false, onion: Some("secret.onion"), open, vpn: true };
+        let exits = |way, open| Exits { way, relay: "relay.test", hop: "hop.test", destinations: vec![], onions: vec![OnionName { host: "relay.test".into(), address: "secret.onion".into() }], open, vpn: true };
         assert_eq!(tunnel_dial(exits(TunnelWay::Tor, false), "relay.test", "wss", 0, 0).way, WayOut::TorClosed);
         assert_eq!(tunnel_dial(exits(TunnelWay::Hop, false), "relay.test", "wss", 0, 0).way, WayOut::HopClosed);
         assert_eq!(tunnel_dial(exits(TunnelWay::Hop, true), "relay.test", "ws", 0, 0).way, WayOut::TlsOnly);

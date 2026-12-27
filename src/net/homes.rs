@@ -49,6 +49,11 @@ wire! {
 }
 
 calls! {
+    now {
+        pub fn homes_keys() -> Vec<String> {
+            [RECORD, COUNT, OTHERS].map(String::from).to_vec()
+        }
+    }
     turn {
         /// Begins with what was kept of where an account lives.
         pub fn homes_begin(core: &mut Core, me: &str, key: &[u8], pace: Option<HomesPace>) {

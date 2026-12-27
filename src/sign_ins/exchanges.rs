@@ -111,10 +111,10 @@ impl Approval {
     /// What a message of it is sent as.
     pub const KIND: &str = "telegram-mine";
     /// How soon what did not go is said again, and how many times: the network may not be up yet as the app starts.
-    const AGAIN: i64 = 5 * SECOND;
-    const TRIES: u32 = 24;
+    pub(crate) const AGAIN: i64 = 5 * SECOND;
+    pub(crate) const TRIES: u32 = 24;
     /// How long Telegram has to ask who this is, once it runs.
-    const PATIENCE: i64 = 20 * SECOND;
+    pub(crate) const PATIENCE: i64 = 20 * SECOND;
 
     pub fn new(was_in: &str, in_on: &str) -> Self {
         Self {
@@ -276,9 +276,9 @@ fn is_login(link: &str) -> bool {
 /// What each service's linking code begins with. A code is scanned by an app that then acts on it, so nothing else is drawn.
 const CODES: [(&str, &str); 2] = [("signal", "sgnl://linkdevice?"), ("whatsapp", "https://wa.me/settings/linked_devices#")];
 /// How long a code stays on a computer that hears no more of it. The services renew theirs well within that.
-const FORGOTTEN: i64 = 3 * MINUTE;
+pub(super) const FORGOTTEN: i64 = 3 * MINUTE;
 /// How long a computer has to say that it draws the code.
-const PATIENCE: i64 = 6 * SECOND;
+pub(super) const PATIENCE: i64 = 6 * SECOND;
 /// How many linkings whose code was closed are remembered.
 const CLOSED: usize = 32;
 
