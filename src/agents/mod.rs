@@ -59,6 +59,28 @@ wire! {
         pub inside: bool,
     }
 
+    pub struct AgentGrant<'a> {
+        pub agent_key: &'a [u8],
+        pub person_key: &'a [u8],
+        pub name: &'a str,
+        pub person: &'a str,
+        pub kind: &'a str,
+        pub hue: &'a str,
+        pub everywhere: Option<bool>,
+        pub circles: Vec<&'a str>,
+        pub spaces: Vec<&'a str>,
+        pub at: i64,
+        pub ends: Option<i64>,
+    }
+    pub struct AgentMessageContext<'a> {
+        pub by: &'a str,
+        pub circle: &'a str,
+        pub space: &'a str,
+        pub at: Option<i64>,
+        pub room: Option<&'a str>,
+        pub id: Option<&'a str>,
+        pub now: Option<i64>,
+    }
     pub struct AgentIssue {
         pub paper:String,
         pub words:Vec<u8>,
@@ -151,31 +173,25 @@ calls! {
             plan
         }
         /// Make a scoped paper and the exact bytes for the person's signer.
-        pub fn agent_issue(
-            agent_key: &[u8],
-            person_key: &[u8],
-            name: &str,
-            person: &str,
-            kind: &str,
-            hue: &str,
-            everywhere: Option<bool>,
-            circles: Vec<String>,
-            spaces: Vec<String>,
-            at: i64,
-            ends: Option<i64>,
-        ) -> Option<AgentIssue> {
+        pub fn agent_issue(grant: AgentGrant) -> Option<AgentIssue> {
             let wish = Wish {
-                name,
-                person,
-                kind,
-                hue,
-                everywhere: everywhere.unwrap_or(circles.is_empty() && spaces.is_empty()),
-                circles: &circles.iter().map(String::as_str).collect::<Vec<_>>(),
-                spaces: &spaces.iter().map(String::as_str).collect::<Vec<_>>(),
-                ends,
+                name: grant.name,
+                person: grant.person,
+                kind: grant.kind,
+                hue: grant.hue,
+                everywhere: grant.everywhere.unwrap_or(grant.circles.is_empty() && grant.spaces.is_empty()),
+                circles: &grant.circles,
+                spaces: &grant.spaces,
+                ends: grant.ends,
             };
-            let it = Paper::unsigned(agent_key, person_key, &wish, at)?;
+            let it = Paper::unsigned(grant.agent_key, grant.person_key, &wish, grant.at)?;
             Some(AgentIssue { paper: it.to_json().to_string(), words: it.words_to_sign() })
+        }
+        /// Finish the exact document we gave the platform signer, retaining legacy UTF-16 names.
+        pub fn agent_signed(draft: &str, signature: &[u8]) -> Option<String> {
+            let mut fields = Json::read(draft)?.into_map();
+            fields.set("s", crate::files::hex(signature));
+            Some(Paper::read(&fields.into())?.to_json().to_string())
         }
         pub fn agent_handle(seed: &str, circle: bool) -> String {
             if circle { circle_handle(seed) } else { space_handle(seed) }
@@ -198,12 +214,13 @@ calls! {
         pub fn agent_proof(text: &str) -> Option<String> {
             Some(Proof::read(&Json::read(text)?)?.to_json().to_string())
         }
-        pub fn agent_said(text: &str, by: &str, circle: &str, space: &str, at: Option<i64>, room: Option<&str>, id: Option<&str>, now: Option<i64>) -> bool {
+        pub fn agent_said(text: &str, context: AgentMessageContext) -> bool {
             let Some(it) = Json::read(text).and_then(|j| Proof::read(&j)) else { return false };
-            if now.is_some_and(|at| !it.paper.is_on(at)) {
+            if context.now.is_some_and(|at| !it.paper.is_on(at)) {
                 return false;
             }
-            match (at, room, id) {
+            let (by, circle, space) = (context.by, context.circle, context.space);
+            match (context.at, context.room, context.id) {
                 (Some(at), Some(room), Some(id)) => it.is_of(&Said { by, room, id, at }, circle, space),
                 _ => by == it.paper.agent && it.paper.covers(circle, space) && it.paper.holds(),
             }

@@ -153,6 +153,11 @@ calls! {
                 forget(core);
                 core.net.direct.helpers.clear();
             }
+            // A sign-in can precede Direct or finish while its local choices are being read.
+            // Use that welcome before the first node configuration, just as on a later sign-in.
+            if hub(core).is_some_and(|h| h.signed_in_at > 0) {
+                relay_helpers(core);
+            }
             if !other && let Some(key) = cards::key_of(secret, &me) {
                 cards::load(core, Zeroizing::new(key), places);
             } else {
@@ -439,20 +444,20 @@ pub fn keys(core: &mut Core) {
         cards::refresh(core);
     }
 }
+fn relay_helpers(core: &mut Core) {
+    if let Some(h) = hub(core)
+        && (!crate::relays::address::is_ghost_relay(&h.url) || !h.welcome.helpers.is_empty())
+    {
+        let said = h.welcome.helpers.clone();
+        direct_helpers(core, said);
+    }
+}
 pub fn presence(core: &mut Core, link: u32, hello: bool) {
     if !core.net.direct.on() || core.net.board.route(board::RELAY).and_then(|r| r.link) != Some(link) {
         return;
     }
-    if hello
-        && let Some(h) = hub(core)
-        && (!crate::relays::address::is_ghost_relay(&h.url) || !h.welcome.helpers.is_empty())
-    {
-        let helpers = cards::helpers(h.welcome.helpers.clone());
-        if helpers != core.net.direct.helpers {
-            core.keep("p2p_helpers", Json::from(helpers.clone()).to_string());
-            core.net.direct.helpers = helpers;
-            reconfigure(core);
-        }
+    if hello {
+        relay_helpers(core);
     }
     update(core);
     cards::tell(core);

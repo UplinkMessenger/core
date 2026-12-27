@@ -57,6 +57,29 @@ wire! {
         pub hub: String,
         pub computer: bool,
     }
+    /// The phone verification or approval requested alongside a password.
+    pub struct EntryVerification {
+        pub code: Option<String>,
+        pub number: Option<String>,
+        pub approve: bool,
+        pub text: bool,
+    }
+    /// The opened copy and its optional sealed form and password key.
+    pub struct EntryBackup {
+        pub backup: Private,
+        pub sealed: Option<String>,
+        pub key: Option<Private>,
+    }
+    /// What this install was doing before it joins the account.
+    pub struct EntryPrevious {
+        pub paired: bool,
+        pub friends: bool,
+        pub moved: bool,
+    }
+    pub struct EntryRenewal {
+        pub password: bool,
+        pub lists: bool,
+    }
     /// The order in a batch matters. Ask, stretch and wait are answered before the next batch.
     pub struct EntryStep {
         pub act: EntryAct,
@@ -294,7 +317,8 @@ calls! {
             join(core, work, Joining::make(&words, identity, with, key, device.here(), core.now))
         }
 
-        pub fn account_password(core: &mut Core, work: u32, device: EntryDevice, username: &str, code: Option<String>, number: Option<String>, approve: bool, text: bool) -> Vec<EntryStep> {
+        pub fn account_password(core: &mut Core, work: u32, device: EntryDevice, username: &str, verification: EntryVerification) -> Vec<EntryStep> {
+            let EntryVerification { code, number, approve, text } = verification;
             let given = Given { username: username.into(), code, number, approve, text };
             let (it, step) = SignIn::with_password(given, device.me());
             give(core, work, Entry::Sign(it), vec![step])
@@ -304,11 +328,13 @@ calls! {
             let (it, step) = SignIn::with_words(words, device.me(), core.now);
             give(core, work, Entry::Sign(it), vec![step])
         }
-        pub fn account_join(core: &mut Core, work: u32, device: EntryDevice, backup: &str, sealed: Option<String>, key: Option<&str>, was: Option<&[u8]>, paired: bool, friends: bool, moved: bool) -> Vec<EntryStep> {
-            let Some(backup) = Backup::read(backup) else { return EntryStep::only(EntryAct::Unreadable) };
+        pub fn account_join(core: &mut Core, work: u32, device: EntryDevice, copy: EntryBackup, was: Option<&[u8]>, previous: EntryPrevious) -> Vec<EntryStep> {
+            let EntryBackup { backup, sealed, key } = copy;
+            let EntryPrevious { paired, friends, moved } = previous;
+            let Some(backup) = Backup::read(&backup.0) else { return EntryStep::only(EntryAct::Unreadable) };
             let was = was.filter(|it| !paired && !friends && key_fits(it)).map(|it| it.to_vec().into());
             let here = Here { was, moved, ..device.here() };
-            let opened = Opened { backup, sealed, password: key.and_then(PasswordKey::read) };
+            let opened = Opened { backup, sealed, password: key.and_then(|k| PasswordKey::read(&k.0)) };
             let Some(it) = Joining::finish(opened, None, here, core.now) else { return EntryStep::only(EntryAct::NeedsPassword) };
             join(core, work, it)
         }
@@ -318,7 +344,8 @@ calls! {
             give(core, work, Entry::Resume(it), vec![step])
         }
         /// Seals this device's profile under a new password, or joins it with the relay's copy.
-        pub fn account_renew(core: &mut Core, work: u32, device: EntryDevice, address: &str, backup: &str, key: &str, password: bool, lists: bool) -> Vec<EntryStep> {
+        pub fn account_renew(core: &mut Core, work: u32, device: EntryDevice, address: &str, backup: &str, key: &str, renewal: EntryRenewal) -> Vec<EntryStep> {
+            let EntryRenewal { password, lists } = renewal;
             let Some((backup, key)) = Backup::read(backup).zip(PasswordKey::read(key)) else { return EntryStep::only(EntryAct::Unreadable) };
             if backup.words().keys().address() != address { return EntryStep::only(EntryAct::WrongAccount); }
             let (it, step) = if password { Renewal::with_password(backup, key, &device.by, device.platform != "web", core.now) }
@@ -533,10 +560,28 @@ mod tests {
     }
 
     #[test]
+    fn the_backup_record_reads_the_previous_three_fields_in_order() {
+        for key in [None, Some("private-key")] {
+            let mut fields = Out::default();
+            "private-backup".put(&mut fields);
+            Some("sealed").put(&mut fields);
+            key.put(&mut fields);
+            let mut input = In::new(&fields.0);
+            let copy = EntryBackup::take(&mut input).unwrap();
+            assert!(input.finished());
+            assert_eq!(copy.backup.0.as_str(), "private-backup");
+            assert_eq!(copy.sealed.as_deref(), Some("sealed"));
+            assert_eq!(copy.key.as_ref().map(|k| k.0.as_str()), key);
+            assert!(!format!("{copy:?}").contains("private-"));
+        }
+    }
+
+    #[test]
     fn replies_are_for_one_sign_in_only() {
         let mut runner = Device::new([]);
         for work in [1, 2] {
-            runner.turn(|core| account_password(core, work, device(), "maya", None, None, false, false));
+            let verification = EntryVerification { code: None, number: None, approve: false, text: false };
+            runner.turn(|core| account_password(core, work, device(), "maya", verification));
         }
         runner.turn(|core| entry_cancel(core, 1));
         let answer = Some(r#"{"phone":true,"approve":true}"#);

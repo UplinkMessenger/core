@@ -514,10 +514,10 @@ fn take(part: &str, incoming: &Json, here: &Json) -> Json {
             for (k, v) in incoming.members() {
                 if let Some(at) = v.get("gone").and_then(Json::int) {
                     left.set(k, at);
-                } else if let (Some(at), Some(c)) = (v.get("at").and_then(Json::int), v.get("c")) {
-                    if crate::talk::Channel::read(c).is_some_and(|space| space.seed == *k) {
-                        held.push(json!({"at":at,"c":c.clone()}));
-                    }
+                } else if let (Some(at), Some(c)) = (v.get("at").and_then(Json::int), v.get("c"))
+                    && crate::talk::Channel::read(c).is_some_and(|space| space.seed == *k)
+                {
+                    held.push(json!({"at":at,"c":c.clone()}));
                 }
             }
             return json!({"left":left,"held":held});

@@ -393,27 +393,34 @@ impl Account {
     fn thread_server(&self, parent: &str) -> Result<&LinkedWorkspace, LinkedRefusal> {
         let it = self.workspace_of(parent).filter(|_| self.service == LinkedService::Discord);
         it.filter(|it| {
-            super::workspace_rules::linked_thread_access(
-                self.knows_threads, self.is_ready(), guild_channel(parent).is_some_and(|(server, _)| server == it.id),
-                self.is_lost(parent), self.channel_of(parent).map(|c| c.member), &it.me, self.me.as_deref().unwrap_or_default(),
-                it.connected, self.is_synced(&it.id), self.is_hidden(&it.id),
-            )
+            super::workspace_rules::linked_thread_access(super::workspace_rules::ThreadAccess {
+                actions: self.knows_threads,
+                ready: self.is_ready(),
+                current: guild_channel(parent).is_some_and(|(server, _)| server == it.id),
+                revoked: self.is_lost(parent),
+                member: self.channel_of(parent).map(|c| c.member),
+                actor: &it.me,
+                me: self.me.as_deref().unwrap_or_default(),
+                connected: it.connected,
+                synced: self.is_synced(&it.id),
+                hidden: self.is_hidden(&it.id),
+            })
         }).ok_or(LinkedRefusal::ChatGone)
     }
 
     pub fn can_start_thread(&self, chat: &str, private: bool) -> bool {
         self.channel_of(chat).is_some_and(|c| {
-            super::workspace_rules::linked_can_start(
-                Some(self.service),
-                c.member,
-                c.can_send,
-                c.thread,
-                c.archived,
-                c.can_start_thread,
-                c.can_start_private_thread,
-                c.announce,
+            super::workspace_rules::linked_can_start(super::workspace_rules::ThreadChannel {
+                network: Some(self.service),
+                member: c.member,
+                writable: c.can_send,
+                thread: c.thread,
+                archived: c.archived,
+                normal: c.can_start_thread,
+                restricted: c.can_start_private_thread,
+                announce: c.announce,
                 private,
-            )
+            })
         })
     }
 

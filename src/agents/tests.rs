@@ -74,6 +74,26 @@ fn a_paper_is_signed_as_ever() {
             ends: one.get("ends").unwrap().int(),
         };
         let paper = signed(&own("agent"), &own("person"), &wish, int(one.get("at").unwrap()));
+        let issue = super::agent_issue(super::AgentGrant {
+            agent_key: &public("agent"),
+            person_key: &public("person"),
+            name: wish.name,
+            person: wish.person,
+            kind: wish.kind,
+            hue: wish.hue,
+            everywhere: Some(wish.everywhere),
+            circles: circles.clone(),
+            spaces: spaces.clone(),
+            at: int(one.get("at").unwrap()),
+            ends: wish.ends,
+        });
+        assert_eq!(issue.is_some(), paper.is_some());
+        if let (Some(issue), Some(signed)) = (issue, &paper) {
+            assert_eq!(issue.words, signed.words_to_sign());
+            let signature = sign(&own("person"), &issue.words).unwrap();
+            assert_eq!(super::agent_signed(&issue.paper, &signature), Some(signed.to_json().to_string()));
+            assert!(super::agent_signed(&issue.paper, &signature[..12]).is_none());
+        }
         let was = one.get("paper").unwrap();
         // A name cut in the middle of a letter, or right after a gap, is the one thing that is done otherwise: the second
         // could never be read again.

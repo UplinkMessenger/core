@@ -73,6 +73,19 @@ names! {
 }
 
 wire! {
+    pub struct HelpInput<'a> {
+        pub memory: &'a [u8],
+        pub event: HelpEvent,
+        pub now: i64,
+        pub telegram: Option<HelpTelegram>,
+        pub screen: Option<HelpScreen>,
+        pub networks: Option<Vec<String>>,
+        pub id: &'a str,
+        pub body: &'a str,
+        pub yes: bool,
+        pub number: u32,
+        pub answer: Option<HelpAnswer>,
+    }
     pub struct HelpJob {
         pub task: HelpTask,
         pub id: String,
@@ -218,10 +231,8 @@ calls! {
                 keep: (syncing && (remember && then != Some(on) || was && then.is_none())).then(|| on.to_string()),
             }
         }
-        pub fn sign_in_step(
-            memory: &[u8], event: HelpEvent, now: i64, telegram: Option<HelpTelegram>, screen: Option<HelpScreen>,
-            networks: Option<Vec<String>>, id: &str, body: &str, yes: bool, number: u32, answer: Option<HelpAnswer>,
-        ) -> HelpStep {
+        pub fn sign_in_step(input: HelpInput) -> HelpStep {
+            let HelpInput { memory, event, now, telegram, screen, networks, id, body, yes, number, answer } = input;
             use HelpEvent as Event;
             let mut help = serde_json::from_slice::<Help>(memory).unwrap_or_else(|_| {
                 let mut first = Help::new("", "", false, "");

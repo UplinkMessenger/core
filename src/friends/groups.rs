@@ -232,7 +232,7 @@ fn draft_member(j: &Json, me: Option<&str>, admins: &[&str]) -> Option<GroupMemb
         admin: admins.contains(&id.as_str()),
         id,
         key: j.get_text("k")?,
-        address: j.maybe_str("a")?.unwrap_or_default().into(),
+        address: j.maybe_str("a")?.unwrap_or_default(),
         name: String::new(),
     })
 }

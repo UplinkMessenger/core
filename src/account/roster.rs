@@ -13,6 +13,14 @@ names! {
     pub enum RosterState { Listed, ListAgain, AskAgain, Moved, Removed, Off, Unknown }
 }
 wire! {
+    pub struct RosterHere<'a> {
+        pub address: &'a str,
+        pub number: &'a str,
+        pub hub: &'a str,
+        pub joined: i64,
+        pub browser: bool,
+        pub standalone: bool,
+    }
     pub struct RosterReply {
         pub state: RosterState,
         /// The number actually asked about, including an interrupted recovery's earlier number.
@@ -45,6 +53,18 @@ wire! {
     }
     pub struct SiblingWarning {
         pub hub: String, pub first: i64, pub last: i64, pub first_made: i64, pub made: i64, pub warned_at: i64, pub mine: bool,
+    }
+    pub struct SiblingScan<'a> {
+        pub here: &'a str,
+        pub kept: &'a str,
+        pub linked: &'a str,
+        pub now: i64,
+        pub heard: Vec<SiblingHeard>,
+        pub listed: Vec<SiblingListed>,
+        pub last: Option<i64>,
+        pub look: bool,
+        pub mine: Option<&'a str>,
+        pub paired: Option<&'a str>,
     }
     pub struct SiblingsSeen {
         pub kept: String, pub linked: Option<String>, pub warned: Vec<SiblingWarning>, pub warnings: Vec<SiblingWarning>, pub wants_list: bool,
@@ -115,8 +135,9 @@ calls! {
             }).collect()
         }
         /// Decides whether this device is still listed, including a number from a start over cut short.
-        pub fn roster_check(said: &str, address: &str, number: &str, hub: &str, joined: i64, browser: bool, standalone: bool, recovery: Option<&str>) -> RosterReply {
+        pub fn roster_check(said: &str, here: RosterHere, recovery: Option<&str>) -> RosterReply {
             use RosterState::*;
+            let RosterHere { address, number, hub, joined, browser, standalone } = here;
             let kind = if browser { Kind::Browser } else if standalone { Kind::Own } else { Kind::Phone };
             let before = recovery.and_then(|text| super::afresh::number_before(text, address));
             let mut check = Check { kind, address: address.into(), number: number.into(), hub: hub.into(), joined, before };
@@ -133,7 +154,8 @@ calls! {
         }
 
         /// An observation by hub name. With no previous timestamp a fresh list may be requested immediately.
-        pub fn siblings_seen(here: &str, kept: &str, linked: &str, now: i64, heard: Vec<SiblingHeard>, listed: Vec<SiblingListed>, last: Option<i64>, look: bool, mine: Option<&str>, paired: Option<&str>) -> SiblingsSeen {
+        pub fn siblings_seen(scan: SiblingScan) -> SiblingsSeen {
+            let SiblingScan { here, kept, linked, now, heard, listed, last, look, mine, paired } = scan;
             let mut it = Strangers::new(here, kept, linked, now);
             let linked = paired.and_then(|hub| it.linked(hub, now));
             if let Some(hub) = mine { it.is_mine(hub); }

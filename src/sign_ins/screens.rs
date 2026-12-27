@@ -10,6 +10,18 @@ names! {
 }
 
 wire! {
+    pub struct LoginOfferInput<'a> {
+        pub service: &'a str,
+        pub client: &'a str,
+        pub supports_code: bool,
+        pub has_app: bool,
+        pub has_page: bool,
+        pub pages: bool,
+        pub ready: bool,
+        pub own_session: bool,
+        pub workspaces: bool,
+        pub passcode: bool,
+    }
     pub struct LoginOffer {
         pub computer: bool, pub code: bool, pub page: bool,
         pub extension_available: bool, pub from_computer: bool, pub waits: bool,
@@ -46,10 +58,8 @@ fn number_step(step: &str) -> &str {
 
 calls! {
     now {
-        pub fn login_offer(
-            service: &str, client: &str, supports_code: bool, has_app: bool, has_page: bool, pages: bool,
-            ready: bool, own_session: bool, workspaces: bool, passcode: bool,
-        ) -> LoginOffer {
+        pub fn login_offer(input: LoginOfferInput) -> LoginOffer {
+            let LoginOfferInput { service, client, supports_code, has_app, has_page, pages, ready, own_session, workspaces, passcode } = input;
             let computer = !matches!(client, "android" | "iphone");
             let code = supports_code && (computer || client == "android" && has_app);
             let page = has_page && pages;
@@ -185,13 +195,37 @@ mod tests {
 
     #[test]
     fn methods_follow_the_host_and_current_session() {
-        let discord = |client, app| login_offer("discord", client, true, app, false, true, false, false, false, false);
+        let discord = |client, app| {
+            login_offer(LoginOfferInput {
+                service: "discord",
+                client,
+                supports_code: true,
+                has_app: app,
+                has_page: false,
+                pages: true,
+                ready: false,
+                own_session: false,
+                workspaces: false,
+                passcode: false,
+            })
+        };
         assert_eq!(discord("desktop", false).method, LoginWay::Code);
         assert_eq!(discord("android", true).method, LoginWay::Code);
         assert_eq!(discord("android", false).method, LoginWay::Browser);
         assert_eq!(discord("iphone", true).method, LoginWay::Browser);
         assert!(!discord("android", false).waits);
-        let slack = login_offer("slack", "android", false, false, true, true, true, false, true, false);
+        let slack = login_offer(LoginOfferInput {
+            service: "slack",
+            client: "android",
+            supports_code: false,
+            has_app: false,
+            has_page: true,
+            pages: true,
+            ready: true,
+            own_session: false,
+            workspaces: true,
+            passcode: false,
+        });
         assert!(slack.add_workspace && !slack.waits);
         assert_eq!(slack.method, LoginWay::Page);
         assert_eq!(slack.warning, LoginWay::Browser);

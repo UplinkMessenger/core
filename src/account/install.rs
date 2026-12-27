@@ -791,21 +791,21 @@ mod tests {
 
     #[test]
     fn sibling_list_interval_and_unnamed_self() {
-        use crate::account::roster::{SiblingHeard, SiblingListed, siblings_seen};
+        use crate::account::roster::{SiblingHeard, SiblingListed, SiblingScan, siblings_seen};
         let hub = "1".repeat(32);
         let observe = |kept: &str, now: i64, last: Option<i64>, mine: bool| {
-            siblings_seen(
-                "",
+            siblings_seen(SiblingScan {
+                here: "",
                 kept,
-                "",
+                linked: "",
                 now,
-                vec![SiblingHeard { hub: hub.clone(), made: now }],
-                vec![SiblingListed { hub: String::new(), here: mine }],
+                heard: vec![SiblingHeard { hub: hub.clone(), made: now }],
+                listed: vec![SiblingListed { hub: String::new(), here: mine }],
                 last,
-                true,
-                None,
-                None,
-            )
+                look: true,
+                mine: None,
+                paired: None,
+            })
         };
         let first = observe("", 100, None, true);
         assert!(first.wants_list && first.warnings.is_empty());

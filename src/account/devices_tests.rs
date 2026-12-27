@@ -274,19 +274,21 @@ fn answers_nobody_honest_gives_do_no_harm() {
 
 #[test]
 fn an_earlier_device_number_survives_the_relay_round_trip() {
-    use super::roster::{roster_check, RosterState};
+    use super::roster::{RosterHere, RosterState, roster_check};
     let keys = words().keys();
     let old = text(recorded("device"));
     let joined = int(recorded("joined"));
     let recovery = json!({"step":"made","oa":keys.address(),"od":old}).to_string();
-    let first = roster_check(r#"{"known":false}"#, keys.address(), &new_number(), "", joined, false, true, Some(&recovery));
+    let number = new_number();
+    let here = RosterHere { address: keys.address(), number: &number, hub: "", joined, browser: false, standalone: true };
+    let first = roster_check(r#"{"known":false}"#, here.clone(), Some(&recovery));
     assert_eq!(first.state, RosterState::AskAgain);
     assert_eq!(first.number, old);
     assert_eq!(read(&first.value).get_str("d"), Some(old));
     let signed = remove(&keys, "other", old, joined);
     let reply = json!({"known":false,"account":true,"removed":signed}).to_string();
-    let checked = roster_check(&reply, keys.address(), &first.number, "", joined, false, true, None);
+    let checked = roster_check(&reply, RosterHere { number: &first.number, ..here.clone() }, None);
     assert_eq!(checked.state, RosterState::Removed);
-    let wrong = roster_check(&reply, keys.address(), &new_number(), "", joined, false, true, None);
+    let wrong = roster_check(&reply, RosterHere { number: &new_number(), ..here }, None);
     assert_eq!(wrong.state, RosterState::Off);
 }

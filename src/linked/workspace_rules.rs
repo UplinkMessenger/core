@@ -7,6 +7,29 @@ names! {
     pub enum ArchiveFault { Invalid, Repeated }
 }
 wire! {
+    pub struct ThreadAccess<'a> {
+        pub actions: bool,
+        pub ready: bool,
+        pub current: bool,
+        pub revoked: bool,
+        pub member: Option<bool>,
+        pub actor: &'a str,
+        pub me: &'a str,
+        pub connected: bool,
+        pub synced: bool,
+        pub hidden: bool,
+    }
+    pub struct ThreadChannel {
+        pub network: Option<LinkedService>,
+        pub member: bool,
+        pub writable: bool,
+        pub thread: bool,
+        pub archived: bool,
+        pub normal: bool,
+        pub restricted: bool,
+        pub announce: bool,
+        pub private: bool,
+    }
     pub struct LinkedWorkspaceQueries {
         pub roles: bool,
         pub threads: bool,
@@ -41,19 +64,6 @@ wire! {
     }
 }
 
-pub(super) fn can_start(
-    member: bool,
-    writable: bool,
-    thread: bool,
-    archived: bool,
-    public: bool,
-    private: bool,
-    announce: bool,
-    hidden: bool,
-) -> bool {
-    member && writable && !thread && !archived && if hidden { private && !announce } else { public }
-}
-
 calls! {
     now {
         /// Hiding a server takes it off the rail. A voice channel there can still be in use.
@@ -69,12 +79,9 @@ calls! {
             }
         }
         /// Check the account that owns the channel before and after asking for a thread.
-        pub fn linked_thread_access(
-            actions: bool, ready: bool, current: bool, revoked: bool, member: Option<bool>,
-            actor: &str, me: &str, connected: bool, synced: bool, hidden: bool,
-        ) -> bool {
-            actions && ready && current && !revoked && member != Some(false)
-                && !actor.is_empty() && actor == me && connected && synced && !hidden
+        pub fn linked_thread_access(check: ThreadAccess) -> bool {
+            check.actions && check.ready && check.current && !check.revoked && check.member != Some(false)
+                && !check.actor.is_empty() && check.actor == check.me && check.connected && check.synced && !check.hidden
         }
         pub fn linked_can_broadcast(threads: bool, target: Option<&str>, channel: bool) -> bool {
             threads && target.is_some() && channel
@@ -84,18 +91,9 @@ calls! {
             voice || cloned_ago.is_some_and(|age| age < 120_000)
         }
         /// A channel in the directory need not have a loaded conversation yet.
-        pub fn linked_can_start(
-            network: Option<LinkedService>,
-            member: bool,
-            writable: bool,
-            thread: bool,
-            archived: bool,
-            normal: bool,
-            restricted: bool,
-            announce: bool,
-            private: bool,
-        ) -> bool {
-            network == Some(LinkedService::Discord) && can_start(member, writable, thread, archived, normal, restricted, announce, private)
+        pub fn linked_can_start(channel: ThreadChannel) -> bool {
+            channel.network == Some(LinkedService::Discord) && channel.member && channel.writable && !channel.thread
+                && !channel.archived && if channel.private { channel.restricted && !channel.announce } else { channel.normal }
         }
         pub fn linked_unread_in(
             network: Option<LinkedService>,
@@ -200,10 +198,11 @@ pub(super) fn notices(account: &Account, now: i64, line: &str, fresh: bool) -> V
             notice.team = workspace.id.clone();
             notice.account = workspace.me.clone();
             notice.purge = channel.as_ref().is_none_or(|c| !c.member) || !account.is_synced(&workspace.id);
+            let muted = workspace.muted && super::workspaces::holds(workspace.muted_until, now);
             notice.allowed = !notice.purge
                 && workspace.connected
                 && !account.is_hidden(&workspace.id)
-                && !(workspace.muted && super::workspaces::holds(workspace.muted_until, now))
+                && !muted
                 && channel.is_some_and(|c| !c.muted);
             Some(notice)
         })
@@ -227,11 +226,18 @@ mod tests {
         for row in cases["threads"].as_array().unwrap() {
             let case = row[0].as_str().unwrap();
             let actor = match case { "noTeam" | "guest" => "", "notMe" => "other", _ => "me" };
-            let allowed = linked_thread_access(
-                case != "noActions", case != "out", case != "stale", case == "gone",
-                (case != "unknown").then_some(case != "notMember"), actor, if case == "guest" { "" } else { "me" },
-                case != "away", case != "off", case == "hidden",
-            );
+            let allowed = linked_thread_access(ThreadAccess {
+                actions: case != "noActions",
+                ready: case != "out",
+                current: case != "stale",
+                revoked: case == "gone",
+                member: (case != "unknown").then_some(case != "notMember"),
+                actor,
+                me: if case == "guest" { "" } else { "me" },
+                connected: case != "away",
+                synced: case != "off",
+                hidden: case == "hidden",
+            });
             assert_eq!(allowed, row[1].as_bool().unwrap(), "{case}");
         }
         for row in cases["busy"].as_array().unwrap() {

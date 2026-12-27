@@ -17,6 +17,16 @@ wire! {
         pub relay: Option<String>,
         pub delay: u32,
     }
+    pub struct FriendRequestOptions<'a> {
+        pub found: &'a str,
+        pub known: Option<&'a str>,
+        pub queued: bool,
+        pub id: Option<&'a str>,
+        pub price: i64,
+        pub spends: bool,
+        pub store: bool,
+        pub holds: bool,
+    }
     pub struct RequestChoice {
         pub action: String,
         pub ask_price: Option<String>,
@@ -146,16 +156,8 @@ calls! {
             }
             Some(FriendQuery { name: tidy_username(typed), relay, delay: 350 })
         }
-        pub fn friend_request_choice(
-            found: &str,
-            known: Option<&str>,
-            queued: bool,
-            id: Option<&str>,
-            price: i64,
-            spends: bool,
-            store: bool,
-            holds: bool,
-        ) -> RequestChoice {
+        pub fn friend_request_choice(request: FriendRequestOptions) -> RequestChoice {
+            let FriendRequestOptions { found, known, queued, id, price, spends, store, holds } = request;
             let action = match found {
                 "you" | "nobody" => found,
                 "someone" | "elsewhere" => match known {
@@ -412,7 +414,9 @@ mod tests {
     fn only_an_unknown_person_found_here_can_have_a_price() {
         assert!(friend_query("may@").is_none());
         assert_eq!(friend_query(" @Maya@relay.example ").unwrap().name, "maya@relay.example");
-        let pick = |found, known, store| friend_request_choice(found, known, true, Some("id"), 500, true, store, true);
+        let pick = |found, known, store| friend_request_choice(FriendRequestOptions {
+            found, known, queued: true, id: Some("id"), price: 500, spends: true, store, holds: true,
+        });
         assert_eq!(pick("elsewhere", None, false).price, 0);
         assert_eq!(pick("someone", None, true).price, 0);
         assert_eq!(pick("someone", Some(ASKED), false).action, "queued");

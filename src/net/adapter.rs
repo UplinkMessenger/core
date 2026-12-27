@@ -61,6 +61,19 @@ wire! {
         pub yes: bool,
         pub pass: Option<String>,
     }
+    pub struct RelaySelection<'a> {
+        pub typed: &'a str,
+        pub current: &'a str,
+        pub default_hub: &'a str,
+        pub ask_first: bool,
+        pub asked: Option<bool>,
+        pub checked: Option<bool>,
+        pub asks_pass: bool,
+        pub mine: bool,
+        pub decide: bool,
+        pub confirm: bool,
+        pub answer: Option<RelayDecision>,
+    }
     pub struct RelayChoiceStepNow {
         pub step: RelayChoiceStep,
         pub url: String,
@@ -208,19 +221,8 @@ calls! {
         }
         /// A manual choice suppresses automatic picking only after acceptance. Returning
         /// to the bundled home, including by its former names, never contacts that name.
-        pub fn network_relay_choice(
-            typed: &str,
-            current: &str,
-            default_hub: &str,
-            ask_first: bool,
-            asked: Option<bool>,
-            checked: Option<bool>,
-            asks_pass: bool,
-            mine: bool,
-            decide: bool,
-            confirm: bool,
-            answer: Option<RelayDecision>,
-        ) -> RelayChoiceStepNow {
+        pub fn network_relay_choice(selection: RelaySelection) -> RelayChoiceStepNow {
+            let RelaySelection { typed, current, default_hub, ask_first, asked, checked, asks_pass, mine, decide, confirm, answer } = selection;
             use RelayChoiceStep::*;
             let Some(url) = tidy(typed) else {
                 return RelayChoiceStepNow { step: Invalid, url: String::new(), pass: None };
@@ -440,9 +442,13 @@ mod tests {
         use RelayChoiceStep::*;
         let recorded = before();
         let home = recorded.get_str("home").unwrap();
+        let start = RelaySelection {
+            typed: "", current: home, default_hub: home, ask_first: true, asked: None, checked: None,
+            asks_pass: false, mine: false, decide: false, confirm: false, answer: None,
+        };
         for row in recorded.get("relays").unwrap().list().unwrap() {
             let [typed, problem, declined, asked] = row.list().unwrap() else { panic!() };
-            let choose = |reply| network_relay_choice(typed.str().unwrap(), home, home, true, reply, None, false, false, false, false, None);
+            let choose = |asked| network_relay_choice(RelaySelection { typed: typed.str().unwrap(), asked, answer: None, ..start });
             let plan = choose(None);
             assert_eq!(plan.step == Invalid, problem.bool().unwrap());
             assert_eq!(plan.step == Ask, !asked.list().unwrap().is_empty());
@@ -452,24 +458,15 @@ mod tests {
             }
         }
         let decide = |mine, pass: &str| {
-            network_relay_choice(
-                "relay.example",
-                home,
-                home,
-                false,
-                None,
-                Some(true),
-                true,
-                mine,
-                true,
-                true,
-                Some(RelayDecision { yes: true, pass: Some(pass.to_owned()) }),
-            )
+            network_relay_choice(RelaySelection {
+                typed: "relay.example", ask_first: false, checked: Some(true), asks_pass: true, mine, decide: true, confirm: true,
+                answer: Some(RelayDecision { yes: true, pass: Some(pass.to_owned()) }), ..start
+            })
         };
         assert_eq!(decide(false, " ").step, NeedsPass);
         assert_eq!(decide(true, "").step, Move);
         assert_eq!(decide(false, " secret ").pass.as_deref(), Some("secret"));
-        assert_eq!(network_relay_choice("", "another", home, true, None, None, false, false, false, false, None).step, Home);
+        assert_eq!(network_relay_choice(RelaySelection { current: "another", ..start }).step, Home);
         let here = RelayInUse { url: " ", id: None, own: None, via: None };
         let plan = network_hub(here, home, "test", false);
         assert_eq!(plan.dialled, "test");

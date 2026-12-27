@@ -17,6 +17,18 @@ use crate::{calls, names, wire};
 use std::collections::{BTreeMap, HashSet};
 
 wire! {
+    pub struct SnapshotAccess {
+        pub ready: bool,
+        pub lost: bool,
+        pub synced: bool,
+        pub connected: bool,
+        pub member: Option<bool>,
+        pub archived: bool,
+        pub deleted: bool,
+        pub hidden: bool,
+        pub blocked: bool,
+        pub held: bool,
+    }
     pub struct LinkedTransfer {
         pub file: LinkedFile,
         pub words: LinkedWords,
@@ -206,19 +218,9 @@ calls! {
         pub fn linked_snapshot_query(plan: SnapshotPlan) -> SnapshotQuery {
             plan.query()
         }
-        pub fn linked_snapshot_allowed(
-            ready: bool,
-            lost: bool,
-            synced: bool,
-            connected: bool,
-            member: Option<bool>,
-            archived: bool,
-            deleted: bool,
-            hidden: bool,
-            blocked: bool,
-            held: bool,
-        ) -> bool {
-            ready && !lost && synced && connected && member != Some(false) && !archived && !deleted && !hidden && !blocked && !held
+        pub fn linked_snapshot_allowed(access: SnapshotAccess) -> bool {
+            access.ready && !access.lost && access.synced && access.connected && access.member != Some(false)
+                && !access.archived && !access.deleted && !access.hidden && !access.blocked && !access.held
         }
         /// The workspace a chat is of by its id alone.
         pub fn linked_workspace_of(network: LinkedService, chat: &str) -> Option<String> {

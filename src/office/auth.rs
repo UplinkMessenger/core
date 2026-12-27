@@ -189,7 +189,11 @@ impl State {
 
 fn token_error(r: &Value) -> Fail {
     let desc = field(r, "error_description");
-    let has = |n: &str| items(r, "error_codes").iter().any(|v| v.as_str() == Some(n) || v.to_string() == n) || desc.contains(&format!("AADSTS{n}"));
+    let has = |n: &str| {
+        let code = n.parse::<i64>().ok();
+        items(r, "error_codes").iter().any(|v| v.as_str() == Some(n) || code.is_some_and(|n| v.as_i64() == Some(n)))
+            || desc.contains(&format!("AADSTS{n}"))
+    };
     let error = field(r, "error");
     let words = if has("65001") || has("90094") || has("90095") || desc.contains("admin approval") || desc.contains("needs permission") {
         ADMIN
@@ -523,7 +527,8 @@ impl Client {
         self.call("GET", url, Value::Null).await
     }
     pub(super) async fn call(&self, method: &str, url: &str, body: Value) -> Result<Value> {
-        if !url.starts_with(&format!("{}/", self.site())) && !(self.google() && url.starts_with(&format!("{}/", self.config("peopleBase")))) {
+        let permitted = url.starts_with(&format!("{}/", self.site())) || self.google() && url.starts_with(&format!("{}/", self.config("peopleBase")));
+        if !permitted {
             return Err(Fail::Refused);
         }
         for retry in [false, true] {

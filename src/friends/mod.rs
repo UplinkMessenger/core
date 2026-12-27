@@ -201,8 +201,10 @@ const HAND_ON: &str = "friends hand on";
 const SINCE: &str = "friends since";
 const ANSWERS: &str = "friends answers";
 
+type ListWriter = fn(&mut Core);
+
 /// The lists that are written out whole each time, and what writes each.
-const LISTS: [(&str, fn(&mut Core)); 3] = [(texts::OUT, texts::keep), (texts::IN, texts::keep_seen), (copies::OUT, copies::keep)];
+const LISTS: [(&str, ListWriter); 3] = [(texts::OUT, texts::keep), (texts::IN, texts::keep_seen), (copies::OUT, copies::keep)];
 /// The longest that such a list is always written at once: see [`waits_to_be_written`].
 const SHORT: usize = 20;
 
