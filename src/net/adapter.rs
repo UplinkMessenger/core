@@ -340,7 +340,7 @@ calls! {
             if units <= 16 * 1024 || (name != "fs_seen" && !name.starts_with("seen_env_")) {
                 return None;
             }
-            let next = trim(previous).parse::<i64>().unwrap_or(0).wrapping_add(1);
+            let next = crate::text::units::integer(previous).unwrap_or(0).wrapping_add(1);
             Some(Kept { name: "seen_whole".into(), value: next.to_string() })
         }
         /// The room follows the account key and the current hub together.

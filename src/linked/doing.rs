@@ -71,10 +71,13 @@ impl Account {
         self.may_write(chat, Some(target))?;
         let root = self.answers(chat, target);
         self.may_write(chat, Some(&root))?;
+        // Matrix relates events by ID even when the original is outside this page of history.
+        if self.service == LinkedService::Matrix {
+            return Ok(json!({"id": root}));
+        }
         let me = self.me_in(chat).map(str::to_owned);
         match self.chats.get(chat).and_then(|it| it.all().iter().find(|it| it.id == root)) {
-            Some(it) if self.service != LinkedService::Matrix => Ok(quote_of(it, me.as_deref())),
-            Some(_) => Ok(json!({"id": root})),
+            Some(it) => Ok(quote_of(it, me.as_deref())),
             None if self.service.has_workspaces() || self.service == LinkedService::Telegram => Ok(json!({"id": root})),
             None => Err(LinkedRefusal::MessageGone),
         }

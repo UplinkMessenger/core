@@ -434,3 +434,20 @@ fn after_days_of_anything_every_device_has_the_same() {
         }
     }
 }
+
+#[test]
+fn a_second_end_for_the_same_round_does_not_move_the_retry_time() {
+    let mut world = World::new();
+    let mac = world.add("maya", "mac", &["@sam"]);
+    world.open(mac);
+    world.wait(5000);
+    let name = world.said(mac, since::ASK).last().unwrap().1.body.get("n").unwrap().clone();
+    let end = envelope(world.core(mac), since::END, json!({"n": name, "e": 1, "c": 1, "d": "phone", "t": T0, "k": 0})).write();
+    let received = |core: &mut Core| friends_heard(core, "maya", true, Some("hub-maya-phone"), Some("hub"), &end);
+    assert!(world.turn(mac, received));
+    let due = world.core(mac).friends.since.due();
+    assert_eq!(due, Some(world.now + 150_000));
+    world.wait(1000);
+    assert!(world.turn(mac, received));
+    assert_eq!(world.core(mac).friends.since.due(), due);
+}

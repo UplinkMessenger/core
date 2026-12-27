@@ -452,6 +452,44 @@ mod tests {
         assert!(uploads_without_drives(&kept.text).is_none());
     }
 
+    // v0.16.6 Transfer._toJson after hashing, before the space answers.
+    const WAITING: &str = include_str!("../../vectors/upload_waiting_0166.json");
+
+    #[test]
+    fn released_waiting_upload_survives_the_first_save() {
+        let records = uploads_read(WAITING);
+        assert_eq!(records.len(), 1);
+        assert_eq!(uploads_keep(records), WAITING.trim());
+        let mut queue = Uploads::read(WAITING);
+        queue.keep(0);
+        assert!(matches!(&queue.todo()[..], [Do::Keep { queue, .. }] if queue == WAITING.trim()));
+        assert!(queue.all[0].sealed().is_none());
+    }
+
+    #[test]
+    fn released_waiting_upload_still_checks_the_selected_file() {
+        use super::super::uploads::Stop;
+        for found in [(4, 1001), (5, 1000)] {
+            let mut queue = Uploads::read(WAITING);
+            queue.pass(0);
+            queue.looked(1, Some(found), 0);
+            assert!(matches!(queue.all[0].state, State::Failed { why: Stop::Changed, .. }));
+            assert!(!queue.todo().iter().any(|it| matches!(it, Do::Open { .. })));
+        }
+    }
+
+    #[test]
+    fn released_waiting_upload_needs_space_before_it_can_resume() {
+        use super::super::{client::Info, uploads::Stop};
+        let mut queue = Uploads::read(WAITING);
+        queue.pass(0);
+        queue.looked(1, Some((4, 1000)), 0);
+        let seed = queue.all[0].seed().to_owned();
+        queue.opened(&seed, Ok(&Info { quota: 1, ..Info::default() }), 0);
+        assert!(matches!(queue.all[0].state, State::Failed { why: Stop::Full, again: false }));
+        assert!(!queue.todo().iter().any(|it| matches!(it, Do::Ask { .. })));
+    }
+
     #[test]
     fn a_restored_upload_waits_for_its_space_and_can_be_cancelled() {
         let mut it = Device::new([]);

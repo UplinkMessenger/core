@@ -160,7 +160,35 @@ impl WardrobePiece {
 /// public details. The relay can include other fields in the same answer.
 pub(super) fn login(said: &Json) -> Json {
     let about = said.get("about").map(super::handles::strings).unwrap_or_default();
-    crate::json!({"handle":said.get_str("handle"),"about":Json::Map(about)})
+    let handle = said
+        .get("handle")
+        .filter(|value| !value.is_null())
+        .map(|value| value.text().map_or_else(|| value.to_string(), |text| text.into_owned()))
+        .unwrap_or_default();
+    crate::json!({"handle":handle,"about":Json::Map(about)})
+}
+
+/// Decode once for both the stored balance and the profile view.
+pub(crate) fn locked_gift(got: &Json) -> Option<LockedGift> {
+    let n = got.get("n")?.int().filter(|n| *n > 0)?;
+    let date = |name| proof::read_time(&format!("{}T00:00:00Z", got.get_str(name)?));
+    let parts = got
+        .get("list")
+        .and_then(Json::list)
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|part| {
+            let text = |key| {
+                part.get(key).filter(|it| !it.is_null()).map(|it| it.str().map(str::to_owned).unwrap_or_else(|| it.to_string())).unwrap_or_default()
+            };
+            Some(LockedGiftPart {
+                n: part.get("n")?.int()?,
+                why: text("why"),
+                friend: (part.get_str("until") == Some("friend")).then(|| text("friend")),
+            })
+        })
+        .collect();
+    Some(LockedGift { n, parts, age: got.get("age").and_then(Json::int).unwrap_or(30), since: date("since"), phone_since: date("phoneSince") })
 }
 
 calls! {
@@ -222,15 +250,7 @@ calls! {
         /// A null or empty lock clears the previous gift. Unknown fields on a
         /// part cannot accidentally turn it into a gift waiting on a friend.
         pub fn profile_locked_gift(text: &str) -> Option<LockedGift> {
-            let got = Json::read(text)?;
-            let n = got.get("n")?.int().filter(|n|*n > 0)?;
-            let date = |name| proof::read_time(&format!("{}T00:00:00Z",got.get_str(name)?));
-            let parts = got.get("list").and_then(Json::list).unwrap_or_default().iter().filter_map(|part| {
-                let text = |key| part.get(key).filter(|it|!it.is_null()).map(|it|it.str().map(str::to_owned).unwrap_or_else(||it.to_string())).unwrap_or_default();
-                Some(LockedGiftPart { n:part.get("n")?.int()?, why:text("why"),
-                    friend:(part.get_str("until")==Some("friend")).then(||text("friend")) })
-            }).collect();
-            Some(LockedGift { n, parts, age:got.get("age").and_then(Json::int).unwrap_or(30),since:date("since"),phone_since:date("phoneSince") })
+            locked_gift(&Json::read(text)?)
         }
         pub fn profile_gift_record(gift: LockedGift) -> String {
             let parts = gift.parts.into_iter().map(|p| crate::json!({

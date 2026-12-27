@@ -54,14 +54,14 @@ impl At<'_> {
         self.show_all();
         let what = What::Message(Box::new(message.clone()), is_member);
         let key = self.key_for(&what.said());
-        let is_first_on_web = !self.room.on_web && key == RoomKey::Page;
         if key == RoomKey::Inside {
             self.keep_inside(&[&message.id]);
         }
         self.add(vec![message]);
         self.say(&what);
         self.room.news.activity = true;
-        if is_first_on_web {
+        if self.room.space.is_open() && !self.room.named_on_web {
+            self.room.named_on_web = true;
             self.say_hi_on_web(None);
         }
         true
@@ -377,7 +377,10 @@ impl At<'_> {
     pub fn keep_inside(&mut self, ids: &[&str]) {
         if self.room.space.is_shared() {
             self.books(|books| books.mark(Book::Inside, ids.iter().copied()));
-            self.room.news.messages.extend(ids.iter().map(|it| (*it).to_owned()));
+            for id in ids {
+                self.room.web_posts.remove(*id);
+                self.room.news.messages.insert((*id).to_owned());
+            }
         }
     }
 }

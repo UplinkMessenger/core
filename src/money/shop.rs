@@ -648,7 +648,7 @@ impl ShopBalance {
     fn from_kept<'a>(kept: impl Fn(&str) -> &'a str) -> Self {
         let list = |key| kept(key).split(',').filter(|it| !it.is_empty()).map(str::to_owned).collect();
         let mut it = Self {
-            count: kept("me_souls").parse().unwrap_or_default(),
+            count: crate::text::units::integer(kept("me_souls")).unwrap_or_default(),
             special: list("me_special"),
             showcase: kept("me_showcase").into(),
             packs: list("me_packs"),
@@ -714,8 +714,7 @@ impl ShopBalance {
         }
         self.held();
         if !matches!(dir, Some("souls-gifts" | "hello")) {
-            self.locked =
-                said.get("locked").filter(|it| it.get("n").and_then(Json::int).is_some_and(|n| n > 0)).map(ToString::to_string).unwrap_or_default();
+            self.locked = said.get("locked").and_then(crate::me::rules::locked_gift).map(crate::me::rules::profile_gift_record).unwrap_or_default();
             self.chain = said.get("chain").and_then(OnChain::read);
         }
         let mut have: HashSet<_> = self.gifts.iter().filter_map(|it| it.id.clone()).collect();
@@ -748,6 +747,38 @@ impl ShopBalance {
 mod tests {
     use super::*;
     use crate::running::tests::Device;
+
+    #[test]
+    fn released_balance_reader_keeps_saved_counts() {
+        for (saved, expected) in [(" 1200 ", 1200), ("0x100", 256), ("", 0)] {
+            let mut device = Device::new([("me_souls", saved)]);
+            device.turn(|core| shop_begin(core, false, true, ""));
+            assert_eq!(shop_balance(&device.core).count, expected);
+        }
+    }
+
+    #[test]
+    fn released_balance_writer_keeps_the_locked_gift_record() {
+        // Recorded with LockedSouls.from(...).toJson() in 0.16.6.
+        let mut device = Device::new([]);
+        device.turn(|core| shop_begin(core, false, true, ""));
+        for (gift, expected) in [
+            (
+                r#"{"n":1050,"since":"2026-01-15","list":[{"n":1000,"why":"welcome"},{"n":50,"until":"friend"}]}"#,
+                r#"{"n":1050,"list":[{"n":1000,"why":"welcome","until":"grown"},{"n":50,"why":"","until":"friend","friend":""}],"since":"2026-01-15","age":30}"#,
+            ),
+            (
+                r#"{"n":10,"list":[{"n":10,"why":"joined","until":"friend","friend":"alex"}],"age":20,"phoneSince":"2026-04-08"}"#,
+                r#"{"n":10,"list":[{"n":10,"why":"joined","until":"friend","friend":"alex"}],"phoneSince":"2026-04-08","age":20}"#,
+            ),
+            ("null", ""),
+        ] {
+            let frame = format!(r#"{{"dir":"souls","locked":{gift}}}"#);
+            device.turn(|core| shop_heard(core, "", &frame));
+            assert_eq!(device.kept("me_locked"), expected);
+            assert_eq!(shop_balance(&device.core).locked, expected);
+        }
+    }
 
     #[test]
     fn only_the_next_level_at_its_price_can_be_bought() {

@@ -155,3 +155,12 @@ fn a_line_goes_by_a_name_that_says_nothing() {
         assert_eq!(hidden_name(text(account), text(service), text(user), of.str()), text(was));
     }
 }
+
+#[test]
+fn released_portable_restore_distinguishes_unknown_and_damaged_revisions() {
+    let restore = |value| Document::read(&format!(r#"{{"v":1,"items":{{}},"observed":{{}},"accepted":{value}}}"#));
+    assert!(!restore("null").unwrap().has_lost("0", ""));
+    assert!(restore(r#""a""#).unwrap().has_lost("0", ""));
+    assert!(restore("3").is_none());
+    assert!(restore("true").is_none());
+}

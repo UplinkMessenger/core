@@ -147,7 +147,7 @@ calls! {
         }
         pub fn network_choices(kept: Vec<Kept>, home: &str, hardware: NetworkHardware) -> NetworkChoices {
             let get = |key: &str| kept.iter().find(|x| x.name == key).map(|x| x.value.as_str()).unwrap_or_default();
-            let own = get("net_hub").trim();
+            let own = crate::text::units::trim(get("net_hub"));
             let hub = if own.is_empty() || former_hub(own) { home } else { own };
             let off = off(get("net_off"));
             let direct_chosen = !(hardware.tunnel || hardware.vpn)
@@ -202,7 +202,7 @@ calls! {
         }
         /// A phone number the data text route can reach.
         pub fn is_sms_number(address: &str) -> bool {
-            let s = address.trim();
+            let s = crate::text::units::trim(address);
             let s = s.strip_prefix('+').unwrap_or(s);
             s.bytes().all(|b| b.is_ascii_digit() || b" ().-".contains(&b)) && s.bytes().filter(u8::is_ascii_digit).count() >= 7
         }
@@ -287,10 +287,11 @@ calls! {
             j.get_text("p").filter(|s| !s.is_empty())
         }
         pub fn network_pass_text(url: &str, pass: &str) -> String {
-            if pass.trim().is_empty() {
+            let pass = crate::text::units::trim(pass);
+            if pass.is_empty() {
                 return String::new();
             }
-            json!({"u":url,"p":pass.trim()}).to_string()
+            json!({"u":url,"p":pass}).to_string()
         }
     }
     turn {
@@ -474,7 +475,7 @@ impl History {
 }
 
 fn used_in(text: &str, me: &str, now: i64) -> Vec<RouteUsed> {
-    let Some(j) = Json::read(text).filter(|j| j.get("v").and_then(Json::int) == Some(1) && j.get_str("me") == Some(me)) else { return vec![] };
+    let Some(j) = Json::read(text).filter(|j| j.get("v").is_some_and(Json::is_one) && j.get_str("me") == Some(me)) else { return vec![] };
     let one = |via: &Json, at: &Json| {
         let route = via.str().filter(|s| !s.is_empty() && s.len() <= 12 && s.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit()));
         if let (Some(via), Some(at)) = (route, at.int().filter(|t| *t > 0)) { (via.to_string(), at) } else { (String::new(), 0) }
@@ -888,6 +889,54 @@ mod tests {
         assert!(history == History::Wiped);
         assert_eq!(recorded.get_str("after"), Some(""));
     }
+
+    // v0.16.6 Net.hubUrl, SmsCarrier.isNumber, Net._keepJoinPass and RoutesKept.read.
+    fn saved() -> serde_json::Value {
+        serde_json::from_str(include_str!("../../vectors/network_choices_0166.json")).unwrap()
+    }
+
+    #[test]
+    fn released_hub_addresses() {
+        for row in saved()["trim"].as_array().unwrap() {
+            let gap = row[0].as_str().unwrap();
+            let hardware = NetworkHardware { direct_default: false, direct: false, lan: false, tunnel: false, vpn: false };
+            let choice = Kept { name: "net_hub".into(), value: format!("{gap}wss://relay.example/hub{gap}") };
+            assert_eq!(network_choices(vec![choice], "home", hardware).hub, row[1]);
+        }
+    }
+
+    #[test]
+    fn released_text_recipients() {
+        for row in saved()["trim"].as_array().unwrap() {
+            let gap = row[0].as_str().unwrap();
+            assert_eq!(is_sms_number(&format!("{gap}+44 123 4567{gap}")), row[2].as_bool().unwrap());
+        }
+    }
+
+    #[test]
+    fn released_visitor_preferences() {
+        for row in saved()["trim"].as_array().unwrap() {
+            let gap = row[0].as_str().unwrap();
+            assert_eq!(network_pass_text("r", &format!("{gap}two words{gap}")), row[3]);
+            assert_eq!(network_pass_text("r", gap), row[4]);
+        }
+    }
+
+    #[test]
+    fn released_recent_routes() {
+        for row in saved()["history"].as_array().unwrap() {
+            assert_eq!(used_in(row[0].as_str().unwrap(), "m", 1_700_000_000_001).len() as u64, row[1].as_u64().unwrap());
+        }
+    }
+
+    #[test]
+    fn released_whole_store_counter() {
+        for row in saved()["marks"].as_array().unwrap() {
+            let mark = crate::net::adapter::network_seen_mark("fs_seen", 16 * 1024 + 1, row[0].as_str().unwrap()).unwrap();
+            assert_eq!(mark.value, row[1]);
+        }
+    }
+
     #[test]
     fn the_last_route_belongs_to_this_account_for_a_week() {
         let id = "12".repeat(16);

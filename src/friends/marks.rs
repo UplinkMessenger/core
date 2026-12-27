@@ -1,14 +1,14 @@
 //! What has been read, on every device of the account. A mark is the time of the newest message read, and only ever moves
 //! forward; so marks can come in any order and any number of times, and every device ends at the same.
-use super::outside::{NetSent, Way, envelope, number, to_own, written};
+use super::outside::{NetSent, Way, envelope, number, to_own};
 use super::{READ, resend_after, watch};
 use crate::chats::chat_read_up_to;
 use crate::json;
-use crate::json::Json;
+use crate::json::{Json, Map};
 use crate::packets::envelope::Envelope;
 use crate::running::{Core, friend_notice_gone, space_read, spaces_read_marks};
 use crate::time::DAY;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 
 pub const MARKS: &str = "mine-read";
 const OUT: &str = "read_out";
@@ -24,7 +24,42 @@ const AHEAD: i64 = 2 * DAY;
 const HEARD: usize = 10_000;
 
 /// Up to when each conversation has been read, by the friend's address, or `s:` and a space's seed.
-type Read = BTreeMap<String, i64>;
+#[derive(Default, Clone)]
+struct Read {
+    // The release sends keys in the order they were first noted. Updating
+    // one moves the timestamp forward without changing its envelope.
+    rows: Vec<(String, i64)>,
+    positions: HashMap<String, usize>,
+}
+
+impl Read {
+    fn put(&mut self, key: &str, at: i64) -> bool {
+        if let Some(&i) = self.positions.get(key) {
+            let had = &mut self.rows[i].1;
+            let moved = at > *had;
+            *had = at.max(*had);
+            moved
+        } else {
+            self.positions.insert(key.into(), self.rows.len());
+            self.rows.push((key.into(), at));
+            true
+        }
+    }
+}
+
+fn written(rows: &[(String, i64)]) -> Json {
+    Map(rows.iter().map(|(key, at)| (key.clone(), Json::Int(*at))).collect()).into()
+}
+
+/// One press of Mark all read can span several envelopes. Keep the whole
+/// update until its last answer, even if newer marks arrive in the meantime.
+struct Update {
+    rows: Vec<(String, i64)>,
+    fresh: HashSet<String>,
+    from: usize,
+    current: String,
+    acked: bool,
+}
 
 #[derive(Default)]
 pub struct Marks {
@@ -32,6 +67,7 @@ pub struct Marks {
     waiting: Read,
     /// Which of them were read here. They are kept for the devices that are away or on another relay too.
     fresh: HashSet<String>,
+    sending: Vec<Update>,
     told: Vec<Told>,
     tries: i64,
     /// How far the other devices said each conversation has been read.
@@ -41,17 +77,10 @@ pub struct Marks {
 /// Marks that went, and that no device has said it has.
 struct Told {
     id: String,
-    marks: Read,
+    marks: Vec<(String, i64)>,
     fresh: bool,
-    /// When a route took them; none before that.
-    at: Option<i64>,
-}
-
-fn put(marks: &mut Read, key: &str, at: i64) -> bool {
-    let had = marks.entry(key.into()).or_default();
-    let moved = at > *had;
-    *had = at.max(*had);
-    moved
+    /// When a route took them.
+    at: i64,
 }
 
 impl Marks {
@@ -59,11 +88,11 @@ impl Marks {
         self.heard.get(address).copied().unwrap_or(0)
     }
     pub fn due(&self) -> Option<i64> {
-        self.told.iter().filter_map(|it| it.at).map(|at| at + resend_after(self.tries + 1)).min()
+        self.told.iter().map(|it| it.at + resend_after(self.tries + 1)).min()
     }
     fn put_back(&mut self, told: Told) {
         for (key, at) in told.marks {
-            put(&mut self.waiting, &key, at);
+            self.waiting.put(&key, at);
             if told.fresh {
                 self.fresh.insert(key);
             }
@@ -86,7 +115,7 @@ pub fn load(core: &mut Core) {
             }
         }
     }
-    if !core.friends.marks.waiting.is_empty() {
+    if !core.friends.marks.waiting.rows.is_empty() {
         keep(core);
         core.later(READ, GATHERED, send);
     }
@@ -95,10 +124,10 @@ pub fn load(core: &mut Core) {
 fn keep(core: &mut Core) {
     let marks = &core.friends.marks;
     let mut all = marks.waiting.clone();
-    for (key, at) in marks.told.iter().flat_map(|it| &it.marks) {
-        put(&mut all, key, *at);
+    for (key, at) in marks.sending.iter().flat_map(|it| &it.rows).chain(marks.told.iter().flat_map(|it| &it.marks)) {
+        all.put(key, *at);
     }
-    core.keep(OUT, if all.is_empty() { String::new() } else { written(&all).to_string() });
+    core.keep(OUT, if all.rows.is_empty() { String::new() } else { written(&all.rows).to_string() });
 }
 
 /// One has been read up to `at`, here or, where that is `passed_on`, on another device: the rest are told in a moment.
@@ -107,7 +136,7 @@ fn note(core: &mut Core, key: &str, at: i64, passed_on: bool) {
         return;
     }
     let marks = &mut core.friends.marks;
-    if !put(&mut marks.waiting, key, at) {
+    if !marks.waiting.put(key, at) {
         return;
     }
     if !passed_on {
@@ -123,36 +152,50 @@ fn note(core: &mut Core, key: &str, at: i64, passed_on: bool) {
 pub fn send(core: &mut Core) {
     core.not_later(READ);
     let marks = &mut core.friends.marks;
-    let mut waiting = std::mem::take(&mut marks.waiting).into_iter().peekable();
+    if marks.waiting.rows.is_empty() {
+        return;
+    }
+    let rows = std::mem::take(&mut marks.waiting).rows;
     let fresh = std::mem::take(&mut marks.fresh);
-    let mut going = Vec::new();
-    while waiting.peek().is_some() {
-        let some: Read = waiting.by_ref().take(MOST).collect();
-        going.push((some.keys().any(|key| fresh.contains(key)), some));
-    }
-    for (fresh, some) in going {
-        let said = envelope(core, MARKS, json!({"r": written(&some)}));
-        core.friends.marks.told.push(Told { id: said.id.clone(), marks: some, fresh, at: None });
-        let id = said.id.clone();
-        to_own(core, said, false, if fresh { Way::KEPT } else { Way::HERE }, move |core, sent| went(core, &id, &sent));
-    }
+    next(core, Update { rows, fresh, from: 0, current: String::new(), acked: false });
+}
+
+fn next(core: &mut Core, mut update: Update) {
+    let to = (update.from + MOST).min(update.rows.len());
+    let said = envelope(core, MARKS, json!({"r": written(&update.rows[update.from..to])}));
+    // All parts have the same destination, including a part consisting of
+    // forwarded marks only when another part includes a local read.
+    let way = if update.fresh.is_empty() { Way::HERE } else { Way::KEPT };
+    let id = said.id.clone();
+    update.current.clone_from(&id);
+    update.acked = false;
+    core.friends.marks.sending.push(update);
+    to_own(core, said, false, way, move |core, sent| went(core, &id, &sent));
 }
 
 fn went(core: &mut Core, id: &str, sent: &NetSent) {
-    let now = core.now;
     let marks = &mut core.friends.marks;
-    let Some(at) = marks.told.iter().position(|it| it.id == id) else { return };
-    if sent.is_safe() {
-        marks.tries = 0;
-        marks.told.remove(at);
-    } else if !sent.sent {
-        // For the next mark, or until a route is up.
-        let told = marks.told.remove(at);
-        marks.put_back(told);
-    } else if marks.tries < TRIES {
-        marks.told[at].at = Some(now);
+    let Some(index) = marks.sending.iter().position(|it| it.current == id) else { return };
+    let mut update = marks.sending.remove(index);
+    if !sent.sent && !update.acked {
+        // As in the released queue, a refusal stops the pass and puts back
+        // every mark. A newer timestamp always wins.
+        for (key, at) in update.rows {
+            marks.waiting.put(&key, at);
+        }
+        marks.fresh.extend(update.fresh);
     } else {
-        marks.told.remove(at);
+        let to = (update.from + MOST).min(update.rows.len());
+        if update.acked || sent.is_safe() {
+            marks.tries = 0;
+        } else if marks.tries < TRIES {
+            let rows = update.rows[update.from..to].to_vec();
+            marks.told.push(Told { id: id.into(), marks: rows, fresh: !update.fresh.is_empty(), at: core.now });
+        }
+        update.from = to;
+        if to < update.rows.len() {
+            next(core, update);
+        }
     }
     keep(core);
     watch(core);
@@ -161,6 +204,9 @@ fn went(core: &mut Core, id: &str, sent: &NetSent) {
 /// A device has those that went under that name.
 pub fn came(core: &mut Core, id: &str) {
     let marks = &mut core.friends.marks;
+    if let Some(update) = marks.sending.iter_mut().find(|it| it.current == id) {
+        update.acked = true;
+    }
     if let Some(at) = marks.told.iter().position(|it| it.id == id) {
         marks.told.remove(at);
         marks.tries = 0;
@@ -173,7 +219,7 @@ pub fn send_again(core: &mut Core, all: bool) {
     let now = core.now;
     let marks = &mut core.friends.marks;
     let wait = resend_after(marks.tries + 1);
-    let due: Vec<_> = marks.told.extract_if(.., |it| it.at.is_some_and(|at| all || now - at >= wait)).collect();
+    let due: Vec<_> = marks.told.extract_if(.., |it| all || now - it.at >= wait).collect();
     if !due.is_empty() {
         marks.tries += 1;
         due.into_iter().for_each(|told| marks.put_back(told));
@@ -227,7 +273,7 @@ pub fn send_all(core: &mut Core, way: Way) {
         all.sort_unstable_by_key(|(_, at)| std::cmp::Reverse(*at));
         all.truncate(MOST);
         if !all.is_empty() {
-            let said = envelope(core, MARKS, json!({"r": written(&all.into_iter().collect())}));
+            let said = envelope(core, MARKS, json!({"r": written(&all)}));
             to_own(core, said, false, way, |_, _| {});
         }
     };
@@ -236,5 +282,51 @@ pub fn send_all(core: &mut Core, way: Way) {
         send(core, Some(rows));
     } else {
         spaces_read_marks(core, send);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::net::own::OwnHow;
+    use crate::running::{QUESTIONS, tests::Device};
+    use crate::wire::{In, Out, Put, Take};
+
+    #[test]
+    fn read_all_delivers_one_group_at_a_time_and_retries_the_whole_update() {
+        // Recorded with 0.16.6 noteRead, _sendRead and _sendMarks. One local read
+        // followed by 400 forwarded ones yields two kept sends, in that order.
+        for refuse in [0, 1, 2] {
+            let mut device = Device::new([]);
+            device.turn(|core| {
+                note(core, "@z", 5, false);
+                for i in 0..400 {
+                    note(core, &format!("s:{i}"), 5, true);
+                }
+                send(core);
+            });
+            let mut groups = Vec::new();
+            while !device.asked.is_empty() {
+                let request = device.asked.remove(0);
+                assert_eq!(QUESTIONS[request.question as usize].name, "net_send_own");
+                let mut input = In::new(&request.given);
+                let letter = Envelope::read(<&[u8]>::take(&mut input).unwrap()).unwrap();
+                let _hub = bool::take(&mut input).unwrap();
+                let room = <Option<OwnHow> as Take>::take(&mut input).unwrap();
+                let keys = &letter.body.get("r").unwrap().map().unwrap().0;
+                groups.push((room, keys.len(), keys.first().unwrap().0.clone(), keys.last().unwrap().0.clone()));
+                let mut response = Out::default();
+                let accepted = groups.len() != refuse;
+                NetSent { sent: accepted, held: accepted, ..NetSent::lost() }.put(&mut response);
+                device.answer(request.ticket, Some(&response.0));
+            }
+            let mut expected = vec![(Some(OwnHow::Kept), 400, "@z".to_owned(), "s:398".to_owned())];
+            if refuse != 1 {
+                expected.push((Some(OwnHow::Kept), 1, "s:399".to_owned(), "s:399".to_owned()));
+            }
+            assert_eq!(groups, expected);
+            let waiting = Json::read(device.kept(OUT)).and_then(|it| it.map().map(|map| map.0.len())).unwrap_or_default();
+            assert_eq!(waiting, if refuse == 0 { 0 } else { 401 });
+        }
     }
 }

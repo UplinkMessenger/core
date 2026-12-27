@@ -16,40 +16,66 @@ wire! {
 }
 
 fn slug(words: &str) -> String {
-    words
-        .to_lowercase()
-        .split(|c: char| !c.is_ascii_alphanumeric())
-        .filter(|s| !s.is_empty())
-        .collect::<Vec<_>>()
-        .join("-")
+    words.to_lowercase().split(|c: char| !c.is_ascii_alphanumeric()).filter(|s| !s.is_empty()).collect::<Vec<_>>().join("-")
 }
+// The face supplies clock readings in milliseconds, while usage observes microseconds.
+// Measure each interval before truncating it, including the inclusive last-input boundary.
+pub(crate) fn beat_elapsed(front_ms: i64, input_us: Option<i64>, away: bool, call: bool, enabled: bool, opened: bool) -> ActivityBeat {
+    let period = 4 * MINUTE;
+    ActivityBeat {
+        capture: enabled && opened && (!away || call),
+        front: !away,
+        elapsed: front_ms.clamp(0, period),
+        recent: input_us.is_some_and(|age| age <= period * 1000),
+    }
+}
+
+pub(crate) fn connection_at(state: &str, enabled: bool, up: bool, lost: Option<i64>, now: i64, second: i64) -> ActivityConnection {
+    let mut out = ActivityConnection { up, lost, change: None, after: None };
+    if enabled {
+        match state {
+            "" | "off" => {
+                out.up = false;
+                out.lost = None;
+            }
+            "up" => {
+                out.up = true;
+                if let Some(at) = out.lost.take() {
+                    out.change = Some("recovered".into());
+                    out.after = Some(now.saturating_sub(at) / second);
+                }
+            }
+            _ if up => {
+                out.lost = Some(now);
+                out.up = false;
+                out.change = Some("lost".into());
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+pub(crate) fn screen_after(name: &str, prior: &str, seconds: Option<i64>) -> ActivityScreen {
+    ActivityScreen {
+        changed: !name.is_empty() && prior != name,
+        group: name.split('/').next().unwrap_or_default().into(),
+        previous: (!prior.is_empty()).then(|| prior.into()),
+        seconds: seconds.filter(|_| !prior.is_empty()),
+    }
+}
+
 calls! {
     now{
         /// No heartbeat for an unopened install or an idle background process.
         pub fn activity_beat(now:i64,since:Option<i64>,input:Option<i64>,away:bool,call:bool,enabled:bool,opened:bool)->ActivityBeat {
-            let period=4*MINUTE;
-            ActivityBeat{capture:enabled&&opened&&(!away||call),front:!away,
-                elapsed:since.map_or(0,|start|now.saturating_sub(start).clamp(0,period)),
-                recent:input.is_some_and(|at|now.saturating_sub(at)<=period)}
+            let front_ms = since.map_or(0, |at| now.saturating_sub(at));
+            let input_us = input.map(|at| now.saturating_sub(at).saturating_mul(1000));
+            beat_elapsed(front_ms, input_us, away, call, enabled, opened)
         }
         /// Count a loss once, after the connection was up. Turning it off forgets that interval.
         pub fn activity_connection(state:&str,enabled:bool,up:bool,lost:Option<i64>,now:i64)->ActivityConnection{
-            let mut out=ActivityConnection{up,lost,change:None,after:None};
-            if enabled{
-                match state{
-                    ""|"off"=>{out.up=false;out.lost=None;}
-                    "up"=>{
-                        out.up=true;
-                        if let Some(at)=out.lost.take(){
-                            out.change=Some("recovered".into());
-                            out.after=Some(now.saturating_sub(at)/1000);
-                        }
-                    }
-                    _ if up=>{out.lost=Some(now);out.up=false;out.change=Some("lost".into());}
-                    _=>{}
-                }
-            }
-            out
+            connection_at(state, enabled, up, lost, now, 1000)
         }
         /// The app covers a pane, a pane covers a list, a page covers the layer's floor.
         pub fn activity_front(layers:Vec<ActivityLayer>)->ActivityFront {
@@ -94,9 +120,7 @@ calls! {
         }
         /// A duplicate notification from the navigator doesn't restart the screen timer.
         pub fn activity_screen(name:&str,prior:&str,since:Option<i64>,now:i64)->ActivityScreen{
-            ActivityScreen{changed:!name.is_empty()&&prior!=name,group:name.split('/').next().unwrap_or_default().into(),
-                previous:(!prior.is_empty()).then(||prior.into()),
-                seconds:since.filter(|_|!prior.is_empty()).map(|at|now.saturating_sub(at)/1000)}
+            screen_after(name, prior, since.map(|at| now.saturating_sub(at) / 1000))
         }
         /// A page name made from one of the app's own translated labels.
         pub fn activity_name(kind:&str,own:Option<&str>,bare:bool)->String{

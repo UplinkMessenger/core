@@ -412,3 +412,86 @@ fn what_is_read_before_friends_are_begun_is_told_once_they_are() {
     assert!(!world.unread(maya, "@sam"));
     assert_eq!(world.kept(mac, "read_out"), "");
 }
+
+#[test]
+fn the_first_retry_waits_twenty_seconds_from_the_route_answer() {
+    let (mut world, maya, _, _) = World::of_three();
+    world.wait(5000);
+    world.way = |_| None;
+    let start = world.now;
+    let device = &mut world.all[maya].device;
+    device.now = start;
+    device.turn(|core| friend_send(core, 1, "@sam", "hello", None));
+    world.now += 12_000;
+    world.serve(maya);
+    let waiting = Json::read(world.kept(maya, "friends_out")).unwrap();
+    let next = waiting.list().unwrap()[0].get("n").unwrap().int().unwrap();
+    assert_eq!(next, world.now + 20_000);
+    assert_eq!(world.said(maya, "text")[0].1.at, start);
+}
+
+#[test]
+fn a_call_sign_goes_to_the_friend_and_only_incoming_copies() {
+    let (mut world, maya, _, sam) = World::of_three();
+    world.wait(5000);
+    world.write(maya, "@sam", "hello");
+    world.wait(1000);
+    assert_eq!(world.said(maya, "text")[0].1.says("cs"), Some("01234"));
+    assert_eq!(world.said(maya, "mine")[0].1.says("cs"), None);
+    assert_eq!(world.said(sam, "mine")[0].1.says("cs"), Some("01234"));
+}
+
+#[test]
+fn a_saved_copy_that_no_longer_fits_is_left_to_history() {
+    let mut world = World::new();
+    let old = json!([json!({"a": "@sam", "t": "x".repeat(crate::packets::PACKET), "i": "legacy", "at": T0, "o": true})]);
+    let phone = world.add_with("maya", "phone", vec![], [("copies_out", old.to_string().as_str())]);
+    world.open(phone);
+    world.wait(1000);
+    assert!(world.said(phone, "mine").is_empty());
+    assert!(world.kept(phone, "copies_out").is_empty());
+}
+
+#[test]
+fn copies_have_a_final_attempt_after_the_wait_is_over() {
+    let body = json!({"i": "message", "a": "@sam", "t": "hello", "o": true, "at": T0});
+    let first = T0 - 30 * MINUTE + 5000;
+    let kept = json!([json!({"e": "copy", "b": body, "f": first, "h": first, "n": 1, "x": T0})]).to_string();
+    let mut device = Device::new([("copies_out", kept.as_str())]);
+    device.now = T0;
+    device.turn(|core| {
+        copies::load(core);
+        copies::look(core, true);
+    });
+    let mut out = Out::default();
+    NetSent { sent: true, ..NetSent::lost() }.put(&mut out);
+    let sent = device.asked.pop().unwrap();
+    device.now += 10_000;
+    device.answer(sent.ticket, Some(&out.0));
+    assert!(!device.kept("copies_out").is_empty(), "the retry began before the wait was over");
+    device.turn(|core| copies::look(core, true));
+    let last = device.asked.pop().unwrap();
+    device.answer(last.ticket, Some(&out.0));
+    assert!(device.kept("copies_out").is_empty());
+}
+
+#[test]
+fn the_first_send_of_a_legacy_fresh_copy_counts_once() {
+    // The old, unwrapped shape used n for a fresh incoming copy.
+    let kept = json!([json!({"i": "message", "a": "@sam", "t": "hello", "at": T0, "o": false, "n": 1})]).to_string();
+    let mut device = Device::new([("copies_out", kept.as_str())]);
+    device.now = T0;
+    device.turn(|core| {
+        copies::load(core);
+        copies::look(core, true);
+    });
+    let sent = device.asked.pop().unwrap();
+    let mut out = Out::default();
+    NetSent { sent: true, ..NetSent::lost() }.put(&mut out);
+    device.answer(sent.ticket, Some(&out.0));
+    let list = Json::read(device.kept("copies_out")).unwrap();
+    let copy = &list.list().unwrap()[0];
+    assert_eq!(number(copy.get("n")), Some(1));
+    assert_eq!(number(copy.get("x")), Some(T0 + 20_000));
+    assert_eq!(number(copy.get("b").unwrap().get("n")), Some(1));
+}

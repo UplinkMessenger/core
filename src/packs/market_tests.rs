@@ -315,3 +315,16 @@ fn the_shelf_is_what_checked_out_as_in_the_app() {
         }
     }
 }
+
+#[test]
+fn released_submission_index_accepts_numeric_version_one() {
+    // MarketState._mineKept compares against the number 1 and keeps only string statuses.
+    for (version, wanted) in [("1", true), ("1.0", true), ("1.5", false), (r#""1""#, false), ("2", false)] {
+        let source = format!(r#"{{"v":{version},"seen":{{"abc":"in_review","other":0}},"plugins":{{"writing":"listed"}}}}"#);
+        let own = Own::open(Json::read(&source).as_ref());
+        assert_eq!(own.is_wanted(), wanted, "{version}");
+        let kept = Json::read(&own.to_keep()).unwrap();
+        assert_eq!(kept.get("seen").unwrap().get_str("abc"), wanted.then_some("in_review"));
+        assert!(kept.get("seen").unwrap().get("other").is_none());
+    }
+}

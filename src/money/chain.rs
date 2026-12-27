@@ -148,7 +148,8 @@ pub fn read_reply(way: Way, status: u16, passed: Option<&str>, body: &[u8]) -> R
         Way::Relay => (256 * 1024, passed == Some("chain")),
         Way::Straight => (512 * 1024, true),
     };
-    let said = (from_chain && body.len() <= most).then(|| Json::read(&String::from_utf8_lossy(body))).flatten().ok_or(Fault::Silent)?;
+    let said =
+        (from_chain && body.len() <= most).then(|| Json::read(&String::from_utf8_lossy(super::reply_bytes(body)))).flatten().ok_or(Fault::Silent)?;
     let error = said.get("error").filter(|error| !error.is_null());
     match said.get("result").filter(|_| status == 200 && error.is_none()) {
         Some(result) => Ok(result.clone()),

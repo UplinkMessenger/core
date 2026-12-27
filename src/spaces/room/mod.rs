@@ -405,8 +405,10 @@ struct Room {
     tags: BTreeMap<String, Tag>,
     /// Whom a moderator muted for as long as they are there.
     mutes: BTreeSet<String>,
-    /// Whether this person wrote where pages read it.
-    on_web: bool,
+    /// This person's posts that pages can still read, bounded by the kept history.
+    web_posts: BTreeSet<String>,
+    /// The first post in this session has already introduced its writer to pages.
+    named_on_web: bool,
 
     roster: Roster,
     /// The description and the pin.
@@ -592,7 +594,8 @@ impl Room {
             greeted: BTreeMap::new(),
             tags: BTreeMap::new(),
             mutes: BTreeSet::new(),
-            on_web: false,
+            web_posts: BTreeSet::new(),
+            named_on_web: false,
             web_signing: false,
             held_elsewhere: BTreeSet::new(),
             early_edits: BTreeMap::new(),
@@ -658,7 +661,7 @@ impl At<'_> {
             let rows = self.shelves.page(&space.room, None, usize::MAX);
             let tags = rows.iter().rev().filter(|_| space.blend).filter_map(read).filter_map(|it| Some((it.from, it.circle?)));
             self.room.tags.extend(tags);
-            self.room.on_web = rows.iter().any(|it| self.is_on_web(&it.id, &it.author));
+            self.room.web_posts = rows.into_iter().filter(|it| self.is_on_web(&it.id, &it.author)).map(|it| it.id).collect();
         }
         self.judge_again();
         self.take_up_old();

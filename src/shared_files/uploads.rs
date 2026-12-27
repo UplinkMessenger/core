@@ -97,8 +97,8 @@ pub enum Ask {
 struct Seal {
     key: [u8; 32],
     prefix: [u8; 8],
-    /// Its name on the relay.
-    blob: String,
+    /// 0.16.6 saved a prepared upload before the relay named it.
+    blob: Option<String>,
 }
 
 /// A piece that is being sealed or is ready to go.
@@ -215,18 +215,18 @@ impl Upload {
     /// The file as it is sealed; none before it has a place on the relay.
     pub fn sealed(&self) -> Option<SealedFile<'_>> {
         let seal = self.seal.as_ref()?;
-        Some(SealedFile { key: &seal.key, prefix: &seal.prefix, id: &seal.blob, size: self.size, chunk: CHUNK as u32 })
+        Some(SealedFile { key: &seal.key, prefix: &seal.prefix, id: seal.blob.as_deref()?, size: self.size, chunk: CHUNK as u32 })
     }
 
     pub fn blob(&self) -> Option<&str> {
-        self.seal.as_ref().map(|it| &*it.blob)
+        self.seal.as_ref()?.blob.as_deref()
     }
 
     /// As it is in the space's list.
     fn file(&self) -> Option<File> {
         let seal = self.seal.clone()?;
         Some(File {
-            id: seal.blob,
+            id: seal.blob?,
             name: self.name.clone(),
             size: self.size,
             mime: self.mime.clone(),
@@ -295,7 +295,7 @@ impl Upload {
         if let Some(seal) = self.seal {
             record.key = Some(seal.key.to_vec());
             record.prefix = Some(seal.prefix.to_vec());
-            record.blob = Some(seal.blob);
+            record.blob = seal.blob;
         }
         record
     }
@@ -307,11 +307,11 @@ impl Upload {
         new.folder = record.folder.as_deref().and_then(clean_folder);
         new.owned = record.owned;
         new.sha = record.sha.filter(|it| is_hex(it, 64));
-        if let (Some(key), Some(prefix), Some(blob)) = (record.key, record.prefix, record.blob)
+        if let (Some(key), Some(prefix)) = (record.key, record.prefix)
             && new.sha.is_some()
-            && is_hex(&blob, 32)
+            && record.blob.as_deref().is_none_or(|blob| is_hex(blob, 32))
         {
-            new.seal = Some(Seal { key: key.try_into().ok()?, prefix: prefix.try_into().ok()?, blob });
+            new.seal = Some(Seal { key: key.try_into().ok()?, prefix: prefix.try_into().ok()?, blob: record.blob });
         }
         new.modified = record.modified;
         new.picture = record.thumb;
@@ -334,9 +334,14 @@ impl Upload {
         new.folder = j.get_text("d").and_then(|it| clean_folder(&it));
         new.owned = j.get("own").is_some_and(Json::is_one);
         new.sha = j.get_text("h").filter(|it| is_hex(it, 64));
-        // Without all of it nothing can be picked up.
+        // Until a blob is assigned, keep the released record intact for a rollback.
+        // A new allocation still gets its own fresh seal.
         let seal = || {
-            Some(Seal { key: base64::exactly(said("k")?)?, prefix: base64::exactly(said("x")?)?, blob: j.get_text("b").filter(|it| is_hex(it, 32))? })
+            let blob = match j.get("b") {
+                None => None,
+                Some(value) => Some(value.str().filter(|it| is_hex(it, 32))?.to_owned()),
+            };
+            Some(Seal { key: base64::exactly(said("k")?)?, prefix: base64::exactly(said("x")?)?, blob })
         };
         new.seal = seal().filter(|_| new.sha.is_some());
         new.modified = j.get("mt").and_then(Json::whole);
@@ -566,11 +571,11 @@ impl Uploads {
             let it = &mut self.all[i];
             match found {
                 None => self.stop(i, Stop::Missing, true),
-                Some(now) if it.seal.is_some() && Some(now) != it.modified.map(|at| (it.size, at)) => self.stop(i, Stop::Changed, false),
+                Some(found) if it.sha.is_some() && Some(found) != it.modified.map(|at| (it.size, at)) => {
+                    let again = it.blob().is_none();
+                    self.stop(i, Stop::Changed, again);
+                }
                 Some((size, modified)) => {
-                    if (size, Some(modified)) != (it.size, it.modified) {
-                        it.sha = None;
-                    }
                     (it.size, it.modified, it.step) = (size, Some(modified), Step::Opening);
                     let space = it.seed().into();
                     self.out.push(Do::Open { space, again: false });
@@ -589,7 +594,7 @@ impl Uploads {
             match info {
                 Err(no) => self.refused(i, no.clone(), now),
                 Ok(info) if info.largest > 0 && sealed > info.largest => self.stop(i, Stop::TooBig(info.largest), false),
-                Ok(info) if it.seal.is_none() && info.quota > 0 && info.used.saturating_add(sealed) > info.quota => self.stop(i, Stop::Full, false),
+                Ok(info) if it.blob().is_none() && info.quota > 0 && info.used.saturating_add(sealed) > info.quota => self.stop(i, Stop::Full, false),
                 Ok(_) if it.sha.is_none() => {
                     (it.step, it.read) = (Step::Hashing, 0);
                     self.out.push(Do::Hash(it.id));
@@ -759,7 +764,7 @@ impl Uploads {
                 let said = said?;
                 let blob = said.get_text("id").filter(|it| is_hex(it, 32)).ok_or(Why::Strange)?;
                 // What is sealed is bound to this name, so it has a key of its own.
-                (it.seal, it.have) = (Some(Seal { key: random(), prefix: random(), blob }), 0);
+                (it.seal, it.have) = (Some(Seal { key: random(), prefix: random(), blob: Some(blob) }), 0);
                 let is_kept = !it.chat && it.path.is_some();
                 self.out.push(Do::Changed);
                 if is_kept {

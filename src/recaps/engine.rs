@@ -201,7 +201,8 @@ calls! {
             let it=core.recaps.0.as_mut().filter(|it|it.id==request.session)?;
             let kind=Kind::of(&request.kind)?;
             let why=match request.why.as_str(){
-                "unread"=>Why::Unread, "dashboard"=>Why::Day, "map"=>Why::Reading, "prefetch"=>Why::Ahead, "week"=>Why::Week, _=>Why::Pressed,
+                "unread"=>Why::Unread, "dashboard"=>Why::Day, "map"=>Why::Reading, "prefetch"=>Why::Ahead, "week"=>Why::Week,
+                "trial"=>Why::Trial, _=>Why::Pressed,
             };
             let name=it.kept.name(kind,&request.text);
             if request.refresh {it.kept.forget(std::slice::from_ref(&name));}

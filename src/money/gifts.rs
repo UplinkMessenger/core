@@ -94,7 +94,7 @@ calls! {
         }
         pub fn gift_answer(status:i64, body:&[u8], expected:Option<GiftClaim>) -> GiftAnswer {
             let error=|code:&str,message:Option<String>| GiftAnswer {local:true,receipt:None,balance:None,error:Some(code.into()),message};
-            let data=std::str::from_utf8(body).ok().and_then(Json::read).unwrap_or_default();
+            let data=std::str::from_utf8(super::reply_bytes(body)).ok().and_then(Json::read).unwrap_or_default();
             let Some(ok)=data.get("ok").and_then(Json::bool) else {
                 return error(if status>=500 {"unreachable"} else {"not_here"},None);
             };
@@ -405,9 +405,12 @@ fn keep_pending(core: &mut Core) {
 fn confirm(core: &mut Core, claim: &Claim) {
     let it = &mut core.money.gifts;
     it.checks.remove(claim);
-    it.receipts.retain(|(id, _)| id != &claim.id);
-    it.receipts.push((claim.id.clone(), claim.line()));
-    it.receipts.drain(..it.receipts.len().saturating_sub(MOST));
+    if let Some((_, line)) = it.receipts.iter_mut().find(|(id, _)| id == &claim.id) {
+        *line = claim.line();
+    } else {
+        it.receipts.push((claim.id.clone(), claim.line()));
+        it.receipts.drain(..it.receipts.len().saturating_sub(MOST));
+    }
     let kept = Json::Map(Map(it.receipts.iter().map(|(k, v)| (k.clone(), v.as_str().into())).collect()));
     core.keep(RECEIPTS, kept.to_string());
     if core.money.gifts.pending.contains(claim) {
@@ -600,6 +603,20 @@ mod tests {
             it.turn(|core| gift_send(core, 1, offer(), current, ""));
             assert!(it.core.money.gifts.busy.is_none());
         }
+    }
+
+    #[test]
+    fn released_receipt_order_survives_a_second_confirmation() {
+        let mut device = Device::new([]);
+        start(&mut device);
+        let first = Claim::new(&"a".repeat(32), 7, "me", "friend");
+        let second = Claim::new(&"b".repeat(32), 4, "me", "friend");
+        device.turn(|core| confirm(core, &first));
+        device.turn(|core| confirm(core, &second));
+        let kept = device.kept(RECEIPTS).to_owned();
+        device.turn(|core| confirm(core, &first));
+        assert_eq!(device.kept(RECEIPTS), kept);
+        assert_eq!(device.core.money.gifts.receipts[0].0, first.id);
     }
 
     #[test]

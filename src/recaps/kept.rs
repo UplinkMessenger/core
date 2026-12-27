@@ -51,6 +51,8 @@ const FAILED: usize = 256;
 pub enum Why {
     /// The person pressed for it, and waits.
     Pressed,
+    /// A requested benchmark run still waits for the preceding break.
+    Trial,
     /// The map of the chat they read.
     Reading,
     /// The list of conversations.
@@ -59,6 +61,12 @@ pub enum Why {
     /// The map of a chat they may read next.
     Ahead,
     Week,
+}
+
+impl Why {
+    fn requested(self) -> bool {
+        matches!(self, Self::Pressed | Self::Trial)
+    }
 }
 
 /// What is to be done.
@@ -309,16 +317,16 @@ impl Kept {
             let name = self.name(kind, &text);
             if self.said.get(&name).is_some_and(|it| self.holds(it, now)) {
                 self.share(&name, now);
-            } else if why == Why::Pressed || self.failed.get(&name).is_none_or(|(after, _)| now >= *after) {
+            } else if why.requested() || self.failed.get(&name).is_none_or(|(after, _)| now >= *after) {
                 wants.push(Want { owner: owner.into(), why, kind, name, text });
             }
         }
-        if why != Why::Pressed && wants.iter().any(|want| !self.waits(&want.name)) {
+        if !why.requested() && wants.iter().any(|want| !self.waits(&want.name)) {
             let first = self.missed.filter(|(_, last)| (0..PAUSE).contains(&(now - last))).map_or(now, |(first, _)| first);
             self.missed = Some((first, now));
         }
         // It keeps its place. What the person came to last is before what they left.
-        let last = if matches!(why, Why::Pressed | Why::Reading) { 0 } else { self.wants.len() };
+        let last = if why.requested() || why == Why::Reading { 0 } else { self.wants.len() };
         let at = self.wants.iter().position(|want| want.owner == owner).unwrap_or(last);
         self.wants.retain(|want| want.owner != owner);
         let at = at.min(self.wants.len());
@@ -417,14 +425,24 @@ impl Kept {
     }
 
     pub(super) fn waiting_for_desktop(&self, why: Why, name: &str, now: i64) -> bool {
-        why != Why::Pressed && self.head_start(now) && self.waits(name)
+        !why.requested() && self.head_start(now) && self.waits(name)
+    }
+
+    /// The person can ask for a summary or a benchmark while automatic work is asleep.
+    /// A trial measures normal pacing, so it waits for a rest even then.
+    fn due(&self, why: Why) -> Option<i64> {
+        match why {
+            Why::Pressed => Some(0),
+            Why::Trial => Some(if self.choices.rests { self.rest } else { 0 }),
+            _ => self.front.then(|| self.from()),
+        }
     }
 
     /// When there is something to do again.
     pub fn wake(&self) -> Option<i64> {
-        let waits = self.ready && self.front && self.asking.is_none() && !self.wants.is_empty();
         let share = self.share_at.filter(|_| self.sending.is_empty());
-        [waits.then(|| self.from()), share].into_iter().flatten().min()
+        if !self.ready || self.asking.is_some() { return share; }
+        self.wants.iter().filter_map(|want| self.due(want.why)).chain(share).min()
     }
 
     /// Goes on with whatever its time has come for.
@@ -437,7 +455,7 @@ impl Kept {
             self.todo.push(Do::Stop(it.ticket));
         }
         if self.ready && self.asking.is_none() {
-            let may = |want: &&Want| want.why == Why::Pressed || self.front && now >= self.from();
+            let may = |want: &&Want| self.due(want.why).is_some_and(|due| now >= due);
             if let Some(want) = self.wants.iter().filter(may).min_by_key(|want| want.why) {
                 self.tickets += 1;
                 self.asking = Some(Asking { ticket: self.tickets, name: want.name.clone(), why: want.why, began: now });
@@ -454,7 +472,7 @@ impl Kept {
         let small = want.kind == Kind::Day && self.model == MODELS[0];
         let told = if small { Some(asked::in_brief(language)) } else { asked::instructions(want.kind, &want.text, language) };
         let code = if want.kind.localized() { code.as_str() } else { "" };
-        Do::Ask { ticket: self.tickets, kind: want.kind, text: want.text.clone(), told, language: code.into(), pressed: want.why == Why::Pressed }
+        Do::Ask { ticket: self.tickets, kind: want.kind, text: want.text.clone(), told, language: code.into(), pressed: want.why.requested() }
     }
 
     /// Has an answer of this computer's shared, if it was not lately.
@@ -614,7 +632,7 @@ impl Kept {
 }
 
 fn allowed(choices: &Choices, kind: Kind, why: Why) -> bool {
-    why == Why::Pressed || choices.summaries && (choices.maps || kind != Kind::Section)
+    why.requested() || choices.summaries && (choices.maps || kind != Kind::Section)
 }
 
 fn outranks(mine: Option<usize>, theirs: Option<usize>) -> bool {

@@ -306,7 +306,7 @@ pub struct Own {
 
 impl Own {
     pub fn open(kept: Option<&Json>) -> Self {
-        let Some(it) = kept.filter(|it| it.get("v").and_then(Json::int) == Some(1)) else { return Self::default() };
+        let Some(it) = kept.filter(|it| it.get("v").is_some_and(Json::is_one)) else { return Self::default() };
         let texts = |name| {
             let all = it.get(name).map(Json::members).unwrap_or_default().iter();
             all.filter_map(|(id, is)| Some((id.clone(), is.str()?.into()))).collect()

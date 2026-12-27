@@ -241,8 +241,14 @@ impl Installed {
     pub fn open(here: Here, trusted: Trusted, kept: Kept) -> Self {
         let object = |it: Option<Json>| it.map(Json::into_map).unwrap_or_default();
         let marks = kept.unverified.as_ref().and_then(|it| it.get("marks")?.list()).unwrap_or_default();
-        let failed_since: VecDeque<String> = marks.iter().filter_map(|mark| mark.str().filter(|mark| is_hex(mark, 64)).map(Into::into)).collect();
-        let failed = failed_since.iter().cloned().collect();
+        // The release kept a linked set. Seeing a mark again did not move its expiry.
+        let mut failed = HashSet::new();
+        let mut failed_since = VecDeque::new();
+        for mark in marks.iter().filter_map(Json::str) {
+            if is_hex(mark, 64) && failed.insert(mark.to_owned()) {
+                failed_since.push_back(mark.to_owned());
+            }
+        }
         let (floor, paused, is_developer) = (object(kept.floor), object(kept.paused), kept.is_developer);
         let mut all = Self { here, trusted, failed, failed_since, floor, paused, is_developer, ..Self::default() };
         let saved = kept.unverified.as_ref().and_then(|it| it.get("withdrawals")?.list()).unwrap_or_default();
@@ -676,4 +682,16 @@ impl Installed {
         self.failed.insert(mark.clone());
         self.failed_since.push_back(mark);
     }
+}
+
+#[cfg(test)]
+#[test]
+fn released_check_history_preserves_first_seen_order() {
+    // InstalledPlugins._readFailed added the saved marks to an ordered Dart set.
+    let a = "a".repeat(64);
+    let b = "b".repeat(64);
+    let marks = vec![a.clone(), b.clone(), a.clone()];
+    let kept = Kept { unverified: Some(json!({"v":1, "marks":marks})), ..Kept::default() };
+    let local = Installed::open(Here::default(), Trusted::default(), kept);
+    assert_eq!(local.failed_since.into_iter().collect::<Vec<_>>(), [a, b]);
 }

@@ -502,3 +502,26 @@ fn held_earnings_keep_the_first_mint_and_original_wire_order() {
         assert_eq!(OnChain::read(&saved).unwrap(), entry);
     }
 }
+
+#[test]
+fn released_utf8_wallet_reply() {
+    let reply = "\u{feff}{\"result\":\"0x1\"}".as_bytes();
+    assert_eq!(read_reply(Way::Straight, 200, None, reply), Ok(Json::from("0x1")));
+    assert_eq!(read_reply(Way::Relay, 200, Some("chain"), reply), Ok(Json::from("0x1")));
+    assert_eq!(read_reply(Way::Relay, 200, None, reply), Err(Fault::Silent));
+}
+
+#[test]
+fn released_utf8_stardust_reply() {
+    let reply = "\u{feff}{\"ok\":true,\"n\":1}".as_bytes();
+    assert_eq!(Asked::account().read_answer(200, reply), Ok(json!({"ok":true,"n":1i64})));
+    assert_eq!(Asked::account().read_answer(200, b"{\"ok\":true,\"text\":\"\xff\"}"), Err(Fault::Refused("off".into())));
+}
+
+#[test]
+fn released_utf8_gift_reply() {
+    let reply = "\u{feff}{\"ok\":false,\"error\":\"held\"}".as_bytes();
+    let answer = super::super::gifts::gift_answer(400, reply, None);
+    assert!(!answer.local);
+    assert_eq!(answer.error.as_deref(), Some("held"));
+}

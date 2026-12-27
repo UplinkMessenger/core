@@ -37,6 +37,12 @@ use spending::Spending;
 use told::Why;
 use wallet::{MoneyNo, Wallet};
 
+/// Dart's UTF-8 decoder consumes one leading byte order mark. Size limits
+/// still apply to all the bytes received.
+fn reply_bytes(body: &[u8]) -> &[u8] {
+    body.strip_prefix(b"\xef\xbb\xbf").unwrap_or(body)
+}
+
 #[derive(Default)]
 pub struct Money {
     pub wallet: Wallet,

@@ -157,8 +157,9 @@ impl At<'_> {
     /// Tells someone who came who this is: them alone, or everybody's coming would cost the square of the room.
     fn greet(&mut self, id: &str) {
         let (now, greeted) = (self.now, &mut self.room.greeted);
-        greeted.retain(|_, at| (0..GREETED).contains(&(now - *at)));
-        if greeted.insert(id.into(), now).is_none() {
+        greeted.retain(|_, at| now.saturating_sub(*at) < GREETED);
+        if let std::collections::btree_map::Entry::Vacant(slot) = greeted.entry(id.into()) {
+            slot.insert(now);
             self.say_hi(false, Some(id));
             self.say_hi_on_web(Some(id));
         }
@@ -169,7 +170,7 @@ impl At<'_> {
     }
     /// Names this person to those on websites, where they wrote what these read, and nothing else of them.
     pub fn say_hi_on_web(&mut self, to: Option<&str>) {
-        if self.room.space.is_open() && self.room.on_web {
+        if self.room.opened && self.room.space.is_open() && !self.room.web_posts.is_empty() {
             let hi = What::Hi(Box::new(Hi { name: self.room.hi.name.clone(), ..Hi::default() }));
             self.pass_by(RoomKey::Page, &hi, to);
         }

@@ -80,7 +80,11 @@ impl Request {
         if gift && body.len() > most {
             return Err(Fault::Silent);
         }
-        let said = std::str::from_utf8(body).ok().filter(|_| body.len() <= most).and_then(Json::read).filter(|it| it.map().is_some());
+        let said = std::str::from_utf8(crate::money::reply_bytes(body))
+            .ok()
+            .filter(|_| body.len() <= most)
+            .and_then(Json::read)
+            .filter(|it| it.map().is_some());
         // A relay that keeps no Stardust, or something before it that passes nothing on.
         let off = Err(if status >= 500 { Fault::Silent } else { Fault::Refused(if gift { "not_here" } else { "off" }.into()) });
         let Some(said) = said else { return off };

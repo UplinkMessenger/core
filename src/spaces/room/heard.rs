@@ -273,8 +273,20 @@ impl At<'_> {
     }
     /// Puts messages among those that are shown.
     pub fn add(&mut self, messages: Vec<Message>) {
-        self.room.on_web |= messages.iter().any(|it| self.is_on_web(&it.id, &it.from));
         let went = self.shelves.add(&self.room.space.room, messages.iter().map(row).collect(), self.now);
+        if self.room.space.is_shared() {
+            // A replay may contain posts already held or removed. Count only
+            // the rows that were added, and forget any evicted in this turn.
+            let mut added: std::collections::BTreeSet<_> = went.new.iter().map(String::as_str).collect();
+            for message in messages {
+                if added.remove(message.id.as_str()) && self.is_on_web(&message.id, &message.from) {
+                    self.room.web_posts.insert(message.id);
+                }
+            }
+            for id in &went.gone {
+                self.room.web_posts.remove(id);
+            }
+        }
         self.room.news.messages.extend(went.new.into_iter().chain(went.gone));
         self.came_some();
     }
@@ -321,6 +333,7 @@ impl At<'_> {
             (_, true) => {
                 if !is_held {
                     self.shelves.take_out(&self.room.space.room, id);
+                    self.room.web_posts.remove(id);
                 }
                 self.hold_back(&message);
             }
@@ -362,6 +375,7 @@ impl At<'_> {
     }
     pub fn take_away(&mut self, id: &str, by: &str, seal: Option<&str>) {
         self.shelves.delete(&self.room.space.room, id, by, seal);
+        self.room.web_posts.remove(id);
         self.room.news.messages.insert(id.into());
     }
 }

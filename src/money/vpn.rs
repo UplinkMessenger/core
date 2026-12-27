@@ -589,7 +589,7 @@ fn save(core: &mut Core, then: impl FnOnce(&mut Core) + Send + 'static) {
 
 fn decode(result: Option<VpnResponse>) -> Result<Json> {
     let r = result.ok_or_else(|| no("unreachable"))?;
-    let raw = r.body.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&r.body);
+    let raw = super::reply_bytes(&r.body);
     let Some(reply) = std::str::from_utf8(raw).ok().and_then(Json::read).filter(|it| it.get("ok").and_then(Json::bool).is_some()) else {
         return Err(no(if r.status >= 500 { "unreachable" } else { "not_here" }));
     };

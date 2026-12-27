@@ -333,7 +333,10 @@ fn went(core: &mut Core, id: &str, sent: Option<NetSent>) {
         }
         return;
     }
-    if one.ticket.is_none() && sent.waits {
+    if one.ticket.is_some() {
+        // The first retry waits from acceptance. The envelope keeps its original time.
+        one.next = now + resend_after(1);
+    } else if sent.waits {
         // At this app's relay, which goes on trying theirs. Every other copy would only wait beside it.
         one.next = now + HOUR;
         keep(core);
@@ -355,7 +358,7 @@ fn first_time(core: &mut Core, id: &str, held: bool) {
     one.new = false;
     set_state(core, &one, ChatState::Sent);
     see(core, id);
-    copies::add(core, &one.address, id, &one.words, one.first, copies::Of { out: true, tune: one.tune.clone(), ..Default::default() });
+    copies::add(core, &one.address, id, &one.words, one.first, copies::Of { out: true, ..Default::default() });
     if let Some(to) = one.to.as_deref().filter(|_| held) {
         wake(core, to);
     }

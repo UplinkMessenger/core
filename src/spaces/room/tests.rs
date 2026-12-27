@@ -1411,6 +1411,57 @@ fn a_space_open_to_websites_tells_pages_what_is_said_for_them_and_nothing_else()
 }
 
 #[test]
+fn visitor_greetings_wait_from_the_last_reply() {
+    // 0.16.6 HangoutRoom._greet with hello requests at 0, 6 and 11 seconds.
+    let mut world = World::new(1);
+    world.becomes(|it| it.web = RoomWeb::Open, |_, _| {});
+    world.open_all();
+    world.say(0, "hello");
+    let visitor = id_of(&own_key(50));
+    let count = |world: &World| {
+        world.log.iter().filter(|it| it.1.as_ref() == Some(&visitor) && it.2.key == RoomKey::Page && it.2.said.contains(r#""t":"hi""#)).count()
+    };
+    for (delay, expected) in [(0, 1), (6000, 1), (5000, 2)] {
+        world.wait(delay);
+        world.page_says(50, r#"{"t":"hi","n":"Visitor","q":true}"#);
+        assert_eq!(count(&world), expected);
+    }
+}
+
+#[test]
+fn visitor_greetings_follow_current_posts() {
+    // 0.16.6 _spokeOnWeb considers only posts still shown.
+    let mut world = World::new(1);
+    world.becomes(|it| it.web = RoomWeb::Open, |_, _| {});
+    world.open_all();
+    let first = world.say(0, "first");
+    let second = world.say(0, "second");
+    for (post, visitor, expected) in [(first, 50, true), (second, 51, false)] {
+        assert!(world.turn(0, |core, room| room_delete(core, room, &post)));
+        world.settle();
+        let id = id_of(&own_key(visitor));
+        world.page_says(visitor, r#"{"t":"hi","n":"Visitor","q":true}"#);
+        let greeted = world.log.iter().any(|it| it.1.as_ref() == Some(&id) && it.2.key == RoomKey::Page && it.2.said.contains(r#""t":"hi""#));
+        assert_eq!(greeted, expected);
+    }
+}
+
+#[test]
+fn visitor_greetings_resume_with_the_first_post_after_restart() {
+    let mut world = World::new(1);
+    world.becomes(|it| it.web = RoomWeb::Open, |_, _| {});
+    world.open_all();
+    world.say(0, "before");
+    world.restart(0);
+    world.open_all();
+    let from = world.log.len();
+    world.say(0, "after");
+    world.say(0, "another");
+    let greetings = world.log[from..].iter().filter(|it| it.1.is_none() && it.2.key == RoomKey::Page && it.2.said.contains(r#""t":"hi""#));
+    assert_eq!(greetings.count(), 1);
+}
+
+#[test]
 fn a_page_is_heard_for_what_a_page_may_say() {
     let mut world = World::new(3);
     let ids = world.ids();

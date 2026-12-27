@@ -113,7 +113,8 @@ calls! {
                 close(core, id);
             }
             if core.net.lan.port != 0 {
-                beat(core);
+                // Announce now without postponing the listener's periodic beat.
+                interfaces(core, false);
             }
         }
         /// A datagram and the source address the socket gave it.
@@ -977,6 +978,24 @@ mod tests {
         }
         assert_eq!(lan_now(&d.core).state, LanState::Up);
         d
+    }
+
+    #[test]
+    fn immediate_refresh_keeps_the_regular_five_second_beat() {
+        // LanCarrier.refresh called beat() once alongside the existing periodic timer.
+        let mut d = phone(1, "192.168.1.1");
+        let scans = |d: &Phone| d.asked.iter().filter(|q| QUESTIONS[q.question as usize].name == "lan_interfaces").count();
+        d.wait(2 * SECOND, |_| {});
+        assert_eq!(scans(&d), 0);
+        d.turn(|c| {
+            c.net.board.keys.clear();
+            lan_refresh(c);
+        });
+        assert_eq!(scans(&d), 1);
+        d.wait(3 * SECOND - 1, |_| {});
+        assert_eq!(scans(&d), 1);
+        d.wait(1, |_| {});
+        assert_eq!(scans(&d), 2);
     }
 
     fn wrote(d: &mut Phone) -> Vec<u8> {

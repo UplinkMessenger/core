@@ -246,3 +246,14 @@ fn retry_load_matches_released_attempts_and_waits() {
         }
     }
 }
+
+#[test]
+fn released_installation_replacement_dates() {
+    // Net.start used int.tryParse, followed by int.parse, on the saved replacement time.
+    let device = "1f".repeat(16);
+    for (stamp, expected) in [(" +24 ", Some(24)), ("0x1a", Some(26)), ("-7", Some(-7)), ("24:1", None), ("", None)] {
+        let previous = format!("{device}:{stamp}");
+        let read = installation(&device, &previous, "", None, "", 0);
+        assert_eq!(read.replaced.map(|was| was.at), expected);
+    }
+}

@@ -505,3 +505,45 @@ fn an_open_inbox_expires_without_another_packet() {
     assert_eq!(phone.todo(),[Do::Keep(name,None)]);
     assert_eq!(phone.next_expiry(),None);
 }
+
+#[test]
+fn benchmark_trials_in_the_background_keep_the_rest_between_runs() {
+    use super::engine::{RecapConfig, RecapTask, recap_answer, recap_open, recap_rows, recap_want};
+    use crate::running::tests::Device;
+
+    // SummaryPacer._pump allowed trials and manual work while backgrounded.
+    // Only manual work interrupted a rest. A 400 ms trial earned 200 ms off.
+    for (why, immediate, rested) in [("manual", true, true), ("trial", false, true), ("dashboard", false, false)] {
+        let mut phone = Device::new([]);
+        let config = RecapConfig {
+            summaries: true,
+            maps: true,
+            shared: false,
+            rests: true,
+            code: String::new(),
+            language: String::new(),
+            model: "system".into(),
+            front: false,
+        };
+        let task = |id, why: &str| RecapTask {
+            session: 1,
+            id,
+            kind: "message".into(),
+            text: format!("request {id}"),
+            why: why.into(),
+            refresh: true,
+        };
+        let running = |phone: &Device| recap_rows(&phone.core, true).unwrap().working.is_some();
+        phone.turn(|core| recap_open(core, 1, "", true, config, ""));
+        phone.turn(|core| recap_want(core, task(1, "trial"))).unwrap();
+        assert!(running(&phone));
+        phone.wait(400, |_| {});
+        phone.turn(|core| recap_answer(core, 1, 1, Some("Done"), None));
+        phone.turn(|core| recap_want(core, task(2, why))).unwrap();
+        assert_eq!(running(&phone), immediate, "{why}");
+        phone.wait(199, |_| {});
+        assert_eq!(running(&phone), immediate, "{why}");
+        phone.wait(1, |_| {});
+        assert_eq!(running(&phone), rested, "{why}");
+    }
+}

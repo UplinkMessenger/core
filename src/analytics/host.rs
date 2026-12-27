@@ -3,7 +3,7 @@
 use super::SOON;
 use crate::files::{hex, is_hex};
 use crate::json::{Json, Map};
-use crate::look::activity::{activity_beat, activity_connection, activity_screen};
+use crate::look::activity::{activity_screen, beat_elapsed, connection_at, screen_after};
 use crate::{calls, json, names, patterns, wire};
 
 pub(super) const SAVE_AFTER: i64 = 12_000;
@@ -17,7 +17,7 @@ names! {
     pub enum UsageDelivery { Local, Skip, Sent, Failed }
 }
 wire! {
-    /// Instants are epoch microseconds. The relay records losses to the millisecond.
+    /// All instants in this session are epoch microseconds.
     pub struct UsageTimeline {
         pub front:Option<i64>,pub away:Option<i64>,pub screen:Option<i64>,pub input:Option<i64>,
         pub up:bool,pub lost:Option<i64>,
@@ -78,10 +78,12 @@ impl UsageTimeline {
     fn observe(&mut self, input: UsageObservation) -> (UsageFocus, Option<UsageOpening>) {
         use UsageSignal::*;
         let at = input.at;
-        let now = at / 1000;
-        let ms = |instant: i64| instant / 1000;
-        let seconds = |instant: i64| at.saturating_sub(instant) / 1_000_000;
-        let beat = |away| activity_beat(now, self.front.map(ms), self.input.map(ms), away, input.call, input.enabled, input.opened);
+        let elapsed = |instant: i64| at.saturating_sub(instant);
+        let seconds = |instant| elapsed(instant) / 1_000_000;
+        let beat = |away| {
+            let front_ms = self.front.map_or(0, |start| elapsed(start) / 1000);
+            beat_elapsed(front_ms, self.input.map(elapsed), away, input.call, input.enabled, input.opened)
+        };
         let mut focus = UsageFocus::Stay;
         let mut emitted = None;
         let mut emit = |name: &str, props: Json| {
@@ -112,7 +114,7 @@ impl UsageTimeline {
                 }
             }
             Relay => {
-                let relay = activity_connection(name, input.enabled && input.opened, self.up, self.lost, now);
+                let relay = connection_at(name, input.enabled && input.opened, self.up, self.lost, at, 1_000_000);
                 self.up = relay.up;
                 self.lost = relay.lost;
                 if let Some(state) = relay.change {
@@ -120,7 +122,7 @@ impl UsageTimeline {
                 }
             }
             Screen => {
-                let event = activity_screen(name, &input.previous, self.screen.map(ms), now);
+                let event = screen_after(name, &input.previous, self.screen.map(seconds));
                 if event.changed {
                     self.screen = Some(at);
                     emit(
@@ -497,8 +499,48 @@ mod tests {
             assert_eq!(step.event.as_ref().map(|e| e.event.as_str()), v[10].str());
             assert_eq!(step.event.as_ref().map_or("{}", |e| e.props.as_str()), v[11].str().unwrap());
             let t = step.timeline;
-            assert_eq!(json!([t.front, t.away, t.screen, t.input, t.up, t.lost]), v[12]);
+            // This older fixture stored the relay loss alone in epoch milliseconds.
+            let lost_ms = t.lost.map(|at| at / 1000);
+            assert_eq!(json!([t.front, t.away, t.screen, t.input, t.up, lost_ms]), v[12]);
             prior = Some(t);
+        }
+    }
+
+    #[test]
+    fn lifecycle_durations_use_the_elapsed_interval_before_rounding() {
+        // DateTime.difference on the release clock, at either side of second and heartbeat boundaries.
+        use UsageSignal::*;
+        let data = Json::read(include_str!("../../vectors/usage_elapsed_v1.json")).unwrap();
+        for row in data.list().unwrap() {
+            let fields = row.list().unwrap();
+            let start = fields[0].int().unwrap();
+            let end = fields[1].int().unwrap();
+            let input = |signal, name: &str, at| UsageObservation {
+                signal,
+                name: name.to_owned(),
+                at,
+                enabled: true,
+                opened: true,
+                call: false,
+                failures: 0,
+                previous: "home".to_owned(),
+                label: None,
+            };
+            let mut prior = None;
+            for (signal, name) in [(Begin, ""), (Screen, "chat"), (Tap, "new"), (Relay, "up"), (Relay, "down")] {
+                prior = Some(usage_transition(prior, input(signal, name, start)).timeline);
+            }
+            assert_eq!(prior.as_ref().unwrap().lost, Some(start));
+            let props = |signal, name| {
+                let event = usage_transition(prior.clone(), input(signal, name, end)).event.unwrap();
+                Json::read(&event.props).unwrap()
+            };
+            let beat = props(Heartbeat, "");
+            assert_eq!(beat.get("foreground_ms"), Some(&fields[2]));
+            assert_eq!(props(Background, "").get("foreground_ms"), Some(&fields[2]));
+            assert_eq!(props(Screen, "settings").get("previous_screen_s"), Some(&fields[3]));
+            assert_eq!(props(Relay, "up").get("after_s"), Some(&fields[4]));
+            assert_eq!(beat.get("recent_input"), Some(&fields[5]));
         }
     }
 

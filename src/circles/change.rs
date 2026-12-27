@@ -125,6 +125,12 @@ fn need(yes: bool) -> Result<(), Not> {
     if yes { Ok(()) } else { Err(Not::Needed) }
 }
 
+/// The release clamps the destination after removing the row. Keep a
+/// negative index at the start and let the current list supply its end.
+pub(super) fn destination(index: i64) -> usize {
+    usize::try_from(index.max(0)).unwrap_or(usize::MAX)
+}
+
 /// A name as it is kept: with no gaps around it and at most 100 long. None where nothing is left.
 fn heading(name: &str) -> Option<String> {
     Some(units::trim(units::cut(units::trim(name), 100))).filter(|name| !name.is_empty()).map(Into::into)

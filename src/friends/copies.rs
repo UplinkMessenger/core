@@ -47,6 +47,8 @@ struct Copy {
 
 /// One look through what waits, one copy after another.
 struct Look {
+    /// Eligibility and expiry are decided once at the start of this pass.
+    now: i64,
     all: bool,
     ids: Vec<String>,
     at: usize,
@@ -71,13 +73,14 @@ impl Copy {
     fn read(core: &Core, it: &Json) -> Option<Self> {
         let number = |key| number(it.get(key)).unwrap_or(0);
         let named = it.get("b").and_then(Json::map).zip(it.get("e").and_then(Json::text));
-        let (id, body, first) = match named {
-            Some((body, id)) => (id.into_owned(), body.clone(), number("f")),
-            None => (envelope(core, COPY, Map::default().into()).id, it.map()?.clone(), 0),
+        let (id, body, first, tries, next, taken) = match named {
+            Some((body, id)) => (id.into_owned(), body.clone(), number("f"), number("n"), number("x"), number("h")),
+            // In a body kept on its own, n means the message was new.
+            None => (envelope(core, COPY, Map::default().into()).id, it.map()?.clone(), 0, 0, 0, 0),
         };
         says(&body, "i")?;
         let first = if first > 0 { first } else { core.now };
-        Some(Self { id, first, body, tries: number("n"), next: number("x"), taken: number("h"), going: false, again: false })
+        Some(Self { id, first, body, tries, next, taken, going: false, again: false })
     }
     fn write(&self) -> Json {
         json!({"e": self.id.as_str(), "b": self.body.clone(), "f": self.first, "n": self.tries, "x": self.next})
@@ -105,7 +108,14 @@ pub fn load(core: &mut Core) {
             all.push(one);
         }
     }
+    // Older versions persisted the copy before checking the size. Treat a
+    // restored copy just like a new one and let catch-up carry long messages.
+    let before = all.len();
+    all.retain(|one| again(&one.id, COPY, one.body.clone().into(), one.first).write().len() <= LONGEST);
     core.friends.copies = Copies { waiting: all, ..Default::default() };
+    if core.friends.copies.waiting.len() != before {
+        keep(core);
+    }
 }
 
 pub fn keep(core: &mut Core) {
@@ -150,10 +160,11 @@ fn go(core: &mut Core, id: &str, looked: bool) {
 
 fn went(core: &mut Core, id: &str, sent: &NetSent, looked: bool) {
     let now = core.now;
+    let began = core.friends.copies.look.as_ref().filter(|_| looked).map(|look| look.now);
     if let Some(one) = core.friends.copies.one(id) {
         one.going = false;
         let again = std::mem::take(&mut one.again) && !sent.is_safe();
-        let late = looked && one.is_late(now);
+        let late = began.is_some_and(|at| one.is_late(at));
         if sent.sent {
             // It may have gone into a connection that had died, so it goes again when its turn comes.
             one.taken = if one.taken == 0 { now } else { one.taken };
@@ -205,12 +216,11 @@ pub fn look(core: &mut Core, all: bool) {
     let mut ids: Vec<_> = copies.waiting.iter().map(|it| it.id.clone()).collect();
     let from = std::mem::take(&mut copies.from) % ids.len();
     ids.rotate_left(from);
-    copies.look = Some(Look { all, ids, at: 0, refused: 0, again: None });
+    copies.look = Some(Look { now: core.now, all, ids, at: 0, refused: 0, again: None });
     look_on(core);
 }
 
 fn look_on(core: &mut Core) {
-    let now = core.now;
     let copies = &mut core.friends.copies;
     let Some(look) = &mut copies.look else { return };
     while look.refused < 2
@@ -220,7 +230,7 @@ fn look_on(core: &mut Core) {
         let Some(one) = copies.waiting.iter_mut().find(|it| it.id == *id) else { continue };
         if one.going {
             one.again |= look.all;
-        } else if look.all || one.taken == 0 || one.is_late(now) || now >= one.next {
+        } else if look.all || one.taken == 0 || one.is_late(look.now) || look.now >= one.next {
             let id = id.clone();
             return go(core, &id, true);
         }

@@ -114,7 +114,10 @@ impl Document {
         all.take(it.map()?).ok()?;
         all.seen = it.get("observed")?.map()?.clone();
         all.is_pending = it.get("pending") == Some(&Json::Bool(true));
-        all.epoch = it.get_str("accepted").map(Into::into);
+        all.epoch = match it.get("accepted") {
+            None | Some(Json::Null) => None,
+            Some(value) => Some(value.text()?.into_owned()),
+        };
         Some(all)
     }
     pub fn to_keep(&self) -> String {

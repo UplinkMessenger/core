@@ -273,3 +273,24 @@ fn login_requirements_and_rcs_replies() {
     let missing = gm_rcs_reply(r#"{"webPaired":"true","webConnected":1,"setUp":true,"phone":4}"#);
     assert!(!missing.web_paired && !missing.web_connected && !missing.rcs_on && missing.set_up && missing.phone.is_empty());
 }
+
+#[test]
+fn a_named_business_replaces_a_notification_only_thread() {
+    // 0.16.6 GmBridge.threadFor and syntheticThread. The same sender first
+    // arrived under two notification shortcuts, before it had an address.
+    let chat = |address: &str| GmKept { title: Some("Acme Bank".into()), group: false, addresses: vec![address.into()] };
+    let expected = -1_290_419_722;
+    for (conversation, previous, address) in [
+        ("gm:shortcut:afternoon", -1_425_602_589, BANK),
+        ("gm:shortcut:morning", -1_808_171_173, BOT),
+    ] {
+        let plan = bridge::gm_thread(conversation, chat(address), vec![], Some(previous));
+        assert_eq!(plan.fallback, expected);
+        assert_eq!(plan.business.as_deref(), Some("acme_bank_4x7k2m9q_agent"));
+        assert!(plan.provider.is_empty());
+    }
+    let found = bridge::gm_thread("web", chat(BANK), vec![BANK, BOT], Some(expected));
+    assert_eq!(found.provider, [BOT]);
+    assert_eq!(found.fallback, expected);
+    assert_eq!(bridge::gm_thread("other", chat("+15550001"), vec![], Some(42)).fallback, 42);
+}

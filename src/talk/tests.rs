@@ -390,3 +390,16 @@ fn songs_can_be_matched_by_the_title_a_computer_gives_them() {
         assert_eq!(super::music::same_title(a, b), same);
     }
 }
+
+#[test]
+fn opus_keeps_the_released_mixed_case_mapping() {
+    // v0.16.6 uplink_voice/media.dart highestOpus, with existing fmtp parameters.
+    let sdp = "a=RTPMAP:111 OPUS/48000/2\r\na=fmtp:111 side=1;stereo=0\r\n";
+    let wanted = concat!(
+        "a=RTPMAP:111 OPUS/48000/2\r\n",
+        "a=fmtp:111 side=1;stereo=1;minptime=10;useinbandfec=1;sprop-stereo=1;",
+        "maxaveragebitrate=128000;maxplaybackrate=48000;cbr=1;usedtx=0\r\n"
+    );
+    assert_eq!(best_opus(sdp, 128, true), wanted);
+    assert_eq!(best_opus(wanted, 128, true), wanted);
+}

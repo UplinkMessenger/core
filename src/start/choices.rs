@@ -111,5 +111,5 @@ calls! {
 pub(super) fn replaced_device(was: &str) -> Option<ReplacedDevice> {
     let (device, at) = was.split_once(':')?;
     is_hex(device, 32).then_some(())?;
-    Some(ReplacedDevice { device: device.into(), at: at.parse().ok()? })
+    Some(ReplacedDevice { device: device.into(), at: crate::text::units::integer(at)? })
 }

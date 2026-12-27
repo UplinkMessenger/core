@@ -418,6 +418,18 @@ fn event(id: &str, at: i64, text: &str) -> Json {
 }
 
 #[test]
+fn a_matrix_reply_can_name_an_event_outside_the_loaded_history() {
+    // 0.16.6 lib/inbox/matrix.dart sends reply_to even without a local copy.
+    let mut on = matrix();
+    on.says(event("$2", 2, "newer"));
+    on.it.account.send(NOW + 3, "!r", &LinkedWords { target: Some("$1".into()), ..words("yes") }).unwrap();
+    on.it.settle();
+    let asked = on.does("send", json!({"id": "$3"}));
+    assert_eq!(asked.sorted(), json!({"room": "!r", "text": "yes", "reply_to": "$1"}).sorted());
+    assert_eq!(on.last("!r").id, "$3");
+}
+
+#[test]
 fn a_message_on_matrix_is_changed_only_by_its_own_writer() {
     let mut on = matrix();
     on.says(event("$1", 1, "one"));

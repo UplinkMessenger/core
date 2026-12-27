@@ -37,6 +37,10 @@ pub(super) fn hash(s: &str) -> i64 {
 fn java(s: &str) -> i64 {
     i64::from(s.encode_utf16().fold(0u32, |h, c| h.wrapping_mul(31).wrapping_add(u32::from(c))) & 0x7fff_ffff)
 }
+/// A direct conversation as the Android bridge numbered it before the port.
+pub(super) fn old_direct(id: &str) -> i64 {
+    -1 - java(id)
+}
 pub(super) fn normalized(address: &str) -> String {
     if gm_placeholder(address) {
         return address.trim().into();
@@ -57,7 +61,7 @@ calls! {
                     if let Some(existing) = kept.filter(|it| *it != -1 && *it != 0) {
                         return existing;
                     }
-                    let old = -1 - java(id);
+                    let old = old_direct(id);
                     if old > DESKTOP && old != -1 { old } else { -2 - java(id) % 1_999_999_998 }
                 }
                 GmNumber::Group => -2 - java(&format!("gm:group:{id}")) % 1_999_999_998,

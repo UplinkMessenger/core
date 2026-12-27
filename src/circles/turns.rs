@@ -1,6 +1,6 @@
 //! What can be asked of the circles. What a person changes is given a `work` of the caller's choosing, and how it came out
 //! is told by `circle_done` under the same: a signature may be long in coming.
-use super::change::{Change, Picture, RoleStep};
+use super::change::{Change, Picture, RoleStep, destination};
 use super::engine::{self, AdminAsk, Signer, finish};
 use super::invites::{self, WordProblem};
 use super::keys::{Opened, Purpose, Ring};
@@ -604,8 +604,8 @@ calls! {
             finish(core);
         }
         /// Moves a space to a place among all of them.
-        pub fn circle_move_space(core: &mut Core, work: u32, seed: &str, space: &str, to: u32) {
-            make(core, work, seed, Change::MoveSpace { space: space.into(), to: to as usize });
+        pub fn circle_move_space(core: &mut Core, work: u32, seed: &str, space: &str, to: i64) {
+            make(core, work, seed, Change::MoveSpace { space: space.into(), to: destination(to) });
         }
         /// Puts a space under a heading or none, before another there or last.
         pub fn circle_place_space(core: &mut Core, work: u32, seed: &str, space: &str, grouping: Option<&str>, before: Option<&str>) {
@@ -620,8 +620,8 @@ calls! {
         pub fn circle_remove_grouping(core: &mut Core, work: u32, seed: &str, name: &str) {
             make(core, work, seed, Change::RemoveGrouping(name.into()));
         }
-        pub fn circle_move_grouping(core: &mut Core, work: u32, seed: &str, name: &str, to: u32) {
-            make(core, work, seed, Change::MoveGrouping { name: name.into(), to: to as usize });
+        pub fn circle_move_grouping(core: &mut Core, work: u32, seed: &str, name: &str, to: i64) {
+            make(core, work, seed, Change::MoveGrouping { name: name.into(), to: destination(to) });
         }
 
         /// Opens a space to other circles, or ends that.
@@ -729,8 +729,8 @@ calls! {
         pub fn circle_delete_role(core: &mut Core, work: u32, seed: &str, role: &str) {
             make(core, work, seed, Change::DeleteRole(role.into()));
         }
-        pub fn circle_move_role(core: &mut Core, work: u32, seed: &str, role: &str, to: u32) {
-            make(core, work, seed, Change::MoveRole { role: role.into(), to: to as usize });
+        pub fn circle_move_role(core: &mut Core, work: u32, seed: &str, role: &str, to: i64) {
+            make(core, work, seed, Change::MoveRole { role: role.into(), to: destination(to) });
         }
         /// What everyone may do, as bits.
         pub fn circle_everyone(core: &mut Core, work: u32, seed: &str, rights: u32) {

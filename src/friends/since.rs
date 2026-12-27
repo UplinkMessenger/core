@@ -451,7 +451,6 @@ pub fn take_end(core: &mut Core, came: &Came) {
     let end = number(body.get("e"));
     let Some(asking) = core.friends.since.one(&name).filter(|_| matches!(end, Some(1 | 2))) else { return };
     let Some(who) = says_some(body, "d") else { return };
-    asking.last = now;
     let Some(answer) = asking.answer(&who) else { return };
     if answer.whole || answer.end.is_some() || answer.round != number(body.get("k")).unwrap_or(0) {
         return;
@@ -462,6 +461,8 @@ pub fn take_end(core: &mut Core, came: &Came) {
     // Its parts may have gone another way, and still come.
     let parts = number(body.get("c")).unwrap_or(0).max(0) as usize;
     answer.end = Some(End { parts, cut: end == Some(2), before: number(body.get("u")), via: came.via.into(), until: now + GRACE });
+    // A repeat of the same end isn't progress and doesn't postpone asking again.
+    asking.last = now;
     if asking.raise(State::Got) {
         keep(core);
     }

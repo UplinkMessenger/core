@@ -367,10 +367,17 @@ fn opening_sync_waits_for_the_first_group_including_telegram() {
     let order = jobs.iter().map(|it| it.kind.as_str()).collect::<Vec<_>>();
     // The recording calls onSharedChoices "shared". Its task is "choices".
     // The distinct "shared" task asks the host for an awaited readShared.
-    let expected = recorded.get("hello").unwrap().list().unwrap().iter().map(|s| match s.str().unwrap() {
-        "shared" => "choices",
-        other => other,
-    }).collect::<Vec<_>>();
+    let expected = recorded
+        .get("hello")
+        .unwrap()
+        .list()
+        .unwrap()
+        .iter()
+        .map(|s| match s.str().unwrap() {
+            "shared" => "choices",
+            other => other,
+        })
+        .collect::<Vec<_>>();
     assert_eq!(order, expected);
     d.seen.clear();
     for request in &first[3..6] {
@@ -390,7 +397,7 @@ fn opening_sync_waits_for_the_first_group_including_telegram() {
 
 #[test]
 fn a_picture_named_by_its_small_copy_can_become_a_friend_picture() {
-    use rules::{profile_photo_change, PhotoChange::*};
+    use rules::{PhotoChange::*, profile_photo_change};
     assert_eq!(profile_photo_change("friend", false, false, false, true, false), Small);
     assert_eq!(profile_photo_change("friend", false, true, true, false, false), Own);
     assert_eq!(profile_photo_change("friend", false, true, false, false, false), Skip);
@@ -529,7 +536,13 @@ fn a_local_border_survives_a_preview_but_never_goes_in_a_greeting() {
 fn an_exact_cosmetic_wins_over_a_levelled_prefix_in_any_build() {
     use rules::{WardrobePiece, wardrobe_find};
     let piece = |kind: &str, id: &str| WardrobePiece {
-        kind: kind.into(), id: id.into(), pack: None, price: None, levels: vec![], defaults: vec![], retired: false,
+        kind: kind.into(),
+        id: id.into(),
+        pack: None,
+        price: None,
+        levels: vec![],
+        defaults: vec![],
+        retired: false,
     };
     let fixture = vec![
         WardrobePiece { levels: vec![500], ..piece("np", "orbit") },
@@ -663,4 +676,62 @@ fn released_preview_fields_do_not_make_an_incomplete_proof_valid() {
             assert!(message.str().unwrap().contains(&line));
         }
     }
+}
+
+fn open_browser(device: &mut Device) -> u32 {
+    observe(device);
+    device.turn(start);
+    device.turn(|c| handle_request(c, 1, "signin", "discord", "", ""));
+    device.turn(|c| heard(c, 7, r#"{"dir":"link","p":"discord","url":"https://example.org/signin"}"#));
+    effects(device).into_iter().find(|t| t.kind == "open").unwrap().ticket
+}
+
+#[test]
+fn released_sign_in_wait_begins_after_the_browser_opens() {
+    let mut device = Device::new([]);
+    let ticket = open_browser(&mut device);
+    device.wait(2_000, |_| {});
+    device.turn(|c| profile_answer(c, ticket, Some(true), None, None));
+    device.wait(599_999, |_| {});
+    assert!(results(&device).is_empty());
+    device.wait(1, |_| {});
+    assert_eq!(results(&device), [(1, Some("login_timeout".into()))]);
+}
+
+#[test]
+fn released_sign_in_waits_for_the_browser_before_returning_the_profile() {
+    for opened in [true, false] {
+        let mut device = Device::new([]);
+        let ticket = open_browser(&mut device);
+        device.turn(|c| heard(c, 7, r#"{"dir":"linked","p":"discord","handle":"maya","about":{"name":"Maya"}}"#));
+        assert!(results(&device).is_empty());
+        device.turn(|c| profile_answer(c, ticket, Some(opened), None, None));
+        assert_eq!(results(&device), [(1, (!opened).then(|| "browser".into()))]);
+        if opened {
+            let result = effects(&device).into_iter().find(|it| it.kind == "done").unwrap();
+            assert_eq!(result.value, r#"{"handle":"maya","about":{"name":"Maya"}}"#);
+        }
+    }
+}
+
+#[test]
+fn released_sign_in_profile_has_a_string_handle() {
+    let answer = json!({"about":json!({"name":"Maya"})});
+    assert_eq!(rules::login(&answer).to_string(), r#"{"handle":"","about":{"name":"Maya"}}"#);
+}
+
+#[test]
+fn sign_in_honors_an_explicit_wait() {
+    let mut device = Device::new([]);
+    observe(&mut device);
+    device.turn(start);
+    device.turn(|c| outside::handle_sign_in(c, 3, "discord", 700));
+    device.turn(|c| heard(c, 7, r#"{"dir":"link","p":"discord","url":"https://example.org/signin"}"#));
+    let open = effects(&device).into_iter().find(|t| t.kind == "open").unwrap();
+    device.wait(800, |_| {});
+    device.turn(|c| profile_answer(c, open.ticket, Some(true), None, None));
+    device.wait(699, |_| {});
+    assert!(results(&device).is_empty());
+    device.wait(1, |_| {});
+    assert_eq!(results(&device), [(3, Some("login_timeout".into()))]);
 }

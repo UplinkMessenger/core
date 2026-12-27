@@ -45,7 +45,11 @@ fn said(line: &str) -> Option<(&str, &str)> {
 }
 /// The number a line gives Opus.
 fn opus_in(line: &str) -> Option<&str> {
-    let (codec, name) = line.strip_prefix("a=rtpmap:")?.split_once(' ')?;
+    let (attribute, value) = line.split_once(':')?;
+    if !attribute.eq_ignore_ascii_case("a=rtpmap") {
+        return None;
+    }
+    let (codec, name) = value.split_once(' ')?;
     let is_opus = name.get(..10).is_some_and(|name| name.eq_ignore_ascii_case("opus/48000"));
     (is_opus && !codec.is_empty() && codec.bytes().all(|c| c.is_ascii_digit())).then_some(codec)
 }

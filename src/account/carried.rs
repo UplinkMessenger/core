@@ -6,14 +6,13 @@ use super::edge;
 use super::kept::{KeptNot, Thing};
 use super::outside::{RecordHere, RecordLines, lists_recover, object, own_words_at, record_here, record_put};
 use super::parts::RECORDS;
-use super::shared::retry_after;
 use crate::crypto::random;
 use crate::files::hex;
 use crate::json::{Json, Map};
 use crate::packs::portable::{DRAFT, Document, Draft, Not, Topic};
 use crate::running::Core;
 use crate::sign_ins::switches::Switches;
-use crate::time::MINUTE;
+use crate::time::{MINUTE, SECOND};
 use crate::{names, wire};
 use std::collections::BTreeMap;
 
@@ -314,6 +313,7 @@ fn next(core: &mut Core, time: u32, slots: Vec<u8>, tries: u32) {
         let Some(here) = here else { return gone_on(core, time, slots, Ok(())) };
         look(core, slot, &here);
         copies::read(core, thing(slot), move |core, found| match found {
+            _ if core.account.carried.time != time => {}
             Err(not) => failed(core, time, slots, not),
             Ok(found) => self::here(core, slot, move |core, here| match here {
                 Some(here) => join(core, time, slots, tries, found, here),
@@ -332,6 +332,9 @@ fn gone_on(core: &mut Core, time: u32, mut slots: Vec<u8>, went: Result<(), Carr
     }
 }
 fn failed(core: &mut Core, time: u32, slots: Vec<u8>, not: KeptNot) {
+    if core.account.carried.time != time {
+        return;
+    }
     let not = match not {
         // The connection is another one by now, which is asked in a moment.
         KeptNot::Moved => {
@@ -347,6 +350,9 @@ fn failed(core: &mut Core, time: u32, slots: Vec<u8>, not: KeptNot) {
 }
 
 fn join(core: &mut Core, time: u32, slots: Vec<u8>, tries: u32, found: Found, here: Here) {
+    if core.account.carried.time != time {
+        return;
+    }
     let (slot, now) = (slots[0], core.now);
     look(core, slot, &here);
     let read = found.whole.clone().unwrap_or_default();
@@ -394,17 +400,19 @@ fn rest(core: &mut Core) {
     let it = &mut core.account.carried;
     it.runs = false;
     let again = std::mem::take(&mut it.again);
-    if it.not.is_none() {
-        it.failures = 0;
-    }
     if std::mem::take(&mut it.mends_next) {
         mend_now(core);
     } else if again {
         send(core, 1000);
     } else if it.not.is_some() {
-        let ms = retry_after(it.failures) / 2;
-        it.failures += 1;
-        core.later(NEXT, ms, sync);
+        // Portable choices start at two seconds and double to 512.
+        // Each retry adds a whole number of seconds below that delay.
+        let delay = 2_i64 << it.failures.min(8);
+        let jitter = i64::from(u16::from_le_bytes(random())) % delay;
+        it.failures = it.failures.saturating_add(1);
+        core.later(NEXT, (delay + jitter) * SECOND, sync);
+    } else {
+        it.failures = 0;
     }
 }
 
@@ -489,8 +497,12 @@ fn mend_one(core: &mut Core, it: Mending, thing: Thing, copy: Option<(String, Ma
     let copy = copy.map(|(_, copy)| copy);
     match (thing, copy) {
         (Thing::Slot(slot), copy) => copies::read(core, thing, move |core, found| match found {
+            _ if core.account.carried.time != it.time => {}
             Err(_) => mended(core, it, None, Err(())),
             Ok(found) => here(core, slot, move |core, here| {
+                if core.account.carried.time != it.time {
+                    return;
+                }
                 if let Some(here) = &here {
                     look(core, slot, here);
                 }
@@ -514,8 +526,14 @@ fn mend_one(core: &mut Core, it: Mending, thing: Thing, copy: Option<(String, Ma
             mended(core, it, mark, went.filter(|went| *went).map(|_| Some(())).ok_or(()));
         }),
         (Thing::Blob, Some(copy)) if is_new => own_words_at(core, move |core, at| {
+            if core.account.carried.time != it.time {
+                return;
+            }
             let Some(at) = at else { return mended(core, it, None, Err(())) };
             copies::read(core, thing, move |core, home| {
+                if core.account.carried.time != it.time {
+                    return;
+                }
                 let plugins = core.kept(Switches::ON) != "off";
                 let changed = |part: &str| if part == "words" { at.words } else { at.call_sign };
                 let next = home.and_then(|home| edge::recovered(home.whole.as_ref(), &copy, plugins, changed));
@@ -532,8 +550,14 @@ fn mend_one(core: &mut Core, it: Mending, thing: Thing, copy: Option<(String, Ma
     }
 }
 fn mended_record(core: &mut Core, it: Mending, slot: u8, next: Map, epoch: &str, mark: Option<(String, String)>) {
+    if core.account.carried.time != it.time {
+        return;
+    }
     let epoch = epoch.to_owned();
     here(core, slot, move |core, here| {
+        if core.account.carried.time != it.time {
+            return;
+        }
         if let Some(here) = &here {
             look(core, slot, here);
         }
@@ -576,8 +600,13 @@ pub fn list(core: &mut Core, name: &str, on: bool) {
 /// Hides a connection on this device, or shows it again.
 pub fn hide(core: &mut Core, name: &str, yes: bool) {
     let it = &mut core.account.carried;
-    it.hidden.retain(|one| one != name);
-    it.hidden.extend(yes.then(|| name.to_owned()));
+    if yes {
+        if !it.hidden.iter().any(|one| one == name) {
+            it.hidden.push(name.to_owned());
+        }
+    } else {
+        it.hidden.retain(|one| one != name);
+    }
     let (kept, hidden) = (hidden_kept(&it.account), it.hidden.join(","));
     core.keep(&kept, hidden);
 }
@@ -629,4 +658,98 @@ pub fn connections(core: &Core) -> Vec<CarriedConnection> {
         })
     };
     doc.names().filter_map(one).collect()
+}
+
+#[cfg(test)]
+mod release {
+    use super::*;
+    use crate::running::tests::Device;
+
+    // PortableSync in 0.16.6, including both endpoints of each retry window.
+    fn observed() -> Json {
+        Json::read(include_str!("../../vectors/carried_timing_v1.json")).unwrap()
+    }
+
+    #[test]
+    fn repeated_sync_delays_use_the_full_window_in_whole_seconds() {
+        let mut phone = Device::new([]);
+        for bounds in observed().get("windows").unwrap().list().unwrap() {
+            let [failures, first, last] = bounds.list().unwrap() else { panic!() };
+            phone.turn(|core| {
+                core.none_later("");
+                core.account.carried.failures = failures.int().unwrap() as u32;
+                core.account.carried.not = Some(CarryNot::Waiting);
+                rest(core);
+            });
+            let delay = phone.wake.unwrap() - phone.now;
+            assert!((first.int().unwrap()..=last.int().unwrap()).contains(&delay), "{failures}: {delay}");
+            assert_eq!(delay % 1000, 0);
+        }
+    }
+
+    #[test]
+    fn a_queued_turn_keeps_the_failure_count_until_the_scan_finishes() {
+        let mut core = Core::default();
+        core.account.carried.failures = 2;
+        core.account.carried.again = true;
+        rest(&mut core);
+        assert_eq!(core.account.carried.failures, 2);
+        rest(&mut core);
+        assert_eq!(core.account.carried.failures, 0);
+    }
+
+    #[test]
+    fn repeating_hide_preserves_the_order_of_saved_connections() {
+        let mut core = Core::default();
+        begin(&mut core, "one");
+        let changes = [("b", true), ("a", true), ("b", true), ("b", false), ("b", true)];
+        let saved = changes.map(|(name, yes)| {
+            hide(&mut core, name, yes);
+            core.kept("portable_hidden_one").to_owned()
+        });
+        assert_eq!(Json::from(saved.to_vec()), *observed().get("hidden").unwrap());
+    }
+
+    fn restart() -> (Core, u32) {
+        let mut core = Core::default();
+        begin(&mut core, "one");
+        set(&mut core, DRAFTS, true);
+        let previous = core.account.carried.time;
+        begin(&mut core, "one");
+        (core, previous)
+    }
+
+    fn accepted(core: &Core, current: bool) {
+        let data = Json::read(&core.account.carried.docs[&DRAFTS].to_keep()).unwrap();
+        let state = data.get_str("accepted").unwrap_or_default();
+        assert_eq!(Some(state), observed().get_str(if current { "accepted1" } else { "accepted0" }));
+    }
+
+    #[test]
+    fn only_the_current_scan_advances_the_saved_revision() {
+        let (mut core, before) = restart();
+        for time in [before, core.account.carried.time] {
+            let found = Found { rev: "1".into(), epoch: "home".into(), whole: Some(object(r#"{"v":1,"items":{}}"#)) };
+            let local = Here { look: 0, lines: Map::default(), others: vec![] };
+            join(&mut core, time, vec![DRAFTS], 0, found, local);
+            accepted(&core, time != before);
+        }
+    }
+
+    #[test]
+    fn only_the_current_reconciliation_advances_the_saved_revision() {
+        let (mut core, before) = restart();
+        for time in [before, core.account.carried.time] {
+            let task = Mending { time, things: vec![], asks: false, went: 0, failed: 0 };
+            mended_record(&mut core, task, DRAFTS, object(r#"{"v":1,"items":{}}"#), "home", None);
+            accepted(&core, time != before);
+        }
+    }
+
+    #[test]
+    fn an_earlier_scan_cannot_reschedule_the_next_one() {
+        let (mut core, before) = restart();
+        failed(&mut core, before, vec![DRAFTS], KeptNot::Moved);
+        assert!(!core.account.carried.again);
+    }
 }

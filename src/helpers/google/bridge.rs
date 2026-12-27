@@ -121,6 +121,10 @@ calls! {
             } else {
                 (chat.addresses, conversation.into())
             };
+            // A notification can predate the business address. Its shortcut
+            // number must no longer split the business into separate threads.
+            // Retain a legacy number belonging to the business itself.
+            let previous = previous.filter(|held| business.is_none() || *held == super::threads::old_direct(&key));
             GmThread { provider, business, by_title, fallback: gm_number(GmNumber::Direct, &key, previous) }
         }
         /// First (newest) matching direct chat kept by the bridge.

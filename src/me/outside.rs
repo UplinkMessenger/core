@@ -71,7 +71,8 @@ struct Pending {
 enum Action {
     Request(u32),
     Account(u32, Option<i64>),
-    Browser(u32),
+    Browser(u32, i64),
+    Opening(u32, Option<Json>),
     Login(u32),
     Unlink(u32),
     Forget(u32),
@@ -310,6 +311,14 @@ fn answer_one(core: &mut Core, key: (String, String), said: Option<&Json>, error
     {
         return;
     }
+    // A linked reply can arrive before the platform returns from launching
+    // the browser. The caller still needs the platform's result first.
+    if let Some(said) = said
+        && let Some(Pending { action: Action::Opening(_, early), .. }) = core.own_profile.directory.waiting.get_mut(&key)
+    {
+        early.get_or_insert_with(|| said.clone());
+        return;
+    }
     if let Some(wait) = core.own_profile.directory.waiting.remove(&key) {
         finish(core, &key.1, wait.action, said, error)
     }
@@ -352,7 +361,7 @@ fn finish(core: &mut Core, network: &str, action: Action, said: Option<&Json>, e
             core.own_profile.directory.lookups.heard_with(success, core.now, |id| core.net.moves.retired(id))
         }
         Action::Badges => badges::heard(core, success),
-        Action::Browser(n) => {
+        Action::Browser(n, within) => {
             let Some(url) = success.and_then(|it| it.get_str("url")) else { return profile_done(core, n, error.or(Some("address")), &body()) };
             let key = ("linked".to_string(), network.to_string());
             if core.own_profile.directory.waiting.contains_key(&key) {
@@ -361,18 +370,28 @@ fn finish(core: &mut Core, network: &str, action: Action, said: Option<&Json>, e
             let directory = &mut core.own_profile.directory;
             directory.serial = directory.serial.wrapping_add(1);
             let serial = directory.serial;
-            directory.waiting.insert(key.clone(), Pending { until: core.now + 10 * MINUTE, serial, action: Action::Login(n) });
+            // profile_open has its own deadline. The sign-in wait starts on success.
+            directory.waiting.insert(key.clone(), Pending { until: i64::MAX, serial, action: Action::Opening(n, None) });
             let generation = core.own_profile.generation;
             tasks::profile_open(core, n, url, move |core, opened| {
-                if generation == core.own_profile.generation
-                    && opened != Some(true)
-                    && core.own_profile.directory.waiting.get(&key).is_some_and(|it| it.serial == serial)
-                {
-                    answer_one(core, key, None, Some("browser"));
-                    timer(core)
+                if generation != core.own_profile.generation {
+                    return;
                 }
+                let Some(wait) = core.own_profile.directory.waiting.get_mut(&key).filter(|it| it.serial == serial) else { return };
+                let Action::Opening(_, early) = &mut wait.action else { return };
+                let early = early.take();
+                wait.action = Action::Login(n);
+                wait.until = core.now.saturating_add(within.max(0));
+                if opened != Some(true) {
+                    answer_one(core, key, None, Some("browser"));
+                } else if let Some(early) = early {
+                    let failure = (early.get_str("dir") == Some("err")).then_some("relay");
+                    answer_one(core, key, Some(&early), failure);
+                }
+                timer(core)
             });
         }
+        Action::Opening(n, _) => profile_done(core, n, error, ""),
         Action::Login(n) => {
             let account = success.map(super::rules::login);
             profile_done(core, n, error, &account.map_or_else(body, |it| it.to_string()))
@@ -707,7 +726,14 @@ fn name_step(core: &mut Core, step: usernames::Do) {
 
 fn timer(core: &mut Core) {
     let dir = &core.own_profile.directory;
-    let next = dir.waiting.values().map(|it| it.until).chain(dir.names.as_ref().and_then(Usernames::wake)).chain(dir.chain.next()).min();
+    let next = dir
+        .waiting
+        .values()
+        .filter(|it| !matches!(it.action, Action::Opening(..)))
+        .map(|it| it.until)
+        .chain(dir.names.as_ref().and_then(Usernames::wake))
+        .chain(dir.chain.next())
+        .min();
     match next {
         Some(at) => core.later(TIMER, at.saturating_sub(core.now).max(0), woke),
         None => core.not_later(TIMER),
@@ -769,6 +795,11 @@ calls! {
         pub fn handle_badges(core: &mut Core, number: u32, ids: Vec<String>, names: Vec<String>) {
             ask(core, json!({"dir":"badges","ids":ids,"names":names}), Action::Request(number))
         }
+        /// How long to wait for an account to be linked after opening the browser.
+        pub fn handle_sign_in(core: &mut Core, number: u32, network: &str, within: i64) {
+            ask(core, json!({"dir":"link","p":network}), Action::Browser(number, within));
+            work(core);
+        }
         /// Begins one operation. The result goes to profile_done with its number.
         pub fn handle_request(core: &mut Core, number: u32, op: &str, network: &str, handle: &str, code: &str) {
             let simple = Action::Request(number);
@@ -781,7 +812,8 @@ calls! {
                     }
                     return follow(core, Some(number));
                 }
-                "link" | "signin" => (json!({"dir":"link","p":network}), if op == "link" { simple } else { Action::Browser(number) }),
+                "link" => (json!({"dir":"link","p":network}), simple),
+                "signin" => return handle_sign_in(core, number, network, 10 * MINUTE),
                 "proof" | "check" => (json!({"dir":op,"p":network,"handle":tidy_username(handle)}), simple),
                 "text" | "code" => {
                     (json!({"dir":op,"p":"phone","handle":accounts::tidy_number(handle)}).and("code", (op == "code").then_some(code)), simple)

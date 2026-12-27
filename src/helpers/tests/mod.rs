@@ -3,6 +3,7 @@ use super::*;
 use crate::linked::shelf::Memory;
 
 mod bits_runs;
+mod exchanges;
 mod hostile;
 mod rules;
 mod runs;
