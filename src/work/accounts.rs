@@ -17,7 +17,7 @@ struct Account {
 impl Account {
     fn read(row: &Json) -> Option<Self> {
         let service = row.get_str("service")?;
-        if !matches!(service, "notion" | "sentry" | "vercel" | "expo" | "linear" | "figma" | "github") {
+        if !super::adapter::work_known_service(service) {
             return None;
         }
         let id = row.get_str("id")?;
@@ -39,7 +39,7 @@ impl Account {
                 keep.set("places", Map(valid));
             }
         }
-        Some(Self { service: service.into(), key: format!("{service}:{id}"), fields: Zeroizing::new(Json::Map(keep)) })
+        Some(Self { service: service.into(), key: super::adapter::work_account_key(service, id), fields: Zeroizing::new(Json::Map(keep)) })
     }
 
     fn knows(&self, place: &str) -> bool {

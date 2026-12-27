@@ -14,7 +14,7 @@ use super::{Account, LinkedService, flag, word};
 use crate::json::Json;
 use crate::{calls, names, wire};
 use helper::{HelperDestination, HelperOffer, HelperResult, HelperSession};
-use voice::{DiscordCall, DiscordChannel, DiscordPerson, DiscordResult, DiscordSignal};
+use voice::{DiscordAction, DiscordCall, DiscordChannel, DiscordPerson, DiscordResult, DiscordSignal};
 
 names! {
     pub enum ArchiveFault { Invalid, Repeated }
@@ -180,6 +180,7 @@ calls! {
         }
         pub fn discord_member(user: &str) -> String { voice::member(user) }
         pub fn discord_user(member: &str) -> Option<String> { voice::user(member).map(Into::into) }
+        pub fn discord_join(guild: &str, channel: &str) -> DiscordAction { voice::join(guild, channel) }
         pub fn discord_call(guild: &str, channel: &str) -> DiscordCall { voice::call(guild, channel) }
         pub fn discord_person(raw: &str) -> DiscordPerson { voice::from_json(raw) }
         pub fn discord_channels(raw: &str) -> Vec<DiscordChannel> { voice::channels(raw) }

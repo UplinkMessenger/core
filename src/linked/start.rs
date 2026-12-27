@@ -4,6 +4,8 @@ use super::{LinkedRefusal, LinkedService};
 use crate::{calls, names, wire};
 
 names! {
+    pub enum LinkedStatus { Busy, Online, Away, JustNow, Minutes, Hours, Days, LongAgo, Rough }
+    pub enum LinkedTimerUnit { Off, Seconds, Minutes, Hours, Days, Weeks }
     pub enum LinkedStop { SignOut, Inspect, Local, Release }
     pub enum LinkedSubset { Ready, Available, Official, Plugins }
     pub enum LinkedLoginIssue { Passcode, Empty, Missing }
@@ -12,6 +14,15 @@ names! {
 }
 
 wire! {
+    pub struct LinkedAge {
+        pub status: LinkedStatus,
+        pub count: i64,
+    }
+    pub struct LinkedTimer {
+        pub seconds: i64,
+        pub unit: LinkedTimerUnit,
+        pub count: i64,
+    }
     pub struct LinkedSlot {
         pub soon: bool,
         pub official: bool,
@@ -87,6 +98,41 @@ calls! {
             let (network, id) = address.split_once(':').filter(|(n, _)| !n.is_empty()).unzip();
             let digits: String = address.chars().filter(char::is_ascii_digit).collect();
             LinkedPresenceQuery { network: network.map(str::to_owned), id: id.unwrap_or_default().into(), digits: (digits.len() >= 7).then_some(digits) }
+        }
+        /// A difference measured on the device in microseconds. A timestamp
+        /// from the future is as recent as the current instant.
+        pub fn linked_presence_age(busy: bool, online: bool, away: bool, elapsed: Option<i64>, rough: bool) -> Option<LinkedAge> {
+            use crate::time::{MINUTE, HOUR, DAY};
+            use LinkedStatus::*;
+            let (status, count) = if busy {
+                (Busy, 0)
+            } else if online {
+                (Online, 0)
+            } else if away {
+                (Away, 0)
+            } else if let Some(elapsed) = elapsed {
+                let ago = elapsed / 1000;
+                if ago < MINUTE { (JustNow, 0) }
+                else if ago < HOUR { (Minutes, ago / MINUTE) }
+                else if ago < DAY { (Hours, ago / HOUR) }
+                else if ago < 7 * DAY { (Days, ago / DAY) }
+                else { (LongAgo, 0) }
+            } else if rough {
+                (Rough, 0)
+            } else {
+                return None;
+            };
+            Some(LinkedAge { status, count })
+        }
+        /// The disappearing message choices in menu order. Labels are supplied by the interface.
+        pub fn linked_disappearing_timers() -> Vec<LinkedTimer> {
+            use LinkedTimerUnit::*;
+            let timer = |count, unit| {
+                let scale = match unit { Off => 0, Seconds => 1, Minutes => 60, Hours => 3600, Days => 86400, Weeks => 604800 };
+                LinkedTimer { seconds: count * scale, unit, count }
+            };
+            vec![timer(0, Off), timer(30, Seconds), timer(5, Minutes), timer(1, Hours), timer(8, Hours),
+                timer(1, Days), timer(1, Weeks), timer(4, Weeks)]
         }
         pub fn linked_best_seen(seen: Vec<PresenceSample>) -> Option<u32> {
             let mut best = None;
@@ -281,6 +327,33 @@ mod tests {
 #[cfg(test)]
 mod presence_tests {
     use super::*;
+
+    /// Recorded from InboxPresence.words and disappearingTimers in v0.16.6.
+    #[test]
+    fn linked_status_and_timer_boundaries_match_the_phone() {
+        use LinkedStatus::*;
+        for (elapsed, status, count) in [
+            (-1, JustNow, 0),
+            (0, JustNow, 0),
+            (59_999_999, JustNow, 0),
+            (60_000_000, Minutes, 1),
+            (3_599_999_999, Minutes, 59),
+            (3_600_000_000, Hours, 1),
+            (86_399_999_999, Hours, 23),
+            (86_400_000_000, Days, 1),
+            (604_799_999_999, Days, 6),
+            (604_800_000_000, LongAgo, 0),
+        ] {
+            let age = linked_presence_age(false, false, false, Some(elapsed), true).unwrap();
+            assert_eq!((age.status, age.count), (status, count));
+        }
+        assert_eq!(linked_presence_age(true, true, true, None, false).unwrap().status, Busy);
+        assert_eq!(linked_presence_age(false, true, true, None, false).unwrap().status, Online);
+        assert_eq!(linked_presence_age(false, false, false, None, true).unwrap().status, Rough);
+        assert!(linked_presence_age(false, false, false, None, false).is_none());
+        let seconds: Vec<_> = linked_disappearing_timers().into_iter().map(|item| item.seconds).collect();
+        assert_eq!(seconds, [0, 30, 300, 3600, 28800, 86400, 604800, 2419200]);
+    }
 
     #[test]
     fn a_signed_out_network_is_not_looked_up_by_number() {

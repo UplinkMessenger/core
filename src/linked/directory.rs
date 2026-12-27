@@ -21,6 +21,11 @@ wire! {
         pub name: String,
         pub username: String,
     }
+    pub struct LinkedContactFields<'a> {
+        pub name: &'a str,
+        pub handle: Option<&'a str>,
+        pub number: Option<&'a str>,
+    }
     pub struct DirectoryReply<'a> {
         pub view: LinkedView,
         pub before: Option<&'a str>,
@@ -125,6 +130,31 @@ calls! {
             }
             result
         }
+        /// Archive affects the chat list only. A pending search uses the lists
+        /// at the time its answer arrives, including changes made during the request.
+        pub fn linked_directory_hidden(deleted: &str, blocked: &str, held: Vec<String>) -> Vec<String> {
+            let mut ids = super::lists::linked_list(deleted);
+            ids.extend(super::lists::linked_list(blocked));
+            ids.extend(held);
+            let mut seen = HashSet::new();
+            ids.retain(|id| seen.insert(id.clone()));
+            ids
+        }
+        pub fn linked_directory_matches(rows: Vec<LinkedContactFields>, query: &str) -> Vec<u32> {
+            (0u32..).zip(rows).filter_map(|(i, row)| linked_matches(row.name, row.handle, row.number, query).then_some(i)).collect()
+        }
+        pub fn linked_query_allowed(view: LinkedView, supported: bool) -> bool {
+            view == LinkedView::Ready && supported
+        }
+        pub fn linked_other_person(id: &str, me: Option<&str>) -> bool {
+            Some(id) != me
+        }
+        pub fn linked_has_contact(id: &str, me: Option<&str>, contact: bool) -> bool {
+            contact && linked_other_person(id, me)
+        }
+        pub fn linked_is_pinned(remote: bool, local: bool) -> bool {
+            remote || local
+        }
         pub fn linked_contact_allowed(view: LinkedView, network: &str, source: &str, hidden: bool) -> bool {
             view == LinkedView::Ready && network == source && !hidden
         }
@@ -183,7 +213,7 @@ calls! {
         /// Account-owned contacts, separate from remote searches and workspace rosters.
         pub fn linked_contacts(rows: Vec<LinkedListName>, me: Option<&str>, nameless: &str) -> Vec<String> {
             let mut picked: Vec<_> = rows.into_iter()
-                .filter(|r| r.contact && Some(r.id.as_str()) != me)
+                .filter(|r| linked_has_contact(&r.id, me, r.contact))
                 .map(|r| {
                     let name = if r.name.is_empty() { nameless } else { &r.name };
                     (name.to_lowercase(), r.id)
@@ -358,6 +388,35 @@ mod tests {
 #[cfg(test)]
 mod local_tests {
     use super::*;
+    /// v0.16.6 resolved a delayed Signal lookup after "held" was released
+    /// and "now" was held instead. Matching a name, handle or number keeps input order.
+    #[test]
+    fn directory_replies_consult_the_current_hidden_list() {
+        let hidden = |held: &str| linked_directory_hidden("d", "b", vec![held.into(), "d".into()]);
+        assert_eq!(hidden("held"), ["d", "b", "held"]);
+        let current = hidden("now");
+        let kept = linked_lookup_reply(DirectoryReply {
+            view: LinkedView::Ready,
+            before: Some("me"),
+            current: Some("me"),
+            hidden: current.iter().map(String::as_str).collect(),
+            people: vec!["now", "held", "b", "d", "ok"],
+        });
+        assert_eq!(kept, [1, 4]);
+        let rows = vec![
+            LinkedContactFields { name: "Ada", handle: None, number: Some("+1 234") },
+            LinkedContactFields { name: "May", handle: Some("@Add"), number: None },
+            LinkedContactFields { name: "Ad", handle: None, number: None },
+        ];
+        for (query, found) in [(" aD ", vec![0, 1, 2]), ("@ad", vec![1]), ("234", vec![0]), ("23", vec![]), ("", vec![])] {
+            assert_eq!(linked_directory_matches(rows.clone(), query), found);
+        }
+        assert!(!linked_query_allowed(LinkedView::SignedOut, true));
+        assert!(!linked_has_contact("me", Some("me"), true));
+        assert!(linked_is_pinned(true, false));
+        assert!(linked_is_pinned(false, true));
+    }
+
     #[test]
     fn local_directory_keeps_contact_order_and_rejects_hidden_or_cold_chats() {
         let chat = |id, target, cold| LocalConversation { id, target: Some(target), group: false, service: false, stranger: false, cold };

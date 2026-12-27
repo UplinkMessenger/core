@@ -38,6 +38,19 @@ wire! {
         pub talks: bool,
         pub place: Option<RelayAt>,
     }
+    pub struct RelayLabel {
+        pub kind: RelayLabelKind,
+        pub value: String,
+    }
+    pub struct AddedUpdate {
+        pub hub: String,
+        pub row: Option<u32>,
+    }
+    pub struct AddedChanges {
+        pub urls: Vec<String>,
+        pub changes: Vec<AddedUpdate>,
+        pub changed: bool,
+    }
     pub struct OfficialUpdate {
         pub code: String,
         pub row: Option<u32>,
@@ -55,6 +68,7 @@ wire! {
 }
 
 names! {
+    pub enum RelayLabelKind { DefaultHub, City, HostedHere, HostedAway, Home, Custom }
     pub enum RelayMeasure {
         Took,
         Silent,
@@ -88,6 +102,59 @@ calls! {
         }
         pub fn relay_automatic(page: bool, enabled: bool, attached: bool) -> bool {
             !page && enabled && attached
+        }
+        /// Merge one feed delta into the oldest-first list. Drop cached answers
+        /// for relays no longer in the list, even with no new measurement.
+        pub fn relay_added_updates(previous: Vec<String>, held: Vec<String>, now: RelaysNow) -> AddedChanges {
+            let mut changed = now.added.is_some();
+            let urls = now.added.unwrap_or(previous);
+            let mut changes = Vec::new();
+            for (i, relay) in now.relays.into_iter().enumerate() {
+                if urls.contains(&relay.hub) {
+                    changes.push(AddedUpdate { hub: relay.hub, row: relay.known.then_some(i as u32) });
+                    changed = true;
+                }
+            }
+            for hub in held {
+                if !urls.contains(&hub) { changes.push(AddedUpdate { hub, row: None }); }
+            }
+            AddedChanges { urls, changes, changed }
+        }
+        /// A label for an added relay omits the scheme's default port.
+        pub fn relay_host_label(url: &str, scheme: &str, host: &str, port: Option<u32>) -> String {
+            if host.is_empty() { return url.into(); }
+            let default = if scheme == "ws" { 80 } else { 443 };
+            port.filter(|p| *p != default).map_or_else(|| host.into(), |p| format!("{host}:{p}"))
+        }
+        pub fn relay_use_label(url: &str, default_hub: &str, here: Option<&str>, host: Option<&str>, port: Option<u32>) -> RelayLabel {
+            use RelayLabelKind::*;
+            let (kind, value) = if url == default_hub { (DefaultHub, String::new()) }
+            else if let Some(place) = official(url).filter(|it| !it.is_home()) { (City, place.city.into()) }
+            else if let Some(it) = crate::relays::address::Hosted::read(url) {
+                if Some(it.relay.as_str()) == here { (HostedHere, String::new()) } else { (HostedAway, crate::text::units::start(&it.relay, 8)) }
+            } else {
+                let host = host.unwrap_or(url);
+                let title = port.map_or_else(|| host.into(), |p| format!("{host}:{p}"));
+                (if crate::relays::choice::is_home(url) { Home } else { Custom }, title)
+            };
+            RelayLabel { kind, value }
+        }
+        /// The released host used one-character uppercasing and two ASCII letters.
+        pub fn relay_flag(iso: &str) -> String {
+            let mut out = String::new();
+            if iso.chars().count() != 2 { return out; }
+            for c in iso.chars() {
+                let mut upper = c.to_uppercase();
+                let Some(letter) = upper.next().filter(char::is_ascii_uppercase) else { return String::new() };
+                if upper.next().is_some() { return String::new(); }
+                out.push(char::from_u32(0x1f1e6 + letter as u32 - 'A' as u32).unwrap());
+            }
+            out
+        }
+        pub fn relay_failure_line(why: &str) -> String {
+            use crate::text::units;
+            let first = units::trim(why.split_once('\n').map_or(why, |(line, _)| line));
+            if units::length(first) > 120 { format!("{}…", units::start(first, 120)) } else { first.into() }
         }
         pub fn relay_official_updates(relays: Vec<RelayStands>) -> Vec<OfficialUpdate> {
             (0u32..).zip(relays).filter_map(|(i, row)| Some(OfficialUpdate {
@@ -437,5 +504,66 @@ mod tests {
         assert!(d.turn(|c| send(c, second)));
         assert!(!d.turn(|c| send(c, second)));
         assert!(d.core.net.using.rounds.is_empty());
+    }
+}
+
+#[cfg(test)]
+mod view_tests {
+    use super::*;
+    use serde_json::{Value, json};
+
+    fn recorded() -> Value {
+        serde_json::from_str(include_str!("../../vectors/net_relay_views_dart_v1.json")).unwrap()
+    }
+    #[test]
+    fn labels_and_limits_match_the_dart_view() {
+        let expected = recorded();
+        for (i, (scheme, host, port)) in
+            [("ws", "node.example", Some(80)), ("wss", "node.example", Some(443)), ("wss", "node.example", Some(88)), ("", "", None)]
+                .into_iter()
+                .enumerate()
+        {
+            assert_eq!(expected["hosts"][i], relay_host_label("invalid", scheme, host, port));
+        }
+        for row in expected["flags"].as_array().unwrap() {
+            assert_eq!(row[1], relay_flag(row[0].as_str().unwrap()));
+        }
+        for (i, text) in ["   word  \nsecond".to_string(), "x".repeat(120), "x".repeat(121)].into_iter().enumerate() {
+            assert_eq!(expected["lines"][i], relay_failure_line(&text));
+        }
+        let official = &OFFICIAL[1];
+        assert_eq!(relay_use_label(&official.hub(), "", None, None, None).value, official.city);
+        assert_eq!(relay_use_label("hub", "hub", None, None, None).kind, RelayLabelKind::DefaultHub);
+        assert_eq!(relay_use_label("wss://node.example:443", "", None, Some("node.example"), Some(443)).value, "node.example:443");
+    }
+    #[test]
+    fn a_removed_relay_drops_its_old_answer() {
+        let expected = recorded();
+        let relay = |hub: &str, known| RelayStands { hub: hub.into(), known, up: true, ms: None, links: vec![], talks: false, place: None };
+        let previous = ["a", "b", "gone", "off"].map(String::from).to_vec();
+        let now = RelaysNow {
+            added: Some(["b", "a", "c", "off"].map(String::from).to_vec()),
+            relays: vec![relay("off", false), relay("b", true), relay("gone", true)],
+        };
+        let plan = relay_added_updates(previous.clone(), previous, now);
+        assert!(plan.changed);
+        let mut held = json!({"a":"one","b":"two","gone":"gone","off":"gone"});
+        for update in plan.changes {
+            if let Some(i) = update.row {
+                assert_eq!(i, 1);
+                held[update.hub] = "new".into();
+            } else {
+                held.as_object_mut().unwrap().remove(&update.hub);
+            }
+        }
+        assert_eq!(held, expected["held"]);
+        let placed: Vec<_> = plan.urls.into_iter().filter(|id| held.get(id).is_some()).collect();
+        assert_eq!(json!(placed), expected["placed"]);
+        use crate::net::direct::direct_linked;
+        let links = vec!["me", "other", "me"];
+        for (i, who) in [Some("me"), Some("other"), Some("third"), None].into_iter().enumerate() {
+            assert_eq!(expected["linked"][i], direct_linked(links.clone(), "me", who));
+        }
+        assert_eq!(expected["linked"][4], direct_linked(vec!["me"], "me", None));
     }
 }

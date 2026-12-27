@@ -5,7 +5,7 @@ mod host;
 use host::{PhoneLink, SignalSource};
 use super::LinkedSigning;
 use host::{MatrixRedirect, MatrixCallback, MatrixDirect, MatrixDestination};
-use host::{TdSettings, TdInput, TdView, TdChoice, TdApproval, TdAnswer, TdFailure, TdDelivery, TdMark, TdPresence, TdChanges, TdFace};
+use host::{TdLibrary, TdSettings, TdInput, TdView, TdChoice, TdApproval, TdAnswer, TdFailure, TdDelivery, TdMark, TdPresence, TdChanges, TdFace};
 use crate::sign_ins::help::HelpChoice;
 use super::telegram::LinkedSeen;
 use super::matrix::Matrix;
@@ -25,6 +25,7 @@ calls! {
         pub fn matrix_wait_done(link: Option<&str>) -> bool { link.is_none_or(|s| !s.is_empty()) }
         pub fn matrix_sender(name: &str, from: &str) -> String { if name.is_empty() { from } else { name }.into() }
         pub fn matrix_attachment(invite: bool, file: bool) -> bool { !invite && file }
+        pub fn td_libraries(os: &str, release: bool, fetched: bool) -> Vec<TdLibrary> { host::libraries(os, release, fetched) }
         pub fn td_settings() -> TdSettings { host::settings() }
         pub fn td_configured(api_id: i64, has_hash: bool) -> bool { api_id != 0 && has_hash }
         pub fn td_view(input: TdInput) -> TdView { host::view(input) }

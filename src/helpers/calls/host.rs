@@ -10,6 +10,7 @@ use crate::{names, wire};
 use serde_json::{Value, json};
 
 names! {
+    pub enum TdLibrary { Download, Android, Framework, Checkout }
     pub enum TdApproval { Ignore, Heard, Say }
     pub enum TdAction { Ignore, Status, Approve }
     pub enum TdFailure { Text, Denied, Refused, Wait }
@@ -20,6 +21,7 @@ wire! {
     pub struct TdSettings {
         pub used: String, pub was: String, pub saved: String, pub kind: String,
         pub retry: i64, pub tries: u32, pub patience: i64, pub closing: i64,
+        pub wait: f64, pub after_close: f64, pub batch: u32,
         pub stop: i64, pub close: String, pub quiet: String, pub reactions: Vec<String>,
     }
     pub struct TdInput<'a> {
@@ -55,6 +57,24 @@ wire! {
     }
 }
 
+/// A release only opens the pinned download. The host resolves each
+/// platform's actual library location when the corresponding step is reached.
+pub fn libraries(os: &str, release: bool, fetched: bool) -> Vec<TdLibrary> {
+    use TdLibrary::*;
+    let mut paths = Vec::new();
+    if fetched {
+        paths.push(Download);
+    }
+    if !release {
+        match os {
+            "macos" => paths.extend([Framework, Checkout]),
+            "android" => paths.push(Android),
+            _ => {}
+        }
+    }
+    paths
+}
+
 pub fn settings() -> TdSettings {
     TdSettings {
         used: "tg_used".into(),
@@ -65,6 +85,11 @@ pub fn settings() -> TdSettings {
         tries: Approval::TRIES,
         patience: Approval::PATIENCE,
         closing: 10_000,
+        // TDLib takes fractional seconds. Yield regularly so a flood of updates
+        // does not keep a waiting shutdown from running.
+        wait: 1.0,
+        after_close: 0.02,
+        batch: 64,
         stop: 3_000,
         close: json!({"@type":"close"}).to_string(),
         quiet: json!({"@type":"setLogVerbosityLevel","new_verbosity_level":1}).to_string(),
@@ -200,6 +225,21 @@ mod tests {
         assert_eq!(approval(true, false, Some("a"), "a", kind, "here"), TdApproval::Ignore);
         assert_eq!(answer(r#"{"what":{"dir":"approve","link":"tg://login?token=a"}}"#, true, None).link, "tg://login?token=a");
     }
+    /// v0.16.6 native client loop and library search with stand-in paths.
+    #[test]
+    fn native_receiver_yields_and_tries_libraries_in_order() {
+        use TdLibrary::*;
+        let timing = settings();
+        assert_eq!((timing.wait, timing.after_close, timing.batch), (1.0, 0.02, 64));
+        for os in ["macos", "android", "windows"] {
+            assert!(libraries(os, true, false).is_empty());
+            assert_eq!(libraries(os, true, true), [Download]);
+        }
+        assert_eq!(libraries("macos", false, true), [Download, Framework, Checkout]);
+        assert_eq!(libraries("android", false, true), [Download, Android]);
+        assert_eq!(libraries("windows", false, true), [Download]);
+    }
+
     #[test]
     fn delivery_is_per_client_and_closes_only_at_the_end() {
         assert!(delivery(r#"{"@type":"updateAuthorizationState"}"#).is_none());

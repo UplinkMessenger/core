@@ -120,6 +120,9 @@ struct Route {
 fn action(op: &str, peer: &str, serial: u32, args: Value) -> DiscordAction {
     DiscordAction { op: op.into(), peer: peer.into(), serial, args: args.to_string(), packet: vec![] }
 }
+pub fn join(guild: &str, channel: &str) -> DiscordAction {
+    action("voice_join", "", 0, json!({"team": guild, "channel": channel}))
+}
 fn packet(key: &[u8], from: &str, body: Value) -> DiscordAction {
     DiscordAction {
         op: "packet".into(),
@@ -334,6 +337,14 @@ pub fn advance(q: DiscordSignal) -> DiscordResult {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// The exact helper fields recorded from DiscordVoiceRoute.join.
+    #[test]
+    fn a_voice_join_keeps_both_ids_as_text() {
+        let req = super::join("67", "123");
+        assert_eq!(req.op, "voice_join");
+        assert_eq!(value(&req.args), json!({"team":"67","channel":"123"}));
+    }
+
     fn tick<'a>(memory: &'a [u8], op: &'a str) -> DiscordSignal<'a> {
         DiscordSignal {
             memory,

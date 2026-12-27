@@ -3,10 +3,22 @@
 use super::{Changed, Details, Hit, MOST, RECENT, Suggestions, best};
 use crate::recaps::quotes::TopicDetails;
 use crate::recaps::topics::{Ref, Topics};
-use crate::{calls, wire};
+use crate::{calls, names, wire};
 use std::collections::{HashMap, HashSet};
 
+names! {
+    pub enum TopicWindowKind { Messages, Texts, ChatMap }
+}
+
 wire! {
+    pub struct TopicNetwork { pub id: String, pub composite: bool }
+    pub struct TopicSources {
+        pub linked: Vec<u32>,
+        pub groups: Vec<String>,
+        pub order: Vec<String>,
+        pub voice: Vec<String>,
+        pub people: Vec<String>,
+    }
     pub struct TopicScan {
         pub topics: Vec<TopicDetails>,
         pub refs: Vec<Ref>,
@@ -194,6 +206,15 @@ calls! {
         }
         /// Words are newest first. Apply the same cap before intersecting with
         /// previously matched ids for every source, including a cold cache.
+        /// SMS pages arrive newest first. Linked chats and spaces store the newest row last.
+        pub fn topic_scan_window(kind: TopicWindowKind, count: u32) -> Vec<u32> {
+            let rows = 0..count;
+            match kind {
+                TopicWindowKind::Messages => rows.rev().take(RECENT).collect(),
+                TopicWindowKind::Texts => rows.take(RECENT).collect(),
+                TopicWindowKind::ChatMap => rows.rev().take(crate::recaps::sections::REACH).collect(),
+            }
+        }
         pub fn topic_scan_positions(ids: Vec<&str>, previous: Option<Vec<&str>>) -> Vec<u32> {
             let previous = previous.map(|items| items.into_iter().collect::<HashSet<_>>());
             ids.into_iter()
@@ -227,6 +248,25 @@ calls! {
             TopicScanEnd { state, again }
         }
 
+        /// Merged chats mirror the originals. Listen to each original, but scan each
+        /// partition just once, in insertion order as in the released Dart map.
+        pub fn topic_scan_sources(networks: Vec<TopicNetwork>) -> TopicSources {
+            let mut linked = Vec::new();
+            let mut groups = Vec::new();
+            for (i, network) in networks.into_iter().enumerate() {
+                if !network.composite {
+                    linked.push(i as u32);
+                    groups.push(network.id);
+                }
+            }
+            let voice = vec![String::from("space"), String::from("call")];
+            let mut people = voice.clone();
+            people.push("text".into());
+            groups.extend_from_slice(&people);
+            let mut seen = HashSet::new();
+            let order = groups.iter().filter(|g| seen.insert(*g)).cloned().collect();
+            TopicSources { linked, groups, order, voice, people }
+        }
         pub fn topic_scan_limits() -> TopicScanLimits {
             TopicScanLimits { cap: MOST as u32, recent: RECENT as u32, delay: 220, slice: 6, lines: 50 }
         }
@@ -460,6 +500,31 @@ mod device_examples {
         assert_eq!(end.state.dirty, ["space"]);
         assert_eq!(end.state.threads, [3]);
     }
+    #[test]
+    fn released_topic_source_order() {
+        let tape: serde_json::Value = serde_json::from_str(include_str!("../../../vectors/topic_sources_0166.json")).unwrap();
+        let inputs = ["merged", "b", "a", "b", "call"].into_iter()
+            .map(|id| TopicNetwork { id: id.into(), composite: id == "merged" }).collect();
+        for (i, networks) in [vec![], inputs].into_iter().enumerate() {
+            let p = topic_scan_sources(networks);
+            assert_eq!(tape[i], serde_json::json!({
+                "linked": p.linked, "groups": p.groups, "order": p.order, "voice": p.voice, "people": p.people,
+            }));
+        }
+    }
+
+    #[test]
+    fn released_local_page_windows() {
+        use TopicWindowKind::{Messages, Texts, ChatMap};
+        let tape: serde_json::Value = serde_json::from_str(include_str!("../../../vectors/topic_windows_0166.json")).unwrap();
+        for (i, n) in [0, 3, 99, 101, 400, 401].into_iter().enumerate() {
+            for (j, kind) in [Messages, Texts, ChatMap].into_iter().enumerate() {
+                let rows = topic_scan_window(kind, n);
+                assert_eq!(tape[i][j], serde_json::json!([rows.len(),rows.first(),rows.last()]));
+            }
+        }
+    }
+
     #[test]
     fn page_order_and_yields() {
         assert_eq!(topic_scan_positions(vec!["c", "b", "a"], Some(vec!["a", "c"])), [0, 2]);

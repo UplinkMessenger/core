@@ -874,7 +874,10 @@ impl Running {
             chat,
             workspace: it.team_of(id),
             kind: it.kind_of(id)?,
-            who: it.other_in(id),
+            who: match &self.helper {
+                Spoken::Telegram(td) => td.network.direct_user(id),
+                _ => it.other_in(id),
+            },
             personal: it.is_personal(id),
             writes: it.takes(id),
             older: it.has_older(id),

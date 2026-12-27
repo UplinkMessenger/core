@@ -82,6 +82,7 @@ mod work_login;
 /// Every part's calls. A new part is added here, and nowhere else.
 static PARTS: &[&[&[calls::Call]]] = &[
     work::CALLS,
+    work::adapter::CALLS,
     work::accounts::CALLS,
     work::requests::CALLS,
     work::github::CALLS,
@@ -262,6 +263,7 @@ static PARTS: &[&[&[calls::Call]]] = &[
     talk::controls::CALLS,
     talk::preview::CALLS,
     talk::captions::CALLS,
+    talk::library::CALLS,
     talk::mix::CALLS,
     talk::media::CALLS,
     talk::lossless::CALLS,

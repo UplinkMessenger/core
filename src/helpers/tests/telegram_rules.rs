@@ -66,6 +66,21 @@ fn new(message: Json) -> Json {
     json!({"@type": "updateNewMessage", "message": message})
 }
 
+/// The private directory row from v0.16.6 Telegram.directContact. A secret
+/// chat carrying the very same user id must not become another direct contact.
+#[test]
+fn only_a_private_chat_names_a_directory_contact() {
+    let mut on = telegram();
+    for (id, kind) in [(60, "chatTypePrivate"), (61, "chatTypeSecret"), (63, "chatTypeBasicGroup")] {
+        let chat = json!({"id": id, "title": "Chat", "type": json!({"@type": kind, "user_id": 42})});
+        on.says(json!({"@type": "updateNewChat", "chat": chat}));
+    }
+    assert_eq!(on.it.network.direct_user("60").as_deref(), Some("42"));
+    for id in ["61", "63", "64"] {
+        assert!(on.it.network.direct_user(id).is_none());
+    }
+}
+
 // --- signing in and out
 
 #[test]

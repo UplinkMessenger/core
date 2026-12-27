@@ -7,8 +7,11 @@ use crate::text::units;
 use crate::time::{MINUTE, SECOND};
 use crate::{calls, wire};
 
+const JSON_TYPE: &str = "application/json";
+
 wire! {
-    pub struct WorkEndpoint {pub host:String,pub header:String,pub prefix:String,pub version:Option<String>}
+    pub struct WorkHeader {pub name:String,pub value:String}
+    pub struct WorkEndpoint {pub host:String,pub header:String,pub prefix:String,pub version:Option<WorkHeader>}
     pub struct WorkGate {pub occupied:u32,pub first:u32,pub next:u32}
     pub struct WorkPermit {pub gate:WorkGate,pub wait:Option<u32>,pub wake:Option<u32>}
     pub struct WorkMemo {pub reuse:bool,pub discard:Option<String>,pub until:i64}
@@ -69,12 +72,19 @@ calls! {
             };
             let header=if service=="figma"{"X-Figma-Token"}else{"Authorization"};
             let prefix=if matches!(service,"figma"|"linear"){""}else{"Bearer "};
-            let version=(service=="notion").then(||"2025-09-03".into());
+            let version=(service=="notion").then(||WorkHeader{name:"Notion-Version".into(),value:"2025-09-03".into()});
             Some(WorkEndpoint{host:host.into(),header:header.into(),prefix:prefix.into(),version})
+        }
+        pub fn work_headers(with_body:bool)->Vec<WorkHeader> {
+            let mut headers = vec![WorkHeader{name:"Accept".into(),value:JSON_TYPE.into()}];
+            if with_body {
+                headers.push(WorkHeader{name:"Content-Type".into(),value:JSON_TYPE.into()});
+            }
+            headers
         }
         pub fn work_network()->WorkNetwork {
             WorkNetwork{
-                timeout:20*SECOND,socket:15*SECOND,maximum:4<<20,accept:"application/json".into(),agent:"Uplink".into(),
+                timeout:20*SECOND,socket:15*SECOND,maximum:4<<20,accept:JSON_TYPE.into(),agent:"Uplink".into(),
                 refresh:20*SECOND,services:["notion","sentry","vercel","expo","linear","figma"].into_iter().map(str::to_owned).collect(),
             }
         }
@@ -130,11 +140,23 @@ mod tests {
             let mut headers = crate::json::Map::default();
             headers.set(&endpoint.header, format!("{}sample", endpoint.prefix));
             if let Some(v) = endpoint.version {
-                headers.set("Notion-Version", v);
+                headers.set(&v.name, v.value);
             }
             assert_eq!(Json::Map(headers), r[2]);
         }
         assert!(work_endpoint("unknown").is_none());
+    }
+    #[test]
+    fn request_headers_for_get_and_body() {
+        let before = Json::read(include_str!("../../vectors/work_status_v1.json")).unwrap();
+        let headers = before.get("headers").unwrap().list().unwrap();
+        for (i, with_body) in [false, true].into_iter().enumerate() {
+            let mut out = crate::json::Map::default();
+            for h in work_headers(with_body) {
+                out.set(&h.name, h.value);
+            }
+            assert_eq!(Json::Map(out), headers[i]);
+        }
     }
     #[test]
     fn memo_boundary_and_expiry() {

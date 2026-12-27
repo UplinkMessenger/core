@@ -85,7 +85,7 @@ fn time(row: &Json, key: &str) -> Option<WorkMoment> {
     if let Some(text) = value.text().map(|s| s.into_owned()) {
         return Some(WorkMoment { text, millis: None });
     }
-    value.whole().filter(|n| *n > 0).map(|n| WorkMoment { text: String::new(), millis: Some(n) })
+    value.whole().filter(|n| value.real().is_some_and(|v| v > 0.0) && *n <= 8_640_000_000_000_000).map(|n| WorkMoment { text: String::new(), millis: Some(n) })
 }
 
 fn reply(received: &[WorkReceived], i: usize) -> Result<Json, Trouble> {
@@ -497,6 +497,15 @@ pub(super) fn plan(target: WorkTarget, cursor: Option<WorkCursor>, received: &[W
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn timestamps_that_fit_device_dates() {
+        for (value, millis) in [("-1", None), ("0", None), ("0.5", Some(0)), ("3.5", Some(3)),
+            ("8640000000000000", Some(8_640_000_000_000_000)), ("8640000000000001", None)] {
+            let input = Json::read(&format!(r#"{{"time":{value}}}"#)).unwrap();
+            assert_eq!(time(&input, "time").and_then(|v| v.millis), millis);
+        }
+    }
 
     fn target(service: &str, url: &str) -> WorkTarget {
         WorkTarget {

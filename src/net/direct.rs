@@ -117,6 +117,10 @@ calls! {
         pub fn direct_incoming(channel: i64, attached: bool) -> DirectIncoming {
             if channel != 0 { DirectIncoming::Ignore } else if attached { DirectIncoming::Accept } else { DirectIncoming::Close }
         }
+        /// With no peer requested, only another person's link counts.
+        pub fn direct_linked(accounts: Vec<&str>, me: &str, peer: Option<&str>) -> bool {
+            accounts.into_iter().any(|id| peer.map_or(id != me, |wanted| id == wanted))
+        }
         pub fn direct_handle(previous: u32) -> u32 {
             previous.checked_add(1).unwrap_or(1)
         }

@@ -17,6 +17,7 @@ pub mod playback;
 pub mod panel;
 pub mod floor;
 pub mod studio;
+pub mod library;
 pub mod mix;
 pub mod devices;
 mod elsewhere;

@@ -30,7 +30,7 @@ wire! {
     pub struct WorkChange { pub body: String, pub team: Option<String> }
     pub struct WorkDeployment {
         pub title: String, pub live: bool, pub branch: String, pub url: String, pub user: String,
-        pub words: String, pub error: String, pub action: Option<String>, pub status: WorkBuild,
+        pub words: String, pub error: String, pub action: Option<String>, pub status: WorkBuild, pub finished: bool,
     }
     pub struct WorkImage { pub url: String, pub own: bool, pub name: String }
 }
@@ -143,17 +143,31 @@ fn version(row:&Json)->String {
     if v.is_empty(){n}else if n.is_empty(){v}else{format!("{v} ({n})")}
 }
 
+fn deployment_state(row: &Json) -> &str {
+    match row.get("readyState") {
+        None | Some(Json::Null) => row.get_str("status"),
+        Some(state) => state.str(),
+    }.unwrap_or_default()
+}
+
 fn build(kind: &str, row: &Json) -> WorkBuild {
     let vercel = kind == "vercel";
-    let submission = kind == "submission";
-    let state = row.get_str("readyState").or_else(|| row.get_str("status")).unwrap_or_default();
-    let (name, tone) = match state {
-        "FINISHED" => ("Finished", "good"), "READY" => ("Ready", "good"),
-        "IN_PROGRESS" if submission => ("Sending", "going"), "IN_PROGRESS" | "BUILDING" => ("Building", "going"),
-        "NEW" if kind == "build" => ("Queued", "quiet"), "AWAITING_BUILD" if submission => ("Queued", "quiet"),
-        "IN_QUEUE" | "QUEUED" | "INITIALIZING" => ("Queued", "quiet"),
-        "ERRORED" | "ERROR" => ("Failed", "bad"), "BLOCKED" => ("Blocked", "attention"),
-        "CANCELED" => ("Canceled", "quiet"), _ if vercel => ("", ""), _ => ("Canceled", "quiet"),
+    // The two APIs reuse some words but do not share a status vocabulary.
+    let state = if vercel { deployment_state(row) } else { row.get_str("status").unwrap_or_default() };
+    let (name, tone) = match (kind, state) {
+        ("vercel", "READY") => ("Ready", "good"),
+        ("vercel", "BUILDING") => ("Building", "going"),
+        ("vercel", "QUEUED" | "INITIALIZING") => ("Queued", "quiet"),
+        ("vercel", "ERROR") => ("Failed", "bad"),
+        ("vercel", "BLOCKED") => ("Blocked", "attention"),
+        ("vercel", "CANCELED") => ("Canceled", "quiet"),
+        ("vercel", _) => ("", ""),
+        (_, "FINISHED") => ("Finished", "good"),
+        ("submission", "IN_PROGRESS") => ("Sending", "going"),
+        (_, "IN_PROGRESS") => ("Building", "going"),
+        ("build", "NEW") | ("submission", "AWAITING_BUILD") | (_, "IN_QUEUE") => ("Queued", "quiet"),
+        (_, "ERRORED") => ("Failed", "bad"),
+        _ => ("Canceled", "quiet"),
     };
     let artifact = get(row, "artifacts").get_str("applicationArchiveUrl").unwrap_or_default();
     let install = kind == "build" && state == "FINISHED" && row.get_str("distribution") == Some("INTERNAL") && !api::work_url(artifact).is_empty();
@@ -236,7 +250,7 @@ calls! {
             let words = fallback(error.clone(), &git(meta, "CommitMessage"));
             let action = status.redeploy.then(|| format!("redeploy/{}/{}/{}", d.get_str("id").unwrap_or_default(), if live { "production" } else { "" }, team));
             WorkDeployment {
-                title, live, branch, url: if status.visit { format!("https://{site}") } else { String::new() },
+                title, live, branch, finished: deployment_state(&d)=="READY", url: if status.visit { format!("https://{site}") } else { String::new() },
                 user: word(get(&d, "creator"), "username", 60), words, error: api::work_words(&error, 90), action, status,
             }
         }
@@ -415,6 +429,25 @@ mod tests {
         let change = work_redeploy(&deploy.action.unwrap(), &deploy.title).unwrap();
         assert_eq!(change.team.as_deref(), Some(team));
         assert_eq!(Json::read(&change.body).unwrap().get_str("target"), Some("production"));
+    }
+
+    #[test]
+    fn deployment_and_build_states_follow_each_service() {
+        let before = Json::read(include_str!("../../vectors/work_status_v1.json")).unwrap();
+        for entry in before.get("states").unwrap().list().unwrap() {
+            let r = entry.list().unwrap();
+            let kind = r[0].str().unwrap();
+            let status = r[1].str().unwrap();
+            let (card, done) = if kind == "vercel" {
+                let d = work_deploy(&json!({"readyState": status, "status": "READY"}).to_string(), "");
+                (d.status, d.finished)
+            } else {
+                let d = work_expo_card(kind, &json!({"readyState": "READY", "status": status}).to_string()).unwrap();
+                (d.status, d.finished)
+            };
+            assert_eq!(json!([kind, status, card.name, card.tone, card.moving, card.needs, done]), *entry);
+        }
+        assert!(work_deploy(r#"{"status":"READY","readyState":null}"#, "").finished);
     }
 
     #[test]

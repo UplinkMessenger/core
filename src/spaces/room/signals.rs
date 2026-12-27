@@ -1,7 +1,10 @@
 //! Other services share the chat room. No caller needs to know a packet's short field names.
 use super::RoomKey;
+use crate::agents::{AgentNotice, agent_notice};
 use crate::json::Json;
 use crate::{json,names,wire};
+
+const MOST_NOTICES: usize = 100;
 
 names! {
     pub enum SpaceSignal { Typing, AskPicture, Picture, Sms, Sync, Revoked, Blend }
@@ -10,7 +13,7 @@ wire! {
     pub struct SpaceOpened { pub said: String, pub proof: Option<String>, pub id: String }
     pub struct SpaceSignalPlan {
         pub kind: SpaceSignal, pub typing: bool, pub small: String, pub picture: String,
-        pub revoked: Vec<String>, pub principal: Option<String>,
+        pub revoked: Vec<AgentNotice>,
     }
     pub struct SpacePhotoRequest { pub clear: bool, pub hash: Option<String>, pub packet: Option<String>, pub wait_ms: u32 }
 }
@@ -34,7 +37,7 @@ pub(super) fn receive(from: &str, packet: &str) -> Option<SpaceSignalPlan> {
     let said = Json::read(packet)?;
     let word = said.get_str("t")?;
     let mut plan = SpaceSignalPlan {
-        kind:SpaceSignal::Typing, typing:false, small:String::new(), picture:String::new(), revoked:vec![], principal:None,
+        kind:SpaceSignal::Typing, typing:false, small:String::new(), picture:String::new(), revoked:vec![],
     };
     plan.kind = match word {
         "typing" => {
@@ -51,8 +54,13 @@ pub(super) fn receive(from: &str, packet: &str) -> Option<SpaceSignalPlan> {
         "sync?" => SpaceSignal::Sync,
         "agrev" | "agrevs" => {
             let revoked = said.get("r")?;
-            plan.revoked = revoked.list().unwrap_or_else(|| std::slice::from_ref(revoked)).iter().take(100).map(Json::to_string).collect();
-            plan.principal = (word == "agrev").then(|| from.to_owned());
+            if word == "agrev" {
+                if let Some(notice) = agent_notice(&revoked.to_string()).filter(|it| it.person == from) {
+                    plan.revoked.push(notice);
+                }
+            } else if let Some(items) = revoked.list() {
+                plan.revoked = items.iter().take(MOST_NOTICES).filter_map(|it| agent_notice(&it.to_string())).collect();
+            }
             SpaceSignal::Revoked
         }
         "blend" | "blend?" | "blend-hi" | "blend-bye" => SpaceSignal::Blend,
@@ -74,8 +82,10 @@ pub(super) fn picture(to: &str, small: &str, sharp: &str) -> Option<String> {
 pub(super) fn revoke(to: Option<&str>, raw: &str) -> Option<String> {
     let value = Json::read(raw)?;
     Some(if let Some(id) = to {
-        if value.list()?.is_empty() { return None; }
-        json!({"t":"agrevs","to":id,"r":value})
+        let Json::List(mut items) = value else { return None };
+        if items.is_empty() { return None; }
+        items.truncate(MOST_NOTICES);
+        json!({"t":"agrevs","to":id,"r":items})
     } else {
         json!({"t":"agrev","r":value})
     }.to_string())
@@ -93,12 +103,22 @@ mod tests {
         assert_eq!(read.small,"small");
         assert_eq!(read.picture,"hd");
         assert!(revoke(Some("b"),"[]").is_none());
-        let packet = revoke(None,"{}").unwrap();
-        assert_eq!(receive("b",&packet).unwrap().principal.as_deref(), Some("b"));
-        let packet = revoke(Some("b"),&Json::List(vec![Json::Null;130]).to_string()).unwrap();
-        let read = receive("b",&packet).unwrap();
-        assert_eq!(read.revoked.len(),100);
-        assert!(read.principal.is_none());
+        let tape: serde_json::Value = serde_json::from_str(include_str!("../../../vectors/room_notices_0166.json")).unwrap();
+        let notice = json!({"a":"example","p":"amy","k":"sample","at":5,"s":"placeholder"});
+        let large = Json::List(vec![notice.clone(); 102]);
+        let items = [notice.clone(), json!([notice.clone()]), json!([Json::Null, notice]), large.clone()];
+        let mut counts = Vec::new();
+        for from in ["amy", "bob"] {
+            for word in ["agrev","agrevs"] {
+                for item in &items {
+                    let packet = json!({"t":word,"r":item.clone()}).to_string();
+                    counts.push(receive(from,&packet).unwrap().revoked.len());
+                }
+            }
+        }
+        assert_eq!(tape["counts"], serde_json::json!(counts));
+        let packet = revoke(Some("b"), &large.to_string()).unwrap();
+        assert_eq!(Json::read(&packet).unwrap().get("r").unwrap().list().unwrap().len(), 100);
     }
     #[test]
     fn membership_proof_is_only_for_pages() {

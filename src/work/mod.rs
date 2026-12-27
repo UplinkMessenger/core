@@ -1,4 +1,5 @@
 //! Work links in a message. One identity for all the addresses of a thing, and the original address for a tap.
+pub(crate) mod adapter;
 mod api;
 pub mod github;
 pub mod notion;

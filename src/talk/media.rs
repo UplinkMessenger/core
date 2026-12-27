@@ -16,6 +16,8 @@ names! {
     pub enum BoardError { Denied, Full, Missing, Empty, Large, Format }
 }
 wire! {
+    pub struct HeadsetSettings { pub every: i64, pub key: String }
+    pub struct SongLookupLimits { pub within: i64, pub connect: i64, pub bytes: u32 }
     pub struct BoardLimits {
         pub clip: i64, pub name: u32, pub pads: u32, pub window: i64, pub burst: u32,
         pub shown: i64, pub locate: i64, pub open: i64, pub play: i64, pub endings: Vec<String>,
@@ -88,6 +90,32 @@ mod tests {
 
 calls! {
     now {
+        pub fn headset_settings() -> HeadsetSettings { HeadsetSettings { every: 2000, key: "voice_headset_note_off".into() } }
+        pub fn headset_saved(raw: &str, add: Option<&str>) -> Vec<String> {
+            let mut seen = std::collections::HashSet::new();
+            raw.split('\n').filter(|s| !s.is_empty()).chain(add).filter(|s| seen.insert(*s)).map(String::from).collect()
+        }
+        pub fn headset_dismiss(raw: &str, device: &str) -> String { headset_saved(raw, Some(device)).join("\n") }
+        /// Decide before asking for the system microphone.
+        pub fn headset_probe(headset: bool, saved: &str, device: &str, input: &str) -> bool {
+            headset && input.is_empty() && !headset_saved(saved, None).iter().any(|it| it == device)
+        }
+        pub fn headset_offer(system_own: bool, bluetooth_own: bool) -> bool { !system_own && bluetooth_own }
+        /// Play a private 16 kHz mono sample on the 48 kHz stereo device without changing its byte order.
+        pub fn whisper_samples(pcm: &[u8]) -> Option<Vec<u8>> {
+            let (samples, tail) = pcm.as_chunks::<2>();
+            if !tail.is_empty() { return None; }
+            let mut out = Vec::with_capacity(pcm.len() * 6);
+            for sample in samples {
+                for _ in 0..6 { out.extend_from_slice(sample); }
+            }
+            Some(out)
+        }
+        pub fn whisper_prompt(waiting: Option<i64>) -> bool { waiting.is_some_and(|n| n <= 48_000 / 3) }
+        pub fn song_lookup_limits() -> SongLookupLimits { SongLookupLimits { within: 6000, connect: 5000, bytes: 64 * 1024 } }
+        pub fn song_lookup_url(track: &str) -> Option<String> {
+            super::music::is_track(track).then(|| format!("https://open.spotify.com/oembed?url=https%3A%2F%2Fopen.spotify.com%2Ftrack%2F{track}"))
+        }
         pub fn changer_config() -> ChangerConfig { changer::config() }
         pub fn changer_option(data: &str, api: bool) -> Option<ChangerOption> {
             changer::option(&Json::read(data)?, api)
@@ -293,4 +321,32 @@ fn account_change_preserves_just_a_matching_voice_id() {
     assert!(!changer_retain(Some("old"), vec![]));
     assert!(!changer_retain(Some("old"), vec!["Old"]));
     assert!(changer_retain(Some("old"), vec!["new", "old"]));
+}
+
+#[cfg(test)]
+#[test]
+fn released_audio_adapter_answers() {
+    let tape: serde_json::Value = serde_json::from_str(include_str!("../../vectors/call_adapters_0166.json")).unwrap();
+    assert_eq!(tape["samples"], serde_json::json!(whisper_samples(&[0, 255, 250, 10])));
+    assert!(whisper_samples(&[1]).is_none());
+    assert!(!whisper_prompt(None));
+    assert_eq!(tape["wait"], serde_json::json!([15999, 16000, 16001].map(|n| whisper_prompt(Some(n)))));
+    let mut offers = vec![];
+    for headset in [false, true] {
+        for saved in ["", "device"] {
+            for input in ["", "mic"] {
+                for own in [false, true] {
+                    for bluetooth in [false, true] {
+                        offers.push(headset_probe(headset, saved, "device", input) && headset_offer(own, bluetooth));
+                    }
+                }
+            }
+        }
+    }
+    assert_eq!(tape["offers"], serde_json::json!(offers));
+    assert_eq!(tape["saved"], headset_dismiss("old\nold\n\nNew", "unit"));
+    let limits = song_lookup_limits();
+    assert_eq!(tape["limits"], serde_json::json!([headset_settings().every, limits.within, limits.connect, i64::from(limits.bytes)]));
+    assert_eq!(tape["lookup"], song_lookup_url("0123456789abcdefghijAB").unwrap());
+    assert!(song_lookup_url("nope").is_none());
 }

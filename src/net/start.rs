@@ -27,11 +27,16 @@ const DIRECT: &str = "net_direct";
 const LAN: &str = "net_lan";
 
 names! {
+    pub enum HostedPath { Invalid, Circle, Local, Direct }
     pub enum NetworkPreference { Enabled, HelpersOnly, PostQuantum }
     pub enum NetworkTarget { Direct, Lan, Carrier }
 }
 
 wire! {
+    pub struct RelayPassSource {
+        pub local: bool,
+        pub given: Option<String>,
+    }
     pub struct NetworkSwitch {
         pub target: NetworkTarget,
         pub choice: Kept,
@@ -128,6 +133,11 @@ calls! {
         /// Direct and LAN have their own choices. Hiding the address leaves the choice of Direct intact.
         pub fn network_choice_names() -> Vec<String> {
             ["net_on", "net_hub", "net_off", DIRECT, LAN, "fs_pq", "p2p_helpers_only"].into_iter().map(String::from).collect()
+        }
+        /// The check for a restored installation needs no device key when
+        /// the backup has no old device name or no previous direct node.
+        pub fn network_check_node(device: &str, node: &str) -> bool {
+            crate::text::units::length(device) == 32 && !node.is_empty()
         }
         pub fn network_install_names() -> Vec<String> {
             ["hub_device", "hub_device_was", "p2p_id", "p2p_card", "p2p_told"].into_iter().map(String::from).collect()
@@ -256,6 +266,21 @@ calls! {
             };
             NetworkSwitch { target, choice, disabled }
         }
+        /// A granted circle hop takes priority, including over a relay here.
+        /// A failure on that path must never dial the named node instead.
+        pub fn network_hosted_path(relay: Option<&str>, here: Option<&str>, circle: bool) -> HostedPath {
+            if relay.is_none() { HostedPath::Invalid }
+            else if circle { HostedPath::Circle }
+            else if relay == here { HostedPath::Local }
+            else { HostedPath::Direct }
+        }
+        /// Never fall back to a stored visitor pass for our own relay.
+        pub fn network_pass_source(kept: &str, url: &str, mine: bool) -> RelayPassSource {
+            RelayPassSource { local: mine, given: if mine { None } else { network_pass(kept, url) } }
+        }
+        pub fn network_radio_enable(kept: &str, disabled: bool) -> bool {
+            disabled && super::lora::radio_plug(kept, false, false) != super::lora::RadioPlug::Ignore
+        }
         pub fn network_pass(kept: &str, url: &str) -> Option<String> {
             let j = Json::read(kept)?;
             (j.get_str("u") == Some(url)).then_some(())?;
@@ -314,13 +339,15 @@ calls! {
             RoutePlan { active, watch }
         }
         /// The file of recently used routes, outside backups.
-        pub fn routes_read(core: &mut Core, text: &str) {
-            core.net.start.using = true;
-            let rows = used_in(text, &hex(&core.net.board.me()), core.now);
+        pub fn routes_read(core: &mut Core, text: Option<&str>) {
+            // A read error still allows later changes to be kept, but a late
+            // read after a wipe must neither repopulate nor restart the file.
+            let me = hex(&core.net.board.me());
+            let rows = core.net.start.history.read(text, &me, core.now);
             core.net.board.used_before(rows.into_iter().filter_map(|r| Some((digits(&r.who)?, r))).collect());
         }
         pub fn routes_wipe(core: &mut Core) {
-            core.net.start.using = false;
+            core.net.start.history = History::Wiped;
             core.not_later(USED);
             core.net.board.forget_used();
             running::net_write(core, vec![Kept { name: super::ledger::ROUTE_FILE.into(), value: String::new() }]);
@@ -386,7 +413,7 @@ pub struct Start {
     pub(super) loads: Vec<super::adapter::NetworkLoad>,
     names: Option<BTreeSet<String>>,
     numbers: Option<BTreeSet<String>>,
-    using: bool,
+    history: History,
     pair: Option<Pair>,
     places: Vec<CirclePlace>,
     looking: bool,
@@ -428,6 +455,24 @@ fn off(text: &str) -> Vec<String> {
     let mut seen = BTreeSet::new();
     text.split(',').filter(|s| !matches!(*s, "" | "p2p" | "lan") && seen.insert(*s)).map(String::from).collect()
 }
+#[derive(Default, Copy, Clone, Eq, PartialEq)]
+enum History {
+    #[default]
+    Waiting,
+    Active,
+    Wiped,
+}
+
+impl History {
+    fn read(&mut self, text: Option<&str>, me: &str, now: i64) -> Vec<RouteUsed> {
+        if *self == History::Wiped {
+            return vec![];
+        }
+        *self = History::Active;
+        text.map(|it| used_in(it, me, now)).unwrap_or_default()
+    }
+}
+
 fn used_in(text: &str, me: &str, now: i64) -> Vec<RouteUsed> {
     let Some(j) = Json::read(text).filter(|j| j.get("v").and_then(Json::int) == Some(1) && j.get_str("me") == Some(me)) else { return vec![] };
     let one = |via: &Json, at: &Json| {
@@ -449,19 +494,19 @@ fn used_in(text: &str, me: &str, now: i64) -> Vec<RouteUsed> {
     rows
 }
 pub fn changed(core: &mut Core) {
-    if core.net.start.using && !core.is_later(USED) && core.net.board.used(false).is_some() {
+    if core.net.start.history == History::Active && !core.is_later(USED) && core.net.board.used(false).is_some() {
         core.later(USED, 8 * SECOND, flush);
     }
 }
 pub fn save(core: &mut Core) {
-    if !core.net.start.using || !core.is_later(USED) && core.net.board.used(false).is_none() {
+    if core.net.start.history != History::Active || !core.is_later(USED) && core.net.board.used(false).is_none() {
         return;
     }
     core.not_later(USED);
     flush(core);
 }
 fn flush(core: &mut Core) {
-    if !core.net.start.using {
+    if core.net.start.history != History::Active {
         return;
     }
     let Some(rows) = core.net.board.used(true) else { return };
@@ -800,6 +845,48 @@ mod tests {
         let hidden = network_choices(kept.clone(), "home", hardware(true));
         assert_eq!(hidden.off, ["sms"]);
         assert!(!hidden.direct && network_choices(kept, "home", hardware(false)).direct);
+    }
+    #[test]
+    fn hosted_order_and_device_reads_follow_the_released_startup() {
+        let recorded: serde_json::Value = serde_json::from_str(include_str!("../../vectors/net_install_dart_v1.json")).unwrap();
+        for (i, relay) in [None, Some("remote"), Some("local")].into_iter().enumerate() {
+            for (j, hop) in [None, Some("other"), Some("requested")].into_iter().enumerate() {
+                let path = network_hosted_path(relay, Some("local"), hop == Some("requested"));
+                assert_eq!(recorded["path"][3*i+j], format!("{path:?}").to_lowercase());
+            }
+        }
+        for (i, n) in [0, 31, 32, 33].into_iter().enumerate() {
+            for (j, node) in ["", "known"].into_iter().enumerate() {
+                assert_eq!(recorded["read"][2*i+j], network_check_node(&"a".repeat(n), node));
+            }
+        }
+        let visitor = network_pass_text("foreign", "given");
+        for i in 0..4 {
+            let answer = network_pass_source(&visitor, if i & 1 != 0 { "foreign" } else { "another" }, i & 2 != 0);
+            if answer.local { assert!(answer.given.is_none()); }
+            let pass = if answer.local { Some("here") } else { answer.given.as_deref() };
+            assert_eq!(recorded["pass"][i], serde_json::json!(pass));
+        }
+        for (i, place) in ["", "usb", "away"].into_iter().enumerate() {
+            assert_eq!(recorded["radio"][2*i], network_radio_enable(place, false));
+            assert_eq!(recorded["radio"][2*i+1], network_radio_enable(place, true));
+        }
+    }
+    #[test]
+    fn a_failed_read_allows_future_history_but_a_wipe_is_final() {
+        let recorded = Json::read(include_str!("../../vectors/net_history_dart_v1.json")).unwrap();
+        let saved = recorded.get("saved").unwrap();
+        let owner = saved.get_str("me").unwrap();
+        let mut history = History::default();
+        let missing = history.read(None, owner, 900000000);
+        assert_eq!(Some(missing.is_empty()), recorded.get("missing").and_then(Json::bool));
+        assert!(history == History::Active);
+        let text = saved.to_string();
+        assert_eq!(history.read(Some(&text), owner, 900000000).len(), 1);
+        history = History::Wiped;
+        assert!(history.read(Some(&text), owner, 900000000).is_empty());
+        assert!(history == History::Wiped);
+        assert_eq!(recorded.get_str("after"), Some(""));
     }
     #[test]
     fn the_last_route_belongs_to_this_account_for_a_week() {

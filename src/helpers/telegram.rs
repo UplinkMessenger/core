@@ -372,6 +372,11 @@ impl Telegram {
     fn is_channel(&self, chat: i64) -> bool {
         self.rooms.get(&chat).is_some_and(|it| it.is_channel)
     }
+    /// Only a private chat names a directory contact. Its user id is given
+    /// separately by TDLib and may differ from the chat id.
+    pub(crate) fn direct_user(&self, chat: &str) -> Option<String> {
+        self.rooms.get(&chat.parse::<i64>().ok()?)?.user.map(|id| id.to_string())
+    }
     /// Everyone of whom it is known whether they are there. Never a bot.
     pub fn seen(&self) -> Vec<LinkedSeen> {
         self.people.values().filter(|it| !it.is_bot).filter_map(|it| it.seen.clone()).collect()

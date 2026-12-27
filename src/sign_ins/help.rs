@@ -107,6 +107,12 @@ wire! {
         pub draws: bool,
         pub name: String,
     }
+    pub struct HelpRoute {
+        pub kind: String,
+        pub room: String,
+        pub ack: bool,
+        pub relay: bool,
+    }
     pub struct HelpComputer {
         pub kind: String,
         pub patience: i64,
@@ -230,6 +236,12 @@ impl Help {
 
 calls! {
     now {
+        /// Sign-in assistance goes to the account's other devices that are
+        /// here now. A device using its paired phone does not send on this room.
+        pub fn help_route(own: bool, computer: bool) -> Option<HelpRoute> {
+            let kind = if computer { Codes::KIND } else { Approval::KIND };
+            own.then(|| HelpRoute { kind: kind.into(), room: "live".into(), ack: false, relay: false })
+        }
         pub fn help_computer() -> HelpComputer {
             HelpComputer {
                 kind: Codes::KIND.into(), patience: super::exchanges::PATIENCE, forgotten: super::exchanges::FORGOTTEN,
@@ -320,6 +332,16 @@ calls! {
 mod tests {
     use super::*;
     use crate::sign_ins::checks::Answer;
+
+    /// Captured with a local room stand-in, including the v0.16.6 Telegram route.
+    #[test]
+    fn sign_in_room_requests_are_for_live_devices() {
+        for (computer, kind) in [(true, "code-mine"), (false, "telegram-mine")] {
+            assert!(help_route(false, computer).is_none());
+            let route = help_route(true, computer).unwrap();
+            assert_eq!((route.kind.as_str(), route.room.as_str(), route.ack, route.relay), (kind, "live", false, false));
+        }
+    }
 
     #[test]
     fn computer_only_hears_its_own_account() {
