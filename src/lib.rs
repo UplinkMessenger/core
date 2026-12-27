@@ -118,6 +118,8 @@ static PARTS: &[&[&[calls::Call]]] = &[
     recaps::dashboard::launcher::CALLS,
     recaps::dashboard::view::CALLS,
     crypto::P256,
+    packs::shelf::CALLS,
+    packs::browse::CALLS,
     packets::SEALED,
     pair::CALLS,
     pair::outside::CALLS,

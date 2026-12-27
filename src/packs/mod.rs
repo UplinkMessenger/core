@@ -6,6 +6,7 @@
 //! What is wrong is said by codes. The words for people are the app's.
 #![allow(dead_code)] // until the app asks it
 pub mod asks;
+pub mod browse;
 pub mod drafts;
 pub mod format;
 pub mod installed;
@@ -30,6 +31,9 @@ pub mod run;
 #[cfg(test)]
 mod run_tests;
 pub mod shop;
+pub mod shelf;
+#[cfg(test)]
+mod shelf_tests;
 #[cfg(test)]
 mod sync_tests;
 #[cfg(test)]

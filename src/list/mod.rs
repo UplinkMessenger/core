@@ -11,7 +11,7 @@ mod hold;
 pub mod people;
 #[cfg(test)]
 mod recorded;
-mod sections;
+pub(crate) mod sections;
 #[cfg(test)]
 mod tests;
 

@@ -85,7 +85,7 @@ pub struct Market {
     failed: HashMap<String, (u32, i64)>,
 }
 
-fn is_newer(pack: &str, than: &str) -> bool {
+pub(super) fn is_newer(pack: &str, than: &str) -> bool {
     version(pack).zip(version(than)).is_some_and(|(pack, than)| pack > than)
 }
 

@@ -104,7 +104,7 @@ impl Sections {
 /// Where the person filed chats by hand, by their numbers: a section, or nothing for Messages. Kept as
 /// `12:codes,40:,77:spam`.
 #[derive(Default)]
-struct Filed {
+pub(crate) struct Filed {
     /// With their places in that text.
     by: HashMap<i64, (usize, String)>,
     /// The next place.
@@ -112,7 +112,7 @@ struct Filed {
 }
 
 impl Filed {
-    fn read(text: &str) -> Self {
+    pub(crate) fn read(text: &str) -> Self {
         let mut it = Self::default();
         for (number, section) in text.split(',').filter_map(|one| one.split_once(':')) {
             if let Ok(number) = number.parse() {
@@ -126,7 +126,7 @@ impl Filed {
         self.by.get(&number).map(|(_, section)| section.as_str())
     }
 
-    fn set(&mut self, number: i64, section: Option<String>) {
+    pub(crate) fn set(&mut self, number: i64, section: Option<String>) {
         if let Some(section) = section {
             self.next += 1;
             self.by.entry(number).or_insert((self.next, String::new())).1 = section;
@@ -135,11 +135,14 @@ impl Filed {
         }
     }
 
-    #[cfg(test)]
-    fn text(&self) -> String {
+    pub(crate) fn entries(&self) -> impl Iterator<Item = (i64, &str)> {
         let mut all: Vec<_> = self.by.iter().collect();
         all.sort_unstable_by_key(|(_, (place, _))| place);
-        let all: Vec<_> = all.into_iter().map(|(number, (_, section))| format!("{number}:{section}")).collect();
+        all.into_iter().map(|(&number, (_, section))| (number, section.as_str()))
+    }
+
+    pub(crate) fn text(&self) -> String {
+        let all: Vec<_> = self.entries().map(|(number, section)| format!("{number}:{section}")).collect();
         all.join(",")
     }
 }

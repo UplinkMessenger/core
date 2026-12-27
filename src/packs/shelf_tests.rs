@@ -1,0 +1,189 @@
+use super::browse::*;
+use super::shelf::*;
+use crate::json::Json;
+
+#[test]
+fn choices_and_circle_grants_match_the_registry() {
+    let recording = Json::read(include_str!("../../vectors/plugin_shelf_v1.json")).unwrap();
+    let recorded = recording.list().unwrap();
+    let all = plugin_catalog(false);
+    let store = plugin_catalog(true);
+    assert_eq!(all.len(), recorded.len());
+    for (plugin, row) in all.iter().zip(recorded) {
+        let [id, area, group, order, scope, available, key, answers] = row.list().unwrap() else { panic!() };
+        assert_eq!(id.str().unwrap(), plugin.id);
+        assert_eq!(PluginArea::named(area.str().unwrap()), Some(plugin.area));
+        assert_eq!(PluginGroup::named(group.str().unwrap()), Some(plugin.group));
+        assert_eq!(order.int().unwrap(), i64::from(plugin.order));
+        let scopes = match plugin.scope {
+            BuiltInScope::Device => "device",
+            BuiltInScope::Circle => "circle",
+            BuiltInScope::Both => "device,circle",
+        };
+        assert_eq!(scope.str().unwrap(), scopes);
+        assert_eq!(available.bool(), Some(store.contains(plugin)));
+        assert_eq!(key.str().unwrap(), plugin_switch_key(&plugin.id, plugin.area));
+        let mut got = String::new();
+        for value in [None, Some(""), Some("on"), Some("off"), Some("ON"), Some("  on")] {
+            for grant in [None, Some(false), Some(true)] {
+                got.push(if built_in_on(&plugin.id, value, true, false, grant) { '1' } else { '0' });
+            }
+        }
+        assert_eq!(answers.str().unwrap(), got, "{}", plugin.id);
+    }
+    assert_eq!(plugin_pages(PluginArea::Calls), ["plugin-autoleveler", "plugin-recordcall", "plugin-scribe"]);
+    assert!(!built_in_on("performance", Some("on"), false, false, None));
+    assert!(!built_in_on("performance", Some("on"), true, true, None));
+    assert!(!built_in_on("codes", None, false, true, None));
+    assert_eq!(plugin_tuned(""), "1");
+    assert_eq!(plugin_tuned(" 14 "), "15");
+}
+
+#[test]
+fn installed_tools_use_the_local_switch_and_the_circle_grant() {
+    let mut it = PluginSwitch {
+        id: "xmusic".into(),
+        area: PluginArea::Optional,
+        device: true,
+        circle: true,
+        default_on: false,
+        choice: None,
+        own_switch: None,
+        effects: false,
+        approved: false,
+        call_tool: true,
+        music: true,
+    };
+    let access = |it: &PluginSwitch| plugin_access(vec![it.clone()], false, false).remove(0);
+    assert!(!access(&it).granted);
+    it.choice = Some("on".into());
+    assert!(access(&it).granted);
+    assert!(access(&it).added);
+    assert!(!access(&it).denied);
+    assert!(!access(&it).personal);
+    it.music = false;
+    assert!(access(&it).personal);
+    it.effects = true;
+    assert!(!access(&it).on);
+    it.approved = true;
+    assert!(access(&it).on);
+    it.own_switch = Some(false);
+    assert!(!access(&it).on);
+    assert_eq!(access(&it).enable, PluginWrite::Network);
+    assert!(plugin_circle_grant(true, Some("one"), "one"));
+    assert!(!plugin_circle_grant(true, Some("two"), "one"));
+}
+
+#[test]
+fn registration_keeps_the_built_ins_and_existing_sections() {
+    use PluginChange::*;
+    let check = |change, id: &str, sections: &[&str]| {
+        plugin_refusal(
+            change,
+            PluginEntry { id: id.into(), sdk: Some(1), server: false, has_scope: true, sections: sections.iter().map(|it| it.to_string()).collect() },
+            vec!["xone".into()],
+            vec!["otherid".into()],
+        )
+    };
+    assert_eq!(check(Replace, "codes", &[]).as_deref(), Some("built_in"));
+    assert_eq!(check(Remove, "netsignal", &[]).as_deref(), Some("built_in"));
+    assert_eq!(check(Install, "xtwo", &["other"]).as_deref(), Some("bad_section"));
+    assert_eq!(check(Install, "xtwo", &["a", "a"]).as_deref(), Some("section_taken"));
+    assert_eq!(check(Replace, "xone", &["otherid"]).as_deref(), Some("section_taken"));
+    assert_eq!(check(Replace, "xone", &["first", "second"]), None);
+    assert_eq!(check(Install, "xtwo", &["ok"]), None);
+    assert_eq!(check(Install, "xone", &[]).as_deref(), Some("id_taken"));
+    assert_eq!(check(Install, &"a".repeat(33), &[]).as_deref(), Some("bad_id"));
+}
+
+#[test]
+fn a_listing_is_an_update_only_for_the_same_developer() {
+    let copy = |id: &str, developer: Option<&str>, version: &str| ShelfCopy {
+        id: id.into(),
+        developer: developer.map(Into::into),
+        version: version.into(),
+        newer_app: false,
+    };
+    let installed = vec![copy("a", Some("abc"), "1.0.0"), copy("b", None, "1.0.0"), copy("c", Some("aaa"), "1.0.0")];
+    let mut listings =
+        vec![copy("c", Some("bbb"), "2.0.0"), copy("b", Some("abc"), "1.0.1"), copy("a", Some("abc"), "1.0.1"), copy("d", None, "1.0.0")];
+    let got = plugin_offers(installed.clone(), listings.clone(), vec!["d".into()], true);
+    assert_eq!(got.offered, [0, 1]);
+    assert_eq!(got.changed, [1, 0]);
+    assert_eq!(got.updates, [ShelfUpdate { installed: 0, listing: 2 }]);
+    listings[2].newer_app = true;
+    let got = plugin_offers(installed, listings, vec![], false);
+    assert!(got.offered.is_empty());
+    assert!(got.updates.is_empty());
+    assert_eq!(plugin_listing_problem(false, false, true, true), Some(ListingProblem::NoTexts));
+    assert_eq!(plugin_listing_problem(false, true, true, true), Some(ListingProblem::NewerApp));
+}
+
+#[test]
+fn cards_have_one_place_on_discover_and_different_rules_on_added() {
+    use ShelfSource::*;
+    let item = |id: &str, source, circle| ShelfItem {
+        id: id.into(),
+        source,
+        area: PluginArea::Optional,
+        group: PluginGroup::Tools,
+        circle,
+        device: true,
+        on: true,
+    };
+    let all = vec![
+        item("voicechanger", BuiltIn, false),
+        item("scribe", BuiltIn, true),
+        item("xx", Stuck, false),
+        item("xx", Listing, false),
+        item("xy", Store, true),
+        item("other", Dev, false),
+    ];
+    let show = |shelf: Option<&str>, matches| plugin_shelves(all.clone(), true, false, true, true, shelf.map(Into::into), matches);
+    let discover = show(None, None);
+    assert_eq!(discover.picks, [0]);
+    assert_eq!(discover.for_circles, [1]);
+    assert_eq!(discover.submitted, [2, 3, 4]);
+    assert_eq!(discover.personal, [5]);
+    assert_eq!(discover.added, [0, 1, 4, 5]);
+    assert_eq!(discover.mine, [0, 4, 5, 2]);
+    assert_eq!(discover.discover, [3]);
+    assert_eq!(show(Some("added"), None).found, [0, 1, 2, 4, 5]);
+    let filtered = show(None, Some(vec![0, 4]));
+    assert!(filtered.picks.is_empty());
+    assert_eq!(filtered.personal, [0]);
+    assert_eq!(filtered.submitted, [4]);
+    let actions = |at: usize| plugin_actions(all[at].clone(), true, false, false, false, false);
+    assert_eq!(actions(2).add, ShelfAction::None);
+    assert_eq!(actions(3).add, ShelfAction::Install);
+    assert_eq!(actions(4).remove, ShelfAction::Remove);
+    assert_eq!(actions(5).add, ShelfAction::AgreeDev);
+    assert_eq!(plugin_tabs(false, true, false, true, true, true, true), ["discover", "added", "updates"]);
+}
+
+#[test]
+fn consent_is_for_the_copy_shown_and_highlights_new_lines_only() {
+    let lines = || vec!["one".into(), "two".into()];
+    assert!(!plugin_consent(lines(), vec![], lines()).ask);
+    let changed = plugin_consent(lines(), vec!["three".into()], vec!["two".into()]);
+    assert!(changed.ask);
+    assert_eq!(changed.reaches, [0]);
+    assert_eq!(changed.adds, [0]);
+    assert!(!plugin_approval(true, false, None, None));
+    assert!(!plugin_approval(true, true, Some("a"), Some("b")));
+    assert!(plugin_approval(true, true, Some("a"), Some("a")));
+}
+
+#[test]
+fn a_manual_move_keeps_the_other_threads_in_place() {
+    let kept = "12:codes,40:,77:spam,nonsense,:x";
+    let parsed = plugin_filing(kept);
+    assert_eq!(parsed.len(), 3);
+    assert_eq!(parsed[1], PluginFiling { thread: 40, section: String::new() });
+    assert_eq!(plugin_file(kept, 40, Some("bills"), None), "12:codes,40:bills,77:spam");
+    assert_eq!(plugin_file(kept, 77, None, Some("spam")), "12:codes,40:,77:");
+    assert_eq!(plugin_file(kept, 40, Some("codes"), Some("codes")), "12:codes,77:spam");
+    assert_eq!(plugin_switches(7, true, vec![false, true, true], "1"), "7:c:011:1");
+    let own = ["z", "a"].map(|name| crate::running::Kept { name: name.into(), value: "on".into() });
+    assert_eq!(plugin_text_mark(vec![PluginTextChoices { id: "translate".into(), on: true, own: own.into() }]), "translate:1:a=on&z=on");
+}
