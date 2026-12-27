@@ -287,9 +287,13 @@ calls! {
         }
         /// The line for a person, including outside the list, from their chats in linking order.
         pub fn list_person(id: &str, members: Vec<PersonLine>, archived: Vec<bool>, page: Option<bool>) -> Option<PersonLine> {
-            let rows: Vec<_> = members.into_iter().zip(archived).map(|(it, away)| Row {
-                title: it.title, said: it.said, mine: it.mine, at: it.at, unread: it.unread, picture: it.picture,
-                pinned: it.pinned, muted: it.muted, archived: page.is_some() && away, ..Row::default()
+            let rows: Vec<_> = members.into_iter().zip(archived).map(|(it, away)| {
+                let phone = it.id.starts_with("text:");
+                Row {
+                    phone, mine: if phone { it.said.starts_with("You: ") } else { it.mine },
+                    title: it.title, said: it.said, at: it.at, unread: it.unread, picture: it.picture,
+                    pinned: it.pinned, muted: it.muted, archived: page.is_some() && away, ..Row::default()
+                }
             }).collect();
             let line = people::row_of(id, &rows.iter().collect::<Vec<_>>())?;
             if page.is_some_and(|away| away != line.archived) { return None; }

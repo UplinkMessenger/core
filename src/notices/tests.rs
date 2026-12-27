@@ -167,11 +167,28 @@ fn a_new_conversation_can_become_a_contact_during_the_check() {
 }
 
 #[test]
+fn a_review_that_remembered_an_older_chat_expires_immediately() {
+    use super::guard::*;
+    let review = |kept: &str, chats| {
+        let policy = GuardPolicy { groups: false, marks_strangers: false, contacts: vec![], non_personal: vec![], gone: vec![] };
+        guard_step("signal", kept, vec![], 10, GuardStep::Review, "", chats, policy, None)
+    };
+    let initial = review("", vec![]);
+    let changed = review(&initial.kept.unwrap(), vec![row(1, 5)]);
+    assert_eq!(changed.wake, Some(10));
+    assert!(changed.fetch.is_empty());
+    let unchanged = review(&changed.kept.unwrap(), vec![row(1, 5)]);
+    assert!(unchanged.kept.is_none());
+    assert!(unchanged.wake.is_none());
+}
+
+#[test]
 fn a_synchronous_list_holds_a_new_chat_before_asking_and_drops_late_answers() {
     use super::guard::*;
     let policy = GuardPolicy { groups: false, marks_strangers: false, contacts: vec![], non_personal: vec![], gone: vec![] };
     let old = guard_step("signal", "", vec![], 1, GuardStep::Review, "", vec![], policy.clone(), None);
     let new = guard_step("signal", &old.kept.unwrap(), vec![], 5, GuardStep::Review, "", vec![row(1, 4)], policy.clone(), None);
+    assert_eq!(new.wake, Some(5));
     assert_eq!(new.fetch, ["one"]);
     assert_eq!(new.pending.len(), 1);
     let held = new.kept.unwrap();

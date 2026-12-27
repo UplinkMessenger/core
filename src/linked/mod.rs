@@ -10,6 +10,8 @@ pub(crate) mod check;
 mod cookies;
 #[cfg(not(target_family = "wasm"))]
 mod database;
+pub(crate) mod directory;
+pub(crate) mod workspace_rules;
 mod doing;
 mod heard;
 #[cfg(test)]
@@ -17,6 +19,7 @@ mod joined;
 mod layout;
 mod links;
 pub mod lists;
+pub(crate) mod merged;
 mod message;
 #[cfg(test)]
 mod rules;
@@ -25,6 +28,7 @@ pub(crate) mod runs;
 pub mod shared;
 pub mod shelf;
 mod shown;
+mod snapshot;
 pub mod start;
 #[cfg(test)]
 mod tests;

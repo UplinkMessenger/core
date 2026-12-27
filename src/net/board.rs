@@ -219,7 +219,7 @@ impl NetWent {
 }
 
 /// A route that takes no more than this at a time carries envelopes with nothing added to them.
-const SMALL: usize = 512;
+pub(super) const SMALL: usize = 512;
 /// The route of the account's own relay.
 pub const RELAY: &str = "hub";
 
@@ -233,7 +233,7 @@ const AGAIN: i64 = 3_000;
 /// How long a call rings.
 const RINGS: i64 = 35_000;
 /// How many people's last routes are held.
-const USED_MOST: usize = 200;
+pub(super) const USED_MOST: usize = 200;
 /// How many answers may be on their way by routes that are not a link's.
 const ANSWERS_MOST: usize = 128;
 
@@ -526,8 +526,7 @@ impl Board {
     }
 
     fn sort(&mut self) {
-        let order = &self.order;
-        self.routes.sort_by_key(|it| order.iter().position(|id| *id == it.id).unwrap_or(order.len()));
+        self.routes.sort_by_key(|it| rank(&self.order, &it.id));
     }
 
     pub fn route(&self, id: &str) -> Option<&Route> {
@@ -594,6 +593,8 @@ impl Board {
         it.1.changed = true;
         if self.used.len() == USED_MOST {
             self.used.remove(0);
+            // The next view replaces the old one so every host also drops the evicted entry.
+            self.all_used = true;
         }
         self.used.push(it);
         &mut self.used.last_mut().expect("the one just added").1
@@ -644,6 +645,14 @@ impl Board {
     }
 }
 
+pub(super) fn rank(order: &[String], id: &str) -> usize {
+    order.iter().position(|it| it == id).unwrap_or(order.len())
+}
+
+pub(super) fn allows(id: &str, named: bool, metered: bool, paid: bool, only: Option<&[String]>) -> bool {
+    only.map_or(!named, |only| only.iter().any(|selected| selected == id)) && (paid || !metered)
+}
+
 impl Net {
     fn is_up(&self, route: &Route) -> bool {
         match route.own {
@@ -655,7 +664,7 @@ impl Net {
     /// The routes a letter may go by, as far as is known here.
     fn open_to(&self, letter: &Letter) -> impl Iterator<Item = &Route> {
         let board = &self.board;
-        let may = move |it: &&Route| letter.only.as_ref().map_or(!it.named, |only| only.contains(&it.id)) && (letter.metered || !it.metered);
+        let may = move |it: &&Route| allows(&it.id, it.named, it.metered, letter.metered, letter.only.as_deref());
         let theirs = move |it: &&Route| it.own.is_none() || letter.to == board.me;
         board.routes.iter().filter(may).filter(theirs).filter(|it| !board.off.contains(&it.id) && self.is_up(it))
     }

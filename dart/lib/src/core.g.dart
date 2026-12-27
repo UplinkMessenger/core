@@ -2,9 +2,35 @@
 // ignore_for_file: type=lint
 part of '../uplink_core.dart';
 
-const _contract = 0x004973b1;
+const _contract = 0xcdfb6279;
 
 enum AccessPrice { free, once, period }
+
+enum AccountChannel { want, follow, waitUp, probe, redial, waitAgain, send, receive, reset, answer, unanswered, unavailable }
+
+typedef AccountCleanup = ({
+  AccountClear act,
+  String name,
+  String value,
+  bool optional,
+});
+AccountCleanup _readAccountCleanup(In i) => (act: AccountClear.values[i.u8()], name: i.text(), value: i.text(), optional: i.flag());
+
+enum AccountClear { friends, mine, curl, leaveDrive, put, leaveGithub, leaveWork, leaveImages, exclude, clearChoice, clearSecret, imagesKey, githubKey, workKey, clearIfKept, waitDrive, prekeys, circleKeys, direct, relayHost, ledger, ledgerFiles, routes, waitFriends, legacyLedger }
+
+enum AccountExit { signOut, delete, removed }
+
+typedef AccountForget = ({
+  ToKeep? owner,
+  List<ToKeep> here,
+  String exclude,
+  List<String> lists,
+  List<String> before,
+  String recovery,
+  String mine,
+  String was,
+});
+AccountForget _readAccountForget(In i) => (owner: i.maybe(() => _readToKeep(i)), here: i.list(() => _readToKeep(i)), exclude: i.text(), lists: i.list(() => i.text()), before: i.list(() => i.text()), recovery: i.text(), mine: i.text(), was: i.text());
 
 /// How the account stands on this device, for something to be asked of the relay.
 typedef AccountHere = ({
@@ -36,6 +62,16 @@ void _putAccountHere(Out o, AccountHere v) {
   o.flag(v.numbers);
 }
 
+typedef AccountInstall = ({
+  String? address,
+  bool signedIn,
+  bool automatic,
+  int joined,
+  bool words,
+  bool unprotected,
+});
+AccountInstall _readAccountInstall(In i) => (address: i.maybe(() => i.text()), signedIn: i.flag(), automatic: i.flag(), joined: i.i64(), words: i.flag(), unprotected: i.flag());
+
 /// An account, and its key in base64.
 typedef AccountKey = ({
   String id,
@@ -58,6 +94,28 @@ typedef AccountOptions = ({
   bool eraseOnExit,
 });
 AccountOptions _readAccountOptions(In i) => (showAddress: i.flag(), showUsername: i.flag(), scan: i.flag(), delete: i.flag(), updateBackup: i.flag(), scope: i.text(), offersErase: i.flag(), eraseOnExit: i.flag());
+
+typedef AccountTimings = ({
+  int keeping,
+  int signOut,
+  int releasePush,
+  int network,
+  int hub,
+  int poll,
+  int connect,
+  int alive,
+  int answer,
+  int recovery,
+  int again,
+  int watch,
+  int watchFirst,
+  int list,
+  int settle,
+  int forget,
+  int most,
+  int approval,
+});
+AccountTimings _readAccountTimings(In i) => (keeping: i.i64(), signOut: i.i64(), releasePush: i.i64(), network: i.i64(), hub: i.i64(), poll: i.i64(), connect: i.i64(), alive: i.i64(), answer: i.i64(), recovery: i.i64(), again: i.i64(), watch: i.i64(), watchFirst: i.i64(), list: i.i64(), settle: i.i64(), forget: i.i64(), most: i.u32(), approval: i.i64());
 
 typedef AccountWords = ({
   String words,
@@ -135,10 +193,10 @@ typedef AddLink = ({
 AddLink _readAddLink(In i) => (username: i.text(), key: i.maybe(() => i.text()), relay: i.maybe(() => i.text()), referral: i.maybe(() => i.text()));
 
 typedef AgentBook = ({
-  List<String> agents,
+  List<AgentRecord> agents,
   List<String> revoked,
 });
-AgentBook _readAgentBook(In i) => (agents: i.list(() => i.text()), revoked: i.list(() => i.text()));
+AgentBook _readAgentBook(In i) => (agents: i.list(() => _readAgentRecord(i)), revoked: i.list(() => i.text()));
 
 typedef AgentCircle = ({
   String seed,
@@ -168,6 +226,55 @@ void _putAgentLine(Out o, AgentLine v) {
   o.text(v.by);
   o.i64(v.at);
   o.maybe(v.thread, (v) => o.text(v));
+}
+
+typedef AgentOriginal = ({
+  String id,
+  String text,
+  bool inside,
+});
+void _putAgentOriginal(Out o, AgentOriginal v) {
+  o.text(v.id);
+  o.text(v.text);
+  o.flag(v.inside);
+}
+
+typedef AgentPost = ({
+  AgentPostFault? fault,
+  List<String> keep,
+  String? quote,
+});
+AgentPost _readAgentPost(In i) => (fault: i.maybe(() => AgentPostFault.values[i.u8()]), keep: i.list(() => i.text()), quote: i.maybe(() => i.text()));
+
+enum AgentPostFault { replyUnknown, threadUnknown }
+
+typedef AgentRecord = ({
+  String id,
+  String metadata,
+  String paper,
+  int created,
+  bool revoked,
+  int? revokedAt,
+  int? used,
+});
+AgentRecord _readAgentRecord(In i) => (id: i.text(), metadata: i.text(), paper: i.text(), created: i.i64(), revoked: i.flag(), revokedAt: i.maybe(() => i.i64()), used: i.maybe(() => i.i64()));
+
+typedef AgentSummary = ({
+  String id,
+  bool revoked,
+});
+void _putAgentSummary(Out o, AgentSummary v) {
+  o.text(v.id);
+  o.flag(v.revoked);
+}
+
+typedef AgentTarget = ({
+  String space,
+  String circle,
+});
+void _putAgentTarget(Out o, AgentTarget v) {
+  o.text(v.space);
+  o.text(v.circle);
 }
 
 /// From when on the calendar of a place is how far ahead of UTC, in milliseconds. Summer time changes it.
@@ -307,6 +414,8 @@ typedef ArchiveAddition = ({
 });
 ArchiveAddition _readArchiveAddition(In i) => (keep: i.u32s(), hidden: i.u32(), reorder: i.flag());
 
+enum ArchiveFault { invalid, repeated }
+
 typedef ArchivePageEntry = ({
   int at,
   bool allow,
@@ -324,6 +433,11 @@ typedef AskerPaid = ({
   FirstMessage? paid,
 });
 AskerPaid _readAskerPaid(In i) => (asker: i.text(), id: i.text(), paid: i.maybe(() => _readFirstMessage(i)));
+void _putAskerPaid(Out o, AskerPaid v) {
+  o.text(v.asker);
+  o.text(v.id);
+  o.maybe(v.paid, (v) => _putFirstMessage(o, v));
+}
 
 enum Asks { written, again, later, together }
 
@@ -861,6 +975,16 @@ void _putBlockedPerson(Out o, BlockedPerson v) {
   o.text(v.name);
 }
 
+typedef BoardDefaults = ({
+  List<String> order,
+  int waiting,
+  int used,
+  int small,
+  int lines,
+  int recent,
+});
+BoardDefaults _readBoardDefaults(In i) => (order: i.list(() => i.text()), waiting: i.u32(), used: i.u32(), small: i.u32(), lines: i.u32(), recent: i.u32());
+
 /// What goes to an inbox.
 typedef Boxed = ({
   /// The key made for this box.
@@ -1036,6 +1160,112 @@ BrowserZoom _readBrowserZoom(In i) => (x: i.f64(), y: i.f64(), width: i.f64(), h
 
 /// How the bubble of a message comes.
 enum BubbleEffect { slam, loud, gentle, invisibleInk }
+
+typedef BuddyCard = ({
+  String username,
+  String id,
+  String key,
+  String name,
+  String bio,
+  String state,
+  int at,
+  String picture,
+  String status,
+  List<Kept> links,
+  String cosmetics,
+  String? home,
+  String check,
+  String banner,
+  List<Kept> own,
+  List<String> was,
+  String? wallet,
+  String pay,
+});
+BuddyCard _readBuddyCard(In i) => (username: i.text(), id: i.text(), key: i.text(), name: i.text(), bio: i.text(), state: i.text(), at: i.i64(), picture: i.text(), status: i.text(), links: i.list(() => _readKept(i)), cosmetics: i.text(), home: i.maybe(() => i.text()), check: i.text(), banner: i.text(), own: i.list(() => _readKept(i)), was: i.list(() => i.text()), wallet: i.maybe(() => i.text()), pay: i.text());
+void _putBuddyCard(Out o, BuddyCard v) {
+  o.text(v.username);
+  o.text(v.id);
+  o.text(v.key);
+  o.text(v.name);
+  o.text(v.bio);
+  o.text(v.state);
+  o.i64(v.at);
+  o.text(v.picture);
+  o.text(v.status);
+  o.list(v.links, (v) => _putKept(o, v));
+  o.text(v.cosmetics);
+  o.maybe(v.home, (v) => o.text(v));
+  o.text(v.check);
+  o.text(v.banner);
+  o.list(v.own, (v) => _putKept(o, v));
+  o.list(v.was, (v) => o.text(v));
+  o.maybe(v.wallet, (v) => o.text(v));
+  o.text(v.pay);
+}
+
+typedef BuddyHandover = ({
+  String? device,
+  String? buddies,
+  String gone,
+  bool whole,
+  String? have,
+});
+BuddyHandover _readBuddyHandover(In i) => (device: i.maybe(() => i.text()), buddies: i.maybe(() => i.text()), gone: i.text(), whole: i.flag(), have: i.maybe(() => i.text()));
+
+typedef BuddyIndex = ({
+  List<int> friends,
+  List<int> invited,
+  List<int> asked,
+  List<int> blocked,
+  List<int> contested,
+  List<int> shown,
+  List<int> rooms,
+  List<BuddyName> names,
+});
+BuddyIndex _readBuddyIndex(In i) => (friends: i.u32s(), invited: i.u32s(), asked: i.u32s(), blocked: i.u32s(), contested: i.u32s(), shown: i.u32s(), rooms: i.u32s(), names: i.list(() => _readBuddyName(i)));
+
+typedef BuddyIndexEntry = ({
+  String username,
+  String state,
+  int at,
+  bool beyond,
+});
+void _putBuddyIndexEntry(Out o, BuddyIndexEntry v) {
+  o.text(v.username);
+  o.text(v.state);
+  o.i64(v.at);
+  o.flag(v.beyond);
+}
+
+typedef BuddyName = ({
+  String username,
+  int? standing,
+  int? blocked,
+  int? address,
+  bool blockedAddress,
+});
+BuddyName _readBuddyName(In i) => (username: i.text(), standing: i.maybe(() => i.u32()), blocked: i.maybe(() => i.u32()), address: i.maybe(() => i.u32()), blockedAddress: i.flag());
+
+typedef BuddyOwner = ({
+  String? address,
+  String accountName,
+  Uint8List? mine,
+  String lists,
+  String username,
+  String name,
+  String bio,
+  String? id,
+});
+void _putBuddyOwner(Out o, BuddyOwner v) {
+  o.maybe(v.address, (v) => o.text(v));
+  o.text(v.accountName);
+  o.maybe(v.mine, (v) => o.bytes(v));
+  o.text(v.lists);
+  o.text(v.username);
+  o.text(v.name);
+  o.text(v.bio);
+  o.maybe(v.id, (v) => o.text(v));
+}
 
 typedef BuiltInPlugin = ({
   String id,
@@ -3937,6 +4167,12 @@ void _putDirectChat(Out o, DirectChat v) {
   o.maybe(v.chat, (v) => o.text(v));
 }
 
+typedef DirectChoice = ({
+  /// No existing conversation. Ask the service to open one.
+  String? chat,
+});
+DirectChoice _readDirectChoice(In i) => (chat: i.maybe(() => i.text()));
+
 typedef DirectLink = ({
   String account,
   String node,
@@ -4008,11 +4244,24 @@ void _putDirectoryPerson(Out o, DirectoryPerson v) {
   o.text(v.username);
 }
 
+typedef DirectoryQuery = ({
+  String op,
+  String args,
+  String? team,
+});
+DirectoryQuery _readDirectoryQuery(In i) => (op: i.text(), args: i.text(), team: i.maybe(() => i.text()));
+
 typedef DirectoryRows = ({
   List<int> peers,
   List<int> friends,
 });
 DirectoryRows _readDirectoryRows(In i) => (peers: i.u32s(), friends: i.u32s());
+
+typedef DirectoryShare = ({
+  int index,
+  int of,
+});
+DirectoryShare _readDirectoryShare(In i) => (index: i.u32(), of: i.u32());
 
 typedef DownloadJob = ({
   DownloadStep step,
@@ -4396,6 +4645,12 @@ void _putEntryAsk(Out o, EntryAsk v) {
   o.maybe(v.until, (v) => o.i64(v));
 }
 
+typedef EntryDecision = ({
+  EntryWaiting waiting,
+  bool? answer,
+});
+EntryDecision _readEntryDecision(In i) => (waiting: _readEntryWaiting(i), answer: i.maybe(() => i.flag()));
+
 typedef EntryDevice = ({
   String by,
   String name,
@@ -4438,6 +4693,13 @@ typedef EntryStep = ({
 });
 EntryStep _readEntryStep(In i) => (act: EntryAct.values[i.u8()], name: i.text(), value: i.text(), key: i.maybe(() => i.text()), sealed: i.maybe(() => i.text()), number: i.maybe(() => i.i64()), yes: i.flag());
 
+typedef EntryUpdate = ({
+  EntryWaiting waiting,
+  bool changed,
+  String? answered,
+});
+EntryUpdate _readEntryUpdate(In i) => (waiting: _readEntryWaiting(i), changed: i.flag(), answered: i.maybe(() => i.text()));
+
 typedef EntryWaiting = ({
   List<EntryAsk> asks,
   List<EntryAnswer> answered,
@@ -4447,6 +4709,15 @@ void _putEntryWaiting(Out o, EntryWaiting v) {
   o.list(v.asks, (v) => _putEntryAsk(o, v));
   o.list(v.answered, (v) => _putEntryAnswer(o, v));
 }
+
+enum ExitAction { leaveList, requireWords, releaseName, deleteAccount, stopAll, forgetAccount, renewIdentity, forgetProfile, clearKeys, wipeProfile, wipeStore, restart }
+
+typedef ExitPlan = ({
+  List<ExitAction> actions,
+  String? note,
+  int? wait,
+});
+ExitPlan _readExitPlan(In i) => (actions: i.list(() => ExitAction.values[i.u8()]), note: i.maybe(() => i.text()), wait: i.maybe(() => i.i64()));
 
 /// The exits that are open on the device. Ports and passwords stay there.
 typedef Exits = ({
@@ -5083,6 +5354,20 @@ typedef FirstMessage = ({
   int until,
 });
 FirstMessage _readFirstMessage(In i) => (id: i.text(), from: i.text(), to: i.text(), count: i.i64(), state: i.text(), until: i.i64());
+void _putFirstMessage(Out o, FirstMessage v) {
+  o.text(v.id);
+  o.text(v.from);
+  o.text(v.to);
+  o.i64(v.count);
+  o.text(v.state);
+  o.i64(v.until);
+}
+
+typedef FirstMessageCheck = ({
+  FirstMessage? paid,
+  bool ask,
+});
+FirstMessageCheck _readFirstMessageCheck(In i) => (paid: i.maybe(() => _readFirstMessage(i)), ask: i.flag());
 
 typedef FirstOpening = ({
   bool open,
@@ -5481,11 +5766,13 @@ FriendAddress _readFriendAddress(In i) => (id: i.text(), address: i.text(), chai
 /// Who changed in the list of friends. All of them are said once, `whole`, and then only those.
 typedef FriendList = ({
   bool whole,
+  /// A changed list that needs to reach the phone's key store.
+  bool save,
   List<FriendRow> friends,
   /// Who is to be taken out of it before those are put in.
   List<String> gone,
 });
-FriendList _readFriendList(In i) => (whole: i.flag(), friends: i.list(() => _readFriendRow(i)), gone: i.list(() => i.text()));
+FriendList _readFriendList(In i) => (whole: i.flag(), save: i.flag(), friends: i.list(() => _readFriendRow(i)), gone: i.list(() => i.text()));
 
 /// What happened between this account and someone, for the app to sound, count or pay for.
 enum FriendNews { asked, askedAgain, asks, saidYes, accepted, blocked, plays }
@@ -5546,6 +5833,17 @@ void _putFriendRecords(Out o, FriendRecords v) {
   o.list(v.all, (v) => _putFriendRecord(o, v));
   o.list(v.listed, (v) => o.text(v));
   o.list(v.blocked, (v) => o.text(v));
+}
+
+typedef FriendRoute = ({
+  bool up,
+  bool metered,
+  bool? linked,
+});
+void _putFriendRoute(Out o, FriendRoute v) {
+  o.flag(v.up);
+  o.flag(v.metered);
+  o.maybe(v.linked, (v) => o.flag(v));
 }
 
 /// Someone in the list of friends.
@@ -6294,6 +6592,23 @@ void _putHelperFilePin(Out o, HelperFilePin v) {
   o.i64(v.bytes);
 }
 
+/// Continuation for a host that owns a helper process and its timer.
+typedef HelperProgress = ({
+  int run,
+  int ends,
+  int? up,
+  bool troubled,
+  int? waitMs,
+});
+HelperProgress _readHelperProgress(In i) => (run: i.u32(), ends: i.u32(), up: i.maybe(() => i.i64()), troubled: i.flag(), waitMs: i.maybe(() => i.i64()));
+void _putHelperProgress(Out o, HelperProgress v) {
+  o.u32(v.run);
+  o.u32(v.ends);
+  o.maybe(v.up, (v) => o.i64(v));
+  o.flag(v.troubled);
+  o.maybe(v.waitMs, (v) => o.i64(v));
+}
+
 typedef HelperRetry = ({
   int ends,
   bool troubled,
@@ -6314,6 +6629,14 @@ typedef HelperStep = ({
 HelperStep _readHelperStep(In i) => (name: i.text(), task: HelperTask.values[i.u8()], place: i.text(), bytes: i.i64());
 
 enum HelperTask { fetch, checkPart, check, place, dropPart, drop, dropOthers, clear }
+
+typedef HelperTiming = ({
+  int inputMs,
+  int exitMs,
+});
+HelperTiming _readHelperTiming(In i) => (inputMs: i.i64(), exitMs: i.i64());
+
+enum HelperTransition { asked, done, up, ended }
 
 /// File operations, in order, and the outcome once they are done.
 typedef HelperWork = ({
@@ -7102,6 +7425,20 @@ typedef IntroRow = ({
   String peer,
 });
 IntroRow _readIntroRow(In i) => (id: i.text(), at: i.i64(), role: IntroRole.values[i.u8()], question: i.text(), friend: i.text(), friendName: i.text(), note: i.text(), candidateName: i.text(), approved: i.flag(), connected: i.flag(), username: i.text(), peer: i.text());
+void _putIntroRow(Out o, IntroRow v) {
+  o.text(v.id);
+  o.i64(v.at);
+  o.u8(v.role.index);
+  o.text(v.question);
+  o.text(v.friend);
+  o.text(v.friendName);
+  o.text(v.note);
+  o.text(v.candidateName);
+  o.flag(v.approved);
+  o.flag(v.connected);
+  o.text(v.username);
+  o.text(v.peer);
+}
 
 typedef IntroductionLimits = ({
   int lifetime,
@@ -7383,6 +7720,13 @@ typedef LedgerWrong = ({
 });
 LedgerWrong _readLedgerWrong(In i) => (kind: i.text(), at: i.i64(), friend: i.text());
 
+typedef LeftOnDevice = ({
+  String kept,
+  String said,
+  bool write,
+});
+LeftOnDevice _readLeftOnDevice(In i) => (kept: i.text(), said: i.text(), write: i.flag());
+
 typedef LinkAbout = ({
   /// One that no link had before.
   int link,
@@ -7545,6 +7889,15 @@ typedef LinkVisit = ({
   String browser,
 });
 LinkVisit _readLinkVisit(In i) => (at: i.i64(), name: i.text(), email: i.text(), file: i.maybe(() => i.i64()), browser: i.text());
+
+/// Invalidate old permissions before showing the list, then drop the subscriptions that no longer belong.
+typedef LinkedAccess = ({
+  int changes,
+  List<String> teams,
+  List<String> gaps,
+  List<String> chats,
+});
+LinkedAccess _readLinkedAccess(In i) => (changes: i.u32(), teams: i.list(() => i.text()), gaps: i.list(() => i.text()), chats: i.list(() => i.text()));
 
 enum LinkedAdapter { telegram, bluesky, mastodon, signal, whatsApp, matrix, teams, googleChat, messenger, instagram, discord, twitter, slack }
 
@@ -7767,6 +8120,13 @@ void _putLinkedClient(Out o, LinkedClient v) {
 /// How a code reaches the person.
 enum LinkedCodeWay { app, text, call, fragment, other }
 
+typedef LinkedDownload = ({
+  bool found,
+  bool discard,
+  bool partial,
+});
+LinkedDownload _readLinkedDownload(In i) => (found: i.flag(), discard: i.flag(), partial: i.flag());
+
 /// What became of something the person asked for.
 typedef LinkedEnd = ({
   /// What was given as it was asked for.
@@ -7829,6 +8189,7 @@ typedef LinkedFile = ({
   /// Spoken into the app.
   bool voice,
 });
+LinkedFile _readLinkedFile(In i) => (path: i.text(), kept: i.text(), name: i.text(), voice: i.flag());
 void _putLinkedFile(Out o, LinkedFile v) {
   o.text(v.path);
   o.text(v.kept);
@@ -7922,6 +8283,28 @@ typedef LinkedLines = ({
 });
 LinkedLines _readLinkedLines(In i) => (chat: i.text(), before: i.u32(), after: i.u32(), messages: i.list(() => _readLinkedMessage(i)));
 
+typedef LinkedListName = ({
+  String id,
+  String name,
+  bool contact,
+});
+void _putLinkedListName(Out o, LinkedListName v) {
+  o.text(v.id);
+  o.text(v.name);
+  o.flag(v.contact);
+}
+
+typedef LinkedListRow = ({
+  int at,
+  bool off,
+  bool archived,
+});
+void _putLinkedListRow(Out o, LinkedListRow v) {
+  o.i64(v.at);
+  o.flag(v.off);
+  o.flag(v.archived);
+}
+
 /// The channels of a workspace as they were last listed. `whole`: with those the account isn't in.
 typedef LinkedListing = ({
   String workspace,
@@ -7929,6 +8312,16 @@ typedef LinkedListing = ({
   List<LinkedChannel> channels,
 });
 LinkedListing _readLinkedListing(In i) => (workspace: i.text(), whole: i.flag(), channels: i.list(() => _readLinkedChannel(i)));
+
+typedef LinkedLogin = ({
+  LinkedLoginIssue? issue,
+  List<String> missing,
+  String code,
+  bool keepOpen,
+});
+LinkedLogin _readLinkedLogin(In i) => (issue: i.maybe(() => LinkedLoginIssue.values[i.u8()]), missing: i.list(() => i.text()), code: i.text(), keepOpen: i.flag());
+
+enum LinkedLoginIssue { passcode, empty, missing }
 
 typedef LinkedMedia = ({
   MediaKind kind,
@@ -8055,6 +8448,7 @@ void _putLinkedMessage(Out o, LinkedMessage v) {
 
 /// What changed of an account. The first time it is all there is.
 typedef LinkedNews = ({
+  LinkedRefresh refresh,
   bool whole,
   LinkedStanding standing,
   /// Its handle with an `@`, or else a name.
@@ -8089,7 +8483,7 @@ typedef LinkedNews = ({
   List<LinkedSeen> seen,
   List<LinkedLines> lines,
 });
-LinkedNews _readLinkedNews(In i) => (whole: i.flag(), standing: LinkedStanding.values[i.u8()], name: i.maybe(() => i.text()), trouble: i.maybe(() => i.text()), why: i.maybe(() => LinkedTrouble.values[i.u8()]), leaving: i.flag(), signing: i.maybe(() => _readLinkedSigning(i)), stage: _readLinkedStage(i), me: i.maybe(() => i.text()), own: i.flag(), knowsMentions: i.flag(), knowsThreads: i.flag(), rows: i.list(() => _readLinkedRow(i)), gone: i.list(() => i.text()), workspaces: i.maybe(() => i.list(() => _readLinkedWorkspace(i))), lost: i.maybe(() => i.list(() => i.text())), listings: i.maybe(() => i.list(() => _readLinkedListing(i))), people: i.list(() => _readLinkedFace(i)), presence: i.list(() => _readLinkedPresence(i)), seen: i.list(() => _readLinkedSeen(i)), lines: i.list(() => _readLinkedLines(i)));
+LinkedNews _readLinkedNews(In i) => (refresh: _readLinkedRefresh(i), whole: i.flag(), standing: LinkedStanding.values[i.u8()], name: i.maybe(() => i.text()), trouble: i.maybe(() => i.text()), why: i.maybe(() => LinkedTrouble.values[i.u8()]), leaving: i.flag(), signing: i.maybe(() => _readLinkedSigning(i)), stage: _readLinkedStage(i), me: i.maybe(() => i.text()), own: i.flag(), knowsMentions: i.flag(), knowsThreads: i.flag(), rows: i.list(() => _readLinkedRow(i)), gone: i.list(() => i.text()), workspaces: i.maybe(() => i.list(() => _readLinkedWorkspace(i))), lost: i.maybe(() => i.list(() => i.text())), listings: i.maybe(() => i.list(() => _readLinkedListing(i))), people: i.list(() => _readLinkedFace(i)), presence: i.list(() => _readLinkedPresence(i)), seen: i.list(() => _readLinkedSeen(i)), lines: i.list(() => _readLinkedLines(i)));
 
 /// The choices and features of an account helper.
 typedef LinkedOffer = ({
@@ -8116,6 +8510,12 @@ void _putLinkedPage(Out o, LinkedPage v) {
   o.text(v.url);
   o.text(v.text);
 }
+
+typedef LinkedPageLogin = ({
+  String? token,
+  String? passcode,
+});
+LinkedPageLogin _readLinkedPageLogin(In i) => (token: i.maybe(() => i.text()), passcode: i.maybe(() => i.text()));
 
 /// Someone in a workspace.
 typedef LinkedPerson = ({
@@ -8198,6 +8598,16 @@ void _putLinkedReaction(Out o, LinkedReaction v) {
 
 /// How much of a chat the person has read.
 enum LinkedReading { chat, line, whole }
+
+/// The scope of one redraw. While the initial list arrives, redraws are grouped.
+typedef LinkedRefresh = ({
+  int? after,
+  String? only,
+  bool all,
+  List<String> typingOnly,
+  LinkedAccess access,
+});
+LinkedRefresh _readLinkedRefresh(In i) => (after: i.maybe(() => i.u32()), only: i.maybe(() => i.text()), all: i.flag(), typingOnly: i.list(() => i.text()), access: _readLinkedAccess(i));
 
 /// Why something a person asked for was not done.
 enum LinkedRefusal { told, away, chatGone, messageGone, unknown, unfit, already, unsure, late }
@@ -8306,6 +8716,14 @@ typedef LinkedSwitch = ({
 });
 LinkedSwitch _readLinkedSwitch(In i) => (key: i.text(), on: i.text(), offKey: i.text(), hand: i.text());
 
+typedef LinkedTransfer = ({
+  LinkedFile file,
+  LinkedWords words,
+  bool copy,
+  bool last,
+});
+LinkedTransfer _readLinkedTransfer(In i) => (file: _readLinkedFile(i), words: _readLinkedWords(i), copy: i.flag(), last: i.flag());
+
 /// Why an account is not signed in, or not as it should be. Its helper may have words of its own for it.
 enum LinkedTrouble { stillOut, refused, ranOut, noNumber, removed, held, wait, wrongCode, wrongPassword, barred, wrongApp, unready }
 
@@ -8322,6 +8740,7 @@ typedef LinkedWords = ({
   /// Whether an answer in a thread is said in the channel too, on Slack.
   bool broadcast,
 });
+LinkedWords _readLinkedWords(In i) => (text: i.text(), target: i.maybe(() => i.text()), thread: i.maybe(() => i.text()), mentions: i.list(() => _readLinkedMention(i)), notify: i.flag(), broadcast: i.flag());
 void _putLinkedWords(Out o, LinkedWords v) {
   o.text(v.text);
   o.maybe(v.target, (v) => o.text(v));
@@ -8349,6 +8768,13 @@ typedef LinkedWorkspace = ({
   int? mutedUntil,
 });
 LinkedWorkspace _readLinkedWorkspace(In i) => (id: i.text(), name: i.text(), domain: i.text(), url: i.text(), icon: i.maybe(() => i.text()), me: i.text(), myName: i.text(), connected: i.flag(), muted: i.flag(), mutedUntil: i.maybe(() => i.i64()));
+
+typedef LinkedWorkspaceQueries = ({
+  bool roles,
+  bool threads,
+  bool voice,
+});
+LinkedWorkspaceQueries _readLinkedWorkspaceQueries(In i) => (roles: i.flag(), threads: i.flag(), voice: i.flag());
 
 typedef ListBadge = ({
   String tab,
@@ -9815,6 +10241,117 @@ void _putMenuContext(Out o, MenuContext v) {
   o.flag(v.forward);
 }
 
+enum MergedAction { load, older, read, archive, unarchive, pin, unpin, delete }
+
+typedef MergedAddress = ({
+  String? network,
+  String chat,
+  String via,
+  bool card,
+});
+MergedAddress _readMergedAddress(In i) => (network: i.maybe(() => i.text()), chat: i.text(), via: i.text(), card: i.flag());
+
+enum MergedCaption { none, send, refuse }
+
+typedef MergedEntry = ({
+  int source,
+  int index,
+  String id,
+  String? local,
+  String? reply,
+  String via,
+});
+MergedEntry _readMergedEntry(In i) => (source: i.u32(), index: i.u32(), id: i.text(), local: i.maybe(() => i.text()), reply: i.maybe(() => i.text()), via: i.text());
+
+typedef MergedKey = ({
+  String address,
+  String id,
+});
+MergedKey _readMergedKey(In i) => (address: i.text(), id: i.text());
+
+typedef MergedLine = ({
+  int at,
+  String id,
+  String? local,
+  String? reply,
+  String? via,
+});
+void _putMergedLine(Out o, MergedLine v) {
+  o.i64(v.at);
+  o.text(v.id);
+  o.maybe(v.local, (v) => o.text(v));
+  o.maybe(v.reply, (v) => o.text(v));
+  o.maybe(v.via, (v) => o.text(v));
+}
+
+typedef MergedMember = ({
+  bool phone,
+  bool unread,
+  bool pinned,
+  bool archived,
+});
+void _putMergedMember(Out o, MergedMember v) {
+  o.flag(v.phone);
+  o.flag(v.unread);
+  o.flag(v.pinned);
+  o.flag(v.archived);
+}
+
+/// Differences against the phone conversation held by the list. No message contents cross the boundary.
+typedef MergedPhone = ({
+  int people,
+  bool group,
+  bool linked,
+  bool previous,
+  bool dateChanged,
+  bool wordsChanged,
+  bool unreadChanged,
+  bool archiveChanged,
+});
+void _putMergedPhone(Out o, MergedPhone v) {
+  o.u32(v.people);
+  o.flag(v.group);
+  o.flag(v.linked);
+  o.flag(v.previous);
+  o.flag(v.dateChanged);
+  o.flag(v.wordsChanged);
+  o.flag(v.unreadChanged);
+  o.flag(v.archiveChanged);
+}
+
+typedef MergedPhones = ({
+  List<int> keep,
+  bool changed,
+});
+MergedPhones _readMergedPhones(In i) => (keep: i.u32s(), changed: i.flag());
+
+typedef MergedPresence = ({
+  bool online,
+  int? seen,
+});
+void _putMergedPresence(Out o, MergedPresence v) {
+  o.flag(v.online);
+  o.maybe(v.seen, (v) => o.i64(v));
+}
+
+typedef MergedSource = ({
+  String address,
+  bool friend,
+  List<MergedLine> messages,
+});
+void _putMergedSource(Out o, MergedSource v) {
+  o.text(v.address);
+  o.flag(v.friend);
+  o.list(v.messages, (v) => _putMergedLine(o, v));
+}
+
+typedef MergedText = ({
+  String id,
+  String? via,
+  String state,
+});
+MergedText _readMergedText(In i) => (id: i.text(), via: i.maybe(() => i.text()), state: i.text());
+
 enum MessageAction { react, reply, thread, edit, editAndRetry, copy, tip, original, retry, play, tools, snooze, follow, pin, translate, report, delete, deleteEveryone, deleteMine }
 
 /// Facts of a single message, including what its network supports and which tools are installed.
@@ -10234,6 +10771,12 @@ void _putMoneyLine(Out o, MoneyLine v) {
 
 /// Why something about money didn't happen, or not as it was to. `said` beside it is empty where nothing else is told.
 enum MoneyNo { silent, refused, stardust, declined, unsure, tooMuch, noFee, noAmount, notAnAmount, notAnAddress, ownAddress, theContract, notItsCoin, busy, noWallet, noAccount, reconnect, noAnswer, ended, turnedAway, unwritten, underway, owned, changed }
+
+typedef MoneyRead = ({
+  int most,
+  int ms,
+});
+MoneyRead _readMoneyRead(In i) => (most: i.u32(), ms: i.u32());
 
 /// The relay that keeps an account's Stardust, and whom it knows the account by.
 typedef MoneyRelay = ({
@@ -10716,6 +11259,16 @@ void _putNetworkHere(Out o, NetworkHere v) {
   o.maybe(v.held, (v) => o.text(v));
 }
 
+typedef NetworkHub = ({
+  Kept choice,
+  String dialled,
+  String? address,
+  bool clearHelpers,
+});
+NetworkHub _readNetworkHub(In i) => (choice: _readKept(i), dialled: i.text(), address: i.maybe(() => i.text()), clearHelpers: i.flag());
+
+enum NetworkLoad { keys, direct }
+
 /// Whether a network is switched off on this device.
 enum NetworkOff { no, settled, byHand }
 
@@ -11164,6 +11717,26 @@ void _putNumberPeer(Out o, NumberPeer v) {
   o.text(v.state);
   o.text(v.friend);
 }
+
+typedef OfficeLetter = ({
+  String text,
+  int ms,
+});
+OfficeLetter _readOfficeLetter(In i) => (text: i.text(), ms: i.u32());
+
+typedef OfficePlan = ({
+  String key,
+  int version,
+  bool available,
+  String? folder,
+  List<String> reactions,
+  int hangMs,
+  bool google,
+  bool directory,
+});
+OfficePlan _readOfficePlan(In i) => (key: i.text(), version: i.u32(), available: i.flag(), folder: i.maybe(() => i.text()), reactions: i.list(() => i.text()), hangMs: i.u32(), google: i.flag(), directory: i.flag());
+
+enum OfficeTarget { existing, directory, refused }
 
 /// One of Uplink's own relays, as a face shows it. The first is the one that keeps the rooms, the files and the names of
 /// them all.
@@ -12019,6 +12592,13 @@ typedef PairWriteFile = ({
 });
 PairWriteFile _readPairWriteFile(In i) => (text: i.text(), slots: _readPairSlots(i), key: i.maybe(() => i.text()), link: i.maybe(() => i.text()));
 
+typedef PairedIntroductions = ({
+  String owner,
+  String mine,
+  List<IntroRow> items,
+});
+PairedIntroductions _readPairedIntroductions(In i) => (owner: i.text(), mine: i.text(), items: i.list(() => _readIntroRow(i)));
+
 typedef PaletteAnswerPlan = ({
   bool newest,
   bool keep,
@@ -12120,6 +12700,54 @@ typedef ParcelLink = ({
   String url,
 });
 ParcelLink _readParcelLink(In i) => (carrier: i.text(), url: i.text());
+
+typedef PartCandidate = ({
+  String key,
+  String value,
+  bool valid,
+  String own,
+  bool ownValid,
+});
+void _putPartCandidate(Out o, PartCandidate v) {
+  o.text(v.key);
+  o.text(v.value);
+  o.flag(v.valid);
+  o.text(v.own);
+  o.flag(v.ownValid);
+}
+
+typedef PartSnapshot = ({
+  String lines,
+  bool damaged,
+});
+PartSnapshot _readPartSnapshot(In i) => (lines: i.text(), damaged: i.flag());
+
+typedef PartStore = ({
+  List<String> keys,
+  List<String> prefixes,
+  List<String>? covers,
+  List<String> quiet,
+  bool ready,
+});
+PartStore _readPartStore(In i) => (keys: i.list(() => i.text()), prefixes: i.list(() => i.text()), covers: i.maybe(() => i.list(() => i.text())), quiet: i.list(() => i.text()), ready: i.flag());
+
+typedef PartWrite = ({
+  String key,
+  String value,
+  String? workspace,
+  String network,
+  bool on,
+  bool active,
+});
+PartWrite _readPartWrite(In i) => (key: i.text(), value: i.text(), workspace: i.maybe(() => i.text()), network: i.text(), on: i.flag(), active: i.flag());
+void _putPartWrite(Out o, PartWrite v) {
+  o.text(v.key);
+  o.text(v.value);
+  o.maybe(v.workspace, (v) => o.text(v));
+  o.text(v.network);
+  o.flag(v.on);
+  o.flag(v.active);
+}
 
 /// What someone put in to post with, from one wallet.
 typedef PassAccount = ({
@@ -12438,6 +13066,17 @@ enum PaymentStands { unknown, awaited, there, confirmed, failed, unmatched, miss
 
 enum PeekAction { reset, wait, settle, fetch }
 
+typedef PeerBatch = ({
+  List<String> contact,
+});
+PeerBatch _readPeerBatch(In i) => (contact: i.list(() => i.text()));
+
+typedef PeerLoad = ({
+  List<PeerBatch> batches,
+  List<int> rows,
+});
+PeerLoad _readPeerLoad(In i) => (batches: i.list(() => _readPeerBatch(i)), rows: i.u32s());
+
 enum PeerStep { direct, relay, offer, answer, take, candidate, close }
 
 typedef PendingSpaceLink = ({
@@ -12483,6 +13122,7 @@ typedef PersonPresence = ({
   bool away,
   int? seen,
 });
+PersonPresence _readPersonPresence(In i) => (online: i.flag(), busy: i.flag(), away: i.flag(), seen: i.maybe(() => i.i64()));
 void _putPersonPresence(Out o, PersonPresence v) {
   o.flag(v.online);
   o.flag(v.busy);
@@ -13447,6 +14087,13 @@ typedef ProfileWork = ({
 });
 ProfileWork _readProfileWork(In i) => (ms: i.i64(), load: i.flag(), observed: i.flag(), switched: i.flag(), trial: i.flag());
 
+typedef ProfileWrites = ({
+  List<ToKeep> first,
+  List<ToKeep> after,
+  String friends,
+});
+ProfileWrites _readProfileWrites(In i) => (first: i.list(() => _readToKeep(i)), after: i.list(() => _readToKeep(i)), friends: i.text());
+
 /// A chat, or a message of one, that is put away or back, by its key: `text:` and the thread, or `space:` and the room, and
 /// for a message `#` and its id behind that.
 typedef PutAway = ({
@@ -14386,11 +15033,25 @@ typedef RecoveredList = ({
 });
 RecoveredList _readRecoveredList(In i) => (live: i.text(), dead: i.text());
 
+enum RecoveryAction { tellFriends, tellCircles, forgetComputers, copyDrive }
+
 typedef RecoveryCopied = ({
   String kept,
   bool done,
 });
 RecoveryCopied _readRecoveryCopied(In i) => (kept: i.text(), done: i.flag());
+
+/// The host sees only the data needed for the remaining effects, never the recovery record as a map.
+typedef RecoveryDelivery = ({
+  MoveIs statement,
+  String identity,
+  List<RecoveryAction> actions,
+  List<String> friends,
+  List<String> circles,
+  bool computers,
+  String drive,
+});
+RecoveryDelivery _readRecoveryDelivery(In i) => (statement: _readMoveIs(i), identity: i.text(), actions: i.list(() => RecoveryAction.values[i.u8()]), friends: i.list(() => i.text()), circles: i.list(() => i.text()), computers: i.flag(), drive: i.text());
 
 typedef RecoveryDrive = ({
   List<RecoveryFile> files,
@@ -14421,6 +15082,12 @@ typedef RecoveryFiles = ({
 });
 RecoveryFiles _readRecoveryFiles(In i) => (folders: i.list(() => i.text()), copy: i.list(() => i.text()), delete: i.list(() => i.text()));
 
+typedef RecoveryFolder = ({
+  String name,
+  String? parent,
+});
+RecoveryFolder _readRecoveryFolder(In i) => (name: i.text(), parent: i.maybe(() => i.text()));
+
 typedef RecoveryHere = ({
   String address,
   String device,
@@ -14431,6 +15098,27 @@ void _putRecoveryHere(Out o, RecoveryHere v) {
   o.text(v.device);
   o.text(v.id);
 }
+
+enum RecoverySave { keep, clear, done }
+
+typedef RecoveryStatus = ({
+  String? previous,
+  int at,
+  bool done,
+  bool switched,
+  String? relay,
+  bool contested,
+  int friendsTold,
+  int? friendsOf,
+  int circlesTold,
+  int? circlesOf,
+  bool computers,
+  int filesCopied,
+  int? filesOf,
+  bool driveDone,
+  String? problem,
+});
+RecoveryStatus _readRecoveryStatus(In i) => (previous: i.maybe(() => i.text()), at: i.i64(), done: i.flag(), switched: i.flag(), relay: i.maybe(() => i.text()), contested: i.flag(), friendsTold: i.i64(), friendsOf: i.maybe(() => i.i64()), circlesTold: i.i64(), circlesOf: i.maybe(() => i.i64()), computers: i.flag(), filesCopied: i.i64(), filesOf: i.maybe(() => i.i64()), driveDone: i.flag(), problem: i.maybe(() => i.text()));
 
 typedef RecoveryTold = ({
   List<String> names,
@@ -14467,6 +15155,33 @@ typedef RelayAt = ({
 });
 RelayAt _readRelayAt(In i) => (city: i.text(), lat: i.f64(), lon: i.f64());
 
+enum RelayChoiceStep { invalid, keep, home, ask, check, failed, decide, confirm, declined, needsPass, move }
+
+typedef RelayChoiceStepNow = ({
+  RelayChoiceStep step,
+  String url,
+  String? pass,
+});
+RelayChoiceStepNow _readRelayChoiceStepNow(In i) => (step: RelayChoiceStep.values[i.u8()], url: i.text(), pass: i.maybe(() => i.text()));
+
+typedef RelayCost = ({
+  int index,
+  int cost,
+});
+void _putRelayCost(Out o, RelayCost v) {
+  o.i64(v.index);
+  o.i64(v.cost);
+}
+
+typedef RelayDecision = ({
+  bool yes,
+  String? pass,
+});
+void _putRelayDecision(Out o, RelayDecision v) {
+  o.flag(v.yes);
+  o.maybe(v.pass, (v) => o.text(v));
+}
+
 typedef RelayFiles = ({
   int seq,
   int used,
@@ -14490,6 +15205,12 @@ void _putRelayFiles(Out o, RelayFiles v) {
   o.flag(v.cas);
   o.list(v.parts, (v) => _putRelayPart(o, v));
 }
+
+typedef RelayHttpTarget = ({
+  String scheme,
+  String path,
+});
+RelayHttpTarget _readRelayHttpTarget(In i) => (scheme: i.text(), path: i.text());
 
 /// The relay in use, by the address it was dialled at and what it says of itself.
 typedef RelayInUse = ({
@@ -14612,6 +15333,45 @@ typedef RelayRecord = ({
   List<LedgerWrong> wrong,
 });
 RelayRecord _readRelayRecord(In i) => (url: i.text(), checked: i.i64(), devices: i.u32(), matched: i.i64(), madeUp: i.i64(), restarts: i.i64(), wrong: i.list(() => _readLedgerWrong(i)));
+
+typedef RelayRoad = ({
+  String a,
+  String b,
+  bool up,
+  int? ms,
+});
+RelayRoad _readRelayRoad(In i) => (a: i.text(), b: i.text(), up: i.flag(), ms: i.maybe(() => i.i64()));
+void _putRelayRoad(Out o, RelayRoad v) {
+  o.text(v.a);
+  o.text(v.b);
+  o.flag(v.up);
+  o.maybe(v.ms, (v) => o.i64(v));
+}
+
+typedef RelaySample = ({
+  int ms,
+  int status,
+});
+void _putRelaySample(Out o, RelaySample v) {
+  o.i64(v.ms);
+  o.i64(v.status);
+}
+
+enum RelaySampleAction { read, refine, finish }
+
+typedef RelaySampleNext = ({
+  RelaySampleAction action,
+  int ms,
+  int? body,
+});
+RelaySampleNext _readRelaySampleNext(In i) => (action: RelaySampleAction.values[i.u8()], ms: i.i64(), body: i.maybe(() => i.u32()));
+
+typedef RelaySampling = ({
+  int count,
+  bool refine,
+  int chooseAfter,
+});
+RelaySampling _readRelaySampling(In i) => (count: i.i64(), refine: i.flag(), chooseAfter: i.i64());
 
 /// How a relay stands, as it was last asked.
 typedef RelayStands = ({
@@ -15501,6 +16261,39 @@ typedef RosterAsk = ({
 });
 RosterAsk _readRosterAsk(In i) => (op: i.text(), team: i.maybe(() => i.text()), teams: i.list(() => i.text()), wait: i.maybe(() => i.u32()));
 
+typedef RosterBook = ({
+  LinkedService network,
+  String? me,
+  List<RosterTeam> teams,
+  List<DirectChat> chats,
+  List<String> hidden,
+});
+void _putRosterBook(Out o, RosterBook v) {
+  o.u8(v.network.index);
+  o.maybe(v.me, (v) => o.text(v));
+  o.list(v.teams, (v) => _putRosterTeam(o, v));
+  o.list(v.chats, (v) => _putDirectChat(o, v));
+  o.list(v.hidden, (v) => o.text(v));
+}
+
+typedef RosterContact = ({
+  String id,
+  String? team,
+  String name,
+  String? handle,
+  String? avatar,
+  String? number,
+});
+RosterContact _readRosterContact(In i) => (id: i.text(), team: i.maybe(() => i.text()), name: i.text(), handle: i.maybe(() => i.text()), avatar: i.maybe(() => i.text()), number: i.maybe(() => i.text()));
+void _putRosterContact(Out o, RosterContact v) {
+  o.text(v.id);
+  o.maybe(v.team, (v) => o.text(v));
+  o.text(v.name);
+  o.maybe(v.handle, (v) => o.text(v));
+  o.maybe(v.avatar, (v) => o.text(v));
+  o.maybe(v.number, (v) => o.text(v));
+}
+
 typedef RosterDevice = ({
   String id,
   String name,
@@ -15512,11 +16305,22 @@ typedef RosterDevice = ({
 });
 RosterDevice _readRosterDevice(In i) => (id: i.text(), name: i.text(), platform: i.text(), since: i.text(), seen: i.text(), hub: i.text(), here: i.flag());
 
+typedef RosterPage = ({
+  String? team,
+  String rows,
+});
+void _putRosterPage(Out o, RosterPage v) {
+  o.maybe(v.team, (v) => o.text(v));
+  o.text(v.rows);
+}
+
 typedef RosterReply = ({
   RosterState state,
+  /// The number actually asked about, including an interrupted recovery's earlier number.
+  String number,
   String value,
 });
-RosterReply _readRosterReply(In i) => (state: RosterState.values[i.u8()], value: i.text());
+RosterReply _readRosterReply(In i) => (state: RosterState.values[i.u8()], number: i.text(), value: i.text());
 
 enum RosterRequest { list, add, remove, wasNotMe, delete, leave, seed }
 
@@ -15554,6 +16358,19 @@ void _putRouteCame(Out o, RouteCame v) {
   o.maybe(v.address, (v) => o.text(v));
   o.u32(v.line);
   o.bytes(v.packet);
+}
+
+typedef RouteCandidate = ({
+  String id,
+  bool named,
+  bool metered,
+  bool up,
+});
+void _putRouteCandidate(Out o, RouteCandidate v) {
+  o.text(v.id);
+  o.flag(v.named);
+  o.flag(v.metered);
+  o.flag(v.up);
 }
 
 enum RouteHow { passed, held, notLinked, failed }
@@ -16773,14 +17590,36 @@ void _putSiblingHeard(Out o, SiblingHeard v) {
   o.i64(v.made);
 }
 
+typedef SiblingListed = ({
+  String hub,
+  bool here,
+});
+void _putSiblingListed(Out o, SiblingListed v) {
+  o.text(v.hub);
+  o.flag(v.here);
+}
+
+typedef SiblingWarning = ({
+  String hub,
+  int first,
+  int last,
+  int firstMade,
+  int made,
+  int warnedAt,
+  bool mine,
+});
+SiblingWarning _readSiblingWarning(In i) => (hub: i.text(), first: i.i64(), last: i.i64(), firstMade: i.i64(), made: i.i64(), warnedAt: i.i64(), mine: i.flag());
+
 typedef SiblingsSeen = ({
   String kept,
   String? linked,
-  List<String> warned,
-  List<String> warnings,
+  List<SiblingWarning> warned,
+  List<SiblingWarning> warnings,
   bool wantsList,
+  List<String> links,
+  bool changed,
 });
-SiblingsSeen _readSiblingsSeen(In i) => (kept: i.text(), linked: i.maybe(() => i.text()), warned: i.list(() => i.text()), warnings: i.list(() => i.text()), wantsList: i.flag());
+SiblingsSeen _readSiblingsSeen(In i) => (kept: i.text(), linked: i.maybe(() => i.text()), warned: i.list(() => _readSiblingWarning(i)), warnings: i.list(() => _readSiblingWarning(i)), wantsList: i.flag(), links: i.list(() => i.text()), changed: i.flag());
 
 /// A signature to check: whose it says it is, and over what.
 typedef Signed = ({
@@ -17062,6 +17901,49 @@ void _putSmsTime(Out o, SmsTime v) {
 }
 
 enum SmsWay { empty, group, username, beside, text, picture }
+
+enum SnapshotError { incomplete, repeated, unavailable }
+
+enum SnapshotKind { directory, roots, history, thread }
+
+typedef SnapshotPage = ({
+  List<LinkedChat> chats,
+  List<LinkedMessage> messages,
+  List<SnapshotRoot> roots,
+  SnapshotPlan? next,
+  SnapshotError? fault,
+});
+SnapshotPage _readSnapshotPage(In i) => (chats: i.list(() => _readLinkedChat(i)), messages: i.list(() => _readLinkedMessage(i)), roots: i.list(() => _readSnapshotRoot(i)), next: i.maybe(() => _readSnapshotPlan(i)), fault: i.maybe(() => SnapshotError.values[i.u8()]));
+
+typedef SnapshotPlan = ({
+  SnapshotKind kind,
+  String? team,
+  String chat,
+  int since,
+  List<String> roots,
+  List<String> cursors,
+});
+SnapshotPlan _readSnapshotPlan(In i) => (kind: SnapshotKind.values[i.u8()], team: i.maybe(() => i.text()), chat: i.text(), since: i.i64(), roots: i.list(() => i.text()), cursors: i.list(() => i.text()));
+void _putSnapshotPlan(Out o, SnapshotPlan v) {
+  o.u8(v.kind.index);
+  o.maybe(v.team, (v) => o.text(v));
+  o.text(v.chat);
+  o.i64(v.since);
+  o.list(v.roots, (v) => o.text(v));
+  o.list(v.cursors, (v) => o.text(v));
+}
+
+typedef SnapshotQuery = ({
+  String op,
+  String args,
+});
+SnapshotQuery _readSnapshotQuery(In i) => (op: i.text(), args: i.text());
+
+typedef SnapshotRoot = ({
+  String chat,
+  String id,
+});
+SnapshotRoot _readSnapshotRoot(In i) => (chat: i.text(), id: i.text());
 
 enum SongButton { play, pause, resume }
 
@@ -18186,9 +19068,10 @@ ThemeDetails _readThemeDetails(In i) => (code: i.text(), problem: i.maybe(() => 
 typedef ThingsTurned = ({
   /// Whether another account was here before.
   bool other,
+  bool changedOwner,
   List<ToKeep> to,
 });
-ThingsTurned _readThingsTurned(In i) => (other: i.flag(), to: i.list(() => _readToKeep(i)));
+ThingsTurned _readThingsTurned(In i) => (other: i.flag(), changedOwner: i.flag(), to: i.list(() => _readToKeep(i)));
 
 typedef ThreadItem = ({
   String id,
@@ -18210,6 +19093,13 @@ void _putThreadItem(Out o, ThreadItem v) {
   o.maybe(v.latest, (v) => o.i64(v));
   o.maybe(v.who, (v) => o.text(v));
 }
+
+typedef ThreadPage = ({
+  ArchiveFault? fault,
+  List<String> threads,
+  String next,
+});
+ThreadPage _readThreadPage(In i) => (fault: i.maybe(() => ArchiveFault.values[i.u8()]), threads: i.list(() => i.text()), next: i.text());
 
 typedef ThreadPositions = ({
   List<int> timeline,
@@ -19151,6 +20041,12 @@ void _putVoiceTrack(Out o, VoiceTrack v) {
   o.maybe(v.alone, (v) => o.text(v));
 }
 
+/// A card becoming live. It can take the place of an older subscription.
+typedef VouchWatch = ({
+  String? close,
+});
+VouchWatch _readVouchWatch(In i) => (close: i.maybe(() => i.text()));
+
 typedef VoucherSeen = ({
   String id,
   int count,
@@ -20053,6 +20949,13 @@ enum WorkspaceEditKind { create, rename, remove, earlier, colour, icon, quiet, c
 
 enum WorkspaceEffect { openSource, save, follow, draft }
 
+typedef WorkspaceIcon = ({
+  String name,
+  String url,
+  String alias,
+});
+WorkspaceIcon _readWorkspaceIcon(In i) => (name: i.text(), url: i.text(), alias: i.text());
+
 typedef WorkspaceMemberRow = ({
   String id,
   bool me,
@@ -20105,6 +21008,18 @@ void _putWorkspaceMessageState(Out o, WorkspaceMessageState v) {
   o.maybe(v.latestMine, (v) => o.i64(v));
 }
 
+typedef WorkspaceNotice = ({
+  String chat,
+  String message,
+  String change,
+  String revision,
+  String account,
+  String team,
+  bool purge,
+  bool allowed,
+});
+WorkspaceNotice _readWorkspaceNotice(In i) => (chat: i.text(), message: i.text(), change: i.text(), revision: i.text(), account: i.text(), team: i.text(), purge: i.flag(), allowed: i.flag());
+
 enum WorkspaceOutcome { completed, denied, stale, unavailable, full, cancelled }
 
 typedef WorkspacePage = ({
@@ -20127,6 +21042,21 @@ typedef WorkspaceProjection = ({
   WorkspaceOutcome result,
 });
 WorkspaceProjection _readWorkspaceProjection(In i) => (kept: i.text(), items: i.list(() => _readWorkspaceSource(i)), result: WorkspaceOutcome.values[i.u8()]);
+
+typedef WorkspaceRead = ({
+  String id,
+  String? team,
+  int unread,
+  bool? member,
+  bool archived,
+});
+void _putWorkspaceRead(Out o, WorkspaceRead v) {
+  o.text(v.id);
+  o.maybe(v.team, (v) => o.text(v));
+  o.u32(v.unread);
+  o.maybe(v.member, (v) => o.flag(v));
+  o.flag(v.archived);
+}
 
 /// Chats come first. A joined channel known only to the directory has no chat yet.
 typedef WorkspaceRow = ({
@@ -26228,9 +27158,55 @@ CallChoice callDevice({required String id, required String name, required List<C
       o.list(there, (v) => _putCallDevice(o, v));
     }, (i) => _readCallChoice(i));
 
+/// A paired computer can be a device before signing in itself.
+bool ownDevicePresent(bool signedIn, bool holdsKey) => _door.call(1393, (o) {
+      o.flag(signedIn);
+      o.flag(holdsKey);
+    }, (i) => i.flag());
+
+/// A device and its relay name must both be known before asking the roster.
+String? ownDeviceAccount({required String device, required String hub, String? signedIn, String? paired}) => _door.call(1394, (o) {
+      o.text(device);
+      o.text(hub);
+      o.maybe(signedIn, (v) => o.text(v));
+      o.maybe(paired, (v) => o.text(v));
+    }, (i) => i.maybe(() => i.text()));
+
+/// A roster name takes precedence. On failure a previously paired hub name
+/// is the only other proof, and it has no display name on the roster.
+String? ownDeviceVouched({required String device, required String hub, String? listed, required List<String> linked}) => _door.call(1395, (o) {
+      o.text(device);
+      o.text(hub);
+      o.maybe(listed, (v) => o.text(v));
+      o.list(linked, (v) => o.text(v));
+    }, (i) => i.maybe(() => i.text()));
+
+String friendAddressKey(String address) => _door.call(1396, (o) => o.text(address), (i) => i.text());
+
+bool friendOffer({required bool available, required String friend, required bool on, required bool offerable}) => _door.call(1397, (o) {
+      o.flag(available);
+      o.text(friend);
+      o.flag(on);
+      o.flag(offerable);
+    }, (i) => i.flag());
+
+bool friendsOnline(bool on, List<FriendRoute> routes) => _door.call(1398, (o) {
+      o.flag(on);
+      o.list(routes, (v) => _putFriendRoute(o, v));
+    }, (i) => i.flag());
+
+bool friendsProbe(String? first) => _door.call(1399, (o) => o.maybe(first, (v) => o.text(v)), (i) => i.flag());
+
+bool friendsLookNeeded(bool offered, bool enabled) => _door.call(1400, (o) {
+      o.flag(offered);
+      o.flag(enabled);
+    }, (i) => i.flag());
+
+bool signalCanFind(String query) => _door.call(1417, (o) => o.text(query), (i) => i.flag());
+
 /// The sign-in that a helper keeps in the file `name` of its folder, for the person's other devices, as the account's
 /// record of them has it. `key` opens the file. None where there is none to give.
-String? helperSignIn({required LinkedService network, required Uint8List file, required String name, Uint8List? key}) => _door.call(1409, (o) {
+String? helperSignIn({required LinkedService network, required Uint8List file, required String name, Uint8List? key}) => _door.call(1418, (o) {
       o.u8(network.index);
       o.bytes(file);
       o.text(name);
@@ -26238,19 +27214,191 @@ String? helperSignIn({required LinkedService network, required Uint8List file, r
     }, (i) => i.maybe(() => i.text()));
 
 /// A line of a helper's log as the app's own log keeps it. None for one that isn't kept.
-String? helperLogLine(LinkedService network, String line) => _door.call(1410, (o) {
+String? helperLogLine(LinkedService network, String line) => _door.call(1419, (o) {
       o.u8(network.index);
       o.text(line);
     }, (i) => i.maybe(() => i.text()));
 
 /// Pins built into an Android release. Only shared libraries can be started by its linker.
-List<PinnedHelper> helperAndroid(String words) => _door.call(1433, (o) => o.text(words), (i) => i.list(() => _readPinnedHelper(i)));
+List<PinnedHelper> helperAndroid(String words) => _door.call(1443, (o) => o.text(words), (i) => i.list(() => _readPinnedHelper(i)));
 
 /// Whether the session needs its original key, even when the key store is locked.
-bool helperSealed(Uint8List head) => _door.call(1434, (o) => o.bytes(head), (i) => i.flag());
+bool helperSealed(Uint8List head) => _door.call(1444, (o) => o.bytes(head), (i) => i.flag());
+
+/// Use the displayed time, including any sub-millisecond part of a local message.
+List<int> linkedChatOrder(List<LinkedListRow> rows, bool archived) => _door.call(1448, (o) {
+      o.list(rows, (v) => _putLinkedListRow(o, v));
+      o.flag(archived);
+    }, (i) => i.u32s());
+
+int linkedUnreadCount({required List<String> ids, required List<int> unread, required List<String> held}) => _door.call(1449, (o) {
+      o.list(ids, (v) => o.text(v));
+      o.i64s(unread);
+      o.list(held, (v) => o.text(v));
+    }, (i) => i.u32());
+
+/// Account-owned contacts, separate from remote searches and workspace rosters.
+List<String> linkedContacts({required List<LinkedListName> rows, String? me, required String nameless}) => _door.call(1450, (o) {
+      o.list(rows, (v) => _putLinkedListName(o, v));
+      o.maybe(me, (v) => o.text(v));
+      o.text(nameless);
+    }, (i) => i.list(() => i.text()));
+
+String? rosterHandle(String? name) => _door.call(1451, (o) => o.maybe(name, (v) => o.text(v)), (i) => i.maybe(() => i.text()));
+
+/// The arguments sent to a local roster. A service directory is only asked by roster_lookup.
+List<DirectoryQuery> rosterQueries({required LinkedService network, required List<String> teams, required String query}) => _door.call(1452, (o) {
+      o.u8(network.index);
+      o.list(teams, (v) => o.text(v));
+      o.text(query);
+    }, (i) => i.list(() => _readDirectoryQuery(i)));
+
+/// The order is the order the conversations came in, including archived chats.
+List<DirectChat> rosterDirects(RosterBook book) => _door.call(1453, (o) => _putRosterBook(o, book), (i) => i.list(() => _readDirectChat(i)));
+
+/// The first DM needs either a local roster or an explicit lookup. A deleted, blocked or held
+/// conversation cannot be opened through a roster result, even if the result is older than the block.
+DirectChoice? rosterChoice({required RosterBook book, String? team, required String who, required bool lookup}) => _door.call(1454, (o) {
+      _putRosterBook(o, book);
+      o.maybe(team, (v) => o.text(v));
+      o.text(who);
+      o.flag(lookup);
+    }, (i) => i.maybe(() => _readDirectChoice(i)));
+
+/// Called only for an explicit search. Slack ids belong to the workspace, Discord ids to the account.
+DirectoryQuery? rosterLookup({required LinkedService network, required String query, String? scope, required List<String> synced}) => _door.call(1455, (o) {
+      o.u8(network.index);
+      o.text(query);
+      o.maybe(scope, (v) => o.text(v));
+      o.list(synced, (v) => o.text(v));
+    }, (i) => i.maybe(() => _readDirectoryQuery(i)));
+
+List<RosterContact> rosterFound(RosterBook book, RosterPage page) => _door.call(1456, (o) {
+      _putRosterBook(o, book);
+      _putRosterPage(o, page);
+    }, (i) => i.list(() => _readRosterContact(i)));
+
+/// A failed workspace does not discard the other workspaces or local DMs. Last matching name wins.
+List<RosterContact> rosterMatches({required RosterBook book, required String query, required List<RosterContact> direct, required List<RosterPage> pages}) => _door.call(1457, (o) {
+      _putRosterBook(o, book);
+      o.text(query);
+      o.list(direct, (v) => _putRosterContact(o, v));
+      o.list(pages, (v) => _putRosterPage(o, v));
+    }, (i) => i.list(() => _readRosterContact(i)));
+
+/// Hiding a server takes it off the rail. A voice channel there can still be in use.
+LinkedWorkspaceQueries linkedWorkspaceQueries({LinkedService? network, required bool mentions, required bool synced, required bool hidden, required bool ready}) => _door.call(1458, (o) {
+      o.maybe(network, (v) => o.u8(v.index));
+      o.flag(mentions);
+      o.flag(synced);
+      o.flag(hidden);
+      o.flag(ready);
+    }, (i) => _readLinkedWorkspaceQueries(i));
+
+/// Check the account that owns the channel before and after asking for a thread.
+bool linkedThreadAccess({required bool actions, required bool ready, required bool current, required bool revoked, bool? member, required String actor, required String me, required bool connected, required bool synced, required bool hidden}) => _door.call(1459, (o) {
+      o.flag(actions);
+      o.flag(ready);
+      o.flag(current);
+      o.flag(revoked);
+      o.maybe(member, (v) => o.flag(v));
+      o.text(actor);
+      o.text(me);
+      o.flag(connected);
+      o.flag(synced);
+      o.flag(hidden);
+    }, (i) => i.flag());
+
+bool linkedCanBroadcast({required bool threads, String? target, required bool channel}) => _door.call(1460, (o) {
+      o.flag(threads);
+      o.maybe(target, (v) => o.text(v));
+      o.flag(channel);
+    }, (i) => i.flag());
+
+/// Restarting a helper would interrupt a call or a server copy between requests.
+bool linkedTalking(bool voice, int? clonedAgo) => _door.call(1461, (o) {
+      o.flag(voice);
+      o.maybe(clonedAgo, (v) => o.i64(v));
+    }, (i) => i.flag());
+
+/// A channel in the directory need not have a loaded conversation yet.
+bool linkedCanStart({LinkedService? network, required bool member, required bool writable, required bool thread, required bool archived, required bool normal, required bool restricted, required bool announce, required bool private}) => _door.call(1462, (o) {
+      o.maybe(network, (v) => o.u8(v.index));
+      o.flag(member);
+      o.flag(writable);
+      o.flag(thread);
+      o.flag(archived);
+      o.flag(normal);
+      o.flag(restricted);
+      o.flag(announce);
+      o.flag(private);
+    }, (i) => i.flag());
+
+List<String> linkedUnreadIn({LinkedService? network, required String team, required bool active, required List<WorkspaceRead> chats, required List<String> lost}) => _door.call(1463, (o) {
+      o.maybe(network, (v) => o.u8(v.index));
+      o.text(team);
+      o.flag(active);
+      o.list(chats, (v) => _putWorkspaceRead(o, v));
+      o.list(lost, (v) => o.text(v));
+    }, (i) => i.list(() => i.text()));
+
+ThreadPage linkedArchivePage({required String page, required String team, required String parent, required bool private, required String cursor}) => _door.call(1464, (o) {
+      o.text(page);
+      o.text(team);
+      o.text(parent);
+      o.flag(private);
+      o.text(cursor);
+    }, (i) => _readThreadPage(i));
+
+List<String> linkedThreadDirectory(String page) => _door.call(1465, (o) => o.text(page), (i) => i.list(() => i.text()));
+
+List<WorkspaceIcon> linkedWorkspaceIcons(String page) => _door.call(1466, (o) => o.text(page), (i) => i.list(() => _readWorkspaceIcon(i)));
+
+/// Groups sometimes have only one writer. They never replace that writer's private conversation.
+bool mergedPrivate(int people, bool group) => _door.call(1467, (o) {
+      o.u32(people);
+      o.flag(group);
+    }, (i) => i.flag());
+
+MergedPhones mergedPhones(List<MergedPhone> rows) => _door.call(1468, (o) => o.list(rows, (v) => _putMergedPhone(o, v)), (i) => _readMergedPhones(i));
+
+/// A file card has already been delivered. A failure here must never trigger another upload.
+MergedCaption mergedCaption({required String caption, String? sender, String? recipient, String? nowSender, String? nowRecipient}) => _door.call(1469, (o) {
+      o.text(caption);
+      o.maybe(sender, (v) => o.text(v));
+      o.maybe(recipient, (v) => o.text(v));
+      o.maybe(nowSender, (v) => o.text(v));
+      o.maybe(nowRecipient, (v) => o.text(v));
+    }, (i) => MergedCaption.values[i.u8()]);
+
+MergedAddress? mergedAddress(String address, bool friend) => _door.call(1470, (o) {
+      o.text(address);
+      o.flag(friend);
+    }, (i) => i.maybe(() => _readMergedAddress(i)));
+
+MergedKey? mergedKey(String id) => _door.call(1471, (o) => o.text(id), (i) => i.maybe(() => _readMergedKey(i)));
+
+/// Stable among messages with identical timestamps, including multiple chats of one service.
+List<MergedEntry> mergedHistory(List<MergedSource> sources) => _door.call(1472, (o) => o.list(sources, (v) => _putMergedSource(o, v)), (i) => i.list(() => _readMergedEntry(i)));
+
+MergedText mergedText({required String address, required String kind, required int id, String? via, required String state}) => _door.call(1473, (o) {
+      o.text(address);
+      o.text(kind);
+      o.i64(id);
+      o.maybe(via, (v) => o.text(v));
+      o.text(state);
+    }, (i) => _readMergedText(i));
+
+/// A phone conversation has no earlier page and needs no writes for flags it already has.
+List<int> mergedApply(MergedAction action, List<MergedMember> members) => _door.call(1474, (o) {
+      o.u8(action.index);
+      o.list(members, (v) => _putMergedMember(o, v));
+    }, (i) => i.u32s());
+
+int? mergedActive(List<MergedPresence> all) => _door.call(1475, (o) => o.list(all, (v) => _putMergedPresence(o, v)), (i) => i.maybe(() => i.u32()));
 
 /// All chats hidden from the main list. Archived chats can still be found in the directory.
-List<String> linkedExcluded({required String archived, required String deleted, required String blocked, required List<String> held}) => _door.call(1438, (o) {
+List<String> linkedExcluded({required String archived, required String deleted, required String blocked, required List<String> held}) => _door.call(1476, (o) {
       o.text(archived);
       o.text(deleted);
       o.text(blocked);
@@ -26258,34 +27406,34 @@ List<String> linkedExcluded({required String archived, required String deleted, 
     }, (i) => i.list(() => i.text()));
 
 /// A list, in the order the person put things there.
-List<String> linkedList(String kept) => _door.call(1439, (o) => o.text(kept), (i) => i.list(() => i.text()));
+List<String> linkedList(String kept) => _door.call(1477, (o) => o.text(kept), (i) => i.list(() => i.text()));
 
-String linkedListSet({required String kept, required String item, required bool on}) => _door.call(1440, (o) {
+String linkedListSet({required String kept, required String item, required bool on}) => _door.call(1478, (o) {
       o.text(kept);
       o.text(item);
       o.flag(on);
     }, (i) => i.text());
 
-List<BlockedPerson> linkedBlockedPeople(LinkedBlocks kept) => _door.call(1441, (o) => _putLinkedBlocks(o, kept), (i) => i.list(() => _readBlockedPerson(i)));
+List<BlockedPerson> linkedBlockedPeople(LinkedBlocks kept) => _door.call(1479, (o) => _putLinkedBlocks(o, kept), (i) => i.list(() => _readBlockedPerson(i)));
 
 /// A change made on this device.
-LinkedBlocks linkedKeepBlock({required LinkedBlocks kept, required BlockedPerson person, required bool on}) => _door.call(1442, (o) {
+LinkedBlocks linkedKeepBlock({required LinkedBlocks kept, required BlockedPerson person, required bool on}) => _door.call(1480, (o) {
       _putLinkedBlocks(o, kept);
       _putBlockedPerson(o, person);
       o.flag(on);
     }, (i) => _readLinkedBlocks(i));
 
 /// A service may have sent just one page.
-LinkedBlocks linkedTakeBlocks({required LinkedBlocks kept, required List<BlockedPerson> people, required bool whole}) => _door.call(1443, (o) {
+LinkedBlocks linkedTakeBlocks({required LinkedBlocks kept, required List<BlockedPerson> people, required bool whole}) => _door.call(1481, (o) {
       _putLinkedBlocks(o, kept);
       o.list(people, (v) => _putBlockedPerson(o, v));
       o.flag(whole);
     }, (i) => _readLinkedBlocks(i));
 
 /// Workspaces switched off or hidden, kept separately.
-List<String> linkedWorkspacesIn(String kept) => _door.call(1444, (o) => o.text(kept), (i) => i.list(() => i.text()));
+List<String> linkedWorkspacesIn(String kept) => _door.call(1482, (o) => o.text(kept), (i) => i.list(() => i.text()));
 
-String? linkedWorkspaceSet({required String kept, required String id, required bool on}) => _door.call(1445, (o) {
+String? linkedWorkspaceSet({required String kept, required String id, required bool on}) => _door.call(1483, (o) {
       o.text(kept);
       o.text(id);
       o.flag(on);
@@ -26293,7 +27441,7 @@ String? linkedWorkspaceSet({required String kept, required String id, required b
 
 /// A direct message on Slack is local to its workspace. Discord has one per person.
 /// A hidden conversation wins even if an older route is still in the directory.
-List<DirectChat> linkedDirects({required bool slack, required List<RosterTeam> teams, required List<DirectChat> chats, required List<String> hidden, String? me}) => _door.call(1446, (o) {
+List<DirectChat> linkedDirects({required bool slack, required List<RosterTeam> teams, required List<DirectChat> chats, required List<String> hidden, String? me}) => _door.call(1484, (o) {
       o.flag(slack);
       o.list(teams, (v) => _putRosterTeam(o, v));
       o.list(chats, (v) => _putDirectChat(o, v));
@@ -26302,41 +27450,41 @@ List<DirectChat> linkedDirects({required bool slack, required List<RosterTeam> t
     }, (i) => i.list(() => _readDirectChat(i)));
 
 /// Typing never sends a directory lookup to a service. A helper can search the rosters it already holds.
-List<RosterAsk> linkedRosters({LinkedService? network, required List<String> teams, required String query}) => _door.call(1447, (o) {
+List<RosterAsk> linkedRosters({LinkedService? network, required List<String> teams, required String query}) => _door.call(1485, (o) {
       o.maybe(network, (v) => o.u8(v.index));
       o.list(teams, (v) => o.text(v));
       o.text(query);
     }, (i) => i.list(() => _readRosterAsk(i)));
 
-String? linkedLookupNumber(String query) => _door.call(1448, (o) => o.text(query), (i) => i.maybe(() => i.text()));
+String? linkedLookupNumber(String query) => _door.call(1486, (o) => o.text(query), (i) => i.maybe(() => i.text()));
 
-bool linkedMatches({required String name, String? handle, String? number, required String query}) => _door.call(1449, (o) {
+bool linkedMatches({required String name, String? handle, String? number, required String query}) => _door.call(1487, (o) {
       o.text(name);
       o.maybe(handle, (v) => o.text(v));
       o.maybe(number, (v) => o.text(v));
       o.text(query);
     }, (i) => i.flag());
 
-bool linkedCanEdit({required bool workspaces, required bool mine, required String id}) => _door.call(1450, (o) {
+bool linkedCanEdit({required bool workspaces, required bool mine, required String id}) => _door.call(1488, (o) {
       o.flag(workspaces);
       o.flag(mine);
       o.text(id);
     }, (i) => i.flag());
 
-bool linkedAcceptsLookup(String query) => _door.call(1451, (o) => o.text(query), (i) => i.flag());
+bool linkedAcceptsLookup(String query) => _door.call(1489, (o) => o.text(query), (i) => i.flag());
 
 /// A directory search is never added to the account's own contacts.
-List<FoundContact> linkedDirectory({required String rows, String? me, required List<String> hidden}) => _door.call(1452, (o) {
+List<FoundContact> linkedDirectory({required String rows, String? me, required List<String> hidden}) => _door.call(1490, (o) {
       o.text(rows);
       o.maybe(me, (v) => o.text(v));
       o.list(hidden, (v) => o.text(v));
     }, (i) => i.list(() => _readFoundContact(i)));
 
 /// Which choices belong to the account. The list of blocks observed here never leaves this device.
-bool linkedShared(String key) => _door.call(1453, (o) => o.text(key), (i) => i.flag());
+bool linkedShared(String key) => _door.call(1491, (o) => o.text(key), (i) => i.flag());
 
 /// Recover entries from a satellite without undoing a newer addition at home.
-RecoveredList linkedRecoverList({required String home, required String removed, required String edge, required String gone}) => _door.call(1454, (o) {
+RecoveredList linkedRecoverList({required String home, required String removed, required String edge, required String gone}) => _door.call(1492, (o) {
       o.text(home);
       o.text(removed);
       o.text(edge);
@@ -26344,7 +27492,7 @@ RecoveredList linkedRecoverList({required String home, required String removed, 
     }, (i) => _readRecoveredList(i));
 
 /// Joins in insertion order. An absent base and a base known to be empty are different.
-JoinedList linkedJoinList({required String key, required String local, required String remote, String? base, required String held, required String removed}) => _door.call(1455, (o) {
+JoinedList linkedJoinList({required String key, required String local, required String remote, String? base, required String held, required String removed}) => _door.call(1493, (o) {
       o.text(key);
       o.text(local);
       o.text(remote);
@@ -26354,10 +27502,10 @@ JoinedList linkedJoinList({required String key, required String local, required 
     }, (i) => _readJoinedList(i));
 
 /// The order on the rail is also the order in which the app offers launch slots.
-List<LinkedAdapter> linkedAdapters() => _door.call(1456, (o) {}, (i) => i.list(() => LinkedAdapter.values[i.u8()]));
+List<LinkedAdapter> linkedAdapters() => _door.call(1494, (o) {}, (i) => i.list(() => LinkedAdapter.values[i.u8()]));
 
 /// A device's first start may meet a session kept before switches existed. A newer choice always wins.
-LinkedLaunch linkedLaunch({required String choice, required bool official, required bool helper, bool? kept}) => _door.call(1457, (o) {
+LinkedLaunch linkedLaunch({required String choice, required bool official, required bool helper, bool? kept}) => _door.call(1495, (o) {
       o.text(choice);
       o.flag(official);
       o.flag(helper);
@@ -26365,13 +27513,13 @@ LinkedLaunch linkedLaunch({required String choice, required bool official, requi
     }, (i) => LinkedLaunch.values[i.u8()]);
 
 /// A delayed launch checks the switch again, after the previous network had its head start.
-int linkedStartAfter({required int slot, required int delay, required int spacing}) => _door.call(1458, (o) {
+int linkedStartAfter({required int slot, required int delay, required int spacing}) => _door.call(1496, (o) {
       o.u32(slot);
       o.i64(delay);
       o.i64(spacing);
     }, (i) => i.i64());
 
-bool linkedStartDue({required bool official, required String choice, required bool stopping, required bool started}) => _door.call(1459, (o) {
+bool linkedStartDue({required bool official, required String choice, required bool stopping, required bool started}) => _door.call(1497, (o) {
       o.flag(official);
       o.text(choice);
       o.flag(stopping);
@@ -26379,7 +27527,7 @@ bool linkedStartDue({required bool official, required String choice, required bo
     }, (i) => i.flag());
 
 /// Finishing an automatic start must never undo a manual switch or an account change.
-String? linkedSettled({required bool unset, required bool same, required bool stopping, required String choice, required bool started}) => _door.call(1460, (o) {
+String? linkedSettled({required bool unset, required bool same, required bool stopping, required String choice, required bool started}) => _door.call(1498, (o) {
       o.flag(unset);
       o.flag(same);
       o.flag(stopping);
@@ -26388,106 +27536,182 @@ String? linkedSettled({required bool unset, required bool same, required bool st
     }, (i) => i.maybe(() => i.text()));
 
 /// A helper may still have the old session. Keep this marker until it accepted the sign-out.
-LinkedSignOut linkedSignOutMarker(String id, bool waits) => _door.call(1461, (o) {
+LinkedSignOut linkedSignOutMarker(String id, bool waits) => _door.call(1499, (o) {
       o.text(id);
       o.flag(waits);
     }, (i) => _readLinkedSignOut(i));
 
-bool linkedRetired(String id, String choice) => _door.call(1462, (o) {
+bool linkedRetired(String id, String choice) => _door.call(1500, (o) {
       o.text(id);
       o.text(choice);
     }, (i) => i.flag());
 
-LinkedSwitch linkedSwitch(String id, bool on) => _door.call(1463, (o) {
+LinkedSwitch linkedSwitch(String id, bool on) => _door.call(1501, (o) {
       o.text(id);
       o.flag(on);
     }, (i) => _readLinkedSwitch(i));
 
 /// A place in the list of services. None for a network without a browser sign-in.
-LinkedOffer? linkedOffer(LinkedService network) => _door.call(1464, (o) => o.u8(network.index), (i) => i.maybe(() => _readLinkedOffer(i)));
+LinkedOffer? linkedOffer(LinkedService network) => _door.call(1502, (o) => o.u8(network.index), (i) => i.maybe(() => _readLinkedOffer(i)));
 
-bool linkedCodeValid(String code) => _door.call(1465, (o) => o.text(code), (i) => i.flag());
+/// A workspace login has one entry per account in browser order. Other services
+/// use the single session and, where applicable, the code supplied on this device.
+List<LinkedPageLogin> linkedPageLogins({LinkedService? network, required List<String> values, String? passcode}) => _door.call(1503, (o) {
+      o.maybe(network, (v) => o.u8(v.index));
+      o.list(values, (v) => o.text(v));
+      o.maybe(passcode, (v) => o.text(v));
+    }, (i) => i.list(() => _readLinkedPageLogin(i)));
+
+LinkedLogin linkedLogin({LinkedService? network, required List<String> names, required String code, required bool ready}) => _door.call(1504, (o) {
+      o.maybe(network, (v) => o.u8(v.index));
+      o.list(names, (v) => o.text(v));
+      o.text(code);
+      o.flag(ready);
+    }, (i) => _readLinkedLogin(i));
+
+bool linkedCodeValid(String code) => _door.call(1505, (o) => o.text(code), (i) => i.flag());
 
 /// A selection may no longer be the one that was on screen.
-LinkedRefusal? linkedDestination({required bool available, required bool writable, String? target, required bool deleted}) => _door.call(1466, (o) {
+LinkedRefusal? linkedDestination({required bool available, required bool writable, String? target, required bool deleted}) => _door.call(1506, (o) {
       o.flag(available);
       o.flag(writable);
       o.maybe(target, (v) => o.text(v));
       o.flag(deleted);
     }, (i) => i.maybe(() => LinkedRefusal.values[i.u8()]));
 
-String linkedReplyTarget({required bool threads, required String message, String? root}) => _door.call(1467, (o) {
+String linkedReplyTarget({required bool threads, required String message, String? root}) => _door.call(1507, (o) {
       o.flag(threads);
       o.text(message);
       o.maybe(root, (v) => o.text(v));
     }, (i) => i.text());
 
 /// A cursor may not lead back to a page that was already read.
-bool linkedMore({required String next, required bool more, required bool repeated}) => _door.call(1468, (o) {
+bool linkedMore({required String next, required bool more, required bool repeated}) => _door.call(1508, (o) {
       o.text(next);
       o.flag(more);
       o.flag(repeated);
     }, (i) => i.flag());
 
+/// Give the process time to finish writing its session before ending it.
+HelperTiming helperTiming() => _door.call(1509, (o) {}, (i) => _readHelperTiming(i));
+
+/// An automatic restart waits for the former process to exit. A manual start or stop can supersede it meanwhile.
+bool helperWanted({required int current, required int run, required String choice}) => _door.call(1510, (o) {
+      o.u32(current);
+      o.u32(run);
+      o.text(choice);
+    }, (i) => i.flag());
+
+HelperProgress helperWatch({HelperProgress? previous, required HelperTransition event, required int now, required String choice}) => _door.call(1511, (o) {
+      o.maybe(previous, (v) => _putHelperProgress(o, v));
+      o.u8(event.index);
+      o.i64(now);
+      o.text(choice);
+    }, (i) => _readHelperProgress(i));
+
 /// How long before the next start of a helper that keeps ending.
-int helperWait(int ends) => _door.call(1469, (o) => o.u32(ends), (i) => i.i64());
+int helperWait(int ends) => _door.call(1512, (o) => o.u32(ends), (i) => i.i64());
 
 /// What to do after a helper ends. Its host keeps the timer and the process.
-HelperRetry helperRestart({required int ends, int? ran, required bool on}) => _door.call(1470, (o) {
+HelperRetry helperRestart({required int ends, int? ran, required bool on}) => _door.call(1513, (o) {
       o.u32(ends);
       o.maybe(ran, (v) => o.i64(v));
       o.flag(on);
     }, (i) => _readHelperRetry(i));
 
+/// The helper is notified once, on the first file. The caption belongs to the last.
+List<LinkedTransfer> linkedTransfers({required LinkedService network, required String dir, required String separator, required List<String> paths, required LinkedWords caption, required bool voice, required int now}) => _door.call(1514, (o) {
+      o.u8(network.index);
+      o.text(dir);
+      o.text(separator);
+      o.list(paths, (v) => o.text(v));
+      _putLinkedWords(o, caption);
+      o.flag(voice);
+      o.i64(now);
+    }, (i) => i.list(() => _readLinkedTransfer(i)));
+
+/// Only Signal can leave a partial download under the final name.
+LinkedDownload linkedDownload({required LinkedService network, required int size, int? present}) => _door.call(1515, (o) {
+      o.u8(network.index);
+      o.i64(size);
+      o.maybe(present, (v) => o.i64(v));
+    }, (i) => _readLinkedDownload(i));
+
+SnapshotQuery linkedSnapshotQuery(SnapshotPlan plan) => _door.call(1516, (o) => _putSnapshotPlan(o, plan), (i) => _readSnapshotQuery(i));
+
+bool linkedSnapshotAllowed({required bool ready, required bool lost, required bool synced, required bool connected, bool? member, required bool archived, required bool deleted, required bool hidden, required bool blocked, required bool held}) => _door.call(1517, (o) {
+      o.flag(ready);
+      o.flag(lost);
+      o.flag(synced);
+      o.flag(connected);
+      o.maybe(member, (v) => o.flag(v));
+      o.flag(archived);
+      o.flag(deleted);
+      o.flag(hidden);
+      o.flag(blocked);
+      o.flag(held);
+    }, (i) => i.flag());
+
 /// The workspace a chat is of by its id alone.
-String? linkedWorkspaceOf(LinkedService network, String chat) => _door.call(1471, (o) {
+String? linkedWorkspaceOf(LinkedService network, String chat) => _door.call(1518, (o) {
       o.u8(network.index);
       o.text(chat);
     }, (i) => i.maybe(() => i.text()));
 
 /// The page of a message at the service, by that of its chat. None for one the service has given no id yet.
-String? linkedPage(String page, String id) => _door.call(1472, (o) {
+String? linkedPage(String page, String id) => _door.call(1519, (o) {
       o.text(page);
       o.text(id);
     }, (i) => i.maybe(() => i.text()));
 
 /// The question for a chat; `tries` wrong answers came before it.
-CheckQuestion checkQuestion({required String network, required String chat, required int tries}) => _door.call(1523, (o) {
+CheckQuestion checkQuestion({required String network, required String chat, required int tries}) => _door.call(1570, (o) {
       o.text(network);
       o.text(chat);
       o.u32(tries);
     }, (i) => _readCheckQuestion(i));
 
 /// What is sent, which says that it is automatic. `again`: after a wrong answer.
-String checkWords(String question, bool again) => _door.call(1524, (o) {
+String checkWords(String question, bool again) => _door.call(1571, (o) {
       o.text(question);
       o.flag(again);
     }, (i) => i.text());
 
 /// Whether a reply answers a question.
-bool checkPasses(CheckQuestion question, String reply) => _door.call(1525, (o) {
+bool checkPasses(CheckQuestion question, String reply) => _door.call(1572, (o) {
       _putCheckQuestion(o, question);
       o.text(reply);
     }, (i) => i.flag());
 
+/// The service decides which pairs it takes and whether to look for a separate token.
+List<Cookie> linkedCookies(LinkedService? network, String pasted) => _door.call(1573, (o) {
+      o.maybe(network, (v) => o.u8(v.index));
+      o.text(pasted);
+    }, (i) => i.list(() => _readCookie(i)));
+
+List<String> linkedMissing(LinkedService? network, List<String> names) => _door.call(1574, (o) {
+      o.maybe(network, (v) => o.u8(v.index));
+      o.list(names, (v) => o.text(v));
+    }, (i) => i.list(() => i.text()));
+
 /// The cookies in what was pasted. Only those `wanted`; all of them where none is named.
-List<Cookie> cookiesIn(String pasted, List<String> wanted) => _door.call(1526, (o) {
+List<Cookie> cookiesIn(String pasted, List<String> wanted) => _door.call(1575, (o) {
       o.text(pasted);
       o.list(wanted, (v) => o.text(v));
     }, (i) => i.list(() => _readCookie(i)));
 
 /// The token in what was pasted, for a service that signs in with one beside its cookies: Slack's wherever it is,
 /// else what a copied request is authorized with, which is Discord's, else a token pasted alone.
-String? tokenIn(String pasted) => _door.call(1527, (o) => o.text(pasted), (i) => i.maybe(() => i.text()));
+String? tokenIn(String pasted) => _door.call(1576, (o) => o.text(pasted), (i) => i.maybe(() => i.text()));
 
 /// Channels in their groups, by what is kept of what the person changed.
-List<ChannelGroup> channelGroups(String kept, List<PlacedChannel> channels) => _door.call(1528, (o) {
+List<ChannelGroup> channelGroups(String kept, List<PlacedChannel> channels) => _door.call(1577, (o) {
       o.text(kept);
       o.list(channels, (v) => _putPlacedChannel(o, v));
     }, (i) => i.list(() => _readChannelGroup(i)));
 
 /// What is to be kept once a channel was put into a group as drawn now, before another one or at its end.
-String channelMoved({required String kept, required List<ChannelGroup> drawn, required String channel, required String group, String? before}) => _door.call(1529, (o) {
+String channelMoved({required String kept, required List<ChannelGroup> drawn, required String channel, required String group, String? before}) => _door.call(1578, (o) {
       o.text(kept);
       o.list(drawn, (v) => _putChannelGroup(o, v));
       o.text(channel);
@@ -26496,7 +27720,7 @@ String channelMoved({required String kept, required List<ChannelGroup> drawn, re
     }, (i) => i.text());
 
 /// The same once a group was put at a place among those drawn now.
-String channelGroupMoved({required String kept, required List<ChannelGroup> drawn, required String group, required int to}) => _door.call(1530, (o) {
+String channelGroupMoved({required String kept, required List<ChannelGroup> drawn, required String group, required int to}) => _door.call(1579, (o) {
       o.text(kept);
       o.list(drawn, (v) => _putChannelGroup(o, v));
       o.text(group);
@@ -26504,7 +27728,7 @@ String channelGroupMoved({required String kept, required List<ChannelGroup> draw
     }, (i) => i.text());
 
 /// The same once a row was moved in the list as one column, with each group's heading over its channels.
-String channelRowMoved({required String kept, required List<ChannelGroup> drawn, required int from, required int to}) => _door.call(1531, (o) {
+String channelRowMoved({required String kept, required List<ChannelGroup> drawn, required int from, required int to}) => _door.call(1580, (o) {
       o.text(kept);
       o.list(drawn, (v) => _putChannelGroup(o, v));
       o.u32(from);
@@ -26512,36 +27736,36 @@ String channelRowMoved({required String kept, required List<ChannelGroup> drawn,
     }, (i) => i.text());
 
 /// The same once the person made a group, the last of all.
-String channelGroupMade({required String kept, required List<ChannelGroup> drawn, required String id, required String name}) => _door.call(1532, (o) {
+String channelGroupMade({required String kept, required List<ChannelGroup> drawn, required String id, required String name}) => _door.call(1581, (o) {
       o.text(kept);
       o.list(drawn, (v) => _putChannelGroup(o, v));
       o.text(id);
       o.text(name);
     }, (i) => i.text());
 
-String channelGroupNamed({required String kept, required String group, required String name}) => _door.call(1533, (o) {
+String channelGroupNamed({required String kept, required String group, required String name}) => _door.call(1582, (o) {
       o.text(kept);
       o.text(group);
       o.text(name);
     }, (i) => i.text());
 
 /// The same once the person took a group of theirs away.
-String channelGroupDropped(String kept, String group) => _door.call(1534, (o) {
+String channelGroupDropped(String kept, String group) => _door.call(1583, (o) {
       o.text(kept);
       o.text(group);
     }, (i) => i.text());
 
 /// Every person with a chat linked, by what is kept.
-List<ChatPerson> chatPeople(String kept) => _door.call(1535, (o) => o.text(kept), (i) => i.list(() => _readChatPerson(i)));
+List<ChatPerson> chatPeople(String kept) => _door.call(1584, (o) => o.text(kept), (i) => i.list(() => _readChatPerson(i)));
 
 /// What is to be kept of this and of what another device has, the same on both.
-String chatLinksJoined(String ours, String theirs) => _door.call(1536, (o) {
+String chatLinksJoined(String ours, String theirs) => _door.call(1585, (o) {
       o.text(ours);
       o.text(theirs);
     }, (i) => i.text());
 
 /// Makes two chats one person's, with every chat that either was linked to. `person` is their id where neither was.
-String chatsLinked({required String kept, required String chat, required String other, required String person, required int now}) => _door.call(1537, (o) {
+String chatsLinked({required String kept, required String chat, required String other, required String person, required int now}) => _door.call(1586, (o) {
       o.text(kept);
       o.text(chat);
       o.text(other);
@@ -26550,29 +27774,44 @@ String chatsLinked({required String kept, required String chat, required String 
     }, (i) => i.text());
 
 /// Takes a chat from the person it is linked to.
-String chatUnlinked({required String kept, required String chat, required int now}) => _door.call(1538, (o) {
+String chatUnlinked({required String kept, required String chat, required int now}) => _door.call(1587, (o) {
       o.text(kept);
       o.text(chat);
       o.i64(now);
     }, (i) => i.text());
 
 /// Every chat of a person on its own again.
-String chatsSeparated({required String kept, required String person, required int now}) => _door.call(1539, (o) {
+String chatsSeparated({required String kept, required String person, required int now}) => _door.call(1588, (o) {
       o.text(kept);
       o.text(person);
       o.i64(now);
     }, (i) => i.text());
 
 /// The person is written to on this chat from now on.
-String chatChosen({required String kept, required String person, required String chat, required int now}) => _door.call(1540, (o) {
+String chatChosen({required String kept, required String person, required String chat, required int now}) => _door.call(1589, (o) {
       o.text(kept);
       o.text(person);
       o.text(chat);
       o.i64(now);
     }, (i) => i.text());
 
+/// The member the native phone names in a draft or in reply to Add.
+GroupMember? phoneGroupMember(String text, String? me) => _door.call(1590, (o) {
+      o.text(text);
+      o.maybe(me, (v) => o.text(v));
+    }, (i) => i.maybe(() => _readGroupMember(i)));
+
+/// The phone returns the group id with the draft. Preserve its spelling of
+/// the name and its complete member list. The network reader has its own limits.
+GroupRecord? phoneGroupDraft(String text, String? me) => _door.call(1591, (o) {
+      o.text(text);
+      o.maybe(me, (v) => o.text(v));
+    }, (i) => i.maybe(() => _readGroupRecord(i)));
+
+String phoneGroupSave(GroupRecord group) => _door.call(1592, (o) => _putGroupRecord(o, group), (i) => i.text());
+
 /// A friend's name can only come from the matching entry in the list.
-String? inviteSender({String? signer, String? id, String? state, String? name}) => _door.call(1551, (o) {
+String? inviteSender({String? signer, String? id, String? state, String? name}) => _door.call(1603, (o) {
       o.maybe(signer, (v) => o.text(v));
       o.maybe(id, (v) => o.text(v));
       o.maybe(state, (v) => o.text(v));
@@ -26580,23 +27819,23 @@ String? inviteSender({String? signer, String? id, String? state, String? name}) 
     }, (i) => i.maybe(() => i.text()));
 
 /// Of those the texts reached, the phone leaves copies only for those still off the app.
-InvitePlan? invitePlan({required List<ToInvite> reached, required String text, String? own, required bool paired}) => _door.call(1552, (o) {
+InvitePlan? invitePlan({required List<ToInvite> reached, required String text, String? own, required bool paired}) => _door.call(1604, (o) {
       o.list(reached, (v) => _putToInvite(o, v));
       o.text(text);
       o.maybe(own, (v) => o.text(v));
       o.flag(paired);
     }, (i) => i.maybe(() => _readInvitePlan(i)));
 
-Future<List<InviteOpened>> inviteOpen(String number, List<InviteCopy> copies) => _door.ask(1553, (o) {
+Future<List<InviteOpened>> inviteOpen(String number, List<InviteCopy> copies) => _door.ask(1605, (o) {
       o.text(number);
       o.list(copies, (v) => _putInviteCopy(o, v));
     }, (i) => i.list(() => _readInviteOpened(i)));
 
 /// The name a relay knows this circle by.
-String circleRoomHash(String room) => _door.call(1560, (o) => o.text(room), (i) => i.text());
+String circleRoomHash(String room) => _door.call(1612, (o) => o.text(room), (i) => i.text());
 
 /// Whether an invite to the testers' circle is still due on this install.
-String circleAlpha({required String kept, required bool store, required bool newInstall, required bool seen}) => _door.call(1561, (o) {
+String circleAlpha({required String kept, required bool store, required bool newInstall, required bool seen}) => _door.call(1613, (o) {
       o.text(kept);
       o.flag(store);
       o.flag(newInstall);
@@ -26604,10 +27843,10 @@ String circleAlpha({required String kept, required bool store, required bool new
     }, (i) => i.text());
 
 /// Delay for the one retry of a lookup that failed.
-int? circleAlphaRetry(bool last) => _door.call(1562, (o) => o.flag(last), (i) => i.maybe(() => i.i64()));
+int? circleAlphaRetry(bool last) => _door.call(1614, (o) => o.flag(last), (i) => i.maybe(() => i.i64()));
 
 /// What may be written in this space, including a delegated post and a hosted assistant.
-bool circlePost({required String record, required String circle, required String space, required String id, required String same, required bool assistant, String? proof, required String principal, required bool out, required bool revoked, required bool history, int? at, required String room, String? message, required int now}) => _door.call(1563, (o) {
+bool circlePost({required String record, required String circle, required String space, required String id, required String same, required bool assistant, String? proof, required String principal, required bool out, required bool revoked, required bool history, int? at, required String room, String? message, required int now}) => _door.call(1615, (o) {
       o.text(record);
       o.text(circle);
       o.text(space);
@@ -26626,12 +27865,12 @@ bool circlePost({required String record, required String circle, required String
     }, (i) => i.flag());
 
 /// A permission of the composer needs the right to post as well.
-bool circleRequiresPost(SpaceKind kind, CircleRight right) => _door.call(1564, (o) {
+bool circleRequiresPost(SpaceKind kind, CircleRight right) => _door.call(1616, (o) {
       o.u8(kind.index);
       o.u8(right.index);
     }, (i) => i.flag());
 
-bool circleAgentChoice({required SpaceKind kind, required bool blend, required bool may, required SpaceWriters writers, required bool system, required bool sms}) => _door.call(1565, (o) {
+bool circleAgentChoice({required SpaceKind kind, required bool blend, required bool may, required SpaceWriters writers, required bool system, required bool sms}) => _door.call(1617, (o) {
       o.u8(kind.index);
       o.flag(blend);
       o.flag(may);
@@ -26641,32 +27880,32 @@ bool circleAgentChoice({required SpaceKind kind, required bool blend, required b
     }, (i) => i.flag());
 
 /// The words who comes into a circle is greeted with, for someone of this name.
-String circleWelcomeFor(String text, String name) => _door.call(1566, (o) {
+String circleWelcomeFor(String text, String name) => _door.call(1618, (o) {
       o.text(text);
       o.text(name);
     }, (i) => i.text());
 
 /// The first link to a circle in a text.
-String? circleLinkIn(String text) => _door.call(1567, (o) => o.text(text), (i) => i.maybe(() => i.text()));
+String? circleLinkIn(String text) => _door.call(1619, (o) => o.text(text), (i) => i.maybe(() => i.text()));
 
 /// The circle a link is to, or what stands after its `#`.
-CircleOfLink? circleOfLink(String link) => _door.call(1568, (o) => o.text(link), (i) => i.maybe(() => _readCircleOfLink(i)));
+CircleOfLink? circleOfLink(String link) => _door.call(1620, (o) => o.text(link), (i) => i.maybe(() => _readCircleOfLink(i)));
 
 /// What someone wrote as an invite word, as one; none where nothing of it is left.
-String? circleWordTidy(String said) => _door.call(1569, (o) => o.text(said), (i) => i.maybe(() => i.text()));
+String? circleWordTidy(String said) => _door.call(1621, (o) => o.text(said), (i) => i.maybe(() => i.text()));
 
 /// Why a word can't be had, before any relay is asked.
-WordProblem? circleWordProblem(String said) => _door.call(1570, (o) => o.text(said), (i) => i.maybe(() => WordProblem.values[i.u8()]));
+WordProblem? circleWordProblem(String said) => _door.call(1622, (o) => o.text(said), (i) => i.maybe(() => WordProblem.values[i.u8()]));
 
 /// The link that brings whoever opens it to an invite word.
-String circleWordLink(String word) => _door.call(1571, (o) => o.text(word), (i) => i.text());
+String circleWordLink(String word) => _door.call(1623, (o) => o.text(word), (i) => i.text());
 
 /// The word in the first such link of a text.
-String? circleWordIn(String text) => _door.call(1572, (o) => o.text(text), (i) => i.maybe(() => i.text()));
+String? circleWordIn(String text) => _door.call(1624, (o) => o.text(text), (i) => i.maybe(() => i.text()));
 
 /// A circle as a record shows it to the person `me`: one that is written by hand, or not joined yet. `seed`: empty for
 /// a record alone. None where it is no record.
-CircleShown? circleRead({required String seed, required String owner, required String record, required String me}) => _door.call(1573, (o) {
+CircleShown? circleRead({required String seed, required String owner, required String record, required String me}) => _door.call(1625, (o) {
       o.text(seed);
       o.text(owner);
       o.text(record);
@@ -26674,21 +27913,21 @@ CircleShown? circleRead({required String seed, required String owner, required S
     }, (i) => i.maybe(() => _readCircleShown(i)));
 
 /// The steps with a role that `me` can make for some of these people, and for whom.
-List<CircleSteps> circleSteps({required String record, required String me, required List<String> ids}) => _door.call(1574, (o) {
+List<CircleSteps> circleSteps({required String record, required String me, required List<String> ids}) => _door.call(1626, (o) {
       o.text(record);
       o.text(me);
       o.list(ids, (v) => o.text(v));
     }, (i) => i.list(() => _readCircleSteps(i)));
 
 /// What `me` can allow someone by name in each space, and take back, in the order of the spaces.
-List<CircleGives> circleGives({required String record, required String me, required String id}) => _door.call(1575, (o) {
+List<CircleGives> circleGives({required String record, required String me, required String id}) => _door.call(1627, (o) {
       o.text(record);
       o.text(me);
       o.text(id);
     }, (i) => i.list(() => _readCircleGives(i)));
 
 /// A record as a step with a role for these people would leave it. None where `me` can't make it.
-CircleRecord? circleAfterStep({required String record, required String me, required List<String> ids, required RoleStep step, required String role}) => _door.call(1576, (o) {
+CircleRecord? circleAfterStep({required String record, required String me, required List<String> ids, required RoleStep step, required String role}) => _door.call(1628, (o) {
       o.text(record);
       o.text(me);
       o.list(ids, (v) => o.text(v));
@@ -26697,7 +27936,7 @@ CircleRecord? circleAfterStep({required String record, required String me, requi
     }, (i) => i.maybe(() => _readCircleRecord(i)));
 
 /// The same for something someone is allowed in one space by name, or no longer.
-CircleRecord? circleAfterDirect({required String record, required String me, required String id, required String space, required CircleRight right, required bool on}) => _door.call(1577, (o) {
+CircleRecord? circleAfterDirect({required String record, required String me, required String id, required String space, required CircleRight right, required bool on}) => _door.call(1629, (o) {
       o.text(record);
       o.text(me);
       o.text(id);
@@ -26708,14 +27947,14 @@ CircleRecord? circleAfterDirect({required String record, required String me, req
 
 /// Seals something said in a circle under its newest key. `keys`: those of its line. `base`: the key that the space or
 /// the call has without them. None where the newest is still to come.
-Uint8List? circleSeal({required Uint8List keys, required Uint8List base, required CirclePurpose purpose, required Uint8List clear}) => _door.call(1578, (o) {
+Uint8List? circleSeal({required Uint8List keys, required Uint8List base, required CirclePurpose purpose, required Uint8List clear}) => _door.call(1630, (o) {
       o.bytes(keys);
       o.bytes(base);
       o.u8(purpose.index);
       o.bytes(clear);
     }, (i) => i.maybe(() => i.bytes()));
 
-List<CircleOpened> circleOpen({required Uint8List keys, required Uint8List base, required CirclePurpose purpose, required List<Uint8List> sealed, required int now}) => _door.call(1579, (o) {
+List<CircleOpened> circleOpen({required Uint8List keys, required Uint8List base, required CirclePurpose purpose, required List<Uint8List> sealed, required int now}) => _door.call(1631, (o) {
       o.bytes(keys);
       o.bytes(base);
       o.u8(purpose.index);
@@ -26724,7 +27963,7 @@ List<CircleOpened> circleOpen({required Uint8List keys, required Uint8List base,
     }, (i) => i.list(() => _readCircleOpened(i)));
 
 /// Which banner takes precedence when more than one invite waits.
-CircleBanner circleBanner({required bool ringing, required bool tab, required bool invite, required bool offer, required bool alpha, required bool joined, required bool named}) => _door.call(1662, (o) {
+CircleBanner circleBanner({required bool ringing, required bool tab, required bool invite, required bool offer, required bool alpha, required bool joined, required bool named}) => _door.call(1714, (o) {
       o.flag(ringing);
       o.flag(tab);
       o.flag(invite);
@@ -26735,26 +27974,26 @@ CircleBanner circleBanner({required bool ringing, required bool tab, required bo
     }, (i) => CircleBanner.values[i.u8()]);
 
 /// What the circle page opens when it is handed an invite.
-CircleTarget? circleTarget(String text) => _door.call(1663, (o) => o.text(text), (i) => i.maybe(() => _readCircleTarget(i)));
+CircleTarget? circleTarget(String text) => _door.call(1715, (o) => o.text(text), (i) => i.maybe(() => _readCircleTarget(i)));
 
 /// The headings of a circle, including the empty ones. Ungrouped spaces come first.
-CircleLayout circleLayout({required List<String> headings, required List<CircleRow> spaces, String? selected}) => _door.call(1664, (o) {
+CircleLayout circleLayout({required List<String> headings, required List<CircleRow> spaces, String? selected}) => _door.call(1716, (o) {
       o.list(headings, (v) => o.text(v));
       o.list(spaces, (v) => _putCircleRow(o, v));
       o.maybe(selected, (v) => o.text(v));
     }, (i) => _readCircleLayout(i));
 
 /// A badge only needs counts. Do not pull every voice roster just to show it.
-int circleUnread(List<int> counts) => _door.call(1665, (o) => o.i64s(counts), (i) => i.i64());
+int circleUnread(List<int> counts) => _door.call(1717, (o) => o.i64s(counts), (i) => i.i64());
 
 /// Counts a person in two calls only once, at their first place.
-CircleActivity circleActivity(List<CircleRoom> rooms) => _door.call(1666, (o) => o.list(rooms, (v) => _putCircleRoom(o, v)), (i) => _readCircleActivity(i));
+CircleActivity circleActivity(List<CircleRoom> rooms) => _door.call(1718, (o) => o.list(rooms, (v) => _putCircleRoom(o, v)), (i) => _readCircleActivity(i));
 
 /// The newest threads to show under a space.
-List<int> circleThreads(List<int> times) => _door.call(1667, (o) => o.i64s(times), (i) => i.u32s());
+List<int> circleThreads(List<int> times) => _door.call(1719, (o) => o.i64s(times), (i) => i.u32s());
 
 /// Pressing on a wide screen also joins a voice space if the person can enter it.
-bool circlePress({required bool wide, required bool shell, required SpaceKind kind, required bool calls, required bool sms, required bool joined, required bool joining, required bool allowed, required bool removed, required bool outside}) => _door.call(1668, (o) {
+bool circlePress({required bool wide, required bool shell, required SpaceKind kind, required bool calls, required bool sms, required bool joined, required bool joining, required bool allowed, required bool removed, required bool outside}) => _door.call(1720, (o) {
       o.flag(wide);
       o.flag(shell);
       o.u8(kind.index);
@@ -26767,18 +28006,18 @@ bool circlePress({required bool wide, required bool shell, required SpaceKind ki
       o.flag(outside);
     }, (i) => i.flag());
 
-SpaceInvitation spaceInvitation(bool group, bool blend) => _door.call(1669, (o) {
+SpaceInvitation spaceInvitation(bool group, bool blend) => _door.call(1721, (o) {
       o.flag(group);
       o.flag(blend);
     }, (i) => SpaceInvitation.values[i.u8()]);
 
-List<String> spaceInviteInside(List<String>? joined, List<String> there) => _door.call(1670, (o) {
+List<String> spaceInviteInside(List<String>? joined, List<String> there) => _door.call(1722, (o) {
       o.maybe(joined, (v) => o.list(v, (v) => o.text(v)));
       o.list(there, (v) => o.text(v));
     }, (i) => i.list(() => i.text()));
 
 /// Sections in sidebar order. A person who can only renew keys still sees the overview.
-List<CircleSection> circleSections({required int rights, required bool owner, required bool renew, required bool ios, required bool store}) => _door.call(1671, (o) {
+List<CircleSection> circleSections({required int rights, required bool owner, required bool renew, required bool ios, required bool store}) => _door.call(1723, (o) {
       o.u32(rights);
       o.flag(owner);
       o.flag(renew);
@@ -26787,7 +28026,7 @@ List<CircleSection> circleSections({required int rights, required bool owner, re
     }, (i) => i.list(() => CircleSection.values[i.u8()]));
 
 /// Why a role or a particular grant cannot be changed. The table offers only grants the actor holds.
-CircleControls circleControls({required int rights, required int mine, required bool owner, required bool everyone, required bool below}) => _door.call(1672, (o) {
+CircleControls circleControls({required int rights, required int mine, required bool owner, required bool everyone, required bool below}) => _door.call(1724, (o) {
       o.u32(rights);
       o.u32(mine);
       o.flag(owner);
@@ -26796,52 +28035,52 @@ CircleControls circleControls({required int rights, required int mine, required 
     }, (i) => _readCircleControls(i));
 
 /// What will change when one grant in the roles table is toggled.
-CircleGrant circleToggle({required int rights, required CircleRight right, required bool everyone}) => _door.call(1673, (o) {
+CircleGrant circleToggle({required int rights, required CircleRight right, required bool everyone}) => _door.call(1725, (o) {
       o.u32(rights);
       o.u8(right.index);
       o.flag(everyone);
     }, (i) => _readCircleGrant(i));
 
 /// The sections of the drawer, with the people in each by name.
-List<DrawerGroup> circleMemberGroups(List<DrawerPerson> people) => _door.call(1674, (o) => o.list(people, (v) => _putDrawerPerson(o, v)), (i) => i.list(() => _readDrawerGroup(i)));
+List<DrawerGroup> circleMemberGroups(List<DrawerPerson> people) => _door.call(1726, (o) => o.list(people, (v) => _putDrawerPerson(o, v)), (i) => i.list(() => _readDrawerGroup(i)));
 
-int? circleInviteIndex(List<CircleAttention> invites) => _door.call(1678, (o) => o.list(invites, (v) => _putCircleAttention(o, v)), (i) => i.maybe(() => i.u32()));
+int? circleInviteIndex(List<CircleAttention> invites) => _door.call(1730, (o) => o.list(invites, (v) => _putCircleAttention(o, v)), (i) => i.maybe(() => i.u32()));
 
-CircleNotice? circleNotice({required List<CircleObservation> people, required bool gathered, required bool complete}) => _door.call(1679, (o) {
+CircleNotice? circleNotice({required List<CircleObservation> people, required bool gathered, required bool complete}) => _door.call(1731, (o) {
       o.list(people, (v) => _putCircleObservation(o, v));
       o.flag(gathered);
       o.flag(complete);
     }, (i) => i.maybe(() => _readCircleNotice(i)));
 
-bool circleIsOut({required List<String> out, required String id, required String same}) => _door.call(1680, (o) {
+bool circleIsOut({required List<String> out, required String id, required String same}) => _door.call(1732, (o) {
       o.list(out, (v) => o.text(v));
       o.text(id);
       o.text(same);
     }, (i) => i.flag());
 
-bool circleGathering(bool gathered, List<bool> history) => _door.call(1681, (o) {
+bool circleGathering(bool gathered, List<bool> history) => _door.call(1733, (o) {
       o.flag(gathered);
       o.list(history, (v) => o.flag(v));
     }, (i) => i.flag());
 
-List<int> circleSlowChoices() => _door.call(1682, (o) {}, (i) => i.i64s());
+List<int> circleSlowChoices() => _door.call(1734, (o) {}, (i) => i.i64s());
 
-String? circleGrantsJson(String join) => _door.call(1683, (o) => o.text(join), (i) => i.maybe(() => i.text()));
+String? circleGrantsJson(String join) => _door.call(1735, (o) => o.text(join), (i) => i.maybe(() => i.text()));
 
-String? circleCapName(String? words) => _door.call(1684, (o) => o.maybe(words, (v) => o.text(v)), (i) => i.maybe(() => i.text()));
+String? circleCapName(String? words) => _door.call(1736, (o) => o.maybe(words, (v) => o.text(v)), (i) => i.maybe(() => i.text()));
 
-CircleNote? circleReadNote(String text) => _door.call(1685, (o) => o.text(text), (i) => i.maybe(() => _readCircleNote(i)));
+CircleNote? circleReadNote(String text) => _door.call(1737, (o) => o.text(text), (i) => i.maybe(() => _readCircleNote(i)));
 
-String circleWriteNote(CircleNote note) => _door.call(1686, (o) => _putCircleNote(o, note), (i) => i.text());
+String circleWriteNote(CircleNote note) => _door.call(1738, (o) => _putCircleNote(o, note), (i) => i.text());
 
-List<CircleRight> circleRightsMenu(SpaceKind kind) => _door.call(1687, (o) => o.u8(kind.index), (i) => i.list(() => CircleRight.values[i.u8()]));
+List<CircleRight> circleRightsMenu(SpaceKind kind) => _door.call(1739, (o) => o.u8(kind.index), (i) => i.list(() => CircleRight.values[i.u8()]));
 
-List<String> circleRightNames() => _door.call(1688, (o) {}, (i) => i.list(() => i.text()));
+List<String> circleRightNames() => _door.call(1740, (o) {}, (i) => i.list(() => i.text()));
 
-String circleLetters(int bits) => _door.call(1689, (o) => o.u32(bits), (i) => i.text());
+String circleLetters(int bits) => _door.call(1741, (o) => o.u32(bits), (i) => i.text());
 
 /// What it says, why, and which follow-up actions are available.
-CircleAnswer? circleExplain({required String record, required String me, required String id, required String seed, required CircleRight right, required bool quick}) => _door.call(1690, (o) {
+CircleAnswer? circleExplain({required String record, required String me, required String id, required String seed, required CircleRight right, required bool quick}) => _door.call(1742, (o) {
       o.text(record);
       o.text(me);
       o.text(id);
@@ -26850,101 +28089,101 @@ CircleAnswer? circleExplain({required String record, required String me, require
       o.flag(quick);
     }, (i) => i.maybe(() => _readCircleAnswer(i)));
 
-List<CircleEffect> circleEffects({required String before, required String after, required List<String> ids}) => _door.call(1691, (o) {
+List<CircleEffect> circleEffects({required String before, required String after, required List<String> ids}) => _door.call(1743, (o) {
       o.text(before);
       o.text(after);
       o.list(ids, (v) => o.text(v));
     }, (i) => i.list(() => _readCircleEffect(i)));
 
-List<String> circleDestinations(List<String> roles, RoleStep step) => _door.call(1692, (o) {
+List<String> circleDestinations(List<String> roles, RoleStep step) => _door.call(1744, (o) {
       o.list(roles, (v) => o.text(v));
       o.u8(step.index);
     }, (i) => i.list(() => i.text()));
 
 /// Only a fully resolved command offers a review. Ambiguous names use the whole list, even hidden entries.
-List<CircleCompletion> circleCompletions({required String record, required String me, required String input, required List<CircleAccessCandidate> people}) => _door.call(1693, (o) {
+List<CircleCompletion> circleCompletions({required String record, required String me, required String input, required List<CircleAccessCandidate> people}) => _door.call(1745, (o) {
       o.text(record);
       o.text(me);
       o.text(input);
       o.list(people, (v) => _putCircleAccessCandidate(o, v));
     }, (i) => i.list(() => _readCircleCompletion(i)));
 
-String? circleAsKept({required String seed, required String owner, required String record, required bool mine}) => _door.call(1695, (o) {
+String? circleAsKept({required String seed, required String owner, required String record, required bool mine}) => _door.call(1747, (o) {
       o.text(seed);
       o.text(owner);
       o.text(record);
       o.flag(mine);
     }, (i) => i.maybe(() => i.text()));
 
-String circleSpaceText(NewCircleSpace space, int order) => _door.call(1696, (o) {
+String circleSpaceText(NewCircleSpace space, int order) => _door.call(1748, (o) {
       _putNewCircleSpace(o, space);
       o.i64(order);
     }, (i) => i.text());
 
-String circleDraft(CircleDraft draft) => _door.call(1697, (o) => _putCircleDraft(o, draft), (i) => i.text());
+String circleDraft(CircleDraft draft) => _door.call(1749, (o) => _putCircleDraft(o, draft), (i) => i.text());
 
-String circleRoleText(NewCircleRole input) => _door.call(1698, (o) => _putNewCircleRole(o, input), (i) => i.text());
+String circleRoleText(NewCircleRole input) => _door.call(1750, (o) => _putNewCircleRole(o, input), (i) => i.text());
 
-String circleExceptionText(int allow, int deny) => _door.call(1699, (o) {
+String circleExceptionText(int allow, int deny) => _door.call(1751, (o) {
       o.u32(allow);
       o.u32(deny);
     }, (i) => i.text());
 
-String circleRoleWords({List<NewCircleRole>? roles, List<CircleAssignment>? assignments, int? everyone, List<CircleAdjustments>? overrides}) => _door.call(1700, (o) {
+String circleRoleWords({List<NewCircleRole>? roles, List<CircleAssignment>? assignments, int? everyone, List<CircleAdjustments>? overrides}) => _door.call(1752, (o) {
       o.maybe(roles, (v) => o.list(v, (v) => _putNewCircleRole(o, v)));
       o.maybe(assignments, (v) => o.list(v, (v) => _putCircleAssignment(o, v)));
       o.maybe(everyone, (v) => o.u32(v));
       o.maybe(overrides, (v) => o.list(v, (v) => _putCircleAdjustments(o, v)));
     }, (i) => i.text());
 
-CircleRelayTiming circleRelayTiming() => _door.call(1701, (o) {}, (i) => _readCircleRelayTiming(i));
+CircleRelayTiming circleRelayTiming() => _door.call(1753, (o) {}, (i) => _readCircleRelayTiming(i));
 
 /// Local notifications never cancel a remote sweep, or defer a timer already started.
-CircleAlarm circleRelayAlarm(CircleAlarm? waiting, bool remotes) => _door.call(1702, (o) {
+CircleAlarm circleRelayAlarm(CircleAlarm? waiting, bool remotes) => _door.call(1754, (o) {
       o.maybe(waiting, (v) => _putCircleAlarm(o, v));
       o.flag(remotes);
     }, (i) => _readCircleAlarm(i));
 
 /// A request during a sweep joins its result. A burst schedules only one extra pass.
 /// The caller retains the plan beside the pending host handle until Finish.
-CircleSweepPlan circleRelaySweep(CircleSweepPlan? plan, int? posted) => _door.call(1703, (o) {
+CircleSweepPlan circleRelaySweep(CircleSweepPlan? plan, int? posted) => _door.call(1755, (o) {
       o.maybe(plan, (v) => _putCircleSweepPlan(o, v));
       o.maybe(posted, (v) => o.i64(v));
     }, (i) => _readCircleSweepPlan(i));
 
-bool circleRelayStop({required bool empty, required bool on, required bool circlesOnly}) => _door.call(1704, (o) {
+bool circleRelayStop({required bool empty, required bool on, required bool circlesOnly}) => _door.call(1756, (o) {
       o.flag(empty);
       o.flag(on);
       o.flag(circlesOnly);
     }, (i) => i.flag());
 
-CircleOperationPlan circleRelaySwitch(CircleSwitch stage, CircleHost host) => _door.call(1705, (o) {
+CircleOperationPlan circleRelaySwitch(CircleSwitch stage, CircleHost host) => _door.call(1757, (o) {
       o.u8(stage.index);
       _putCircleHost(o, host);
     }, (i) => _readCircleOperationPlan(i));
 
 /// The room of the circle, and the call, chat and file rooms of its banner and spaces.
-List<String> circleRelayRooms(String room, List<CallChannel> channels) => _door.call(1706, (o) {
+List<String> circleRelayRooms(String room, List<CallChannel> channels) => _door.call(1758, (o) {
       o.text(room);
       o.list(channels, (v) => _putCallChannel(o, v));
     }, (i) => i.list(() => i.text()));
 
-String? circleRelayHub(String via) => _door.call(1707, (o) => o.text(via), (i) => i.maybe(() => i.text()));
+String? circleRelayHub(String via) => _door.call(1759, (o) => o.text(via), (i) => i.maybe(() => i.text()));
 
-CircleHosting circleHostState(CircleRelayState? state, bool ended) => _door.call(1708, (o) {
+CircleHosting circleHostState(CircleRelayState? state, bool ended) => _door.call(1760, (o) {
       o.maybe(state, (v) => o.u8(v.index));
       o.flag(ended);
     }, (i) => CircleHosting.values[i.u8()]);
 
 /// The public share follows all chosen circles. The first circle keeps any rounding remainder.
-List<CircleHostShare> circleOfferShares({required HostingLimits limits, required List<String> chosen, required List<String> rooms}) => _door.call(1709, (o) {
+List<CircleHostShare> circleOfferShares({required HostingLimits limits, required List<String> chosen, required List<String> rooms}) => _door.call(1761, (o) {
       _putHostingLimits(o, limits);
       o.list(chosen, (v) => o.text(v));
       o.list(rooms, (v) => o.text(v));
     }, (i) => i.list(() => _readCircleHostShare(i)));
 
 /// Only grants for this exact address and identity may go to the relay.
-CircleGrantList circleHostGrants({required List<String> chosen, required List<CircleHostedGrant> live, required String relay, required String address, required String me, required bool paid}) => _door.call(1710, (o) {
+CircleGrantList circleHostGrants({required List<String> chosen, required List<CircleHostedGrant> live, required String relay, required String address, required String me, required bool paid}) => _door.call(1762, (o) {
       o.list(chosen, (v) => o.text(v));
       o.list(live, (v) => _putCircleHostedGrant(o, v));
       o.text(relay);
@@ -26953,32 +28192,32 @@ CircleGrantList circleHostGrants({required List<String> chosen, required List<Ci
       o.flag(paid);
     }, (i) => _readCircleGrantList(i));
 
-List<SpaceKind> circleSpaceKinds(bool files, bool browser) => _door.call(1711, (o) {
+List<SpaceKind> circleSpaceKinds(bool files, bool browser) => _door.call(1763, (o) {
       o.flag(files);
       o.flag(browser);
     }, (i) => i.list(() => SpaceKind.values[i.u8()]));
 
-CircleArtPlan circleArtwork(bool banner) => _door.call(1712, (o) => o.flag(banner), (i) => _readCircleArtPlan(i));
+CircleArtPlan circleArtwork(bool banner) => _door.call(1764, (o) => o.flag(banner), (i) => _readCircleArtPlan(i));
 
-String circlePictureReason(String words) => _door.call(1713, (o) => o.text(words), (i) => i.text());
+String circlePictureReason(String words) => _door.call(1765, (o) => o.text(words), (i) => i.text());
 
-String circlePictureName(String path) => _door.call(1714, (o) => o.text(path), (i) => i.text());
+String circlePictureName(String path) => _door.call(1766, (o) => o.text(path), (i) => i.text());
 
-String? circleArtRetry(bool refused, String? lighter) => _door.call(1715, (o) {
+String? circleArtRetry(bool refused, String? lighter) => _door.call(1767, (o) {
       o.flag(refused);
       o.maybe(lighter, (v) => o.text(v));
     }, (i) => i.maybe(() => i.text()));
 
 /// Read a PNG IHDR or the first JPEG start of frame, skipping
 /// tables and restart markers. A short or broken header gives no width.
-int? circlePictureWidth(Uint8List bytes) => _door.call(1716, (o) => o.bytes(bytes), (i) => i.maybe(() => i.u32()));
+int? circlePictureWidth(Uint8List bytes) => _door.call(1768, (o) => o.bytes(bytes), (i) => i.maybe(() => i.u32()));
 
-CirclePreview circlePreview(String encoded, int cached) => _door.call(1717, (o) {
+CirclePreview circlePreview(String encoded, int cached) => _door.call(1769, (o) {
       o.text(encoded);
       o.u32(cached);
     }, (i) => _readCirclePreview(i));
 
-CircleImage circleImageMode({required String name, required double size, required double pixels, required double sharp, bool? play, required bool ticking, required bool motion}) => _door.call(1718, (o) {
+CircleImage circleImageMode({required String name, required double size, required double pixels, required double sharp, bool? play, required bool ticking, required bool motion}) => _door.call(1770, (o) {
       o.text(name);
       o.f64(size);
       o.f64(pixels);
@@ -26988,16 +28227,16 @@ CircleImage circleImageMode({required String name, required double size, require
       o.flag(motion);
     }, (i) => CircleImage.values[i.u8()]);
 
-bool circleFullAllowed(int size) => _door.call(1719, (o) => o.i64(size), (i) => i.flag());
+bool circleFullAllowed(int size) => _door.call(1771, (o) => o.i64(size), (i) => i.flag());
 
-SpaceRoleChoice circleSpaceRole({required List<MatrixRole> roles, required String selected, required int everyone, required bool edit}) => _door.call(1720, (o) {
+SpaceRoleChoice circleSpaceRole({required List<MatrixRole> roles, required String selected, required int everyone, required bool edit}) => _door.call(1772, (o) {
       o.list(roles, (v) => _putMatrixRole(o, v));
       o.text(selected);
       o.u32(everyone);
       o.flag(edit);
     }, (i) => _readSpaceRoleChoice(i));
 
-MemberAssignment circleAssignment({required bool owner, required bool admin, required bool edit, required bool below, required int rights}) => _door.call(1721, (o) {
+MemberAssignment circleAssignment({required bool owner, required bool admin, required bool edit, required bool below, required int rights}) => _door.call(1773, (o) {
       o.flag(owner);
       o.flag(admin);
       o.flag(edit);
@@ -27007,25 +28246,25 @@ MemberAssignment circleAssignment({required bool owner, required bool admin, req
 
 /// The same eligibility rules seen from the role's side. Return all
 /// rows at once, in the roster's order, omitting the owner and guests.
-List<HolderChoice> circleHolderChoices({required List<AssignmentTarget> people, required bool owner, required bool below, required int rights}) => _door.call(1722, (o) {
+List<HolderChoice> circleHolderChoices({required List<AssignmentTarget> people, required bool owner, required bool below, required int rights}) => _door.call(1774, (o) {
       o.list(people, (v) => _putAssignmentTarget(o, v));
       o.flag(owner);
       o.flag(below);
       o.u32(rights);
     }, (i) => i.list(() => _readHolderChoice(i)));
 
-List<String> circleAssignmentNext({required List<String> held, required String role, required bool add}) => _door.call(1723, (o) {
+List<String> circleAssignmentNext({required List<String> held, required String role, required bool add}) => _door.call(1775, (o) {
       o.list(held, (v) => o.text(v));
       o.text(role);
       o.flag(add);
     }, (i) => i.list(() => i.text()));
 
-bool circleSigningChanges(int previous, int next) => _door.call(1724, (o) {
+bool circleSigningChanges(int previous, int next) => _door.call(1776, (o) {
       o.u32(previous);
       o.u32(next);
     }, (i) => i.flag());
 
-RoleMatrix circleMatrix({required List<MatrixRole> roles, required List<MatrixColumn> columns, required List<MatrixPerson> people, String? selected, required String group, required String query, required bool manage, required bool owner}) => _door.call(1725, (o) {
+RoleMatrix circleMatrix({required List<MatrixRole> roles, required List<MatrixColumn> columns, required List<MatrixPerson> people, String? selected, required String group, required String query, required bool manage, required bool owner}) => _door.call(1777, (o) {
       o.list(roles, (v) => _putMatrixRole(o, v));
       o.list(columns, (v) => _putMatrixColumn(o, v));
       o.list(people, (v) => _putMatrixPerson(o, v));
@@ -27036,7 +28275,7 @@ RoleMatrix circleMatrix({required List<MatrixRole> roles, required List<MatrixCo
       o.flag(owner);
     }, (i) => _readRoleMatrix(i));
 
-MatrixControls circleMatrixControls({required int rights, required int mine, required bool owner, required bool everyone, required bool below, required bool fixed, required int index, required int top, required int count}) => _door.call(1726, (o) {
+MatrixControls circleMatrixControls({required int rights, required int mine, required bool owner, required bool everyone, required bool below, required bool fixed, required int index, required int top, required int count}) => _door.call(1778, (o) {
       o.u32(rights);
       o.u32(mine);
       o.flag(owner);
@@ -27048,7 +28287,7 @@ MatrixControls circleMatrixControls({required int rights, required int mine, req
       o.i64(count);
     }, (i) => _readMatrixControls(i));
 
-MemberMatches circleMemberMatches({required List<SettingsMember> people, required List<String> chosen, required List<CircleAuthor> banned, required String filter, required String query, required bool owner, required bool roles}) => _door.call(1727, (o) {
+MemberMatches circleMemberMatches({required List<SettingsMember> people, required List<String> chosen, required List<CircleAuthor> banned, required String filter, required String query, required bool owner, required bool roles}) => _door.call(1779, (o) {
       o.list(people, (v) => _putSettingsMember(o, v));
       o.list(chosen, (v) => o.text(v));
       o.list(banned, (v) => _putCircleAuthor(o, v));
@@ -27059,25 +28298,25 @@ MemberMatches circleMemberMatches({required List<SettingsMember> people, require
     }, (i) => _readMemberMatches(i));
 
 /// When the invite was made and how long it may still be taken up.
-InviteAge blendInviteAge({required int made, required int joined, required int now}) => _door.call(1728, (o) {
+InviteAge blendInviteAge({required int made, required int joined, required int now}) => _door.call(1780, (o) {
       o.i64(made);
       o.i64(joined);
       o.i64(now);
     }, (i) => _readInviteAge(i));
 
 /// The first link as it came, including its relay.
-String? blendLinkIn(String text) => _door.call(1729, (o) => o.text(text), (i) => i.maybe(() => i.text()));
+String? blendLinkIn(String text) => _door.call(1781, (o) => o.text(text), (i) => i.maybe(() => i.text()));
 
-BlendLink? blendLinkRead(String text) => _door.call(1730, (o) => o.text(text), (i) => i.maybe(() => _readBlendLink(i)));
+BlendLink? blendLinkRead(String text) => _door.call(1782, (o) => o.text(text), (i) => i.maybe(() => _readBlendLink(i)));
 
-String blendLinkMake(BlendLink invite, String? relay) => _door.call(1731, (o) {
+String blendLinkMake(BlendLink invite, String? relay) => _door.call(1783, (o) {
       _putBlendLink(o, invite);
       o.maybe(relay, (v) => o.text(v));
     }, (i) => i.text());
 
-String blendIdentity(String secret) => _door.call(1732, (o) => o.text(secret), (i) => i.text());
+String blendIdentity(String secret) => _door.call(1784, (o) => o.text(secret), (i) => i.text());
 
-BlendRefusal? blendWhy({required String record, required String me, required String link, required int now}) => _door.call(1733, (o) {
+BlendRefusal? blendWhy({required String record, required String me, required String link, required int now}) => _door.call(1785, (o) {
       o.text(record);
       o.text(me);
       o.text(link);
@@ -27085,7 +28324,7 @@ BlendRefusal? blendWhy({required String record, required String me, required Str
     }, (i) => i.maybe(() => BlendRefusal.values[i.u8()]));
 
 /// The device's copy of one blend's keys is used by sockets and players between turns.
-Uint8List? blendSeal({required String keys, required String seed, required Uint8List base, required CirclePurpose purpose, required Uint8List clear}) => _door.call(1734, (o) {
+Uint8List? blendSeal({required String keys, required String seed, required Uint8List base, required CirclePurpose purpose, required Uint8List clear}) => _door.call(1786, (o) {
       o.text(keys);
       o.text(seed);
       o.bytes(base);
@@ -27093,7 +28332,7 @@ Uint8List? blendSeal({required String keys, required String seed, required Uint8
       o.bytes(clear);
     }, (i) => i.maybe(() => i.bytes()));
 
-BlendOpened blendOpen({required String keys, required String seed, required Uint8List base, required CirclePurpose purpose, required Uint8List sealed, required int now, required int newestAt}) => _door.call(1735, (o) {
+BlendOpened blendOpen({required String keys, required String seed, required Uint8List base, required CirclePurpose purpose, required Uint8List sealed, required int now, required int newestAt}) => _door.call(1787, (o) {
       o.text(keys);
       o.text(seed);
       o.bytes(base);
@@ -27104,13 +28343,13 @@ BlendOpened blendOpen({required String keys, required String seed, required Uint
     }, (i) => _readBlendOpened(i));
 
 /// Missing histories are loading. Keep the first message when several spaces tie.
-CircleSummary circleSummary({required bool loading, required List<CircleHistory?> rooms, required List<String> voices}) => _door.call(1749, (o) {
+CircleSummary circleSummary({required bool loading, required List<CircleHistory?> rooms, required List<String> voices}) => _door.call(1801, (o) {
       o.flag(loading);
       o.list(rooms, (v) => o.maybe(v, (v) => _putCircleHistory(o, v)));
       o.list(voices, (v) => o.text(v));
     }, (i) => _readCircleSummary(i));
 
-CircleSpaceActions circleSpaceActions({required bool edit, required bool blend, required bool guest, bool? hostRoom, required bool outside}) => _door.call(1750, (o) {
+CircleSpaceActions circleSpaceActions({required bool edit, required bool blend, required bool guest, bool? hostRoom, required bool outside}) => _door.call(1802, (o) {
       o.flag(edit);
       o.flag(blend);
       o.flag(guest);
@@ -27118,12 +28357,12 @@ CircleSpaceActions circleSpaceActions({required bool edit, required bool blend, 
       o.flag(outside);
     }, (i) => _readCircleSpaceActions(i));
 
-GroupingName circleGroupingName(String name, List<String> groups) => _door.call(1751, (o) {
+GroupingName circleGroupingName(String name, List<String> groups) => _door.call(1803, (o) {
       o.text(name);
       o.list(groups, (v) => o.text(v));
     }, (i) => GroupingName.values[i.u8()]);
 
-CircleScreenOptions circleScreenOptions({required bool wide, required bool showing, String? selected, required bool loading, required bool edit}) => _door.call(1752, (o) {
+CircleScreenOptions circleScreenOptions({required bool wide, required bool showing, String? selected, required bool loading, required bool edit}) => _door.call(1804, (o) {
       o.flag(wide);
       o.flag(showing);
       o.maybe(selected, (v) => o.text(v));
@@ -27131,13 +28370,13 @@ CircleScreenOptions circleScreenOptions({required bool wide, required bool showi
       o.flag(edit);
     }, (i) => _readCircleScreenOptions(i));
 
-bool circleSpacesLoading(bool waiting, bool replaying) => _door.call(1753, (o) {
+bool circleSpacesLoading(bool waiting, bool replaying) => _door.call(1805, (o) {
       o.flag(waiting);
       o.flag(replaying);
     }, (i) => i.flag());
 
 /// A local call lists this device first. For stage roles look up its actual key.
-CircleSpacePreview circleSpacePreview({required bool voice, List<String>? joined, required List<String> nearby, String? stageMe, required bool gathering, required bool historyLoading, required SpaceKind kind, required bool fileLoading, int? files, required bool blend, required bool removed}) => _door.call(1754, (o) {
+CircleSpacePreview circleSpacePreview({required bool voice, List<String>? joined, required List<String> nearby, String? stageMe, required bool gathering, required bool historyLoading, required SpaceKind kind, required bool fileLoading, int? files, required bool blend, required bool removed}) => _door.call(1806, (o) {
       o.flag(voice);
       o.maybe(joined, (v) => o.list(v, (v) => o.text(v)));
       o.list(nearby, (v) => o.text(v));
@@ -27151,15 +28390,15 @@ CircleSpacePreview circleSpacePreview({required bool voice, List<String>? joined
       o.flag(removed);
     }, (i) => _readCircleSpacePreview(i));
 
-int? circleListeners(List<bool> people) => _door.call(1755, (o) => o.list(people, (v) => o.flag(v)), (i) => i.maybe(() => i.u32()));
+int? circleListeners(List<bool> people) => _door.call(1807, (o) => o.list(people, (v) => o.flag(v)), (i) => i.maybe(() => i.u32()));
 
-CircleMusic circleMusic(bool local, bool enabled) => _door.call(1756, (o) {
+CircleMusic circleMusic(bool local, bool enabled) => _door.call(1808, (o) {
       o.flag(local);
       o.flag(enabled);
     }, (i) => CircleMusic.values[i.u8()]);
 
 /// An unlabelled message falls back to the name this device knows.
-String? circleAuthor({required String from, String? me, required String name, required String mine}) => _door.call(1757, (o) {
+String? circleAuthor({required String from, String? me, required String name, required String mine}) => _door.call(1809, (o) {
       o.text(from);
       o.maybe(me, (v) => o.text(v));
       o.text(name);
@@ -27167,7 +28406,7 @@ String? circleAuthor({required String from, String? me, required String name, re
     }, (i) => i.maybe(() => i.text()));
 
 /// Only a different heading can take a dragged heading. Spaces also go on other rows and at the top.
-bool circleDropAllowed({String? space, String? group, String? row, String? heading, required bool reorder}) => _door.call(1758, (o) {
+bool circleDropAllowed({String? space, String? group, String? row, String? heading, required bool reorder}) => _door.call(1810, (o) {
       o.maybe(space, (v) => o.text(v));
       o.maybe(group, (v) => o.text(v));
       o.maybe(row, (v) => o.text(v));
@@ -27176,7 +28415,7 @@ bool circleDropAllowed({String? space, String? group, String? row, String? headi
     }, (i) => i.flag());
 
 /// Moving a heading removes its old position before counting to the new one.
-int? circleGroupDrop({required List<String> groups, required String source, required String target, required bool after}) => _door.call(1759, (o) {
+int? circleGroupDrop({required List<String> groups, required String source, required String target, required bool after}) => _door.call(1811, (o) {
       o.list(groups, (v) => o.text(v));
       o.text(source);
       o.text(target);
@@ -27184,14 +28423,14 @@ int? circleGroupDrop({required List<String> groups, required String source, requ
     }, (i) => i.maybe(() => i.u32()));
 
 /// No target means the heading. At the list's very top the old first row stays the anchor.
-String? circleSpaceDrop({required List<String> rows, String? source, int? target, required bool after}) => _door.call(1760, (o) {
+String? circleSpaceDrop({required List<String> rows, String? source, int? target, required bool after}) => _door.call(1812, (o) {
       o.list(rows, (v) => o.text(v));
       o.maybe(source, (v) => o.text(v));
       o.maybe(target, (v) => o.u32(v));
       o.flag(after);
     }, (i) => i.maybe(() => i.text()));
 
-bool circleListHide({required bool folded, required bool selected, required int unread, required bool live, required bool here}) => _door.call(1761, (o) {
+bool circleListHide({required bool folded, required bool selected, required int unread, required bool live, required bool here}) => _door.call(1813, (o) {
       o.flag(folded);
       o.flag(selected);
       o.i64(unread);
@@ -27199,13 +28438,13 @@ bool circleListHide({required bool folded, required bool selected, required int 
       o.flag(here);
     }, (i) => i.flag());
 
-bool circleBannerFits(int size) => _door.call(1762, (o) => o.i64(size), (i) => i.flag());
+bool circleBannerFits(int size) => _door.call(1814, (o) => o.i64(size), (i) => i.flag());
 
-int circleLiveCount(List<int> sizes) => _door.call(1763, (o) => o.i64s(sizes), (i) => i.i64());
+int circleLiveCount(List<int> sizes) => _door.call(1815, (o) => o.i64s(sizes), (i) => i.i64());
 
-String circleThreadTitle(String summary) => _door.call(1764, (o) => o.text(summary), (i) => i.text());
+String circleThreadTitle(String summary) => _door.call(1816, (o) => o.text(summary), (i) => i.text());
 
-CircleRowLine circleRowLine({required bool unshared, required List<String> names, required bool listed, int? files, required bool message, required int unread}) => _door.call(1765, (o) {
+CircleRowLine circleRowLine({required bool unshared, required List<String> names, required bool listed, int? files, required bool message, required int unread}) => _door.call(1817, (o) {
       o.flag(unshared);
       o.list(names, (v) => o.text(v));
       o.flag(listed);
@@ -27214,59 +28453,59 @@ CircleRowLine circleRowLine({required bool unshared, required List<String> names
       o.i64(unread);
     }, (i) => _readCircleRowLine(i));
 
-String drawerQuery(String raw) => _door.call(1766, (o) => o.text(raw), (i) => i.text());
+String drawerQuery(String raw) => _door.call(1818, (o) => o.text(raw), (i) => i.text());
 
-List<String> drawerTerms(DrawerSearch person, DrawerLabels labels) => _door.call(1767, (o) {
+List<String> drawerTerms(DrawerSearch person, DrawerLabels labels) => _door.call(1819, (o) {
       _putDrawerSearch(o, person);
       _putDrawerLabels(o, labels);
     }, (i) => i.list(() => i.text()));
 
 /// A heading match keeps all its rows, in circle_member_groups order.
-List<int> drawerMatches({required String term, required String title, required List<DrawerSearch> people, required DrawerLabels labels}) => _door.call(1768, (o) {
+List<int> drawerMatches({required String term, required String title, required List<DrawerSearch> people, required DrawerLabels labels}) => _door.call(1820, (o) {
       o.text(term);
       o.text(title);
       o.list(people, (v) => _putDrawerSearch(o, v));
       _putDrawerLabels(o, labels);
     }, (i) => i.u32s());
 
-bool drawerFolds(int count) => _door.call(1769, (o) => o.u32(count), (i) => i.flag());
+bool drawerFolds(int count) => _door.call(1821, (o) => o.u32(count), (i) => i.flag());
 
 /// Ungrouped channels come first. Folded headings still count their channels.
-List<SpaceIndexRow> spaceFolderRows(List<SpaceFolderState> folders, List<String?> channels) => _door.call(1770, (o) {
+List<SpaceIndexRow> spaceFolderRows(List<SpaceFolderState> folders, List<String?> channels) => _door.call(1822, (o) {
       o.list(folders, (v) => _putSpaceFolderState(o, v));
       o.list(channels, (v) => o.maybe(v, (v) => o.text(v)));
     }, (i) => i.list(() => _readSpaceIndexRow(i)));
 
-String? spaceNonempty(String text) => _door.call(1771, (o) => o.text(text), (i) => i.maybe(() => i.text()));
+String? spaceNonempty(String text) => _door.call(1823, (o) => o.text(text), (i) => i.maybe(() => i.text()));
 
-bool spaceModerationRoom(bool manage, bool inCircle) => _door.call(1772, (o) {
+bool spaceModerationRoom(bool manage, bool inCircle) => _door.call(1824, (o) {
       o.flag(manage);
       o.flag(inCircle);
     }, (i) => i.flag());
 
-bool spaceModHasRoom(int count) => _door.call(1773, (o) => o.u32(count), (i) => i.flag());
+bool spaceModHasRoom(int count) => _door.call(1825, (o) => o.u32(count), (i) => i.flag());
 
-List<String>? spaceModWords({required List<String> current, required String word, required bool remove}) => _door.call(1774, (o) {
+List<String>? spaceModWords({required List<String> current, required String word, required bool remove}) => _door.call(1826, (o) {
       o.list(current, (v) => o.text(v));
       o.text(word);
       o.flag(remove);
     }, (i) => i.maybe(() => i.list(() => i.text())));
 
-List<String> spaceModModels(List<String> models) => _door.call(1775, (o) => o.list(models, (v) => o.text(v)), (i) => i.list(() => i.text()));
+List<String> spaceModModels(List<String> models) => _door.call(1827, (o) => o.list(models, (v) => o.text(v)), (i) => i.list(() => i.text()));
 
-bool spaceAutoFetch(bool cached, int size) => _door.call(1776, (o) {
+bool spaceAutoFetch(bool cached, int size) => _door.call(1828, (o) {
       o.flag(cached);
       o.i64(size);
     }, (i) => i.flag());
 
-SpaceFileParts spaceFileParts({required List<SpacePhotoInfo> files, required bool empty, String? error}) => _door.call(1777, (o) {
+SpaceFileParts spaceFileParts({required List<SpacePhotoInfo> files, required bool empty, String? error}) => _door.call(1829, (o) {
       o.list(files, (v) => _putSpacePhotoInfo(o, v));
       o.flag(empty);
       o.maybe(error, (v) => o.text(v));
     }, (i) => _readSpaceFileParts(i));
 
 /// A previously issued link keeps its already occupied place when a blend fills.
-BlendDrawerOptions blendDrawerOptions({required bool edit, required int room, required List<String> held, String? link, required List<String> pending, required bool lapsed, required List<String> sent}) => _door.call(1778, (o) {
+BlendDrawerOptions blendDrawerOptions({required bool edit, required int room, required List<String> held, String? link, required List<String> pending, required bool lapsed, required List<String> sent}) => _door.call(1830, (o) {
       o.flag(edit);
       o.u32(room);
       o.list(held, (v) => o.text(v));
@@ -27276,44 +28515,44 @@ BlendDrawerOptions blendDrawerOptions({required bool edit, required int room, re
       o.list(sent, (v) => o.text(v));
     }, (i) => _readBlendDrawerOptions(i));
 
-bool blendMayAdd({required bool present, required bool can, required bool off}) => _door.call(1779, (o) {
+bool blendMayAdd({required bool present, required bool can, required bool off}) => _door.call(1831, (o) {
       o.flag(present);
       o.flag(can);
       o.flag(off);
     }, (i) => i.flag());
 
-bool blendPassOn({required bool away, required bool lapsed, required List<bool> available}) => _door.call(1780, (o) {
+bool blendPassOn({required bool away, required bool lapsed, required List<bool> available}) => _door.call(1832, (o) {
       o.flag(away);
       o.flag(lapsed);
       o.list(available, (v) => o.flag(v));
     }, (i) => i.flag());
 
-bool blendStripVisible({required bool blend, required bool shared, required bool manage}) => _door.call(1781, (o) {
+bool blendStripVisible({required bool blend, required bool shared, required bool manage}) => _door.call(1833, (o) {
       o.flag(blend);
       o.flag(shared);
       o.flag(manage);
     }, (i) => i.flag());
 
-List<int> blendStripOrder(List<String> members, String? mine) => _door.call(1782, (o) {
+List<int> blendStripOrder(List<String> members, String? mine) => _door.call(1834, (o) {
       o.list(members, (v) => o.text(v));
       o.maybe(mine, (v) => o.text(v));
     }, (i) => i.u32s());
 
-List<BlendGroup> blendPeople({required String me, String? own, required List<BlendPresent> people, required List<String> members}) => _door.call(1783, (o) {
+List<BlendGroup> blendPeople({required String me, String? own, required List<BlendPresent> people, required List<String> members}) => _door.call(1835, (o) {
       o.text(me);
       o.maybe(own, (v) => o.text(v));
       o.list(people, (v) => _putBlendPresent(o, v));
       o.list(members, (v) => o.text(v));
     }, (i) => i.list(() => _readBlendGroup(i)));
 
-List<BlendCount> blendCounts(String? own, List<BlendPresent> people) => _door.call(1784, (o) {
+List<BlendCount> blendCounts(String? own, List<BlendPresent> people) => _door.call(1836, (o) {
       o.maybe(own, (v) => o.text(v));
       o.list(people, (v) => _putBlendPresent(o, v));
     }, (i) => i.list(() => _readBlendCount(i)));
 
-FloorChatLimits floorChatLimits() => _door.call(1785, (o) {}, (i) => _readFloorChatLimits(i));
+FloorChatLimits floorChatLimits() => _door.call(1837, (o) {}, (i) => _readFloorChatLimits(i));
 
-String floorChatWords({required String text, required bool sticker, required bool voice, required int files}) => _door.call(1786, (o) {
+String floorChatWords({required String text, required bool sticker, required bool voice, required int files}) => _door.call(1838, (o) {
       o.text(text);
       o.flag(sticker);
       o.flag(voice);
@@ -27321,7 +28560,7 @@ String floorChatWords({required String text, required bool sticker, required boo
     }, (i) => i.text());
 
 /// History present on entry is marked without presenting it. Later arrivals are shown once.
-FloorChatState floorChatUpdate({required List<String> seen, required List<FloorChatLine> lines, required List<FloorChatLine> incoming, required List<String> groups, required int now, required bool age}) => _door.call(1787, (o) {
+FloorChatState floorChatUpdate({required List<String> seen, required List<FloorChatLine> lines, required List<FloorChatLine> incoming, required List<String> groups, required int now, required bool age}) => _door.call(1839, (o) {
       o.list(seen, (v) => o.text(v));
       o.list(lines, (v) => _putFloorChatLine(o, v));
       o.list(incoming, (v) => _putFloorChatLine(o, v));
@@ -27330,13 +28569,13 @@ FloorChatState floorChatUpdate({required List<String> seen, required List<FloorC
       o.flag(age);
     }, (i) => _readFloorChatState(i));
 
-List<FloorChatLine> floorChatStack({required List<FloorChatLine> lines, required List<String> groups, String? over}) => _door.call(1788, (o) {
+List<FloorChatLine> floorChatStack({required List<FloorChatLine> lines, required List<String> groups, String? over}) => _door.call(1840, (o) {
       o.list(lines, (v) => _putFloorChatLine(o, v));
       o.list(groups, (v) => o.text(v));
       o.maybe(over, (v) => o.text(v));
     }, (i) => i.list(() => _readFloorChatLine(i)));
 
-double floorChatOpacity({required int age, required bool selfOrNear, double? groupDistance, double? gain}) => _door.call(1789, (o) {
+double floorChatOpacity({required int age, required bool selfOrNear, double? groupDistance, double? gain}) => _door.call(1841, (o) {
       o.i64(age);
       o.flag(selfOrNear);
       o.maybe(groupDistance, (v) => o.f64(v));
@@ -27344,37 +28583,37 @@ double floorChatOpacity({required int age, required bool selfOrNear, double? gro
     }, (i) => i.f64());
 
 /// The invitation recorded in a manifest.
-BlendSeat? blendSeatRead(String raw) => _door.call(1790, (o) => o.text(raw), (i) => i.maybe(() => _readBlendSeat(i)));
+BlendSeat? blendSeatRead(String raw) => _door.call(1842, (o) => o.text(raw), (i) => i.maybe(() => _readBlendSeat(i)));
 
-String blendSeatWrite(BlendSeat row) => _door.call(1791, (o) => _putBlendSeat(o, row), (i) => i.text());
+String blendSeatWrite(BlendSeat row) => _door.call(1843, (o) => _putBlendSeat(o, row), (i) => i.text());
 
-BlendHome? blendHomeRead(String raw) => _door.call(1792, (o) => o.text(raw), (i) => i.maybe(() => _readBlendHome(i)));
+BlendHome? blendHomeRead(String raw) => _door.call(1844, (o) => o.text(raw), (i) => i.maybe(() => _readBlendHome(i)));
 
-String blendHomeWrite(BlendHome row) => _door.call(1793, (o) => _putBlendHome(o, row), (i) => i.text());
+String blendHomeWrite(BlendHome row) => _door.call(1845, (o) => _putBlendHome(o, row), (i) => i.text());
 
 /// Host and pending invitations all consume a seat.
-int blendRoomLeft(int invites) => _door.call(1794, (o) => o.u32(invites), (i) => i.u32());
+int blendRoomLeft(int invites) => _door.call(1846, (o) => o.u32(invites), (i) => i.u32());
 
-List<BlendSeat> blendSeated(List<BlendSeat> circles, bool waiting) => _door.call(1795, (o) {
+List<BlendSeat> blendSeated(List<BlendSeat> circles, bool waiting) => _door.call(1847, (o) {
       o.list(circles, (v) => _putBlendSeat(o, v));
       o.flag(waiting);
     }, (i) => i.list(() => _readBlendSeat(i)));
 
-BlendVisitor? blendVisitorRead(String raw, String? host) => _door.call(1796, (o) {
+BlendVisitor? blendVisitorRead(String raw, String? host) => _door.call(1848, (o) {
       o.text(raw);
       o.maybe(host, (v) => o.text(v));
     }, (i) => i.maybe(() => _readBlendVisitor(i)));
 
-String blendVisitorWrite(BlendVisitor g) => _door.call(1797, (o) => _putBlendVisitor(o, g), (i) => i.text());
+String blendVisitorWrite(BlendVisitor g) => _door.call(1849, (o) => _putBlendVisitor(o, g), (i) => i.text());
 
-BlendPlace? blendPlaceRead(String raw) => _door.call(1798, (o) => o.text(raw), (i) => i.maybe(() => _readBlendPlace(i)));
+BlendPlace? blendPlaceRead(String raw) => _door.call(1850, (o) => o.text(raw), (i) => i.maybe(() => _readBlendPlace(i)));
 
-String blendPlaceWrite(BlendPlace p) => _door.call(1799, (o) => _putBlendPlace(o, p), (i) => i.text());
+String blendPlaceWrite(BlendPlace p) => _door.call(1851, (o) => _putBlendPlace(o, p), (i) => i.text());
 
 /// Preserve the original signed text, including spaces and unknown fields.
-BlendListRow? blendRosterRead(String raw) => _door.call(1800, (o) => o.text(raw), (i) => i.maybe(() => _readBlendListRow(i)));
+BlendListRow? blendRosterRead(String raw) => _door.call(1852, (o) => o.text(raw), (i) => i.maybe(() => _readBlendListRow(i)));
 
-String blendRosterWrite({required String raw, String? by, String? key, String? grant, String? sig}) => _door.call(1801, (o) {
+String blendRosterWrite({required String raw, String? by, String? key, String? grant, String? sig}) => _door.call(1853, (o) {
       o.text(raw);
       o.maybe(by, (v) => o.text(v));
       o.maybe(key, (v) => o.text(v));
@@ -27382,28 +28621,28 @@ String blendRosterWrite({required String raw, String? by, String? key, String? g
       o.maybe(sig, (v) => o.text(v));
     }, (i) => i.text());
 
-BlendWaiting? blendWaitingRead(String raw) => _door.call(1802, (o) => o.text(raw), (i) => i.maybe(() => _readBlendWaiting(i)));
+BlendWaiting? blendWaitingRead(String raw) => _door.call(1854, (o) => o.text(raw), (i) => i.maybe(() => _readBlendWaiting(i)));
 
-String blendWaitingWrite(BlendWaiting offer) => _door.call(1803, (o) => _putBlendWaiting(o, offer), (i) => i.text());
+String blendWaitingWrite(BlendWaiting offer) => _door.call(1855, (o) => _putBlendWaiting(o, offer), (i) => i.text());
 
-BlendLink? blendInviteAgain({required String record, required String seed, required String id}) => _door.call(1804, (o) {
+BlendLink? blendInviteAgain({required String record, required String seed, required String id}) => _door.call(1856, (o) {
       o.text(record);
       o.text(seed);
       o.text(id);
     }, (i) => i.maybe(() => _readBlendLink(i)));
 
-BlendPlace? blendSpeakerTag(String record, String seed) => _door.call(1805, (o) {
+BlendPlace? blendSpeakerTag(String record, String seed) => _door.call(1857, (o) {
       o.text(record);
       o.text(seed);
     }, (i) => i.maybe(() => _readBlendPlace(i)));
 
-String blendSendBody(String link, String by) => _door.call(1806, (o) {
+String blendSendBody(String link, String by) => _door.call(1858, (o) {
       o.text(link);
       o.text(by);
     }, (i) => i.text());
 
 /// The host swaps the snapshot before notifying anyone of the two kinds of changes.
-BlendUpdated blendEditKeys({required String kept, required List<BlendLearned> learned, required BlendEdit edit, required String seed, required int epoch, required Uint8List key, required bool settle, required int now, String? incoming}) => _door.call(1807, (o) {
+BlendUpdated blendEditKeys({required String kept, required List<BlendLearned> learned, required BlendEdit edit, required String seed, required int epoch, required Uint8List key, required bool settle, required int now, String? incoming}) => _door.call(1859, (o) {
       o.text(kept);
       o.list(learned, (v) => _putBlendLearned(o, v));
       o.u8(edit.index);
@@ -27416,7 +28655,7 @@ BlendUpdated blendEditKeys({required String kept, required List<BlendLearned> le
     }, (i) => _readBlendUpdated(i));
 
 /// A socket sees only its own space.
-bool blendEpochStale({required String kept, required String seed, required int epoch, required int now, required int newestAt}) => _door.call(1808, (o) {
+bool blendEpochStale({required String kept, required String seed, required int epoch, required int now, required int newestAt}) => _door.call(1860, (o) {
       o.text(kept);
       o.text(seed);
       o.i64(epoch);
@@ -27425,7 +28664,7 @@ bool blendEpochStale({required String kept, required String seed, required int e
     }, (i) => i.flag());
 
 /// A name that says nothing of what it is for, and is another for every account: what a line of it is called.
-String hiddenName({required String account, required String service, required String user, String? of}) => _door.call(1809, (o) {
+String hiddenName({required String account, required String service, required String user, String? of}) => _door.call(1861, (o) {
       o.text(account);
       o.text(service);
       o.text(user);
@@ -27433,18 +28672,18 @@ String hiddenName({required String account, required String service, required St
     }, (i) => i.text());
 
 /// Whether a choice of the filters, or of the other choices, may be this.
-bool choiceCarried(String choice, String value) => _door.call(1810, (o) {
+bool choiceCarried(String choice, String value) => _door.call(1862, (o) {
       o.text(choice);
       o.text(value);
     }, (i) => i.flag());
 
 /// The names of the choices that are carried in a slot.
-List<String> choicesCarried(int slot) => _door.call(1811, (o) => o.u8(slot), (i) => i.list(() => i.text()));
+List<String> choicesCarried(int slot) => _door.call(1863, (o) => o.u8(slot), (i) => i.list(() => i.text()));
 
 /// `address` is signed in to on a device that was in the account `was`, or in the one it was last signed out of; `me` is
 /// the identity of who signs in, or empty. What becomes of what is kept of a person's own, of all that is `kept`, with the
 /// `pieces` of a profile that have choices.
-ThingsTurned ownThingsTurn({required List<ToKeep> kept, required List<String> pieces, required String address, String? was, required String me}) => _door.call(1812, (o) {
+ThingsTurned ownThingsTurn({required List<ToKeep> kept, required List<String> pieces, required String address, String? was, required String me}) => _door.call(1864, (o) {
       o.list(kept, (v) => _putToKeep(o, v));
       o.list(pieces, (v) => o.text(v));
       o.text(address);
@@ -27454,59 +28693,398 @@ ThingsTurned ownThingsTurn({required List<ToKeep> kept, required List<String> pi
 
 /// The account at `from` is at `to` now, the same person's: what is to be kept of whose the things here are, and of the
 /// records its devices share.
-List<ToKeep> accountGoesOn({required List<ToKeep> kept, required String from, required String to}) => _door.call(1813, (o) {
+List<ToKeep> accountGoesOn({required List<ToKeep> kept, required String from, required String to}) => _door.call(1865, (o) {
       o.list(kept, (v) => _putToKeep(o, v));
       o.text(from);
       o.text(to);
     }, (i) => i.list(() => _readToKeep(i)));
 
+/// Check again when a key store write finishes. Signing out in the meantime must erase its result.
+RecoverySave recoverySave({required int since, required int left, required bool empty, required bool written}) => _door.call(1888, (o) {
+      o.u32(since);
+      o.u32(left);
+      o.flag(empty);
+      o.flag(written);
+    }, (i) => RecoverySave.values[i.u8()]);
+
 /// Twelve new words to confirm, and the address they make.
-AccountWords accountDraft() => _door.call(1836, (o) {}, (i) => _readAccountWords(i));
+AccountWords accountDraft() => _door.call(1889, (o) {}, (i) => _readAccountWords(i));
 
-String? accountAddress(String words) => _door.call(1837, (o) => o.text(words), (i) => i.maybe(() => i.text()));
+/// A page upgraded from a build that stored recovery words. Save the one replacement key first.
+List<EntryStep> accountBrowserUpgrade(String? kept, bool passwordKey) => _door.call(1890, (o) {
+      o.maybe(kept, (v) => o.text(v));
+      o.flag(passwordKey);
+    }, (i) => i.list(() => _readEntryStep(i)));
 
-String accountHolds(String profile) => _door.call(1838, (o) => o.text(profile), (i) => i.text());
+String? accountAddress(String words) => _door.call(1891, (o) => o.text(words), (i) => i.maybe(() => i.text()));
 
-bool accountTakeDue(int last, int now) => _door.call(1839, (o) {
+String accountHolds(String profile) => _door.call(1892, (o) => o.text(profile), (i) => i.text());
+
+bool accountTakeDue(int last, int now) => _door.call(1893, (o) {
       o.i64(last);
       o.i64(now);
     }, (i) => i.flag());
 
-bool accountRenewDue(String last, int now) => _door.call(1840, (o) {
+bool accountRenewDue(String last, int now) => _door.call(1894, (o) {
       o.text(last);
       o.i64(now);
     }, (i) => i.flag());
 
 /// A password key, for a new copy or with the settings the sign-in asked for.
-Future<String?> accountStretch(String password, String? settings) => _door.ask(1841, (o) {
+Future<String?> accountStretch(String password, String? settings) => _door.ask(1895, (o) {
       o.text(password);
       o.maybe(settings, (v) => o.text(v));
     }, (i) => i.maybe(() => i.text()));
 
 /// Opens the locally kept copy, for example to show the words.
-Future<EntryStep?> accountUnlock({required String password, required String copy, required String address}) => _door.ask(1842, (o) {
+Future<EntryStep?> accountUnlock({required String password, required String copy, required String address}) => _door.ask(1896, (o) {
       o.text(password);
       o.text(copy);
       o.text(address);
     }, (i) => i.maybe(() => _readEntryStep(i)));
 
-Future<String?> accountKeptCopy({required String words, required String address, required String copy}) => _door.ask(1843, (o) {
+Future<String?> accountRelayCopy({required String words, required String address, required String reply}) => _door.ask(1897, (o) {
+      o.text(words);
+      o.text(address);
+      o.text(reply);
+    }, (i) => i.maybe(() => i.text()));
+
+Future<String?> accountKeptCopy({required String words, required String address, required String copy}) => _door.ask(1898, (o) {
       o.text(words);
       o.text(address);
       o.text(copy);
     }, (i) => i.maybe(() => i.text()));
 
-String entryCode(String request, String by) => _door.call(1858, (o) {
+AccountInstall accountInstall({required String address, required String automatic, required String joined, required bool browser}) => _door.call(1914, (o) {
+      o.text(address);
+      o.text(automatic);
+      o.text(joined);
+      o.flag(browser);
+    }, (i) => _readAccountInstall(i));
+
+bool accountContinues({required int left, required int since, required int leaving, String? address, String? active, required bool resuming}) => _door.call(1915, (o) {
+      o.u32(left);
+      o.u32(since);
+      o.u32(leaving);
+      o.maybe(address, (v) => o.text(v));
+      o.maybe(active, (v) => o.text(v));
+      o.flag(resuming);
+    }, (i) => i.flag());
+
+bool accountKeepsWords(bool browser) => _door.call(1916, (o) => o.flag(browser), (i) => i.flag());
+
+/// The vault holds canonical words. Typed words may be normalized elsewhere, but a damaged vault entry must not be.
+bool accountWordsValid(String kept) => _door.call(1917, (o) => o.text(kept), (i) => i.flag());
+
+/// A paired computer must ask before changing identities. If the store can't be read, ask too.
+bool accountIdentityChanges(Uint8List? current, String next) => _door.call(1918, (o) {
+      o.maybe(current, (v) => o.bytes(v));
+      o.text(next);
+    }, (i) => i.flag());
+
+bool accountRestoreMoved({required String from, required String was, required String next, String? current}) => _door.call(1919, (o) {
+      o.text(from);
+      o.text(was);
+      o.text(next);
+      o.maybe(current, (v) => o.text(v));
+    }, (i) => i.flag());
+
+bool accountNeedsStretch(bool password, bool sealed) => _door.call(1920, (o) {
+      o.flag(password);
+      o.flag(sealed);
+    }, (i) => i.flag());
+
+bool accountMustUnlock(bool browser, bool password) => _door.call(1921, (o) {
+      o.flag(browser);
+      o.flag(password);
+    }, (i) => i.flag());
+
+bool accountPartOf(String address, String words) => _door.call(1922, (o) {
+      o.text(address);
+      o.text(words);
+    }, (i) => i.flag());
+
+bool accountRosterPassword({required RosterRequest request, required bool browser, required bool keys}) => _door.call(1923, (o) {
+      o.u8(request.index);
+      o.flag(browser);
+      o.flag(keys);
+    }, (i) => i.flag());
+
+bool accountRosterCurrent({required RosterRequest request, String? address, required String was, required int inFlight}) => _door.call(1924, (o) {
+      o.u8(request.index);
+      o.maybe(address, (v) => o.text(v));
+      o.text(was);
+      o.u32(inFlight);
+    }, (i) => i.flag());
+
+bool accountVouchable(String account, String hub) => _door.call(1925, (o) {
+      o.text(account);
+      o.text(hub);
+    }, (i) => i.flag());
+
+bool accountDeleted(String reply) => _door.call(1926, (o) => o.text(reply), (i) => i.flag());
+
+bool accountActive({required String address, required String expected, required int leaving}) => _door.call(1927, (o) {
+      o.text(address);
+      o.text(expected);
+      o.u32(leaving);
+    }, (i) => i.flag());
+
+bool accountCatchUp(int friends) => _door.call(1928, (o) => o.u32(friends), (i) => i.flag());
+
+String? accountNumber(String kept) => _door.call(1929, (o) => o.text(kept), (i) => i.maybe(() => i.text()));
+
+String accountAutomaticPassword() => _door.call(1930, (o) {}, (i) => i.text());
+
+String? accountResumeDay({required String address, required String last, required int now}) => _door.call(1931, (o) {
+      o.text(address);
+      o.text(last);
+      o.i64(now);
+    }, (i) => i.maybe(() => i.text()));
+
+String? accountJoinTime(String kept, int now) => _door.call(1932, (o) {
+      o.text(kept);
+      o.i64(now);
+    }, (i) => i.maybe(() => i.text()));
+
+bool accountCheckBefore(bool first, String answer) => _door.call(1933, (o) {
+      o.flag(first);
+      o.text(answer);
+    }, (i) => i.flag());
+
+bool accountCopyDue({required String address, required bool browser, required String last, required int now, required bool force}) => _door.call(1934, (o) {
+      o.text(address);
+      o.flag(browser);
+      o.text(last);
+      o.i64(now);
+      o.flag(force);
+    }, (i) => i.flag());
+
+bool accountResealDue({required String address, required String last, required int now, required bool force}) => _door.call(1935, (o) {
+      o.text(address);
+      o.text(last);
+      o.i64(now);
+      o.flag(force);
+    }, (i) => i.flag());
+
+bool accountChanged(String profile, String last) => _door.call(1936, (o) {
+      o.text(profile);
+      o.text(last);
+    }, (i) => i.flag());
+
+AccountTimings accountTimings() => _door.call(1937, (o) {}, (i) => _readAccountTimings(i));
+
+int? accountWaitHub(int elapsed, int within) => _door.call(1938, (o) {
+      o.i64(elapsed);
+      o.i64(within);
+    }, (i) => i.maybe(() => i.i64()));
+
+String accountPlatform(String platform, bool browser) => _door.call(1939, (o) {
+      o.text(platform);
+      o.flag(browser);
+    }, (i) => i.text());
+
+/// Probe before sending. A silent link is reopened first. If the request itself went missing,
+/// reconnect for the next request without repeating an operation the relay may already have acted on.
+AccountChannel accountChannel(AccountChannel? after, bool ok) => _door.call(1940, (o) {
+      o.maybe(after, (v) => o.u8(v.index));
+      o.flag(ok);
+    }, (i) => AccountChannel.values[i.u8()]);
+
+bool accountUnasked(String? dir) => _door.call(1941, (o) => o.maybe(dir, (v) => o.text(v)), (i) => i.flag());
+
+bool accountReply({String? dir, String? reply, String? about}) => _door.call(1942, (o) {
+      o.maybe(dir, (v) => o.text(v));
+      o.maybe(reply, (v) => o.text(v));
+      o.maybe(about, (v) => o.text(v));
+    }, (i) => i.flag());
+
+String? accountReplyError(String? reply, String? error) => _door.call(1943, (o) {
+      o.maybe(reply, (v) => o.text(v));
+      o.maybe(error, (v) => o.text(v));
+    }, (i) => i.maybe(() => i.text()));
+
+/// Local deletion must not start before a successful relay deletion. A lost answer to a device leaving
+/// the roster, however, never prevents a local sign-out.
+ExitPlan accountExit({required AccountExit reason, required bool standalone, required bool browser, required bool everything, required bool signedIn, required bool named}) => _door.call(1944, (o) {
+      o.u8(reason.index);
+      o.flag(standalone);
+      o.flag(browser);
+      o.flag(everything);
+      o.flag(signedIn);
+      o.flag(named);
+    }, (i) => _readExitPlan(i));
+
+bool accountShouldWipe({required bool standalone, required bool browser, required bool everything}) => _door.call(1945, (o) {
+      o.flag(standalone);
+      o.flag(browser);
+      o.flag(everything);
+    }, (i) => i.flag());
+
+List<AccountCleanup> accountCleanup({required String address, required bool current, required bool drive}) => _door.call(1946, (o) {
+      o.text(address);
+      o.flag(current);
+      o.flag(drive);
+    }, (i) => i.list(() => _readAccountCleanup(i)));
+
+AccountForget accountForget(String address) => _door.call(1947, (o) => o.text(address), (i) => _readAccountForget(i));
+
+bool accountProfileFresh({required bool paired, String? username, required bool friends, required bool circles, required bool links}) => _door.call(1948, (o) {
+      o.flag(paired);
+      o.maybe(username, (v) => o.text(v));
+      o.flag(friends);
+      o.flag(circles);
+      o.flag(links);
+    }, (i) => i.flag());
+
+String accountDeviceName({String? browser, required String host, required String platform}) => _door.call(1949, (o) {
+      o.maybe(browser, (v) => o.text(v));
+      o.text(host);
+      o.text(platform);
+    }, (i) => i.text());
+
+ProfileWrites accountProfileApply({required String username, required String display, required String bio, required String key, required String circles, required String friends}) => _door.call(1950, (o) {
+      o.text(username);
+      o.text(display);
+      o.text(bio);
+      o.text(key);
+      o.text(circles);
+      o.text(friends);
+    }, (i) => _readProfileWrites(i));
+
+ProfileWrites accountProfileForget({required bool standalone, required List<ToKeep> empty, required List<ToKeep> kept}) => _door.call(1951, (o) {
+      o.flag(standalone);
+      o.list(empty, (v) => _putToKeep(o, v));
+      o.list(kept, (v) => _putToKeep(o, v));
+    }, (i) => _readProfileWrites(i));
+
+List<String> accountNetworkFolders() => _door.call(1952, (o) {}, (i) => i.list(() => i.text()));
+
+List<String> accountWipeFolders(String home, List<String> helpers) => _door.call(1953, (o) {
+      o.text(home);
+      o.list(helpers, (v) => o.text(v));
+    }, (i) => i.list(() => i.text()));
+
+bool accountQuiet(String key) => _door.call(1954, (o) => o.text(key), (i) => i.flag());
+
+bool accountCanPut({RecordHere? was, required RecordHere now, required int look}) => _door.call(1955, (o) {
+      o.maybe(was, (v) => _putRecordHere(o, v));
+      _putRecordHere(o, now);
+      o.u32(look);
+    }, (i) => i.flag());
+
+LeftOnDevice standingsLoad({required String kept, required List<String> undated, required int now}) => _door.call(1956, (o) {
+      o.text(kept);
+      o.list(undated, (v) => o.text(v));
+      o.i64(now);
+    }, (i) => _readLeftOnDevice(i));
+
+LeftOnDevice standingsLeft({required String kept, required String id, int? at, required int came, required bool mine, required int now}) => _door.call(1957, (o) {
+      o.text(kept);
+      o.text(id);
+      o.maybe(at, (v) => o.i64(v));
+      o.i64(came);
+      o.flag(mine);
+      o.i64(now);
+    }, (i) => _readLeftOnDevice(i));
+
+bool standingsSince({required String kept, required String id, required int at}) => _door.call(1958, (o) {
+      o.text(kept);
+      o.text(id);
+      o.i64(at);
+    }, (i) => i.flag());
+
+int standingsAfter({required String kept, required String id, required int now}) => _door.call(1959, (o) {
+      o.text(kept);
+      o.text(id);
+      o.i64(now);
+    }, (i) => i.i64());
+
+bool recoveryUnpair(bool android, bool standalone) => _door.call(1960, (o) {
+      o.flag(android);
+      o.flag(standalone);
+    }, (i) => i.flag());
+
+RecoveryFolder recoveryFolder(String path) => _door.call(1961, (o) => o.text(path), (i) => _readRecoveryFolder(i));
+
+RecoveryStatus? recoveryStatus(String kept) => _door.call(1962, (o) => o.text(kept), (i) => i.maybe(() => _readRecoveryStatus(i)));
+
+String? recoveryWhy({required bool signedIn, required bool browser, required bool paired, required bool underway, String? password}) => _door.call(1963, (o) {
+      o.flag(signedIn);
+      o.flag(browser);
+      o.flag(paired);
+      o.flag(underway);
+      o.maybe(password, (v) => o.text(v));
+    }, (i) => i.maybe(() => i.text()));
+
+String partCandidates({required List<PartCandidate> candidates, required List<String> prefixes, required bool read}) => _door.call(1964, (o) {
+      o.list(candidates, (v) => _putPartCandidate(o, v));
+      o.list(prefixes, (v) => o.text(v));
+      o.flag(read);
+    }, (i) => i.text());
+
+PartStore partStore(String part, String who) => _door.call(1965, (o) {
+      o.text(part);
+      o.text(who);
+    }, (i) => _readPartStore(i));
+
+/// Select inbox metadata by key before the host fetches any values. Inbox links and sign-ins stay in their store.
+List<String> partKeys(String part, List<String> candidates) => _door.call(1966, (o) {
+      o.text(part);
+      o.list(candidates, (v) => o.text(v));
+    }, (i) => i.list(() => i.text()));
+
+PartSnapshot partRead(String part, String kept) => _door.call(1967, (o) {
+      o.text(part);
+      o.text(kept);
+    }, (i) => _readPartSnapshot(i));
+
+List<PartWrite> partApply({required String part, required String kept, required String lines}) => _door.call(1968, (o) {
+      o.text(part);
+      o.text(kept);
+      o.text(lines);
+    }, (i) => i.list(() => _readPartWrite(i)));
+
+String partLines(String part, String local) => _door.call(1969, (o) {
+      o.text(part);
+      o.text(local);
+    }, (i) => i.text());
+
+String partTake({required String part, required String incoming, required String local}) => _door.call(1970, (o) {
+      o.text(part);
+      o.text(incoming);
+      o.text(local);
+    }, (i) => i.text());
+
+bool partGone({required List<String> gone, required String name, required String id}) => _door.call(1971, (o) {
+      o.list(gone, (v) => o.text(v));
+      o.text(name);
+      o.text(id);
+    }, (i) => i.flag());
+
+bool partTopicsReady(String? owner, bool readable) => _door.call(1972, (o) {
+      o.maybe(owner, (v) => o.text(v));
+      o.flag(readable);
+    }, (i) => i.flag());
+
+bool partWorkspaceNeeded(String kept, PartWrite step) => _door.call(1973, (o) {
+      o.text(kept);
+      _putPartWrite(o, step);
+    }, (i) => i.flag());
+
+bool partSavedDamaged(String kept) => _door.call(1974, (o) => o.text(kept), (i) => i.flag());
+
+String entryCode(String request, String by) => _door.call(1975, (o) {
       o.text(request);
       o.text(by);
     }, (i) => i.text());
 
-String entryText(String username, String number) => _door.call(1859, (o) {
+String entryText(String username, String number) => _door.call(1976, (o) {
       o.text(username);
       o.text(number);
     }, (i) => i.text());
 
-EntryWaiting entryWaiting({required EntryWaiting was, String? said, String? address, String? over, required int now}) => _door.call(1860, (o) {
+EntryWaiting entryWaiting({required EntryWaiting was, String? said, String? address, String? over, required int now}) => _door.call(1977, (o) {
       _putEntryWaiting(o, was);
       o.maybe(said, (v) => o.text(v));
       o.maybe(address, (v) => o.text(v));
@@ -27514,14 +29092,35 @@ EntryWaiting entryWaiting({required EntryWaiting was, String? said, String? addr
       o.i64(now);
     }, (i) => _readEntryWaiting(i));
 
-String entryApprove({required EntryAsk ask, required String address, required bool yes, required int at}) => _door.call(1861, (o) {
+EntryUpdate entryReceived({required EntryWaiting was, required String said, String? address, required int now}) => _door.call(1978, (o) {
+      _putEntryWaiting(o, was);
+      o.text(said);
+      o.maybe(address, (v) => o.text(v));
+      o.i64(now);
+    }, (i) => _readEntryUpdate(i));
+
+EntryDecision entryDecision(EntryWaiting waiting, String request) => _door.call(1979, (o) {
+      _putEntryWaiting(o, waiting);
+      o.text(request);
+    }, (i) => _readEntryDecision(i));
+
+/// Keep the signed content and the relay message together, bound to one request and connection.
+String? entryApproval({required EntryAsk ask, required String address, required bool yes, required int at, required Uint8List identity}) => _door.call(1980, (o) {
+      _putEntryAsk(o, ask);
+      o.text(address);
+      o.flag(yes);
+      o.i64(at);
+      o.bytes(identity);
+    }, (i) => i.maybe(() => i.text()));
+
+String entryApprove({required EntryAsk ask, required String address, required bool yes, required int at}) => _door.call(1981, (o) {
       _putEntryAsk(o, ask);
       o.text(address);
       o.flag(yes);
       o.i64(at);
     }, (i) => i.text());
 
-String entryAnswer({required EntryAsk ask, required String address, required bool yes, required int at, required Uint8List signature}) => _door.call(1862, (o) {
+String entryAnswer({required EntryAsk ask, required String address, required bool yes, required int at, required Uint8List signature}) => _door.call(1982, (o) {
       _putEntryAsk(o, ask);
       o.text(address);
       o.flag(yes);
@@ -27529,30 +29128,30 @@ String entryAnswer({required EntryAsk ask, required String address, required boo
       o.bytes(signature);
     }, (i) => i.text());
 
-String rosterNumber() => _door.call(1863, (o) {}, (i) => i.text());
+String rosterNumber() => _door.call(1983, (o) {}, (i) => i.text());
 
-String rosterHello({required String address, required String number, required String hub}) => _door.call(1864, (o) {
+String rosterHello({required String address, required String number, required String hub}) => _door.call(1984, (o) {
       o.text(address);
       o.text(number);
       o.text(hub);
     }, (i) => i.text());
 
-String? rosterVouched(String said) => _door.call(1865, (o) => o.text(said), (i) => i.maybe(() => i.text()));
+String? rosterVouched(String said) => _door.call(1985, (o) => o.text(said), (i) => i.maybe(() => i.text()));
 
-bool rosterRemoved({required String proof, required String address, required String number, required int joined}) => _door.call(1866, (o) {
+bool rosterRemoved({required String proof, required String address, required String number, required int joined}) => _door.call(1986, (o) {
       o.text(proof);
       o.text(address);
       o.text(number);
       o.i64(joined);
     }, (i) => i.flag());
 
-List<RosterDevice> rosterList(String said, String mine) => _door.call(1867, (o) {
+List<RosterDevice> rosterList(String said, String mine) => _door.call(1987, (o) {
       o.text(said);
       o.text(mine);
     }, (i) => i.list(() => _readRosterDevice(i)));
 
 /// Decides whether this device is still listed, including a number from a start over cut short.
-RosterReply rosterCheck({required String said, required String address, required String number, required String hub, required int joined, required bool browser, required bool standalone, String? recovery}) => _door.call(1868, (o) {
+RosterReply rosterCheck({required String said, required String address, required String number, required String hub, required int joined, required bool browser, required bool standalone, String? recovery}) => _door.call(1988, (o) {
       o.text(said);
       o.text(address);
       o.text(number);
@@ -27563,21 +29162,22 @@ RosterReply rosterCheck({required String said, required String address, required
       o.maybe(recovery, (v) => o.text(v));
     }, (i) => _readRosterReply(i));
 
-/// An observation of the account's other devices, by their hub names. None for a list means it was not read.
-SiblingsSeen siblingsSeen({required String here, required String kept, required String linked, required int now, required List<SiblingHeard> heard, required List<String> listed, required bool look, String? mine, String? paired}) => _door.call(1869, (o) {
+/// An observation by hub name. With no previous timestamp a fresh list may be requested immediately.
+SiblingsSeen siblingsSeen({required String here, required String kept, required String linked, required int now, required List<SiblingHeard> heard, required List<SiblingListed> listed, int? last, required bool look, String? mine, String? paired}) => _door.call(1989, (o) {
       o.text(here);
       o.text(kept);
       o.text(linked);
       o.i64(now);
       o.list(heard, (v) => _putSiblingHeard(o, v));
-      o.list(listed, (v) => o.text(v));
+      o.list(listed, (v) => _putSiblingListed(o, v));
+      o.maybe(last, (v) => o.i64(v));
       o.flag(look);
       o.maybe(mine, (v) => o.text(v));
       o.maybe(paired, (v) => o.text(v));
     }, (i) => _readSiblingsSeen(i));
 
 /// A signed request by a device that is still in this account. Leave is also possible without its words.
-Future<String?> rosterAsk({required RosterRequest what, required EntryDevice device, String? words, required String address, required String number, required int now}) => _door.ask(1870, (o) {
+Future<String?> rosterAsk({required RosterRequest what, required EntryDevice device, String? words, required String address, required String number, required int now}) => _door.ask(1990, (o) {
       o.u8(what.index);
       _putEntryDevice(o, device);
       o.maybe(words, (v) => o.text(v));
@@ -27586,167 +29186,175 @@ Future<String?> rosterAsk({required RosterRequest what, required EntryDevice dev
       o.i64(now);
     }, (i) => i.maybe(() => i.text()));
 
-RecoveryFiles recoveryFiles({required String kept, required RecoveryDrive old, required RecoveryDrive next}) => _door.call(1871, (o) {
+RecoveryFiles recoveryFiles({required String kept, required RecoveryDrive old, required RecoveryDrive next}) => _door.call(1991, (o) {
       o.text(kept);
       _putRecoveryDrive(o, old);
       _putRecoveryDrive(o, next);
     }, (i) => _readRecoveryFiles(i));
 
-RecoveryCopied recoveryCopied({required String kept, required RecoveryDrive old, required List<String> queued, required List<String> gone}) => _door.call(1872, (o) {
+RecoveryCopied recoveryCopied({required String kept, required RecoveryDrive old, required List<String> queued, required List<String> gone}) => _door.call(1992, (o) {
       o.text(kept);
       _putRecoveryDrive(o, old);
       o.list(queued, (v) => o.text(v));
       o.list(gone, (v) => o.text(v));
     }, (i) => _readRecoveryCopied(i));
 
-String? inviteNumber(String raw) => _door.call(1873, (o) => o.text(raw), (i) => i.maybe(() => i.text()));
+String? inviteNumber(String raw) => _door.call(1993, (o) => o.text(raw), (i) => i.maybe(() => i.text()));
 
-String inviteHash(String proved) => _door.call(1874, (o) => o.text(proved), (i) => i.text());
+String inviteHash(String proved) => _door.call(1994, (o) => o.text(proved), (i) => i.text());
 
-String? inviteRead(String text) => _door.call(1875, (o) => o.text(text), (i) => i.maybe(() => i.text()));
+String? inviteRead(String text) => _door.call(1995, (o) => o.text(text), (i) => i.maybe(() => i.text()));
 
-List<String> inviteNumbers(List<String> texted, String? own) => _door.call(1876, (o) {
+List<String> inviteNumbers(List<String> texted, String? own) => _door.call(1996, (o) {
       o.list(texted, (v) => o.text(v));
       o.maybe(own, (v) => o.text(v));
     }, (i) => i.list(() => i.text()));
 
-Uint8List? inviteWords(String number, String invite) => _door.call(1877, (o) {
+Uint8List? inviteWords(String number, String invite) => _door.call(1997, (o) {
       o.text(number);
       o.text(invite);
     }, (i) => i.maybe(() => i.bytes()));
 
 /// Whether it is time to check this number again. A direct request has no previous number.
-String? invitesAsk({required String proved, String? last, required int at, required int now}) => _door.call(1878, (o) {
+String? invitesAsk({required String proved, String? last, required int at, required int now}) => _door.call(1998, (o) {
       o.text(proved);
       o.maybe(last, (v) => o.text(v));
       o.i64(at);
       o.i64(now);
     }, (i) => i.maybe(() => i.text()));
 
-String? invitesHeld(String proved, List<String> ids) => _door.call(1879, (o) {
+String? invitesHeld(String proved, List<String> ids) => _door.call(1999, (o) {
       o.text(proved);
       o.list(ids, (v) => o.text(v));
     }, (i) => i.maybe(() => i.text()));
 
-Future<Uint8List> inviteKey(String proved, Uint8List salt) => _door.ask(1880, (o) {
+Future<Uint8List> inviteKey(String proved, Uint8List salt) => _door.ask(2000, (o) {
       o.text(proved);
       o.bytes(salt);
     }, (i) => i.bytes());
 
-Future<String?> inviteSeal(String invite, InviteTo to) => _door.ask(1881, (o) {
+Future<String?> inviteSeal(String invite, InviteTo to) => _door.ask(2001, (o) {
       o.text(invite);
       _putInviteTo(o, to);
     }, (i) => i.maybe(() => i.text()));
 
 /// One request per batch, signed where this device has a key.
-Future<List<String>> invitesLeave(String invite, List<InviteTo> to) => _door.ask(1882, (o) {
+Future<List<String>> invitesLeave(String invite, List<InviteTo> to) => _door.ask(2002, (o) {
       o.text(invite);
       o.list(to, (v) => _putInviteTo(o, v));
     }, (i) => i.list(() => i.text()));
 
 /// Opens no more than one number can have waiting.
-Future<InviteOffers> invitesOpen(String proved, String answer) => _door.ask(1883, (o) {
+Future<InviteOffers> invitesOpen(String proved, String answer) => _door.ask(2003, (o) {
       o.text(proved);
       o.text(answer);
     }, (i) => _readInviteOffers(i));
 
+NetworkOff signInSwitch(String value, String by) => _door.call(2004, (o) {
+      o.text(value);
+      o.text(by);
+    }, (i) => NetworkOff.values[i.u8()]);
+
+/// The host can release its startup listener when the sign-in stops waiting.
+int? networkListenerWait(bool unavailable) => _door.call(2005, (o) => o.flag(unavailable), (i) => i.maybe(() => i.i64()));
+
 /// The progress of a model download.
-LocalDownload? localDownload(String line) => _door.call(1903, (o) => o.text(line), (i) => i.maybe(() => _readLocalDownload(i)));
+LocalDownload? localDownload(String line) => _door.call(2026, (o) => o.text(line), (i) => i.maybe(() => _readLocalDownload(i)));
 
 /// Words received from the local model.
-LocalToken? localToken(String line) => _door.call(1904, (o) => o.text(line), (i) => i.maybe(() => _readLocalToken(i)));
+LocalToken? localToken(String line) => _door.call(2027, (o) => o.text(line), (i) => i.maybe(() => _readLocalToken(i)));
 
 /// A conversation with a model verified by the loopback client.
-String? localChat({required String tag, required List<LocalWord> messages, int? context}) => _door.call(1905, (o) {
+String? localChat({required String tag, required List<LocalWord> messages, int? context}) => _door.call(2028, (o) {
       o.text(tag);
       o.list(messages, (v) => _putLocalWord(o, v));
       o.maybe(context, (v) => o.i64(v));
     }, (i) => i.maybe(() => i.text()));
 
 /// A short question without the conversation or any tools.
-String localSummary({required String system, required String words, int? threads}) => _door.call(1906, (o) {
+String localSummary({required String system, required String words, int? threads}) => _door.call(2029, (o) {
       o.text(system);
       o.text(words);
       o.maybe(threads, (v) => o.i64(v));
     }, (i) => i.text());
 
 /// Which models in the list are installed here.
-List<String> localInstalled(String tags) => _door.call(1907, (o) => o.text(tags), (i) => i.list(() => i.text()));
+List<String> localInstalled(String tags) => _door.call(2030, (o) => o.text(tags), (i) => i.list(() => i.text()));
 
 /// Whether this model runs on the device.
-bool localVerified(String model) => _door.call(1908, (o) => o.text(model), (i) => i.flag());
+bool localVerified(String model) => _door.call(2031, (o) => o.text(model), (i) => i.flag());
 
 /// Whether the app knows this local model tag.
-bool localKnown(String tag) => _door.call(1909, (o) => o.text(tag), (i) => i.flag());
+bool localKnown(String tag) => _door.call(2032, (o) => o.text(tag), (i) => i.flag());
 
 /// Whether this key is of the right form for this service.
-bool assistantAccepts(Assistant who, String key) => _door.call(1910, (o) {
+bool assistantAccepts(Assistant who, String key) => _door.call(2033, (o) {
       o.u8(who.index);
       o.text(key);
     }, (i) => i.flag());
 
 /// The desk settings used both for drawing the switches and when working on a task.
-String assistantSettings(Assistant who, String settings) => _door.call(1911, (o) {
+String assistantSettings(Assistant who, String settings) => _door.call(2034, (o) {
       o.u8(who.index);
       o.text(settings);
     }, (i) => i.text());
 
 /// What this computer may not do.
-String? assistantRefusal({required Assistant who, required String settings, required String command}) => _door.call(1912, (o) {
+String? assistantRefusal({required Assistant who, required String settings, required String command}) => _door.call(2035, (o) {
       o.u8(who.index);
       o.text(settings);
       o.text(command);
     }, (i) => i.maybe(() => i.text()));
 
 /// Keep starter prompts and the text sent to the model on the same project rules.
-bool assistantProjectMentioned(String text) => _door.call(1933, (o) => o.text(text), (i) => i.flag());
+bool assistantProjectMentioned(String text) => _door.call(2056, (o) => o.text(text), (i) => i.flag());
 
-String assistantProjectGuide(bool push, bool prs) => _door.call(1934, (o) {
+String assistantProjectGuide(bool push, bool prs) => _door.call(2057, (o) {
       o.flag(push);
       o.flag(prs);
     }, (i) => i.text());
 
 /// One active write and at most one subsequent write, always the newest request.
-AssistantWait assistantLogWait(bool active, bool queued) => _door.call(1935, (o) {
+AssistantWait assistantLogWait(bool active, bool queued) => _door.call(2058, (o) {
       o.flag(active);
       o.flag(queued);
     }, (i) => AssistantWait.values[i.u8()]);
 
 /// The default code folder when this computer has no explicit selection.
-String assistantFolder({required String setting, required String home, required bool development}) => _door.call(1936, (o) {
+String assistantFolder({required String setting, required String home, required bool development}) => _door.call(2059, (o) {
       o.text(setting);
       o.text(home);
       o.flag(development);
     }, (i) => i.text());
 
 /// The waiting tasks up to this message, excluding the task itself.
-int assistantAhead({required List<int> waiting, required int at, required bool own}) => _door.call(1937, (o) {
+int assistantAhead({required List<int> waiting, required int at, required bool own}) => _door.call(2060, (o) {
       o.i64s(waiting);
       o.i64(at);
       o.flag(own);
     }, (i) => i.u32());
 
 /// Each route is tried in order until a send succeeds. Direct links supplement a successful room broadcast.
-List<AssistantRoute> assistantRoutes({required Assistant who, required TaskWay way, required bool connected}) => _door.call(1938, (o) {
+List<AssistantRoute> assistantRoutes({required Assistant who, required TaskWay way, required bool connected}) => _door.call(2061, (o) {
       o.u8(who.index);
       o.u8(way.index);
       o.flag(connected);
     }, (i) => i.list(() => _readAssistantRoute(i)));
 
 /// Which messages of this account require an answer from this chat.
-AssistantNotice assistantNotice(AssistantNews news) => _door.call(1939, (o) => _putAssistantNews(o, news), (i) => AssistantNotice.values[i.u8()]);
+AssistantNotice assistantNotice(AssistantNews news) => _door.call(2062, (o) => _putAssistantNews(o, news), (i) => AssistantNotice.values[i.u8()]);
 
 /// Controls are local to their assistant and require one task id.
-AssistantLink? assistantLink(Assistant who, String url) => _door.call(1940, (o) {
+AssistantLink? assistantLink(Assistant who, String url) => _door.call(2063, (o) {
       o.u8(who.index);
       o.text(url);
     }, (i) => i.maybe(() => _readAssistantLink(i)));
 
 /// Whether an address belongs to an assistant chat.
-bool assistantOwns(String url) => _door.call(1941, (o) => o.text(url), (i) => i.flag());
+bool assistantOwns(String url) => _door.call(2064, (o) => o.text(url), (i) => i.flag());
 
 /// The task control and activity shown under a message.
-AssistantCard assistantCard({required Assistant who, required String task, required TaskStatus status, required String doing, required bool away}) => _door.call(1942, (o) {
+AssistantCard assistantCard({required Assistant who, required String task, required TaskStatus status, required String doing, required bool away}) => _door.call(2065, (o) {
       o.u8(who.index);
       o.text(task);
       o.u8(status.index);
@@ -27755,7 +29363,7 @@ AssistantCard assistantCard({required Assistant who, required String task, requi
     }, (i) => _readAssistantCard(i));
 
 /// A snapshot of the work above a composer. A missing status is the chat itself.
-AssistantLine? assistantLine({required Assistant who, TaskStatus? status, required String doing, required String runner, int? quiet, required int ahead, required int running}) => _door.call(1943, (o) {
+AssistantLine? assistantLine({required Assistant who, TaskStatus? status, required String doing, required String runner, int? quiet, required int ahead, required int running}) => _door.call(2066, (o) {
       o.u8(who.index);
       o.maybe(status, (v) => o.u8(v.index));
       o.text(doing);
@@ -27766,60 +29374,60 @@ AssistantLine? assistantLine({required Assistant who, TaskStatus? status, requir
     }, (i) => i.maybe(() => _readAssistantLine(i)));
 
 /// The Inbox and Focus settings now mean the same view.
-AssistantView assistantView(String layout, String filter) => _door.call(1944, (o) {
+AssistantView assistantView(String layout, String filter) => _door.call(2067, (o) {
       o.text(layout);
       o.text(filter);
     }, (i) => _readAssistantView(i));
 
 /// Which thread to draw in the selected view.
-bool assistantInView(TaskView? task, String view) => _door.call(1945, (o) {
+bool assistantInView(TaskView? task, String view) => _door.call(2068, (o) {
       o.maybe(task, (v) => o.u8(v.index));
       o.text(view);
     }, (i) => i.flag());
 
 /// Place one file card under the task and the rest in its thread.
-AssistantUpload assistantUpload({required List<String> paths, required String caption, String? root}) => _door.call(1946, (o) {
+AssistantUpload assistantUpload({required List<String> paths, required String caption, String? root}) => _door.call(2069, (o) {
       o.list(paths, (v) => o.text(v));
       o.text(caption);
       o.maybe(root, (v) => o.text(v));
     }, (i) => _readAssistantUpload(i));
 
 /// The browser tool set given on the first turn is fixed for the life of a conversation.
-bool assistantBrowses({String? tools, required int bytes, required bool available}) => _door.call(1947, (o) {
+bool assistantBrowses({String? tools, required int bytes, required bool available}) => _door.call(2070, (o) {
       o.maybe(tools, (v) => o.text(v));
       o.u32(bytes);
       o.flag(available);
     }, (i) => i.flag());
 
 /// An empty key and a key for the other company are different refusals.
-TaskEnd? assistantKeyProblem(Assistant who, String key) => _door.call(1948, (o) {
+TaskEnd? assistantKeyProblem(Assistant who, String key) => _door.call(2071, (o) {
       o.u8(who.index);
       o.text(key);
     }, (i) => i.maybe(() => TaskEnd.values[i.u8()]));
 
 /// A failed browser result is carried as text in the tool result.
-String assistantBrowserError(String name, String content) => _door.call(1949, (o) {
+String assistantBrowserError(String name, String content) => _door.call(2072, (o) {
       o.text(name);
       o.text(content);
     }, (i) => i.text());
 
 /// What to tell the model when a file cannot be shared.
-String? assistantSendError(List<String> missing, bool available) => _door.call(1950, (o) {
+String? assistantSendError(List<String> missing, bool available) => _door.call(2073, (o) {
       o.list(missing, (v) => o.text(v));
       o.flag(available);
     }, (i) => i.maybe(() => i.text()));
 
 /// A completed upload.
-String assistantSentFiles(List<String> paths) => _door.call(1951, (o) => o.list(paths, (v) => o.text(v)), (i) => i.text());
+String assistantSentFiles(List<String> paths) => _door.call(2074, (o) => o.list(paths, (v) => o.text(v)), (i) => i.text());
 
 /// Whether the file can also be shown to the model.
-AssistantMedium assistantMedium(String path) => _door.call(1952, (o) => o.text(path), (i) => AssistantMedium.values[i.u8()]);
+AssistantMedium assistantMedium(String path) => _door.call(2075, (o) => o.text(path), (i) => AssistantMedium.values[i.u8()]);
 
 /// Keep only the maps in a readable list of messages or tools, as in the original task logs.
-Future<String?> assistantLogRows(String data) => _door.ask(1953, (o) => o.text(data), (i) => i.maybe(() => i.text()));
+Future<String?> assistantLogRows(String data) => _door.ask(2076, (o) => o.text(data), (i) => i.maybe(() => i.text()));
 
 /// Read the global notes and only those project indices belonging to this code folder.
-Future<String> assistantNotes({required Assistant who, required String folder, required String home, required int most}) => _door.ask(1954, (o) {
+Future<String> assistantNotes({required Assistant who, required String folder, required String home, required int most}) => _door.ask(2077, (o) {
       o.u8(who.index);
       o.text(folder);
       o.text(home);
@@ -27827,32 +29435,32 @@ Future<String> assistantNotes({required Assistant who, required String folder, r
     }, (i) => i.text());
 
 /// The provider's full name for the model in settings.
-String assistantModel(Assistant who, String name) => _door.call(1955, (o) {
+String assistantModel(Assistant who, String name) => _door.call(2078, (o) {
       o.u8(who.index);
       o.text(name);
     }, (i) => i.text());
 
 /// The charge for one reply, including reads from the provider's cache.
-double assistantCost({required Assistant who, required String model, required String usage}) => _door.call(1956, (o) {
+double assistantCost({required Assistant who, required String model, required String usage}) => _door.call(2079, (o) {
       o.u8(who.index);
       o.text(model);
       o.text(usage);
     }, (i) => i.f64());
 
 /// The tools in a new or resumed task.
-String assistantTools(bool old, bool browser) => _door.call(1957, (o) {
+String assistantTools(bool old, bool browser) => _door.call(2080, (o) {
       o.flag(old);
       o.flag(browser);
     }, (i) => i.text());
 
 /// Prepare a saved conversation before asking again. Nothing comes back if it is unchanged.
-String? assistantTrim(String messages, bool pictures) => _door.call(1958, (o) {
+String? assistantTrim(String messages, bool pictures) => _door.call(2081, (o) {
       o.text(messages);
       o.flag(pictures);
     }, (i) => i.maybe(() => i.text()));
 
 /// A non-streaming request for an answer in a circle.
-String codexQuestion({required String model, required String effort, required String system, required String messages, required String tools, required int most}) => _door.call(1959, (o) {
+String codexQuestion({required String model, required String effort, required String system, required String messages, required String tools, required int most}) => _door.call(2082, (o) {
       o.text(model);
       o.text(effort);
       o.text(system);
@@ -27862,16 +29470,16 @@ String codexQuestion({required String model, required String effort, required St
     }, (i) => i.text());
 
 /// A reply in the same shape as a circle's other conversations.
-String? codexReply(String body) => _door.call(1960, (o) => o.text(body), (i) => i.maybe(() => i.text()));
+String? codexReply(String body) => _door.call(2083, (o) => o.text(body), (i) => i.maybe(() => i.text()));
 
 /// Checks the service before a key is put into a request.
-bool assistantWrongKey(Assistant who, String key) => _door.call(1961, (o) {
+bool assistantWrongKey(Assistant who, String key) => _door.call(2084, (o) {
       o.u8(who.index);
       o.text(key);
     }, (i) => i.flag());
 
 /// What is told to a task when it is first taken.
-String assistantSystem({required Assistant who, required String settings, required String folder, required String task, required String tools, required String request}) => _door.call(1962, (o) {
+String assistantSystem({required Assistant who, required String settings, required String folder, required String task, required String tools, required String request}) => _door.call(2085, (o) {
       o.u8(who.index);
       o.text(settings);
       o.text(folder);
@@ -27881,49 +29489,49 @@ String assistantSystem({required Assistant who, required String settings, requir
     }, (i) => i.text());
 
 /// A short description of what the computer is doing.
-String assistantDoing({required String tool, required String input, required bool browser}) => _door.call(1963, (o) {
+String assistantDoing({required String tool, required String input, required bool browser}) => _door.call(2086, (o) {
       o.text(tool);
       o.text(input);
       o.flag(browser);
     }, (i) => i.text());
 
 /// Whether a reply asks for the person's answer.
-bool assistantAsks(String words) => _door.call(1964, (o) => o.text(words), (i) => i.flag());
+bool assistantAsks(String words) => _door.call(2087, (o) => o.text(words), (i) => i.flag());
 
 /// The name a task's log goes by on disk.
-String assistantLogName(String task) => _door.call(1965, (o) => o.text(task), (i) => i.text());
+String assistantLogName(String task) => _door.call(2088, (o) => o.text(task), (i) => i.text());
 
 /// The name for a file that came in a task's thread.
-String assistantFileName(String name, int others) => _door.call(1966, (o) {
+String assistantFileName(String name, int others) => _door.call(2089, (o) {
       o.text(name);
       o.u32(others);
     }, (i) => i.text());
 
 /// A PDF for a conversation, if it can be shown.
-Future<String?> assistantPdf(String path) => _door.ask(1967, (o) => o.text(path), (i) => i.maybe(() => i.text()));
+Future<String?> assistantPdf(String path) => _door.ask(2090, (o) => o.text(path), (i) => i.maybe(() => i.text()));
 
 /// An editor action, confined to the task's folder. The host makes pictures ready.
-Future<TaskEdit> assistantEdit(String root, String input) => _door.ask(1968, (o) {
+Future<TaskEdit> assistantEdit(String root, String input) => _door.ask(2091, (o) {
       o.text(root);
       o.text(input);
     }, (i) => _readTaskEdit(i));
 
 /// Named account and device from the circle manifest. Earlier manifests did not name a device.
-CircleAnswerer circleAnswerer({required Assistant who, required bool on, required String choices}) => _door.call(1979, (o) {
+CircleAnswerer circleAnswerer({required Assistant who, required bool on, required String choices}) => _door.call(2102, (o) {
       o.u8(who.index);
       o.flag(on);
       o.text(choices);
     }, (i) => _readCircleAnswerer(i));
 
 /// Whether this is the installation that answers.
-bool circleHosts({required CircleAnswerer config, String? me, String? device}) => _door.call(1980, (o) {
+bool circleHosts({required CircleAnswerer config, String? me, String? device}) => _door.call(2103, (o) {
       _putCircleAnswerer(o, config);
       o.maybe(me, (v) => o.text(v));
       o.maybe(device, (v) => o.text(v));
     }, (i) => i.flag());
 
 /// Recognizes both a separate speaker and a note written by the named host.
-bool circleSpoke({required Assistant who, required CircleAnswerer config, required String from, String? plugin}) => _door.call(1981, (o) {
+bool circleSpoke({required Assistant who, required CircleAnswerer config, required String from, String? plugin}) => _door.call(2104, (o) {
       o.u8(who.index);
       _putCircleAnswerer(o, config);
       o.text(from);
@@ -27931,7 +29539,7 @@ bool circleSpoke({required Assistant who, required CircleAnswerer config, requir
     }, (i) => i.flag());
 
 /// Typed names and mentions, followed by any command in the question.
-CirclePrompt circlePrompt({required Assistant who, required String text, String? speaker, required List<CircleMention> mentions, required String from, required bool note, required bool reply}) => _door.call(1982, (o) {
+CirclePrompt circlePrompt({required Assistant who, required String text, String? speaker, required List<CircleMention> mentions, required String from, required bool note, required bool reply}) => _door.call(2105, (o) {
       o.u8(who.index);
       o.text(text);
       o.maybe(speaker, (v) => o.text(v));
@@ -27942,7 +29550,7 @@ CirclePrompt circlePrompt({required Assistant who, required String text, String?
     }, (i) => _readCirclePrompt(i));
 
 /// The first sighting counts even if it is not a circle member's message.
-List<CircleAdmission> circleCandidates({required int now, required bool host, required bool agents, required bool store, required List<CircleCandidate> items}) => _door.call(1983, (o) {
+List<CircleAdmission> circleCandidates({required int now, required bool host, required bool agents, required bool store, required List<CircleCandidate> items}) => _door.call(2106, (o) {
       o.i64(now);
       o.flag(host);
       o.flag(agents);
@@ -27951,14 +29559,14 @@ List<CircleAdmission> circleCandidates({required int now, required bool host, re
     }, (i) => i.list(() => _readCircleAdmission(i)));
 
 /// A person's rolling hour. A refused question uses none of it.
-CircleQuota circleQuota({required List<int> times, required int now, required bool permitted}) => _door.call(1984, (o) {
+CircleQuota circleQuota({required List<int> times, required int now, required bool permitted}) => _door.call(2107, (o) {
       o.i64s(times);
       o.i64(now);
       o.flag(permitted);
     }, (i) => _readCircleQuota(i));
 
 /// Select the visible history first, then keep its newest complete lines.
-List<String> circleContext({required Assistant who, required List<CircleContextLine> items, required String id, required int at, String? thread, required bool private}) => _door.call(1985, (o) {
+List<String> circleContext({required Assistant who, required List<CircleContextLine> items, required String id, required int at, String? thread, required bool private}) => _door.call(2108, (o) {
       o.u8(who.index);
       o.list(items, (v) => _putCircleContextLine(o, v));
       o.text(id);
@@ -27968,19 +29576,19 @@ List<String> circleContext({required Assistant who, required List<CircleContextL
     }, (i) => i.list(() => i.text()));
 
 /// Split at paragraphs, then lines and spaces, never more than four messages.
-List<String> circlePieces(String words, int most) => _door.call(1986, (o) {
+List<String> circlePieces(String words, int most) => _door.call(2109, (o) {
       o.text(words);
       o.u32(most);
     }, (i) => i.list(() => i.text()));
 
 /// The kept setup, including the separate opt-in for Codex.
-String circleFixSetup(Assistant who, String raw) => _door.call(1987, (o) {
+String circleFixSetup(Assistant who, String raw) => _door.call(2110, (o) {
       o.u8(who.index);
       o.text(raw);
     }, (i) => i.text());
 
 /// Check device, space and person before acting on any command, including a stop.
-CircleFixPlan circleFixPlan({required Assistant who, required CirclePrompt prompt, required CircleFixPolicy policy, required String raw}) => _door.call(1988, (o) {
+CircleFixPlan circleFixPlan({required Assistant who, required CirclePrompt prompt, required CircleFixPolicy policy, required String raw}) => _door.call(2111, (o) {
       o.u8(who.index);
       _putCirclePrompt(o, prompt);
       _putCircleFixPolicy(o, policy);
@@ -27988,14 +29596,14 @@ CircleFixPlan circleFixPlan({required Assistant who, required CirclePrompt promp
     }, (i) => _readCircleFixPlan(i));
 
 /// Which people the person at the answering computer has allowed.
-List<String> circleFixAllow({required List<String> ids, required String id, required bool on}) => _door.call(1989, (o) {
+List<String> circleFixAllow({required List<String> ids, required String id, required bool on}) => _door.call(2112, (o) {
       o.list(ids, (v) => o.text(v));
       o.text(id);
       o.flag(on);
     }, (i) => i.list(() => i.text()));
 
 /// A separate branch and folder for the request.
-CircleWork circleWork({required Assistant who, required String id, required String what, String? reply, required String repo}) => _door.call(1990, (o) {
+CircleWork circleWork({required Assistant who, required String id, required String what, String? reply, required String repo}) => _door.call(2113, (o) {
       o.u8(who.index);
       o.text(id);
       o.text(what);
@@ -28004,13 +29612,13 @@ CircleWork circleWork({required Assistant who, required String id, required Stri
     }, (i) => _readCircleWork(i));
 
 /// Whether a local program reported that its sign-in failed.
-bool circleSignInFailed(String said) => _door.call(1991, (o) => o.text(said), (i) => i.flag());
+bool circleSignInFailed(String said) => _door.call(2114, (o) => o.text(said), (i) => i.flag());
 
 /// The next patch number from the project's version line.
-String? circleNextVersion(String text) => _door.call(1992, (o) => o.text(text), (i) => i.maybe(() => i.text()));
+String? circleNextVersion(String text) => _door.call(2115, (o) => o.text(text), (i) => i.maybe(() => i.text()));
 
 /// A request contains no credential. The host adds the header when it sends it.
-CircleHttp circleHttp({required Assistant who, required String model, required String system, required String messages, String? tools}) => _door.call(1993, (o) {
+CircleHttp circleHttp({required Assistant who, required String model, required String system, required String messages, String? tools}) => _door.call(2116, (o) {
       o.u8(who.index);
       o.text(model);
       o.text(system);
@@ -28019,7 +29627,7 @@ CircleHttp circleHttp({required Assistant who, required String model, required S
     }, (i) => _readCircleHttp(i));
 
 /// What the service said or wants next.
-CircleResponse circleResponse({required Assistant who, required int status, required String body, required bool tools}) => _door.call(1994, (o) {
+CircleResponse circleResponse({required Assistant who, required int status, required String body, required bool tools}) => _door.call(2117, (o) {
       o.u8(who.index);
       o.i64(status);
       o.text(body);
@@ -28027,26 +29635,26 @@ CircleResponse circleResponse({required Assistant who, required int status, requ
     }, (i) => _readCircleResponse(i));
 
 /// Published limits, including the native transport deadlines.
-CircleLimits circleAssistantLimits() => _door.call(1995, (o) {}, (i) => _readCircleLimits(i));
+CircleLimits circleAssistantLimits() => _door.call(2118, (o) {}, (i) => _readCircleLimits(i));
 
 /// State retained in this installation's secure store.
-CircleSecrets circleSecrets(Assistant who, String seed) => _door.call(1996, (o) {
+CircleSecrets circleSecrets(Assistant who, String seed) => _door.call(2119, (o) {
       o.u8(who.index);
       o.text(seed);
     }, (i) => _readCircleSecrets(i));
 
-String? circleSecret(String? kept) => _door.call(1997, (o) => o.maybe(kept, (v) => o.text(v)), (i) => i.maybe(() => i.text()));
+String? circleSecret(String? kept) => _door.call(2120, (o) => o.maybe(kept, (v) => o.text(v)), (i) => i.maybe(() => i.text()));
 
-CircleInstall circleInstallation(String? kept) => _door.call(1998, (o) => o.maybe(kept, (v) => o.text(v)), (i) => _readCircleInstall(i));
+CircleInstall circleInstallation(String? kept) => _door.call(2121, (o) => o.maybe(kept, (v) => o.text(v)), (i) => _readCircleInstall(i));
 
-bool circleVoiceScalar(String? kept) => _door.call(1999, (o) => o.maybe(kept, (v) => o.text(v)), (i) => i.flag());
+bool circleVoiceScalar(String? kept) => _door.call(2122, (o) => o.maybe(kept, (v) => o.text(v)), (i) => i.flag());
 
-int? circleWaitForVoice(bool reached, int elapsed) => _door.call(2000, (o) {
+int? circleWaitForVoice(bool reached, int elapsed) => _door.call(2123, (o) {
       o.flag(reached);
       o.i64(elapsed);
     }, (i) => i.maybe(() => i.i64()));
 
-bool circleMayAnswer({required CircleAnswerer config, String? me, String? device, required bool agents, required bool key}) => _door.call(2001, (o) {
+bool circleMayAnswer({required CircleAnswerer config, String? me, String? device, required bool agents, required bool key}) => _door.call(2124, (o) {
       _putCircleAnswerer(o, config);
       o.maybe(me, (v) => o.text(v));
       o.maybe(device, (v) => o.text(v));
@@ -28054,14 +29662,14 @@ bool circleMayAnswer({required CircleAnswerer config, String? me, String? device
       o.flag(key);
     }, (i) => i.flag());
 
-CircleProvider circleProvider(Assistant who, bool fallback) => _door.call(2002, (o) {
+CircleProvider circleProvider(Assistant who, bool fallback) => _door.call(2125, (o) {
       o.u8(who.index);
       o.flag(fallback);
     }, (i) => _readCircleProvider(i));
 
-CircleCheck circleChecked(int status) => _door.call(2003, (o) => o.i64(status), (i) => CircleCheck.values[i.u8()]);
+CircleCheck circleChecked(int status) => _door.call(2126, (o) => o.i64(status), (i) => CircleCheck.values[i.u8()]);
 
-String circlePluginSetup({required String host, required String device, required String speaker, required String name, required String model}) => _door.call(2004, (o) {
+String circlePluginSetup({required String host, required String device, required String speaker, required String name, required String model}) => _door.call(2127, (o) {
       o.text(host);
       o.text(device);
       o.text(speaker);
@@ -28069,9 +29677,9 @@ String circlePluginSetup({required String host, required String device, required
       o.text(model);
     }, (i) => i.text());
 
-String circlePluginClear() => _door.call(2005, (o) {}, (i) => i.text());
+String circlePluginClear() => _door.call(2128, (o) {}, (i) => i.text());
 
-CircleInbox circleInbox({required int now, required CircleAnswerer config, String? me, required bool agents, required bool store, required List<String> seen, required List<String> replied, required List<CircleIncoming> items}) => _door.call(2006, (o) {
+CircleInbox circleInbox({required int now, required CircleAnswerer config, String? me, required bool agents, required bool store, required List<String> seen, required List<String> replied, required List<CircleIncoming> items}) => _door.call(2129, (o) {
       o.i64(now);
       _putCircleAnswerer(o, config);
       o.maybe(me, (v) => o.text(v));
@@ -28082,16 +29690,16 @@ CircleInbox circleInbox({required int now, required CircleAnswerer config, Strin
       o.list(items, (v) => _putCircleIncoming(o, v));
     }, (i) => _readCircleInbox(i));
 
-CircleAllowance circleAllowance({required List<CircleAsked> asked, required String by, required int now, required bool permitted}) => _door.call(2007, (o) {
+CircleAllowance circleAllowance({required List<CircleAsked> asked, required String by, required int now, required bool permitted}) => _door.call(2130, (o) {
       o.list(asked, (v) => _putCircleAsked(o, v));
       o.text(by);
       o.i64(now);
       o.flag(permitted);
     }, (i) => _readCircleAllowance(i));
 
-String circleAsker(String name) => _door.call(2008, (o) => o.text(name), (i) => i.text());
+String circleAsker(String name) => _door.call(2131, (o) => o.text(name), (i) => i.text());
 
-CircleExchange circleQuestion({required Assistant who, required List<String> lines, required String name, required String question}) => _door.call(2009, (o) {
+CircleExchange circleQuestion({required Assistant who, required List<String> lines, required String name, required String question}) => _door.call(2132, (o) {
       o.u8(who.index);
       o.list(lines, (v) => o.text(v));
       o.text(name);
@@ -28099,14 +29707,14 @@ CircleExchange circleQuestion({required Assistant who, required List<String> lin
     }, (i) => _readCircleExchange(i));
 
 /// Pair tool results with their original ids in provider order.
-CircleExchange? circleFollowUp({required CircleExchange exchange, required CircleResponse reply, required List<String> results}) => _door.call(2010, (o) {
+CircleExchange? circleFollowUp({required CircleExchange exchange, required CircleResponse reply, required List<String> results}) => _door.call(2133, (o) {
       _putCircleExchange(o, exchange);
       _putCircleResponse(o, reply);
       o.list(results, (v) => o.text(v));
     }, (i) => i.maybe(() => _readCircleExchange(i)));
 
 /// Private pieces each carry a reply, ordinary ones only on the first.
-List<CirclePiece> circleAnswerParts({required String words, required String id, String? thread, required bool private}) => _door.call(2011, (o) {
+List<CirclePiece> circleAnswerParts({required String words, required String id, String? thread, required bool private}) => _door.call(2134, (o) {
       o.text(words);
       o.text(id);
       o.maybe(thread, (v) => o.text(v));
@@ -28114,31 +29722,31 @@ List<CirclePiece> circleAnswerParts({required String words, required String id, 
     }, (i) => i.list(() => _readCirclePiece(i)));
 
 /// The tools this browser supports.
-List<String> driverMembers() => _door.call(2012, (o) {}, (i) => i.list(() => i.text()));
+List<String> driverMembers() => _door.call(2135, (o) {}, (i) => i.list(() => i.text()));
 
 /// The address supplied to Page.navigate.
-String? driverAddress(String raw) => _door.call(2013, (o) => o.text(raw), (i) => i.maybe(() => i.text()));
+String? driverAddress(String raw) => _door.call(2136, (o) => o.text(raw), (i) => i.maybe(() => i.text()));
 
 /// A keyboard modifier held with a key.
-int? driverModifier(String name) => _door.call(2014, (o) => o.text(name), (i) => i.maybe(() => i.i64()));
+int? driverModifier(String name) => _door.call(2137, (o) => o.text(name), (i) => i.maybe(() => i.i64()));
 
 /// The requested sequence and the limits for its inputs.
-BrowserInput driverInput(String name, String input) => _door.call(2015, (o) {
+BrowserInput driverInput(String name, String input) => _door.call(2138, (o) {
       o.text(name);
       o.text(input);
     }, (i) => _readBrowserInput(i));
 
 /// A piece of the current viewport in CSS pixels.
-BrowserZoom? driverZoom(List<double> region) => _door.call(2016, (o) => o.f64s(region), (i) => i.maybe(() => _readBrowserZoom(i)));
+BrowserZoom? driverZoom(List<double> region) => _door.call(2139, (o) => o.f64s(region), (i) => i.maybe(() => _readBrowserZoom(i)));
 
 /// Words in a browser result.
-String driverClip(String text, int most) => _door.call(2017, (o) {
+String driverClip(String text, int most) => _door.call(2140, (o) {
       o.text(text);
       o.u32(most);
     }, (i) => i.text());
 
 /// A new tab reports only itself. Listing and switching keep any other changes for the next result.
-BrowserState driverState({required List<BrowserTab> tabs, String? active, required List<String> pending, String? opened, required bool changes}) => _door.call(2018, (o) {
+BrowserState driverState({required List<BrowserTab> tabs, String? active, required List<String> pending, String? opened, required bool changes}) => _door.call(2141, (o) {
       o.list(tabs, (v) => _putBrowserTab(o, v));
       o.maybe(active, (v) => o.text(v));
       o.list(pending, (v) => o.text(v));
@@ -28147,54 +29755,54 @@ BrowserState driverState({required List<BrowserTab> tabs, String? active, requir
     }, (i) => _readBrowserState(i));
 
 /// Ordered key events, with a separate repeat that does not replay editing commands.
-BrowserChord driverChord(String chord, bool mac) => _door.call(2019, (o) {
+BrowserChord driverChord(String chord, bool mac) => _door.call(2142, (o) {
       o.text(chord);
       o.flag(mac);
     }, (i) => _readBrowserChord(i));
 
 /// Commands up to the next answer needed from the browser.
-DriverPlan driverPlan({required DriverRequest request, required DriverPhase phase, required String reply}) => _door.call(2020, (o) {
+DriverPlan driverPlan({required DriverRequest request, required DriverPhase phase, required String reply}) => _door.call(2143, (o) {
       _putDriverRequest(o, request);
       o.u8(phase.index);
       o.text(reply);
     }, (i) => _readDriverPlan(i));
 
 /// Reject unsupported members before launching the browser.
-String? driverProblem(String name, bool closed) => _door.call(2021, (o) {
+String? driverProblem(String name, bool closed) => _door.call(2144, (o) {
       o.text(name);
       o.flag(closed);
     }, (i) => i.maybe(() => i.text()));
 
 /// Local installations in search order. Only browser-related environment entries are needed.
-BrowserSettings driverSettings(String os, String environment) => _door.call(2022, (o) {
+BrowserSettings driverSettings(String os, String environment) => _door.call(2145, (o) {
       o.text(os);
       o.text(environment);
     }, (i) => _readBrowserSettings(i));
 
 /// The latest local Chromium installations for tests, newest first.
-List<String> driverCached(List<String> dirs) => _door.call(2023, (o) => o.list(dirs, (v) => o.text(v)), (i) => i.list(() => i.text()));
+List<String> driverCached(List<String> dirs) => _door.call(2146, (o) => o.list(dirs, (v) => o.text(v)), (i) => i.list(() => i.text()));
 
 /// Always a temporary profile with an ephemeral debugging port.
-List<String> driverArgs({required String profile, required String os, String? user}) => _door.call(2024, (o) {
+List<String> driverArgs({required String profile, required String os, String? user}) => _door.call(2147, (o) {
       o.text(profile);
       o.text(os);
       o.maybe(user, (v) => o.text(v));
     }, (i) => i.list(() => i.text()));
 
 /// The active debugging endpoint from a complete profile file.
-String? driverEndpoint(String contents) => _door.call(2025, (o) => o.text(contents), (i) => i.maybe(() => i.text()));
+String? driverEndpoint(String contents) => _door.call(2148, (o) => o.text(contents), (i) => i.maybe(() => i.text()));
 
 /// Discard the old sessions, including on a failed launch.
-BrowserRegistry driverReset(int count) => _door.call(2026, (o) => o.i64(count), (i) => _readBrowserRegistry(i));
+BrowserRegistry driverReset(int count) => _door.call(2149, (o) => o.i64(count), (i) => _readBrowserRegistry(i));
 
 /// Only pages a person can visit get a tab. The order is when we first saw them.
-BrowserInventory driverInventory(BrowserRegistry registry, String reply) => _door.call(2027, (o) {
+BrowserInventory driverInventory(BrowserRegistry registry, String reply) => _door.call(2150, (o) {
       _putBrowserRegistry(o, registry);
       o.text(reply);
     }, (i) => _readBrowserInventory(i));
 
 /// An attached page has a target and a live DevTools session.
-BrowserRegistry driverAttach({required BrowserRegistry registry, required BrowserSource source, required String session, required bool opened}) => _door.call(2028, (o) {
+BrowserRegistry driverAttach({required BrowserRegistry registry, required BrowserSource source, required String session, required bool opened}) => _door.call(2151, (o) {
       _putBrowserRegistry(o, registry);
       _putBrowserSource(o, source);
       o.text(session);
@@ -28202,43 +29810,43 @@ BrowserRegistry driverAttach({required BrowserRegistry registry, required Browse
     }, (i) => _readBrowserRegistry(i));
 
 /// The page events and emulation every browser tool needs.
-List<BrowserCall> driverEnable() => _door.call(2029, (o) {}, (i) => i.list(() => _readBrowserCall(i)));
+List<BrowserCall> driverEnable() => _door.call(2152, (o) {}, (i) => i.list(() => _readBrowserCall(i)));
 
 /// A missing current tab asks for a new one. An explicit id never does.
-BrowserChoice driverChoose(BrowserRegistry registry, String input) => _door.call(2030, (o) {
+BrowserChoice driverChoose(BrowserRegistry registry, String input) => _door.call(2153, (o) {
       _putBrowserRegistry(o, registry);
       o.text(input);
     }, (i) => _readBrowserChoice(i));
 
 /// Close or bring forward the tab the tool chose.
-BrowserRegistry driverChange({required BrowserRegistry registry, required String tab, required bool forget}) => _door.call(2031, (o) {
+BrowserRegistry driverChange({required BrowserRegistry registry, required String tab, required bool forget}) => _door.call(2154, (o) {
       _putBrowserRegistry(o, registry);
       o.text(tab);
       o.flag(forget);
     }, (i) => _readBrowserRegistry(i));
 
 /// One event from a session, including ones arriving while its tool is waiting.
-BrowserSignal driverSignal(BrowserRegistry registry, String event) => _door.call(2032, (o) {
+BrowserSignal driverSignal(BrowserRegistry registry, String event) => _door.call(2155, (o) {
       _putBrowserRegistry(o, registry);
       o.text(event);
     }, (i) => _readBrowserSignal(i));
 
 /// Save or invalidate a page's isolated execution context.
-BrowserRegistry driverWorld({required BrowserRegistry registry, required String session, int? world}) => _door.call(2033, (o) {
+BrowserRegistry driverWorld({required BrowserRegistry registry, required String session, int? world}) => _door.call(2156, (o) {
       _putBrowserRegistry(o, registry);
       o.text(session);
       o.maybe(world, (v) => o.i64(v));
     }, (i) => _readBrowserRegistry(i));
 
 /// A context lost to navigation may be made again once.
-BrowserEvaluation driverEvaluation({required String result, String? failure, required int attempt}) => _door.call(2034, (o) {
+BrowserEvaluation driverEvaluation({required String result, String? failure, required int attempt}) => _door.call(2157, (o) {
       o.text(result);
       o.maybe(failure, (v) => o.text(v));
       o.i64(attempt);
     }, (i) => _readBrowserEvaluation(i));
 
 /// The final content blocks. Tab-only results leave dialog announcements for the next tool.
-BrowserOutcome driverFinish({required BrowserRegistry registry, String? blocks, String? opened, required bool changes}) => _door.call(2035, (o) {
+BrowserOutcome driverFinish({required BrowserRegistry registry, String? blocks, String? opened, required bool changes}) => _door.call(2158, (o) {
       _putBrowserRegistry(o, registry);
       o.maybe(blocks, (v) => o.text(v));
       o.maybe(opened, (v) => o.text(v));
@@ -28246,48 +29854,48 @@ BrowserOutcome driverFinish({required BrowserRegistry registry, String? blocks, 
     }, (i) => _readBrowserOutcome(i));
 
 /// The name in the task folder, including a sequence for shots in the same millisecond.
-BrowserShot driverShot({required int last, required int now, required String suffix}) => _door.call(2036, (o) {
+BrowserShot driverShot({required int last, required int now, required String suffix}) => _door.call(2159, (o) {
       o.i64(last);
       o.i64(now);
       o.text(suffix);
     }, (i) => _readBrowserShot(i));
 
 /// The oldest images exceeding this task's retention limit.
-List<String> driverDiscard(List<BrowserFile> files, String separator) => _door.call(2037, (o) {
+List<String> driverDiscard(List<BrowserFile> files, String separator) => _door.call(2160, (o) {
       o.list(files, (v) => _putBrowserFile(o, v));
       o.text(separator);
     }, (i) => i.list(() => i.text()));
 
 /// The tools available with this circle's board settings.
-String circleBoardTools(bool board) => _door.call(2038, (o) => o.flag(board), (i) => i.text());
+String circleBoardTools(bool board) => _door.call(2161, (o) => o.flag(board), (i) => i.text());
 
 /// A parsed Notion link takes precedence over a bare database id.
-String? circleBoardId(String raw, String? link) => _door.call(2039, (o) {
+String? circleBoardId(String raw, String? link) => _door.call(2162, (o) {
       o.text(raw);
       o.maybe(link, (v) => o.text(v));
     }, (i) => i.maybe(() => i.text()));
 
 /// Next API request or the answer for the assistant. No credential travels with a question.
-CircleBoardTurn circleBoardTurn(CircleBoardQuestion question, List<String> replies) => _door.call(2040, (o) {
+CircleBoardTurn circleBoardTurn(CircleBoardQuestion question, List<String> replies) => _door.call(2163, (o) {
       _putCircleBoardQuestion(o, question);
       o.list(replies, (v) => o.text(v));
     }, (i) => _readCircleBoardTurn(i));
 
-CircleTools circleTools(bool release) => _door.call(2041, (o) => o.flag(release), (i) => _readCircleTools(i));
+CircleTools circleTools(bool release) => _door.call(2164, (o) => o.flag(release), (i) => _readCircleTools(i));
 
-List<String>? circleArguments(String command, bool release) => _door.call(2042, (o) {
+List<String>? circleArguments(String command, bool release) => _door.call(2165, (o) {
       o.text(command);
       o.flag(release);
     }, (i) => i.maybe(() => i.list(() => i.text())));
 
 /// Storage name shared with older installations.
-String circleFixName(Assistant who, String seed) => _door.call(2043, (o) {
+String circleFixName(Assistant who, String seed) => _door.call(2166, (o) {
       o.u8(who.index);
       o.text(seed);
     }, (i) => i.text());
 
 /// Choices, in the same order and format on disk.
-String circleFixSave({required bool on, required String repo, required String space, required double budget, required List<String> allowed, required String asked}) => _door.call(2044, (o) {
+String circleFixSave({required bool on, required String repo, required String space, required double budget, required List<String> allowed, required String asked}) => _door.call(2167, (o) {
       o.flag(on);
       o.text(repo);
       o.text(space);
@@ -28297,13 +29905,13 @@ String circleFixSave({required bool on, required String repo, required String sp
     }, (i) => i.text());
 
 /// The choices offered for a fix.
-List<double> circleFixBudgets() => _door.call(2045, (o) {}, (i) => i.f64s());
+List<double> circleFixBudgets() => _door.call(2168, (o) {}, (i) => i.f64s());
 
 /// Where a first checkout comes from.
-String circleFixSource() => _door.call(2046, (o) {}, (i) => i.text());
+String circleFixSource() => _door.call(2169, (o) {}, (i) => i.text());
 
 /// Job label and working branch, visible before the first device operation.
-FixTask circleFixTask({required Assistant who, required FixRequest request, required String id, required String what, String? reply}) => _door.call(2047, (o) {
+FixTask circleFixTask({required Assistant who, required FixRequest request, required String id, required String what, String? reply}) => _door.call(2170, (o) {
       o.u8(who.index);
       o.u8(request.index);
       o.text(id);
@@ -28312,19 +29920,19 @@ FixTask circleFixTask({required Assistant who, required FixRequest request, requ
     }, (i) => _readFixTask(i));
 
 /// The local checkout search order, ahead of making a private checkout.
-List<String> circleFixPlaces(String home) => _door.call(2048, (o) => o.text(home), (i) => i.list(() => i.text()));
+List<String> circleFixPlaces(String home) => _door.call(2171, (o) => o.text(home), (i) => i.list(() => i.text()));
 
 /// Private checkout owned by this assistant.
-String circleFixFolder(Assistant who, String home) => _door.call(2049, (o) {
+String circleFixFolder(Assistant who, String home) => _door.call(2172, (o) {
       o.u8(who.index);
       o.text(home);
     }, (i) => i.text());
 
 /// The report of moving local branches.
-String circleLandReport(FixLanding landing) => _door.call(2050, (o) => _putFixLanding(o, landing), (i) => i.text());
+String circleLandReport(FixLanding landing) => _door.call(2173, (o) => _putFixLanding(o, landing), (i) => i.text());
 
 /// What to tell the owner, including the cost reported by the CLI.
-String circleFixReport({required Assistant who, required String branch, required String dir, required FixRun result, required String commits, required String stat, required bool stopped}) => _door.call(2051, (o) {
+String circleFixReport({required Assistant who, required String branch, required String dir, required FixRun result, required String commits, required String stat, required bool stopped}) => _door.call(2174, (o) {
       o.u8(who.index);
       o.text(branch);
       o.text(dir);
@@ -28335,7 +29943,7 @@ String circleFixReport({required Assistant who, required String branch, required
     }, (i) => i.text());
 
 /// Whether a detached worktree must be retained along with the report.
-FixReport circleReleaseReport({required String version, required String dir, required FixRun result, required bool stopped}) => _door.call(2052, (o) {
+FixReport circleReleaseReport({required String version, required String dir, required FixRun result, required bool stopped}) => _door.call(2175, (o) {
       o.text(version);
       o.text(dir);
       _putFixRun(o, result);
@@ -28343,7 +29951,7 @@ FixReport circleReleaseReport({required String version, required String dir, req
     }, (i) => _readFixReport(i));
 
 /// Launch arguments for the local CLI. Credentials never appear on the command line.
-List<String> circleFixArgs({required String prompt, required String system, required double budget, required bool release}) => _door.call(2053, (o) {
+List<String> circleFixArgs({required String prompt, required String system, required double budget, required bool release}) => _door.call(2176, (o) {
       o.text(prompt);
       o.text(system);
       o.f64(budget);
@@ -28351,7 +29959,7 @@ List<String> circleFixArgs({required String prompt, required String system, requ
     }, (i) => i.list(() => i.text()));
 
 /// The in-app runner's reply expressed as the equivalent desktop process outcome.
-FixRun circleFixResult({required String text, required double cost, required bool error, required bool over, required bool refused, required bool stopped}) => _door.call(2054, (o) {
+FixRun circleFixResult({required String text, required double cost, required bool error, required bool over, required bool refused, required bool stopped}) => _door.call(2177, (o) {
       o.text(text);
       o.f64(cost);
       o.flag(error);
@@ -28361,99 +29969,99 @@ FixRun circleFixResult({required String text, required double cost, required boo
     }, (i) => _readFixRun(i));
 
 /// How a clean checkout moves main once the version commit is ready.
-String circleFixAdvance({required String repo, String? holder, required String commit}) => _door.call(2055, (o) {
+String circleFixAdvance({required String repo, String? holder, required String commit}) => _door.call(2178, (o) {
       o.text(repo);
       o.maybe(holder, (v) => o.text(v));
       o.text(commit);
     }, (i) => i.text());
 
 /// Where to look for the desktop program, in order.
-List<String> circleFixPrograms(String home) => _door.call(2056, (o) => o.text(home), (i) => i.list(() => i.text()));
+List<String> circleFixPrograms(String home) => _door.call(2179, (o) => o.text(home), (i) => i.list(() => i.text()));
 
 /// PATH from a login shell, excluding any startup messages.
-String circleFixPath(String out, String? path) => _door.call(2057, (o) {
+String circleFixPath(String out, String? path) => _door.call(2180, (o) {
       o.text(out);
       o.maybe(path, (v) => o.text(v));
     }, (i) => i.text());
 
 /// How the service is known to this account.
-String pictureIdentity(PictureService service) => _door.call(2061, (o) => _putPictureService(o, service), (i) => i.text());
+String pictureIdentity(PictureService service) => _door.call(2184, (o) => _putPictureService(o, service), (i) => i.text());
 
 /// Where this account's sign-ins are kept.
-String pictureVault(String owner) => _door.call(2062, (o) => o.text(owner), (i) => i.text());
+String pictureVault(String owner) => _door.call(2185, (o) => o.text(owner), (i) => i.text());
 
 /// Whether to put this text in a header.
-bool pictureToken(String token) => _door.call(2063, (o) => o.text(token), (i) => i.flag());
+bool pictureToken(String token) => _door.call(2186, (o) => o.text(token), (i) => i.flag());
 
 /// What is said to the service about the picture.
-String pictureDirection(PictureKind kind) => _door.call(2064, (o) => o.u8(kind.index), (i) => i.text());
+String pictureDirection(PictureKind kind) => _door.call(2187, (o) => o.u8(kind.index), (i) => i.text());
 
 /// What size to make it.
-int pictureSide(PictureKind kind) => _door.call(2065, (o) => o.u8(kind.index), (i) => i.u32());
+int pictureSide(PictureKind kind) => _door.call(2188, (o) => o.u8(kind.index), (i) => i.u32());
 
 /// A service's HTTP refusal.
-PictureProblem? pictureRefusal(int status) => _door.call(2066, (o) => o.u32(status), (i) => i.maybe(() => PictureProblem.values[i.u8()]));
+PictureProblem? pictureRefusal(int status) => _door.call(2189, (o) => o.u32(status), (i) => i.maybe(() => PictureProblem.values[i.u8()]));
 
 /// The service's name in the settings of Codex.
-String pictureCodexName(PictureService service, String owner) => _door.call(2067, (o) {
+String pictureCodexName(PictureService service, String owner) => _door.call(2190, (o) {
       _putPictureService(o, service);
       o.text(owner);
     }, (i) => i.text());
 
 /// How to start Codex with that service alone. Tests use a server on this computer.
-List<String> pictureSettings({required PictureService service, required String owner, int? testPort}) => _door.call(2068, (o) {
+List<String> pictureSettings({required PictureService service, required String owner, int? testPort}) => _door.call(2191, (o) {
       _putPictureService(o, service);
       o.text(owner);
       o.maybe(testPort, (v) => o.u32(v));
     }, (i) => i.list(() => i.text()));
 
 /// Whether the browser may be opened here.
-bool pictureMayOpen(PictureService service, String url) => _door.call(2069, (o) {
+bool pictureMayOpen(PictureService service, String url) => _door.call(2192, (o) {
       _putPictureService(o, service);
       o.text(url);
     }, (i) => i.flag());
 
 /// Where to send the sign-in or a renewal.
-String pictureTradeUrl(PictureService service) => _door.call(2070, (o) => _putPictureService(o, service), (i) => i.text());
+String pictureTradeUrl(PictureService service) => _door.call(2193, (o) => _putPictureService(o, service), (i) => i.text());
 
 /// What to send for a renewal.
-String pictureRenewal(PictureService service, String refresh) => _door.call(2071, (o) {
+String pictureRenewal(PictureService service, String refresh) => _door.call(2194, (o) {
       _putPictureService(o, service);
       o.text(refresh);
     }, (i) => i.text());
 
 /// What a sign-in brought, ready to keep in the vault.
-String? pictureGrant({required String answer, String? had, required int now}) => _door.call(2072, (o) {
+String? pictureGrant({required String answer, String? had, required int now}) => _door.call(2195, (o) {
       o.text(answer);
       o.maybe(had, (v) => o.text(v));
       o.i64(now);
     }, (i) => i.maybe(() => i.text()));
 
 /// Whether to renew a sign-in.
-bool pictureStale(String kept, int now) => _door.call(2073, (o) {
+bool pictureStale(String kept, int now) => _door.call(2196, (o) {
       o.text(kept);
       o.i64(now);
     }, (i) => i.flag());
 
 /// Timeouts in seconds, and byte ceilings before and after decoding.
-AssistantPictureLimits pictureLimits() => _door.call(2080, (o) {}, (i) => _readAssistantPictureLimits(i));
+AssistantPictureLimits pictureLimits() => _door.call(2203, (o) {}, (i) => _readAssistantPictureLimits(i));
 
-String pictureCallbackUrl(PictureService service) => _door.call(2081, (o) => _putPictureService(o, service), (i) => i.text());
+String pictureCallbackUrl(PictureService service) => _door.call(2204, (o) => _putPictureService(o, service), (i) => i.text());
 
 /// Size is bounded on both axes and by pixel count before a codec is instantiated.
-PictureSize? pictureSize({required int width, required int height, required PictureKind kind}) => _door.call(2082, (o) {
+PictureSize? pictureSize({required int width, required int height, required PictureKind kind}) => _door.call(2205, (o) {
       o.u32(width);
       o.u32(height);
       o.u8(kind.index);
     }, (i) => i.maybe(() => _readPictureSize(i)));
 
-bool pictureEnabled({required bool web, required bool store, required bool active}) => _door.call(2083, (o) {
+bool pictureEnabled({required bool web, required bool store, required bool active}) => _door.call(2206, (o) {
       o.flag(web);
       o.flag(store);
       o.flag(active);
     }, (i) => i.flag());
 
-bool pictureCurrent({required bool granted, required bool sameInstall, required String owner, required String current}) => _door.call(2084, (o) {
+bool pictureCurrent({required bool granted, required bool sameInstall, required String owner, required String current}) => _door.call(2207, (o) {
       o.flag(granted);
       o.flag(sameInstall);
       o.text(owner);
@@ -28461,29 +30069,29 @@ bool pictureCurrent({required bool granted, required bool sameInstall, required 
     }, (i) => i.flag());
 
 /// A direct token must never select the companion process.
-String? pictureDirect(String access) => _door.call(2085, (o) => o.text(access), (i) => i.maybe(() => i.text()));
+String? pictureDirect(String access) => _door.call(2208, (o) => o.text(access), (i) => i.maybe(() => i.text()));
 
-String pictureBridgeMarker() => _door.call(2086, (o) {}, (i) => i.text());
+String pictureBridgeMarker() => _door.call(2209, (o) {}, (i) => i.text());
 
-String pictureGrantText(PictureGrantData grant) => _door.call(2087, (o) => _putPictureGrantData(o, grant), (i) => i.text());
+String pictureGrantText(PictureGrantData grant) => _door.call(2210, (o) => _putPictureGrantData(o, grant), (i) => i.text());
 
-PictureGrantData? pictureGrantData(String raw) => _door.call(2088, (o) => o.text(raw), (i) => i.maybe(() => _readPictureGrantData(i)));
+PictureGrantData? pictureGrantData(String raw) => _door.call(2211, (o) => o.text(raw), (i) => i.maybe(() => _readPictureGrantData(i)));
 
 /// Distinguish a missing grant from a damaged vault and an expired grant without renewal.
-PictureAccess? pictureAccess({required String raw, required String identity, required int now}) => _door.call(2089, (o) {
+PictureAccess? pictureAccess({required String raw, required String identity, required int now}) => _door.call(2212, (o) {
       o.text(raw);
       o.text(identity);
       o.i64(now);
     }, (i) => i.maybe(() => _readPictureAccess(i)));
 
 /// Never discard another provider's grant after a failed read.
-String? pictureSave({required String raw, required String identity, PictureGrantData? grant}) => _door.call(2090, (o) {
+String? pictureSave({required String raw, required String identity, PictureGrantData? grant}) => _door.call(2213, (o) {
       o.text(raw);
       o.text(identity);
       o.maybe(grant, (v) => _putPictureGrantData(o, v));
     }, (i) => i.maybe(() => i.text()));
 
-bool pictureRetire({required String owner, required String other, String? identity, String? peer}) => _door.call(2091, (o) {
+bool pictureRetire({required String owner, required String other, String? identity, String? peer}) => _door.call(2214, (o) {
       o.text(owner);
       o.text(other);
       o.maybe(identity, (v) => o.text(v));
@@ -28491,19 +30099,19 @@ bool pictureRetire({required String owner, required String other, String? identi
     }, (i) => i.flag());
 
 /// This process sees one isolated Codex home.
-String pictureHome(PictureService service, String owner) => _door.call(2092, (o) {
+String pictureHome(PictureService service, String owner) => _door.call(2215, (o) {
       _putPictureService(o, service);
       o.text(owner);
     }, (i) => i.text());
 
 /// Read a single JSON-RPC frame, refusing unsupported server requests.
-PictureFrame pictureFrame(String line, String server) => _door.call(2093, (o) {
+PictureFrame pictureFrame(String line, String server) => _door.call(2216, (o) {
       o.text(line);
       o.text(server);
     }, (i) => _readPictureFrame(i));
 
 /// Only operations and tools in the reviewed service are callable.
-String? pictureCommand({required PictureCommand command, required int id, required PictureService service, required String server, required String thread, required String dir, required String tool, required String args}) => _door.call(2094, (o) {
+String? pictureCommand({required PictureCommand command, required int id, required PictureService service, required String server, required String thread, required String dir, required String tool, required String args}) => _door.call(2217, (o) {
       o.u8(command.index);
       o.i64(id);
       _putPictureService(o, service);
@@ -28514,47 +30122,47 @@ String? pictureCommand({required PictureCommand command, required int id, requir
       o.text(args);
     }, (i) => i.maybe(() => i.text()));
 
-String? pictureThread(String raw) => _door.call(2095, (o) => o.text(raw), (i) => i.maybe(() => i.text()));
+String? pictureThread(String raw) => _door.call(2218, (o) => o.text(raw), (i) => i.maybe(() => i.text()));
 
-PictureServer? pictureServer({required String raw, required PictureService service, required String server, required String endpoint}) => _door.call(2096, (o) {
+PictureServer? pictureServer({required String raw, required PictureService service, required String server, required String endpoint}) => _door.call(2219, (o) {
       o.text(raw);
       _putPictureService(o, service);
       o.text(server);
       o.text(endpoint);
     }, (i) => i.maybe(() => _readPictureServer(i)));
 
-String? pictureLoginPage(PictureService service, String raw) => _door.call(2097, (o) {
+String? pictureLoginPage(PictureService service, String raw) => _door.call(2220, (o) {
       _putPictureService(o, service);
       o.text(raw);
     }, (i) => i.maybe(() => i.text()));
 
-bool pictureLoggedIn(String request, String reply) => _door.call(2098, (o) {
+bool pictureLoggedIn(String request, String reply) => _door.call(2221, (o) {
       o.text(request);
       o.text(reply);
     }, (i) => i.flag());
 
 /// A task that stops sending progress may be on a sleeping computer.
-int? assistantQuiet({required TaskStatus status, int? seen, required int now}) => _door.call(2099, (o) {
+int? assistantQuiet({required TaskStatus status, int? seen, required int now}) => _door.call(2222, (o) {
       o.u8(status.index);
       o.maybe(seen, (v) => o.i64(v));
       o.i64(now);
     }, (i) => i.maybe(() => i.i64()));
 
 /// Which lines of a conversation are a question for the reply model.
-ReplyQuestion? modelQuestion(List<ModelLine> lines) => _door.call(2100, (o) => o.list(lines, (v) => _putModelLine(o, v)), (i) => i.maybe(() => _readReplyQuestion(i)));
+ReplyQuestion? modelQuestion(List<ModelLine> lines) => _door.call(2223, (o) => o.list(lines, (v) => _putModelLine(o, v)), (i) => i.maybe(() => _readReplyQuestion(i)));
 
 /// A phone uses only already installed translation packs for a summary.
-String? modelTranslation({required String state, required String answer, String? translated}) => _door.call(2101, (o) {
+String? modelTranslation({required String state, required String answer, String? translated}) => _door.call(2224, (o) {
       o.text(state);
       o.text(answer);
       o.maybe(translated, (v) => o.text(v));
     }, (i) => i.maybe(() => i.text()));
 
 /// The stable catalogue, including file names stored by earlier versions.
-ModelTable modelTable(String os) => _door.call(2102, (o) => o.text(os), (i) => _readModelTable(i));
+ModelTable modelTable(String os) => _door.call(2225, (o) => o.text(os), (i) => _readModelTable(i));
 
 /// A missing general choice denotes the original model. An empty choice explicitly selects none.
-ModelSelection modelSelected({required List<String> installed, String? general, String? summaries, required bool inference, required bool desktop}) => _door.call(2103, (o) {
+ModelSelection modelSelected({required List<String> installed, String? general, String? summaries, required bool inference, required bool desktop}) => _door.call(2226, (o) {
       o.list(installed, (v) => o.text(v));
       o.maybe(general, (v) => o.text(v));
       o.maybe(summaries, (v) => o.text(v));
@@ -28563,10 +30171,10 @@ ModelSelection modelSelected({required List<String> installed, String? general, 
     }, (i) => _readModelSelection(i));
 
 /// A change is applied only once the host has written the choice and, for a download, verified and renamed its file.
-ModelChange? modelManage(ModelManagement input) => _door.call(2104, (o) => _putModelManagement(o, input), (i) => i.maybe(() => _readModelChange(i)));
+ModelChange? modelManage(ModelManagement input) => _door.call(2227, (o) => _putModelManagement(o, input), (i) => i.maybe(() => _readModelChange(i)));
 
 /// Resume an incomplete file. A 416 starts over once. A 200 in reply to a range replaces the old bytes.
-ModelTransfer modelTransfer({required int have, int? most, int? status, required int length}) => _door.call(2105, (o) {
+ModelTransfer modelTransfer({required int have, int? most, int? status, required int length}) => _door.call(2228, (o) {
       o.i64(have);
       o.maybe(most, (v) => o.i64(v));
       o.maybe(status, (v) => o.i64(v));
@@ -28574,14 +30182,14 @@ ModelTransfer modelTransfer({required int have, int? most, int? status, required
     }, (i) => _readModelTransfer(i));
 
 /// A cancelled download keeps its partial file. A wrong digest cannot activate a model.
-String modelFinish({required String name, required bool stopped, required String digest}) => _door.call(2106, (o) {
+String modelFinish({required String name, required bool stopped, required String digest}) => _door.call(2229, (o) {
       o.text(name);
       o.flag(stopped);
       o.text(digest);
     }, (i) => i.text());
 
 /// Switching providers cancels work for the affected selection alone.
-ModelSwitch modelSwitch({required ModelSelection old, required ModelSelection next, required bool activeSummary, String? loaded, required bool loadedPaced, required bool pace}) => _door.call(2107, (o) {
+ModelSwitch modelSwitch({required ModelSelection old, required ModelSelection next, required bool activeSummary, String? loaded, required bool loadedPaced, required bool pace}) => _door.call(2230, (o) {
       _putModelSelection(o, old);
       _putModelSelection(o, next);
       o.flag(activeSummary);
@@ -28591,13 +30199,13 @@ ModelSwitch modelSwitch({required ModelSelection old, required ModelSelection ne
     }, (i) => _readModelSwitch(i));
 
 /// Parameters for a resident engine on this device.
-ModelSettings modelSettings(int processors) => _door.call(2108, (o) => o.i64(processors), (i) => _readModelSettings(i));
+ModelSettings modelSettings(int processors) => _door.call(2231, (o) => o.i64(processors), (i) => _readModelSettings(i));
 
 /// Recheck the request when it reaches the front of the queue.
-ModelJob? modelRun(ModelRun input) => _door.call(2109, (o) => _putModelRun(o, input), (i) => i.maybe(() => _readModelJob(i)));
+ModelJob? modelRun(ModelRun input) => _door.call(2232, (o) => _putModelRun(o, input), (i) => i.maybe(() => _readModelJob(i)));
 
 /// A load failure rests that model for two minutes. A summary failure waits for an explicit retry.
-ModelError modelFailure({required String reason, required bool ollama, required bool summary, required bool loaded, required int now}) => _door.call(2110, (o) {
+ModelError modelFailure({required String reason, required bool ollama, required bool summary, required bool loaded, required int now}) => _door.call(2233, (o) {
       o.text(reason);
       o.flag(ollama);
       o.flag(summary);
@@ -28606,7 +30214,7 @@ ModelError modelFailure({required String reason, required bool ollama, required 
     }, (i) => _readModelError(i));
 
 /// The provider that may answer a request on this device.
-String localProvider({required String method, required bool inference, required bool ollama, required bool general, required bool summaries, required bool apple, required bool remote, required bool wanted}) => _door.call(2111, (o) {
+String localProvider({required String method, required bool inference, required bool ollama, required bool general, required bool summaries, required bool apple, required bool remote, required bool wanted}) => _door.call(2234, (o) {
       o.text(method);
       o.flag(inference);
       o.flag(ollama);
@@ -28618,10 +30226,10 @@ String localProvider({required String method, required bool inference, required 
     }, (i) => i.text());
 
 /// At most three suggestions from the on-device model.
-List<String>? modelReplies(String answer) => _door.call(2112, (o) => o.text(answer), (i) => i.maybe(() => i.list(() => i.text())));
+List<String>? modelReplies(String answer) => _door.call(2235, (o) => o.text(answer), (i) => i.maybe(() => i.list(() => i.text())));
 
 /// Which devices can answer, and the budget read from this computer's saved setup.
-AssistantOptions assistantOptions({required Assistant who, required String settings, required bool enabled, required bool desktop}) => _door.call(2113, (o) {
+AssistantOptions assistantOptions({required Assistant who, required String settings, required bool enabled, required bool desktop}) => _door.call(2236, (o) {
       o.u8(who.index);
       o.text(settings);
       o.flag(enabled);
@@ -28629,10 +30237,10 @@ AssistantOptions assistantOptions({required Assistant who, required String setti
     }, (i) => _readAssistantOptions(i));
 
 /// The reviewed package, version and digest have to describe this exact image service.
-bool pictureReviewed(PictureReview review) => _door.call(2114, (o) => _putPictureReview(o, review), (i) => i.flag());
+bool pictureReviewed(PictureReview review) => _door.call(2237, (o) => _putPictureReview(o, review), (i) => i.flag());
 
 /// Arrange only the tasks present in this thread view, given oldest first. Indices refer to that list.
-TaskArrangement assistantArrange({required List<AssistantTaskItem> items, required String layout, required String filter, required int total, required bool archived}) => _door.call(2115, (o) {
+TaskArrangement assistantArrange({required List<AssistantTaskItem> items, required String layout, required String filter, required int total, required bool archived}) => _door.call(2238, (o) {
       o.list(items, (v) => _putAssistantTaskItem(o, v));
       o.text(layout);
       o.text(filter);
@@ -28640,62 +30248,140 @@ TaskArrangement assistantArrange({required List<AssistantTaskItem> items, requir
       o.flag(archived);
     }, (i) => _readTaskArrangement(i));
 
-bool lockValid(String pin) => _door.call(2116, (o) => o.text(pin), (i) => i.flag());
+bool lockValid(String pin) => _door.call(2239, (o) => o.text(pin), (i) => i.flag());
 
-List<int> lockChoices() => _door.call(2117, (o) {}, (i) => i.i64s());
+List<int> lockChoices() => _door.call(2240, (o) {}, (i) => i.i64s());
 
-int lockWait({required int fails, required int until, required int now}) => _door.call(2118, (o) {
+int lockWait({required int fails, required int until, required int now}) => _door.call(2241, (o) {
       o.i64(fails);
       o.i64(until);
       o.i64(now);
     }, (i) => i.i64());
 
-bool lockShowsWords({required String said, required bool here, required bool widget, required int now}) => _door.call(2119, (o) {
+bool lockShowsWords({required String said, required bool here, required bool widget, required int now}) => _door.call(2242, (o) {
       o.text(said);
       o.flag(here);
       o.flag(widget);
       o.i64(now);
     }, (i) => i.flag());
 
-String lockSecret() => _door.call(2120, (o) {}, (i) => i.text());
+String lockSecret() => _door.call(2243, (o) {}, (i) => i.text());
 
-String lockLink(String secret, String who) => _door.call(2121, (o) {
+String lockLink(String secret, String who) => _door.call(2244, (o) {
       o.text(secret);
       o.text(who);
     }, (i) => i.text());
 
-Uint8List lockClientHash(Uint8List challenge) => _door.call(2122, (o) => o.bytes(challenge), (i) => i.bytes());
+Uint8List lockClientHash(Uint8List challenge) => _door.call(2245, (o) => o.bytes(challenge), (i) => i.bytes());
 
-String vaultId() => _door.call(2142, (o) {}, (i) => i.text());
+List<int> vaultLifetimes() => _door.call(2265, (o) {}, (i) => i.i64s());
 
-String? vaultName(String account) => _door.call(2143, (o) => o.text(account), (i) => i.maybe(() => i.text()));
+bool vaultHost({required bool reviewed, required bool approved, required bool paused, required bool feature}) => _door.call(2266, (o) {
+      o.flag(reviewed);
+      o.flag(approved);
+      o.flag(paused);
+      o.flag(feature);
+    }, (i) => i.flag());
 
-String? vaultPassword(int length, bool digits) => _door.call(2144, (o) {
+String? vaultOwner(String? id, String? friends) => _door.call(2267, (o) {
+      o.maybe(id, (v) => o.text(v));
+      o.maybe(friends, (v) => o.text(v));
+    }, (i) => i.maybe(() => i.text()));
+
+/// A comparison belongs to the key, the account and the friend currently at this address.
+bool vaultVerified({required String id, required String buddy, required String state, String? address, required String key, required String kept}) => _door.call(2268, (o) {
+      o.text(id);
+      o.text(buddy);
+      o.text(state);
+      o.maybe(address, (v) => o.text(v));
+      o.text(key);
+      o.text(kept);
+    }, (i) => i.flag());
+
+String vaultId() => _door.call(2269, (o) {}, (i) => i.text());
+
+String? vaultName(String account) => _door.call(2270, (o) => o.text(account), (i) => i.maybe(() => i.text()));
+
+String? vaultPassword(int length, bool digits) => _door.call(2271, (o) {
       o.i64(length);
       o.flag(digits);
     }, (i) => i.maybe(() => i.text()));
 
-int? vaultSlot(String record) => _door.call(2145, (o) => o.text(record), (i) => i.maybe(() => i.u8()));
+int? vaultSlot(String record) => _door.call(2272, (o) => o.text(record), (i) => i.maybe(() => i.u8()));
 
-int vaultMost() => _door.call(2146, (o) {}, (i) => i.u32());
+int vaultMost() => _door.call(2273, (o) {}, (i) => i.u32());
 
-String vaultKind() => _door.call(2147, (o) {}, (i) => i.text());
+String vaultKind() => _door.call(2274, (o) {}, (i) => i.text());
 
-VaultCard? vaultCard(String text) => _door.call(2148, (o) => o.text(text), (i) => i.maybe(() => _readVaultCard(i)));
+VaultCard? vaultCard(String text) => _door.call(2275, (o) => o.text(text), (i) => i.maybe(() => _readVaultCard(i)));
 
-String vaultCardText({required String id, required bool once, required int expires}) => _door.call(2149, (o) {
+String vaultCardText({required String id, required bool once, required int expires}) => _door.call(2276, (o) {
       o.text(id);
       o.flag(once);
       o.i64(expires);
     }, (i) => i.text());
 
-bool vaultActive(int expires, int now) => _door.call(2150, (o) {
+bool vaultActive(int expires, int now) => _door.call(2277, (o) {
       o.i64(expires);
       o.i64(now);
     }, (i) => i.flag());
 
+/// Last use changes only the agent screen. Adding, removing or revoking one changes Settings too.
+bool agentUsageOnly(String text, List<AgentSummary> shown) => _door.call(2292, (o) {
+      o.text(text);
+      o.list(shown, (v) => _putAgentSummary(o, v));
+    }, (i) => i.flag());
+
+bool agentActive({required bool revoked, required bool token, int? ends, required int now}) => _door.call(2293, (o) {
+      o.flag(revoked);
+      o.flag(token);
+      o.maybe(ends, (v) => o.i64(v));
+      o.i64(now);
+    }, (i) => i.flag());
+
+bool agentExpired(int? ends, int now) => _door.call(2294, (o) {
+      o.maybe(ends, (v) => o.i64(v));
+      o.i64(now);
+    }, (i) => i.flag());
+
+/// Local records can predate signed notices. The notice and the local record have independent dates.
+bool agentRevoked({required bool local, int? when, int? heard, int? at}) => _door.call(2295, (o) {
+      o.flag(local);
+      o.maybe(when, (v) => o.i64(v));
+      o.maybe(heard, (v) => o.i64(v));
+      o.maybe(at, (v) => o.i64(v));
+    }, (i) => i.flag());
+
+int agentLimit() => _door.call(2296, (o) {}, (i) => i.u32());
+
+String agentDisplay(String agent, String person) => _door.call(2297, (o) {
+      o.text(agent);
+      o.text(person);
+    }, (i) => i.text());
+
+int? agentTarget({required String space, String? circle, required List<AgentTarget> allowed}) => _door.call(2298, (o) {
+      o.text(space);
+      o.maybe(circle, (v) => o.text(v));
+      o.list(allowed, (v) => _putAgentTarget(o, v));
+    }, (i) => i.maybe(() => i.u32()));
+
+String? agentMessage(String text, bool cards) => _door.call(2299, (o) {
+      o.text(text);
+      o.flag(cards);
+    }, (i) => i.maybe(() => i.text()));
+
+/// Resolve visibility before starting a post. Only the local room knows whether the root was public.
+AgentPost agentPost({required bool open, required bool local, String? reply, String? thread, AgentOriginal? original, AgentOriginal? root}) => _door.call(2300, (o) {
+      o.flag(open);
+      o.flag(local);
+      o.maybe(reply, (v) => o.text(v));
+      o.maybe(thread, (v) => o.text(v));
+      o.maybe(original, (v) => _putAgentOriginal(o, v));
+      o.maybe(root, (v) => _putAgentOriginal(o, v));
+    }, (i) => _readAgentPost(i));
+
 /// Make a scoped paper and the exact bytes for the person's signer.
-AgentIssue? agentIssue({required Uint8List agentKey, required Uint8List personKey, required String name, required String person, required String kind, required String hue, bool? everywhere, required List<String> circles, required List<String> spaces, required int at, int? ends}) => _door.call(2165, (o) {
+AgentIssue? agentIssue({required Uint8List agentKey, required Uint8List personKey, required String name, required String person, required String kind, required String hue, bool? everywhere, required List<String> circles, required List<String> spaces, required int at, int? ends}) => _door.call(2301, (o) {
       o.bytes(agentKey);
       o.bytes(personKey);
       o.text(name);
@@ -28709,36 +30395,36 @@ AgentIssue? agentIssue({required Uint8List agentKey, required Uint8List personKe
       o.maybe(ends, (v) => o.i64(v));
     }, (i) => i.maybe(() => _readAgentIssue(i)));
 
-String agentHandle(String seed, bool circle) => _door.call(2166, (o) {
+String agentHandle(String seed, bool circle) => _door.call(2302, (o) {
       o.text(seed);
       o.flag(circle);
     }, (i) => i.text());
 
-bool agentIsHandle(String text) => _door.call(2167, (o) => o.text(text), (i) => i.flag());
+bool agentIsHandle(String text) => _door.call(2303, (o) => o.text(text), (i) => i.flag());
 
-String? agentPaper(String text) => _door.call(2168, (o) => o.text(text), (i) => i.maybe(() => i.text()));
+String? agentPaper(String text) => _door.call(2304, (o) => o.text(text), (i) => i.maybe(() => i.text()));
 
-bool agentVerify(String text, int? at) => _door.call(2169, (o) {
+bool agentVerify(String text, int? at) => _door.call(2305, (o) {
       o.text(text);
       o.maybe(at, (v) => o.i64(v));
     }, (i) => i.flag());
 
-bool agentCovers({required String text, required String circle, required String space}) => _door.call(2170, (o) {
+bool agentCovers({required String text, required String circle, required String space}) => _door.call(2306, (o) {
       o.text(text);
       o.text(circle);
       o.text(space);
     }, (i) => i.flag());
 
-Uint8List? agentWords({required String text, required String room, required String id, required int at}) => _door.call(2171, (o) {
+Uint8List? agentWords({required String text, required String room, required String id, required int at}) => _door.call(2307, (o) {
       o.text(text);
       o.text(room);
       o.text(id);
       o.i64(at);
     }, (i) => i.maybe(() => i.bytes()));
 
-String? agentProof(String text) => _door.call(2172, (o) => o.text(text), (i) => i.maybe(() => i.text()));
+String? agentProof(String text) => _door.call(2308, (o) => o.text(text), (i) => i.maybe(() => i.text()));
 
-bool agentSaid({required String text, required String by, required String circle, required String space, int? at, String? room, String? id, int? now}) => _door.call(2173, (o) {
+bool agentSaid({required String text, required String by, required String circle, required String space, int? at, String? room, String? id, int? now}) => _door.call(2309, (o) {
       o.text(text);
       o.text(by);
       o.text(circle);
@@ -28749,25 +30435,25 @@ bool agentSaid({required String text, required String by, required String circle
       o.maybe(now, (v) => o.i64(v));
     }, (i) => i.flag());
 
-Uint8List? agentRevocationWords({required String agent, required Uint8List key, required int at}) => _door.call(2174, (o) {
+Uint8List? agentRevocationWords({required String agent, required Uint8List key, required int at}) => _door.call(2310, (o) {
       o.text(agent);
       o.bytes(key);
       o.i64(at);
     }, (i) => i.maybe(() => i.bytes()));
 
-bool agentNoticeHolds(String text) => _door.call(2175, (o) => o.text(text), (i) => i.flag());
+bool agentNoticeHolds(String text) => _door.call(2311, (o) => o.text(text), (i) => i.flag());
 
-String agentNewToken() => _door.call(2176, (o) {}, (i) => i.text());
+String agentNewToken() => _door.call(2312, (o) {}, (i) => i.text());
 
 /// Where this paper lets its holder read and write, in the order of the circles and spaces given.
-List<List<String>> agentSpaces({required String text, required List<AgentCircle> circles, required int now}) => _door.call(2177, (o) {
+List<List<String>> agentSpaces({required String text, required List<AgentCircle> circles, required int now}) => _door.call(2313, (o) {
       o.text(text);
       o.list(circles, (v) => _putAgentCircle(o, v));
       o.i64(now);
     }, (i) => i.list(() => i.list(() => i.text())));
 
 /// Page after filtering by thread, writer and cursor.
-List<String> agentRead({required List<AgentLine> messages, required int most, int? after, required String afterId, required bool ahead, String? thread, String? but}) => _door.call(2178, (o) {
+List<String> agentRead({required List<AgentLine> messages, required int most, int? after, required String afterId, required bool ahead, String? thread, String? but}) => _door.call(2314, (o) {
       o.list(messages, (v) => _putAgentLine(o, v));
       o.i64(most);
       o.maybe(after, (v) => o.i64(v));
@@ -28779,7 +30465,7 @@ List<String> agentRead({required List<AgentLine> messages, required int most, in
 
 /// What the holder's key signs to claim a name on the chain, or to let go of it. `name`: its hash in hex, as in all
 /// that follow. `nonce`: how many the key signed before, by the chain's own word.
-NameWords? nameWords({required bool lettingGo, required String name, required Uint8List key, required int nonce, required int now}) => _door.call(2190, (o) {
+NameWords? nameWords({required bool lettingGo, required String name, required Uint8List key, required int nonce, required int now}) => _door.call(2326, (o) {
       o.flag(lettingGo);
       o.text(name);
       o.bytes(key);
@@ -28787,9 +30473,15 @@ NameWords? nameWords({required bool lettingGo, required String name, required Ui
       o.i64(now);
     }, (i) => i.maybe(() => _readNameWords(i)));
 
-String giftNote(String raw) => _door.call(2195, (o) => o.text(raw), (i) => i.text());
+/// A direct lookup can include a whole block. A payment must use the relay.
+MoneyRead chainReadLimit(bool straight) => _door.call(2331, (o) => o.flag(straight), (i) => _readMoneyRead(i));
 
-GiftState giftSaved({required String kept, required String id, required int count, required String from, required String to}) => _door.call(2196, (o) {
+/// A transfer and its receipt only need a small answer.
+MoneyRead stardustRead(String path) => _door.call(2332, (o) => o.text(path), (i) => _readMoneyRead(i));
+
+String giftNote(String raw) => _door.call(2333, (o) => o.text(raw), (i) => i.text());
+
+GiftState giftSaved({required String kept, required String id, required int count, required String from, required String to}) => _door.call(2334, (o) {
       o.text(kept);
       o.text(id);
       o.i64(count);
@@ -28797,40 +30489,40 @@ GiftState giftSaved({required String kept, required String id, required int coun
       o.text(to);
     }, (i) => GiftState.values[i.u8()]);
 
-GiftCard? giftRead(String words) => _door.call(2197, (o) => o.text(words), (i) => i.maybe(() => _readGiftCard(i)));
+GiftCard? giftRead(String words) => _door.call(2335, (o) => o.text(words), (i) => i.maybe(() => _readGiftCard(i)));
 
-String? giftWords(GiftCard card) => _door.call(2198, (o) => _putGiftCard(o, card), (i) => i.maybe(() => i.text()));
+String? giftWords(GiftCard card) => _door.call(2336, (o) => _putGiftCard(o, card), (i) => i.maybe(() => i.text()));
 
-String giftPreview(String text) => _door.call(2199, (o) => o.text(text), (i) => i.text());
+String giftPreview(String text) => _door.call(2337, (o) => o.text(text), (i) => i.text());
 
-GiftProblem? giftProblem(int have, int count) => _door.call(2200, (o) {
+GiftProblem? giftProblem(int have, int count) => _door.call(2338, (o) {
       o.i64(have);
       o.i64(count);
     }, (i) => i.maybe(() => GiftProblem.values[i.u8()]));
 
 /// What is for sale, in the order shown, and what the selection would cost. Each piece is agreed to separately.
-ShopPage shopPage(ShopView view) => _door.call(2205, (o) => _putShopView(o, view), (i) => _readShopPage(i));
+ShopPage shopPage(ShopView view) => _door.call(2343, (o) => _putShopView(o, view), (i) => _readShopPage(i));
 
 /// A catalog supplied by a preview or test may omit kinds or add sample pieces.
 /// It only affects display. Checkout always checks the real catalog and price.
-ShopPage shopSample(ShopView view, List<ShopSample> offers) => _door.call(2206, (o) {
+ShopPage shopSample(ShopView view, List<ShopSample> offers) => _door.call(2344, (o) {
       _putShopView(o, view);
       o.list(offers, (v) => _putShopSample(o, v));
     }, (i) => _readShopPage(i));
 
-List<String> shopSavedPieces(String raw, String? change) => _door.call(2207, (o) {
+List<String> shopSavedPieces(String raw, String? change) => _door.call(2345, (o) {
       o.text(raw);
       o.maybe(change, (v) => o.text(v));
     }, (i) => i.list(() => i.text()));
 
-ShopOrder shopOrder({required int total, required int count, required int balance}) => _door.call(2208, (o) {
+ShopOrder shopOrder({required int total, required int count, required int balance}) => _door.call(2346, (o) {
       o.i64(total);
       o.u32(count);
       o.i64(balance);
     }, (i) => _readShopOrder(i));
 
 /// The first set remembers the previous outfit. Trying another set retains that starting point.
-ShopFitting shopFitting({required ShopFitting state, required String action, required String id, required List<String> available}) => _door.call(2209, (o) {
+ShopFitting shopFitting({required ShopFitting state, required String action, required String id, required List<String> available}) => _door.call(2347, (o) {
       _putShopFitting(o, state);
       o.text(action);
       o.text(id);
@@ -28838,15 +30530,15 @@ ShopFitting shopFitting({required ShopFitting state, required String action, req
     }, (i) => _readShopFitting(i));
 
 /// The same balance before a device opens its core, for the first frame.
-ShopBalance shopSaved(String kept) => _door.call(2210, (o) => o.text(kept), (i) => _readShopBalance(i));
+ShopBalance shopSaved(String kept) => _door.call(2348, (o) => o.text(kept), (i) => _readShopBalance(i));
 
-ShopBalance shopUpdated(ShopBalance balance, String frame) => _door.call(2211, (o) {
+ShopBalance shopUpdated(ShopBalance balance, String frame) => _door.call(2349, (o) {
       _putShopBalance(o, balance);
       o.text(frame);
     }, (i) => _readShopBalance(i));
 
 /// What is unlocked at this level, and the result of making one of those choices.
-ShopLevel? shopLevel({required String item, required List<String> held, required String worn, required String choices, required bool store, required bool spends, String? key, String? value}) => _door.call(2212, (o) {
+ShopLevel? shopLevel({required String item, required List<String> held, required String worn, required String choices, required bool store, required bool spends, String? key, String? value}) => _door.call(2350, (o) {
       o.text(item);
       o.list(held, (v) => o.text(v));
       o.text(worn);
@@ -28858,14 +30550,14 @@ ShopLevel? shopLevel({required String item, required List<String> held, required
     }, (i) => i.maybe(() => _readShopLevel(i)));
 
 /// The pieces of this kind in the picker, owned first.
-List<String> shopPicker({required String kind, required List<String> held, required bool store}) => _door.call(2213, (o) {
+List<String> shopPicker({required String kind, required List<String> held, required bool store}) => _door.call(2351, (o) {
       o.text(kind);
       o.list(held, (v) => o.text(v));
       o.flag(store);
     }, (i) => i.list(() => i.text()));
 
 /// Puts on these pieces at their owned levels. A preview shows the first level of an unowned piece.
-String? shopLook({required String worn, required String choices, required List<String> held, required List<String> items, required bool preview, required bool remove}) => _door.call(2214, (o) {
+String? shopLook({required String worn, required String choices, required List<String> held, required List<String> items, required bool preview, required bool remove}) => _door.call(2352, (o) {
       o.text(worn);
       o.text(choices);
       o.list(held, (v) => o.text(v));
@@ -28875,7 +30567,7 @@ String? shopLook({required String worn, required String choices, required List<S
     }, (i) => i.maybe(() => i.text()));
 
 /// The level of a piece being worn rises only when the account actually owns it.
-String? shopNewLevels({required String worn, required String choices, required List<String> before, required List<String> held}) => _door.call(2215, (o) {
+String? shopNewLevels({required String worn, required String choices, required List<String> before, required List<String> held}) => _door.call(2353, (o) {
       o.text(worn);
       o.text(choices);
       o.list(before, (v) => o.text(v));
@@ -28883,7 +30575,7 @@ String? shopNewLevels({required String worn, required String choices, required L
     }, (i) => i.maybe(() => i.text()));
 
 /// Chains that both parties use, and the coins the wallet can send there.
-WalletPage walletPage({required List<int> chains, List<int>? theirs, required List<String> coins, String? chosen, String? requested, int? deposit, required bool own, required bool loaded, required bool onChain, required bool spends}) => _door.call(2224, (o) {
+WalletPage walletPage({required List<int> chains, List<int>? theirs, required List<String> coins, String? chosen, String? requested, int? deposit, required bool own, required bool loaded, required bool onChain, required bool spends}) => _door.call(2362, (o) {
       o.i64s(chains);
       o.maybe(theirs, (v) => o.i64s(v));
       o.list(coins, (v) => o.text(v));
@@ -28897,7 +30589,7 @@ WalletPage walletPage({required List<int> chains, List<int>? theirs, required Li
     }, (i) => _readWalletPage(i));
 
 /// Rechecks a connected wallet's confirmation against the session and the fields still on screen.
-bool payCheck({required PayReview shown, required PayReview current, required bool sameSession, required bool ready, required bool own, required bool valid}) => _door.call(2225, (o) {
+bool payCheck({required PayReview shown, required PayReview current, required bool sameSession, required bool ready, required bool own, required bool valid}) => _door.call(2363, (o) {
       _putPayReview(o, shown);
       _putPayReview(o, current);
       o.flag(sameSession);
@@ -28907,17 +30599,17 @@ bool payCheck({required PayReview shown, required PayReview current, required bo
     }, (i) => i.flag());
 
 /// A request is marked paid only by a newer payment in the opposite direction with the same terms.
-List<CardMark> moneyCards(List<MoneyLine> lines) => _door.call(2226, (o) => o.list(lines, (v) => _putMoneyLine(o, v)), (i) => i.list(() => _readCardMark(i)));
+List<CardMark> moneyCards(List<MoneyLine> lines) => _door.call(2364, (o) => o.list(lines, (v) => _putMoneyLine(o, v)), (i) => i.list(() => _readCardMark(i)));
 
-String moneyGrouped({required String value, required int places, required int most}) => _door.call(2227, (o) {
+String moneyGrouped({required String value, required int places, required int most}) => _door.call(2365, (o) {
       o.text(value);
       o.u32(places);
       o.u32(most);
     }, (i) => i.text());
 
-String stardustCount(int n) => _door.call(2228, (o) => o.i64(n), (i) => i.text());
+String stardustCount(int n) => _door.call(2366, (o) => o.i64(n), (i) => i.text());
 
-SpendProblem? stardustMoveProblem({required int count, required bool deposit, required bool linked, int? free, String? tokens}) => _door.call(2229, (o) {
+SpendProblem? stardustMoveProblem({required int count, required bool deposit, required bool linked, int? free, String? tokens}) => _door.call(2367, (o) {
       o.i64(count);
       o.flag(deposit);
       o.flag(linked);
@@ -28925,13 +30617,13 @@ SpendProblem? stardustMoveProblem({required int count, required bool deposit, re
       o.maybe(tokens, (v) => o.text(v));
     }, (i) => i.maybe(() => SpendProblem.values[i.u8()]));
 
-String tipId() => _door.call(2230, (o) {}, (i) => i.text());
+String tipId() => _door.call(2368, (o) {}, (i) => i.text());
 
-List<int> tipChoices() => _door.call(2231, (o) {}, (i) => i.i64s());
+List<int> tipChoices() => _door.call(2369, (o) {}, (i) => i.i64s());
 
-List<int> firstMessageChoices() => _door.call(2232, (o) {}, (i) => i.i64s());
+List<int> firstMessageChoices() => _door.call(2370, (o) {}, (i) => i.i64s());
 
-SpendProblem? tipProblem({Hold? hold, required bool asked, required int have, required int count}) => _door.call(2233, (o) {
+SpendProblem? tipProblem({Hold? hold, required bool asked, required int have, required int count}) => _door.call(2371, (o) {
       o.maybe(hold, (v) => _putHold(o, v));
       o.flag(asked);
       o.i64(have);
@@ -28939,24 +30631,24 @@ SpendProblem? tipProblem({Hold? hold, required bool asked, required int have, re
     }, (i) => i.maybe(() => SpendProblem.values[i.u8()]));
 
 /// Each approved receipt counts once, for the author and message it names.
-TipTotal tipTotal({required List<TipClaim> claims, required String author, required String me}) => _door.call(2234, (o) {
+TipTotal tipTotal({required List<TipClaim> claims, required String author, required String me}) => _door.call(2372, (o) {
       o.list(claims, (v) => _putTipClaim(o, v));
       o.text(author);
       o.text(me);
     }, (i) => _readTipTotal(i));
 
-ReferralInfo referralInfo(String frame) => _door.call(2235, (o) => o.text(frame), (i) => _readReferralInfo(i));
+ReferralInfo referralInfo(String frame) => _door.call(2373, (o) => o.text(frame), (i) => _readReferralInfo(i));
 
-LockTotals stardustLocked(String frame) => _door.call(2236, (o) => o.text(frame), (i) => _readLockTotals(i));
+LockTotals stardustLocked(String frame) => _door.call(2374, (o) => o.text(frame), (i) => _readLockTotals(i));
 
-int stardustDaysLeft({required int since, required int now, required int age}) => _door.call(2237, (o) {
+int stardustDaysLeft({required int since, required int now, required int age}) => _door.call(2375, (o) {
       o.i64(since);
       o.i64(now);
       o.i64(age);
     }, (i) => i.i64());
 
 /// The owner's price fields, with days only for a recurring charge.
-PassDraft passDraft({required AccessPrice access, required String price, required String days, required String post}) => _door.call(2238, (o) {
+PassDraft passDraft({required AccessPrice access, required String price, required String days, required String post}) => _door.call(2376, (o) {
       o.u8(access.index);
       o.text(price);
       o.text(days);
@@ -28964,7 +30656,7 @@ PassDraft passDraft({required AccessPrice access, required String price, require
     }, (i) => _readPassDraft(i));
 
 /// Keeps the tag only while the same wallet owns the pass.
-String? passMake({required String owner, String? previous, String? given, required String price, required int days, required String post}) => _door.call(2239, (o) {
+String? passMake({required String owner, String? previous, String? given, required String price, required int days, required String post}) => _door.call(2377, (o) {
       o.text(owner);
       o.maybe(previous, (v) => o.text(v));
       o.maybe(given, (v) => o.text(v));
@@ -28974,7 +30666,7 @@ String? passMake({required String owner, String? previous, String? given, requir
     }, (i) => i.maybe(() => i.text()));
 
 /// Whether the account and its previous id are covered by the circle's signed terms.
-PassGate passGate({required String record, required List<String> ids, required List<int?> until, required int now, required bool space, required bool blend, required bool readOnly}) => _door.call(2240, (o) {
+PassGate passGate({required String record, required List<String> ids, required List<int?> until, required int now, required bool space, required bool blend, required bool readOnly}) => _door.call(2378, (o) {
       o.text(record);
       o.list(ids, (v) => o.text(v));
       o.list(until, (v) => o.maybe(v, (v) => o.i64(v)));
@@ -28984,26 +30676,26 @@ PassGate passGate({required String record, required List<String> ids, required L
       o.flag(readOnly);
     }, (i) => _readPassGate(i));
 
-String passPostId(String room, String id) => _door.call(2241, (o) {
+String passPostId(String room, String id) => _door.call(2379, (o) {
       o.text(room);
       o.text(id);
     }, (i) => i.text());
 
-bool passReads({required String pay, int? until, required int now}) => _door.call(2242, (o) {
+bool passReads({required String pay, int? until, required int now}) => _door.call(2380, (o) {
       o.text(pay);
       o.maybe(until, (v) => o.i64(v));
       o.i64(now);
     }, (i) => i.flag());
 
-bool passPost({required String pay, PassAccount? account, String? confirmed}) => _door.call(2243, (o) {
+bool passPost({required String pay, PassAccount? account, String? confirmed}) => _door.call(2381, (o) {
       o.text(pay);
       o.maybe(account, (v) => _putPassAccount(o, v));
       o.maybe(confirmed, (v) => o.text(v));
     }, (i) => i.flag());
 
-MemberAccess memberAccess(PassView view) => _door.call(2244, (o) => _putPassView(o, view), (i) => _readMemberAccess(i));
+MemberAccess memberAccess(PassView view) => _door.call(2382, (o) => _putPassView(o, view), (i) => _readMemberAccess(i));
 
-PassLookup passLookup({String? pay, required bool exempt, required bool channel, required bool charged, required bool wallet, required bool here}) => _door.call(2245, (o) {
+PassLookup passLookup({String? pay, required bool exempt, required bool channel, required bool charged, required bool wallet, required bool here}) => _door.call(2383, (o) {
       o.maybe(pay, (v) => o.text(v));
       o.flag(exempt);
       o.flag(channel);
@@ -29012,12 +30704,12 @@ PassLookup passLookup({String? pay, required bool exempt, required bool channel,
       o.flag(here);
     }, (i) => _readPassLookup(i));
 
-bool passOwner(String owner, String? member) => _door.call(2246, (o) {
+bool passOwner(String owner, String? member) => _door.call(2384, (o) {
       o.text(owner);
       o.maybe(member, (v) => o.text(v));
     }, (i) => i.flag());
 
-bool passGuest({required String owner, String? member, required bool free, required bool remove, String? shown, String? current}) => _door.call(2247, (o) {
+bool passGuest({required String owner, String? member, required bool free, required bool remove, String? shown, String? current}) => _door.call(2385, (o) {
       o.text(owner);
       o.maybe(member, (v) => o.text(v));
       o.flag(free);
@@ -29026,17 +30718,17 @@ bool passGuest({required String owner, String? member, required bool free, requi
       o.maybe(current, (v) => o.text(v));
     }, (i) => i.flag());
 
-bool passAvailable(bool store, bool restricted) => _door.call(2248, (o) {
+bool passAvailable(bool store, bool restricted) => _door.call(2386, (o) {
       o.flag(store);
       o.flag(restricted);
     }, (i) => i.flag());
 
-PassOptions? passOptions(String pay, bool reading) => _door.call(2249, (o) {
+PassOptions? passOptions(String pay, bool reading) => _door.call(2387, (o) {
       o.text(pay);
       o.flag(reading);
     }, (i) => i.maybe(() => _readPassOptions(i)));
 
-PassInvite passInvite({required bool store, required bool asks, required bool waiting, required bool exempt, required bool known}) => _door.call(2250, (o) {
+PassInvite passInvite({required bool store, required bool asks, required bool waiting, required bool exempt, required bool known}) => _door.call(2388, (o) {
       o.flag(store);
       o.flag(asks);
       o.flag(waiting);
@@ -29044,7 +30736,7 @@ PassInvite passInvite({required bool store, required bool asks, required bool wa
       o.flag(known);
     }, (i) => PassInvite.values[i.u8()]);
 
-PassSummary passSummary({String? pay, required MemberAccess state, required bool exempt, required bool here, required bool wallet}) => _door.call(2251, (o) {
+PassSummary passSummary({String? pay, required MemberAccess state, required bool exempt, required bool here, required bool wallet}) => _door.call(2389, (o) {
       o.maybe(pay, (v) => o.text(v));
       _putMemberAccess(o, state);
       o.flag(exempt);
@@ -29052,7 +30744,7 @@ PassSummary passSummary({String? pay, required MemberAccess state, required bool
       o.flag(wallet);
     }, (i) => _readPassSummary(i));
 
-PassButtons passButtons({required String pay, required MemberAccess state, required bool here, required bool wallet, String? left, PassOnChain? confirmed}) => _door.call(2252, (o) {
+PassButtons passButtons({required String pay, required MemberAccess state, required bool here, required bool wallet, String? left, PassOnChain? confirmed}) => _door.call(2390, (o) {
       o.text(pay);
       _putMemberAccess(o, state);
       o.flag(here);
@@ -29061,19 +30753,19 @@ PassButtons passButtons({required String pay, required MemberAccess state, requi
       o.maybe(confirmed, (v) => _putPassOnChain(o, v));
     }, (i) => _readPassButtons(i));
 
-PassIndex passIndex({required List<bool> attention, required int invites, required String filter}) => _door.call(2253, (o) {
+PassIndex passIndex({required List<bool> attention, required int invites, required String filter}) => _door.call(2391, (o) {
       o.list(attention, (v) => o.flag(v));
       o.u32(invites);
       o.text(filter);
     }, (i) => _readPassIndex(i));
 
-PassPeople passPeople(List<PassPerson> people, String query) => _door.call(2254, (o) {
+PassPeople passPeople(List<PassPerson> people, String query) => _door.call(2392, (o) {
       o.list(people, (v) => _putPassPerson(o, v));
       o.text(query);
     }, (i) => _readPassPeople(i));
 
 /// Compare the same opaque record and account values before and after review.
-bool passCurrent({required String wallet, required String member, String? pay, String? nowWallet, String? nowMember, String? nowPay}) => _door.call(2255, (o) {
+bool passCurrent({required String wallet, required String member, String? pay, String? nowWallet, String? nowMember, String? nowPay}) => _door.call(2393, (o) {
       o.text(wallet);
       o.text(member);
       o.maybe(pay, (v) => o.text(v));
@@ -29083,129 +30775,155 @@ bool passCurrent({required String wallet, required String member, String? pay, S
     }, (i) => i.flag());
 
 /// What a circle asks, from `pay` in its record.
-PassTerms? passTerms(String pay) => _door.call(2256, (o) => o.text(pay), (i) => i.maybe(() => _readPassTerms(i)));
+PassTerms? passTerms(String pay) => _door.call(2394, (o) => o.text(pay), (i) => i.maybe(() => _readPassTerms(i)));
 
-PassBack? passBack(PassAccount account, int now) => _door.call(2257, (o) {
+PassBack? passBack(PassAccount account, int now) => _door.call(2395, (o) {
       _putPassAccount(o, account);
       o.i64(now);
     }, (i) => i.maybe(() => _readPassBack(i)));
 
-/// What the relay says of an account's Stardust on the chain; none where it counts that itself.
-OnChain? stardustOnChain(String said) => _door.call(2268, (o) => o.text(said), (i) => i.maybe(() => _readOnChain(i)));
+/// A negative answer from the relay also counts as an answer. Only a new payment warrants another look.
+FirstMessageCheck firstMessageCheck({required bool store, required String state, required String asker, required String payment, required List<AskerPaid> known}) => _door.call(2406, (o) {
+      o.flag(store);
+      o.text(state);
+      o.text(asker);
+      o.text(payment);
+      o.list(known, (v) => _putAskerPaid(o, v));
+    }, (i) => _readFirstMessageCheck(i));
 
-String stardustKept(OnChain it) => _door.call(2269, (o) => _putOnChain(o, it), (i) => i.text());
+/// What the relay says of an account's Stardust on the chain; none where it counts that itself.
+OnChain? stardustOnChain(String said) => _door.call(2407, (o) => o.text(said), (i) => i.maybe(() => _readOnChain(i)));
+
+String stardustKept(OnChain it) => _door.call(2408, (o) => _putOnChain(o, it), (i) => i.text());
 
 /// What reaches the one that so much Stardust is for.
-int stardustAfterFee(Hold hold, int count) => _door.call(2270, (o) {
+int stardustAfterFee(Hold hold, int count) => _door.call(2409, (o) {
       _putHold(o, hold);
       o.i64(count);
     }, (i) => i.i64());
 
 /// What a tip on a message in a space is kept under at the relay.
-String tipInSpace(String room, String message) => _door.call(2271, (o) {
+String tipInSpace(String room, String message) => _door.call(2410, (o) {
       o.text(room);
       o.text(message);
     }, (i) => i.text());
 
 /// The same for a chat of two, whichever of them asks.
-String tipInChat({required String one, required String other, required String tip}) => _door.call(2272, (o) {
+String tipInChat({required String one, required String other, required String tip}) => _door.call(2411, (o) {
       o.text(one);
       o.text(other);
       o.text(tip);
     }, (i) => i.text());
 
-List<ChainSeen> moneyChains() => _door.call(2290, (o) {}, (i) => i.list(() => _readChainSeen(i)));
+bool walletProject(String project) => _door.call(2429, (o) => o.text(project), (i) => i.flag());
 
-List<CoinSeen> moneyCoins() => _door.call(2291, (o) {}, (i) => i.list(() => _readCoinSeen(i)));
+String walletRequestId() => _door.call(2430, (o) {}, (i) => i.text());
 
-Contracts moneyContracts() => _door.call(2292, (o) {}, (i) => _readContracts(i));
+int walletNoteLimit() => _door.call(2431, (o) {}, (i) => i.u32());
+
+bool walletSameAddress(String one, String other) => _door.call(2432, (o) {
+      o.text(one);
+      o.text(other);
+    }, (i) => i.flag());
+
+/// Pairing URIs used Uri.encodeComponent, including %20 for spaces and the five reserved marks below.
+String walletPairLink(String universal, String uri) => _door.call(2433, (o) {
+      o.text(universal);
+      o.text(uri);
+    }, (i) => i.text());
+
+List<ChainSeen> moneyChains() => _door.call(2434, (o) {}, (i) => i.list(() => _readChainSeen(i)));
+
+List<CoinSeen> moneyCoins() => _door.call(2435, (o) {}, (i) => i.list(() => _readCoinSeen(i)));
+
+Contracts moneyContracts() => _door.call(2436, (o) {}, (i) => _readContracts(i));
 
 /// An amount in a coin's smallest unit, written out in full.
-String coinsSaid(String units, int places) => _door.call(2293, (o) {
+String coinsSaid(String units, int places) => _door.call(2437, (o) {
       o.text(units);
       o.u32(places);
     }, (i) => i.text());
 
 /// The same with at most `most` places, cut and never rounded up.
-String coinsSaidAbout({required String units, required int places, required int most}) => _door.call(2294, (o) {
+String coinsSaidAbout({required String units, required int places, required int most}) => _door.call(2438, (o) {
       o.text(units);
       o.u32(places);
       o.u32(most);
     }, (i) => i.text());
 
-String? coinsTyped(String typed, int places) => _door.call(2295, (o) {
+String? coinsTyped(String typed, int places) => _door.call(2439, (o) {
       o.text(typed);
       o.u32(places);
     }, (i) => i.maybe(() => i.text()));
 
 /// What was typed as an amount of a coin. `held`: what the wallet has of it, where that is known.
-Typed paymentAmount({required String coin, required String typed, String? held}) => _door.call(2296, (o) {
+Typed paymentAmount({required String coin, required String typed, String? held}) => _door.call(2440, (o) {
       o.text(coin);
       o.text(typed);
       o.maybe(held, (v) => o.text(v));
     }, (i) => _readTyped(i));
 
 /// What was typed as whom to pay. `from`: the address that pays.
-Typed paymentTarget({required String coin, required String typed, required String from}) => _door.call(2297, (o) {
+Typed paymentTarget({required String coin, required String typed, required String from}) => _door.call(2441, (o) {
       o.text(coin);
       o.text(typed);
       o.text(from);
     }, (i) => _readTyped(i));
 
 /// An address that can be paid, with its checksum.
-String? walletAddress(String typed) => _door.call(2298, (o) => o.text(typed), (i) => i.maybe(() => i.text()));
+String? walletAddress(String typed) => _door.call(2442, (o) => o.text(typed), (i) => i.maybe(() => i.text()));
 
 /// Whether a message may be a card, by how it begins.
-bool likeCard(String words) => _door.call(2299, (o) => o.text(words), (i) => i.flag());
+bool likeCard(String words) => _door.call(2443, (o) => o.text(words), (i) => i.flag());
 
 /// A card as one line of a list shows it.
-String cardLine(String words) => _door.call(2300, (o) => o.text(words), (i) => i.text());
+String cardLine(String words) => _door.call(2444, (o) => o.text(words), (i) => i.text());
 
-String cardNote(String note) => _door.call(2301, (o) => o.text(note), (i) => i.text());
+String cardNote(String note) => _door.call(2445, (o) => o.text(note), (i) => i.text());
 
-CardSeen? readCard(String words) => _door.call(2302, (o) => o.text(words), (i) => i.maybe(() => _readCardSeen(i)));
+CardSeen? readCard(String words) => _door.call(2446, (o) => o.text(words), (i) => i.maybe(() => _readCardSeen(i)));
 
 /// The message that a card is sent as; none where something of it is no good.
-String? writeCard(CardSeen card) => _door.call(2303, (o) => _putCardSeen(o, card), (i) => i.maybe(() => i.text()));
+String? writeCard(CardSeen card) => _door.call(2447, (o) => _putCardSeen(o, card), (i) => i.maybe(() => i.text()));
 
 /// Whether a payment is for a request: by its id, and just what was asked for.
-bool paysRequest(String request, String payment) => _door.call(2304, (o) {
+bool paysRequest(String request, String payment) => _door.call(2448, (o) {
       o.text(request);
       o.text(payment);
     }, (i) => i.flag());
 
 /// How the names begin that what goes and comes is kept under, of the account's own room too. Whatever is kept under such
 /// a name is told before the network begins.
-List<String> netNames() => _door.call(2326, (o) {}, (i) => i.list(() => i.text()));
+List<String> netNames() => _door.call(2470, (o) {}, (i) => i.list(() => i.text()));
 
 /// That in words to show.
-String notSentWords(NotSent why) => _door.call(2346, (o) => o.u8(why.index), (i) => i.text());
+String notSentWords(NotSent why) => _door.call(2490, (o) => o.u8(why.index), (i) => i.text());
 
-DirectRules directRules() => _door.call(2347, (o) {}, (i) => _readDirectRules(i));
+DirectRules directRules() => _door.call(2491, (o) {}, (i) => _readDirectRules(i));
 
-DirectStatus directStatus({required bool wanted, required bool loaded, required bool failed}) => _door.call(2348, (o) {
+DirectStatus directStatus({required bool wanted, required bool loaded, required bool failed}) => _door.call(2492, (o) {
       o.flag(wanted);
       o.flag(loaded);
       o.flag(failed);
     }, (i) => DirectStatus.values[i.u8()]);
 
-bool directSettled({required bool up, required bool failed, required bool on}) => _door.call(2349, (o) {
+bool directSettled({required bool up, required bool failed, required bool on}) => _door.call(2493, (o) {
       o.flag(up);
       o.flag(failed);
       o.flag(on);
     }, (i) => i.flag());
 
-bool directDevice(String id) => _door.call(2350, (o) => o.text(id), (i) => i.flag());
+bool directDevice(String id) => _door.call(2494, (o) => o.text(id), (i) => i.flag());
 
-String directCardText(DirectCard card) => _door.call(2351, (o) => _putDirectCard(o, card), (i) => i.text());
+String directCardText(DirectCard card) => _door.call(2495, (o) => _putDirectCard(o, card), (i) => i.text());
 
-DirectCard? directCard({required String raw, required int now, required bool known}) => _door.call(2352, (o) {
+DirectCard? directCard({required String raw, required int now, required bool known}) => _door.call(2496, (o) {
       o.text(raw);
       o.i64(now);
       o.flag(known);
     }, (i) => i.maybe(() => _readDirectCard(i)));
 
-bool directCardDue({required DirectCard card, required int now, required String node, String? device, String? account}) => _door.call(2353, (o) {
+bool directCardDue({required DirectCard card, required int now, required String node, String? device, String? account}) => _door.call(2497, (o) {
       _putDirectCard(o, card);
       o.i64(now);
       o.text(node);
@@ -29213,17 +30931,17 @@ bool directCardDue({required DirectCard card, required int now, required String 
       o.maybe(account, (v) => o.text(v));
     }, (i) => i.flag());
 
-bool directCardExpired(int until, int now) => _door.call(2354, (o) {
+bool directCardExpired(int until, int now) => _door.call(2498, (o) {
       o.i64(until);
       o.i64(now);
     }, (i) => i.flag());
 
-String directCardTag(Uint8List signature) => _door.call(2355, (o) => o.bytes(signature), (i) => i.text());
+String directCardTag(Uint8List signature) => _door.call(2499, (o) => o.bytes(signature), (i) => i.text());
 
 /// Node identity used by each transport, including an in-memory one.
-String? directNodeId(Uint8List secret) => _door.call(2356, (o) => o.bytes(secret), (i) => i.maybe(() => i.text()));
+String? directNodeId(Uint8List secret) => _door.call(2500, (o) => o.bytes(secret), (i) => i.maybe(() => i.text()));
 
-Uint8List? deviceCardWords({required String account, required String device, required String node, required int made, required int until}) => _door.call(2357, (o) {
+Uint8List? deviceCardWords({required String account, required String device, required String node, required int made, required int until}) => _door.call(2501, (o) {
       o.text(account);
       o.text(device);
       o.text(node);
@@ -29231,17 +30949,17 @@ Uint8List? deviceCardWords({required String account, required String device, req
       o.i64(until);
     }, (i) => i.maybe(() => i.bytes()));
 
-String? deviceCardRead({required String raw, required int now, required bool known}) => _door.call(2358, (o) {
+String? deviceCardRead({required String raw, required int now, required bool known}) => _door.call(2502, (o) {
       o.text(raw);
       o.i64(now);
       o.flag(known);
     }, (i) => i.maybe(() => i.text()));
 
-int nodeInstallWait() => _door.call(2375, (o) {}, (i) => i.i64());
+int nodeInstallWait() => _door.call(2519, (o) {}, (i) => i.i64());
 
-bool nodeOffered(String os) => _door.call(2376, (o) => o.text(os), (i) => i.flag());
+bool nodeOffered(String os) => _door.call(2520, (o) => o.text(os), (i) => i.flag());
 
-List<String> nodeLibraries({required bool release, required String os, required String program, required String current, String? named}) => _door.call(2377, (o) {
+List<String> nodeLibraries({required bool release, required String os, required String program, required String current, String? named}) => _door.call(2521, (o) {
       o.flag(release);
       o.text(os);
       o.text(program);
@@ -29249,13 +30967,13 @@ List<String> nodeLibraries({required bool release, required String os, required 
       o.maybe(named, (v) => o.text(v));
     }, (i) => i.list(() => i.text()));
 
-bool nodeValid(String id) => _door.call(2378, (o) => o.text(id), (i) => i.flag());
+bool nodeValid(String id) => _door.call(2522, (o) => o.text(id), (i) => i.flag());
 
-String nodeHintText(NodeHint hint) => _door.call(2379, (o) => _putNodeHint(o, hint), (i) => i.text());
+String nodeHintText(NodeHint hint) => _door.call(2523, (o) => _putNodeHint(o, hint), (i) => i.text());
 
-NodeHint? nodeHint(String raw) => _door.call(2380, (o) => o.text(raw), (i) => i.maybe(() => _readNodeHint(i)));
+NodeHint? nodeHint(String raw) => _door.call(2524, (o) => o.text(raw), (i) => i.maybe(() => _readNodeHint(i)));
 
-NodeStartPlan nodeStart({required Uint8List secret, required List<String> helpers, required bool only, String? problem, required bool gone, required bool wanted, required bool up, required bool starting, required bool waiting, required bool configured, required bool same, required bool last}) => _door.call(2381, (o) {
+NodeStartPlan nodeStart({required Uint8List secret, required List<String> helpers, required bool only, String? problem, required bool gone, required bool wanted, required bool up, required bool starting, required bool waiting, required bool configured, required bool same, required bool last}) => _door.call(2525, (o) {
       o.bytes(secret);
       o.list(helpers, (v) => o.text(v));
       o.flag(only);
@@ -29270,15 +30988,15 @@ NodeStartPlan nodeStart({required Uint8List secret, required List<String> helper
       o.flag(last);
     }, (i) => _readNodeStartPlan(i));
 
-bool nodeStartRoom(int pending) => _door.call(2382, (o) => o.i64(pending), (i) => i.flag());
+bool nodeStartRoom(int pending) => _door.call(2526, (o) => o.i64(pending), (i) => i.flag());
 
-NodeStopPlan nodeStop({required bool gone, required bool configured, required bool pending}) => _door.call(2383, (o) {
+NodeStopPlan nodeStop({required bool gone, required bool configured, required bool pending}) => _door.call(2527, (o) {
       o.flag(gone);
       o.flag(configured);
       o.flag(pending);
     }, (i) => _readNodeStopPlan(i));
 
-NodeAnswer nodeAnswer({required NodeEventKind kind, required int pending, required bool firstStart, required bool wanted, required bool same}) => _door.call(2384, (o) {
+NodeAnswer nodeAnswer({required NodeEventKind kind, required int pending, required bool firstStart, required bool wanted, required bool same}) => _door.call(2528, (o) {
       o.u8(kind.index);
       o.i64(pending);
       o.flag(firstStart);
@@ -29286,21 +31004,21 @@ NodeAnswer nodeAnswer({required NodeEventKind kind, required int pending, requir
       o.flag(same);
     }, (i) => _readNodeAnswer(i));
 
-bool nodeStartLate({required bool done, required bool last, required bool wanted, required bool starting}) => _door.call(2385, (o) {
+bool nodeStartLate({required bool done, required bool last, required bool wanted, required bool starting}) => _door.call(2529, (o) {
       o.flag(done);
       o.flag(last);
       o.flag(wanted);
       o.flag(starting);
     }, (i) => i.flag());
 
-Uint8List nodeNetworkChanged() => _door.call(2386, (o) {}, (i) => i.bytes());
+Uint8List nodeNetworkChanged() => _door.call(2530, (o) {}, (i) => i.bytes());
 
-Uint8List nodeFailed(Uint8List command, String why) => _door.call(2387, (o) {
+Uint8List nodeFailed(Uint8List command, String why) => _door.call(2531, (o) {
       o.bytes(command);
       o.text(why);
     }, (i) => i.bytes());
 
-NodeChanged? nodeChange({required NodeAccess access, required NodeChange change, required String node, required List<int> channels, required List<NodeLine> lines}) => _door.call(2388, (o) {
+NodeChanged? nodeChange({required NodeAccess access, required NodeChange change, required String node, required List<int> channels, required List<NodeLine> lines}) => _door.call(2532, (o) {
       _putNodeAccess(o, access);
       o.u8(change.index);
       o.text(node);
@@ -29308,16 +31026,16 @@ NodeChanged? nodeChange({required NodeAccess access, required NodeChange change,
       o.list(lines, (v) => _putNodeLine(o, v));
     }, (i) => i.maybe(() => _readNodeChanged(i)));
 
-bool nodePermits({required NodeAccess access, required String node, required int channel, required bool up}) => _door.call(2389, (o) {
+bool nodePermits({required NodeAccess access, required String node, required int channel, required bool up}) => _door.call(2533, (o) {
       _putNodeAccess(o, access);
       o.text(node);
       o.i64(channel);
       o.flag(up);
     }, (i) => i.flag());
 
-List<Uint8List> nodeRestore(NodeAccess access) => _door.call(2390, (o) => _putNodeAccess(o, access), (i) => i.list(() => i.bytes()));
+List<Uint8List> nodeRestore(NodeAccess access) => _door.call(2534, (o) => _putNodeAccess(o, access), (i) => i.list(() => i.bytes()));
 
-NodeDial nodeDial({required String node, required int channel, required int request, required int timeout, String? helper, required List<String> addresses, required bool up}) => _door.call(2391, (o) {
+NodeDial nodeDial({required String node, required int channel, required int request, required int timeout, String? helper, required List<String> addresses, required bool up}) => _door.call(2535, (o) {
       o.text(node);
       o.i64(channel);
       o.u32(request);
@@ -29327,20 +31045,20 @@ NodeDial nodeDial({required String node, required int channel, required int requ
       o.flag(up);
     }, (i) => _readNodeDial(i));
 
-Uint8List? nodeSendHeader(int stream, int size) => _door.call(2392, (o) {
+Uint8List? nodeSendHeader(int stream, int size) => _door.call(2536, (o) {
       o.i64(stream);
       o.i64(size);
     }, (i) => i.maybe(() => i.bytes()));
 
-NodeSend nodeSendResult(int code) => _door.call(2393, (o) => o.i64(code), (i) => NodeSend.values[i.u8()]);
+NodeSend nodeSendResult(int code) => _door.call(2537, (o) => o.i64(code), (i) => NodeSend.values[i.u8()]);
 
-int nodeAcknowledge({required int previous, required int written, required int waiting}) => _door.call(2394, (o) {
+int nodeAcknowledge({required int previous, required int written, required int waiting}) => _door.call(2538, (o) {
       o.i64(previous);
       o.i64(written);
       o.i64(waiting);
     }, (i) => i.i64());
 
-NodeFlow nodeFlow({required int id, required int size, NodeCredit? held, required bool closed, required bool listening, required bool paused}) => _door.call(2395, (o) {
+NodeFlow nodeFlow({required int id, required int size, NodeCredit? held, required bool closed, required bool listening, required bool paused}) => _door.call(2539, (o) {
       o.i64(id);
       o.i64(size);
       o.maybe(held, (v) => _putNodeCredit(o, v));
@@ -29349,132 +31067,248 @@ NodeFlow nodeFlow({required int id, required int size, NodeCredit? held, require
       o.flag(paused);
     }, (i) => _readNodeFlow(i));
 
-Uint8List nodeClose(int stream) => _door.call(2396, (o) => o.i64(stream), (i) => i.bytes());
+Uint8List nodeClose(int stream) => _door.call(2540, (o) => o.i64(stream), (i) => i.bytes());
 
-List<Uint8List> nodeTaken(List<NodeCredit> credits) => _door.call(2397, (o) => o.list(credits, (v) => _putNodeCredit(o, v)), (i) => i.list(() => i.bytes()));
+List<Uint8List> nodeTaken(List<NodeCredit> credits) => _door.call(2541, (o) => o.list(credits, (v) => _putNodeCredit(o, v)), (i) => i.list(() => i.bytes()));
 
-List<Uint8List> nodeDone(List<int> streams) => _door.call(2398, (o) => o.i64s(streams), (i) => i.list(() => i.bytes()));
+List<Uint8List> nodeDone(List<int> streams) => _door.call(2542, (o) => o.i64s(streams), (i) => i.list(() => i.bytes()));
 
-NodeEvent? nodeEvent(Uint8List header, bool up) => _door.call(2399, (o) {
+NodeEvent? nodeEvent(Uint8List header, bool up) => _door.call(2543, (o) {
       o.bytes(header);
       o.flag(up);
     }, (i) => i.maybe(() => _readNodeEvent(i)));
 
 /// The files outside backups named by the ledger's index.
-List<String> ledgerFiles(String index) => _door.call(2400, (o) => o.text(index), (i) => i.list(() => i.text()));
+List<String> ledgerFiles(String index) => _door.call(2544, (o) => o.text(index), (i) => i.list(() => i.text()));
 
 /// Direct and LAN have their own choices. Hiding the address leaves the choice of Direct intact.
-NetworkChoices networkChoices({required List<Kept> kept, required String home, required bool directByDefault, required bool hidden}) => _door.call(2405, (o) {
+NetworkChoices networkChoices({required List<Kept> kept, required String home, required bool directByDefault, required bool hidden}) => _door.call(2549, (o) {
       o.list(kept, (v) => _putKept(o, v));
       o.text(home);
       o.flag(directByDefault);
       o.flag(hidden);
     }, (i) => _readNetworkChoices(i));
 
-bool formerHub(String url) => _door.call(2406, (o) => o.text(url), (i) => i.flag());
+bool formerHub(String url) => _door.call(2550, (o) => o.text(url), (i) => i.flag());
 
-bool networkOnline(String mode, bool away) => _door.call(2407, (o) {
+bool networkOnline(String mode, bool away) => _door.call(2551, (o) {
       o.text(mode);
       o.flag(away);
     }, (i) => i.flag());
 
-bool networkCallDirect({required bool chosen, required bool helpersOnly, required bool friend}) => _door.call(2408, (o) {
+bool networkCallDirect({required bool chosen, required bool helpersOnly, required bool friend}) => _door.call(2552, (o) {
       o.flag(chosen);
       o.flag(helpersOnly);
       o.flag(friend);
     }, (i) => i.flag());
 
-bool networkPostQuantum(String kept) => _door.call(2409, (o) => o.text(kept), (i) => i.flag());
+bool networkPostQuantum(String kept) => _door.call(2553, (o) => o.text(kept), (i) => i.flag());
 
 /// A phone number the data text route can reach.
-bool isSmsNumber(String address) => _door.call(2410, (o) => o.text(address), (i) => i.flag());
+bool isSmsNumber(String address) => _door.call(2554, (o) => o.text(address), (i) => i.flag());
 
 /// Which route choice changes, and what to put there.
-Kept networkSetRoute({required String id, required bool on, required List<String> disabled}) => _door.call(2411, (o) {
+Kept networkSetRoute({required String id, required bool on, required List<String> disabled}) => _door.call(2555, (o) {
       o.text(id);
       o.flag(on);
       o.list(disabled, (v) => o.text(v));
     }, (i) => _readKept(i));
 
-String? networkPass(String kept, String url) => _door.call(2412, (o) {
+String? networkPass(String kept, String url) => _door.call(2556, (o) {
       o.text(kept);
       o.text(url);
     }, (i) => i.maybe(() => i.text()));
 
-String networkPassText(String url, String pass) => _door.call(2413, (o) {
+String networkPassText(String url, String pass) => _door.call(2557, (o) {
       o.text(url);
       o.text(pass);
     }, (i) => i.text());
 
+/// Over a tunnel try every relay once. On a direct socket the finalists get more samples.
+RelaySampling relaySampling(int count, bool tunnel) => _door.call(2571, (o) {
+      o.i64(count);
+      o.flag(tunnel);
+    }, (i) => _readRelaySampling(i));
+
+int? relayProbeCost({required String url, required int ms, required String mesh}) => _door.call(2572, (o) {
+      o.text(url);
+      o.i64(ms);
+      o.text(mesh);
+    }, (i) => i.maybe(() => i.i64()));
+
+/// Compare the same relay in use and the two fastest other paths to the box.
+/// Equal costs retain the order the answers came back.
+List<int> relayFinalists(int current, List<RelayCost> costs) => _door.call(2573, (o) {
+      o.i64(current);
+      o.list(costs, (v) => _putRelayCost(o, v));
+    }, (i) => i.i64s());
+
+/// Follow one connection. The fastest successful timing and latest successful body can be
+/// from different replies. Only a finalist may keep its first answer after a broken connection.
+RelaySampleNext relaySampleNext({required List<RelaySample> samples, required int count, required bool refine, bool? chosen, required bool broken}) => _door.call(2574, (o) {
+      o.list(samples, (v) => _putRelaySample(o, v));
+      o.i64(count);
+      o.flag(refine);
+      o.maybe(chosen, (v) => o.flag(v));
+      o.flag(broken);
+    }, (i) => _readRelaySampleNext(i));
+
+/// The HTTP route served beside a WebSocket hub. A mount point is
+/// retained only when the path ends in the hub segment.
+RelayHttpTarget? relayHttpTarget({required String scheme, required String host, required String path, required String route}) => _door.call(2575, (o) {
+      o.text(scheme);
+      o.text(host);
+      o.text(path);
+      o.text(route);
+    }, (i) => i.maybe(() => _readRelayHttpTarget(i)));
+
+String relaySharedHub(String url, bool page) => _door.call(2576, (o) {
+      o.text(url);
+      o.flag(page);
+    }, (i) => i.text());
+
+bool relayKeptElsewhere(String url) => _door.call(2577, (o) => o.text(url), (i) => i.flag());
+
+/// The relay map draws one line between each pair. Either report can
+/// establish that it is up. Prefer the first relay's measurement.
+List<RelayRoad> relayRoads(List<RelayRoad> said) => _door.call(2578, (o) => o.list(said, (v) => _putRelayRoad(o, v)), (i) => i.list(() => _readRelayRoad(i)));
+
+Shown relayVisibility(List<Shown> shown) => _door.call(2579, (o) => o.list(shown, (v) => o.u8(v.index)), (i) => Shown.values[i.u8()]);
+
+/// A busy phone may also be away. A stale presence never overrides the last sighting.
+PersonPresence? networkPresence({required bool here, required bool away, required bool busy, int? seen}) => _door.call(2580, (o) {
+      o.flag(here);
+      o.flag(away);
+      o.flag(busy);
+      o.maybe(seen, (v) => o.i64(v));
+    }, (i) => i.maybe(() => _readPersonPresence(i)));
+
+/// A manual choice suppresses automatic picking only after acceptance. Returning
+/// to the bundled home, including by its former names, never contacts that name.
+RelayChoiceStepNow networkRelayChoice({required String typed, required String current, required String defaultHub, required bool askFirst, bool? asked, bool? checked, required bool asksPass, required bool mine, required bool decide, required bool confirm, RelayDecision? answer}) => _door.call(2581, (o) {
+      o.text(typed);
+      o.text(current);
+      o.text(defaultHub);
+      o.flag(askFirst);
+      o.maybe(asked, (v) => o.flag(v));
+      o.maybe(checked, (v) => o.flag(v));
+      o.flag(asksPass);
+      o.flag(mine);
+      o.flag(decide);
+      o.flag(confirm);
+      o.maybe(answer, (v) => _putRelayDecision(o, v));
+    }, (i) => _readRelayChoiceStepNow(i));
+
+/// The address signed into a home record can differ from the URL dialled
+/// (a hosted relay, or a build using an alternate default server).
+NetworkHub networkHub({required RelayInUse here, required String defaultHub, required String home, required bool temporary}) => _door.call(2582, (o) {
+      _putRelayInUse(o, here);
+      o.text(defaultHub);
+      o.text(home);
+      o.flag(temporary);
+    }, (i) => _readNetworkHub(i));
+
+/// An empty reply from a hosted relay makes no statement about Direct helpers.
+List<String>? networkHelpers(String url, List<String> helpers) => _door.call(2583, (o) {
+      o.text(url);
+      o.list(helpers, (v) => o.text(v));
+    }, (i) => i.maybe(() => i.list(() => i.text())));
+
+/// Keep one address-book lookup per number, in batches of eight. For duplicate ids
+/// the last row wins, but the id keeps its first place in the contact list.
+PeerLoad networkPeerLoad(List<Kept> peers) => _door.call(2584, (o) => o.list(peers, (v) => _putKept(o, v)), (i) => _readPeerLoad(i));
+
+/// The large seen-list replacement is marked separately for old phone readers.
+Kept? networkSeenMark({required String name, required int units, required String previous}) => _door.call(2585, (o) {
+      o.text(name);
+      o.i64(units);
+      o.text(previous);
+    }, (i) => i.maybe(() => _readKept(i)));
+
+BoardDefaults boardDefaults() => _door.call(2586, (o) {}, (i) => _readBoardDefaults(i));
+
+/// Which routes to list or ask for reachability. A named route can only be explicitly requested.
+List<int> boardCandidates({required List<RouteCandidate> routes, required List<String> order, required List<String> off, required bool sending, required bool metered, List<String>? only}) => _door.call(2587, (o) {
+      o.list(routes, (v) => _putRouteCandidate(o, v));
+      o.list(order, (v) => o.text(v));
+      o.list(off, (v) => o.text(v));
+      o.flag(sending);
+      o.flag(metered);
+      o.maybe(only, (v) => o.list(v, (v) => o.text(v)));
+    }, (i) => i.u32s());
+
+/// A failed core cannot schedule its own delivery. Its host holds the packet while it restarts.
+int? boardRedeliver(int failed) => _door.call(2588, (o) => o.u32(failed), (i) => i.maybe(() => i.i64()));
+
 /// Whether a circle's relays may still be gone over one to the other, as its grants are now.
-bool circleHopHolds(CircleHop hop, CirclesReach now) => _door.call(2427, (o) {
+bool circleHopHolds(CircleHop hop, CirclesReach now) => _door.call(2591, (o) {
       _putCircleHop(o, hop);
       _putCirclesReach(o, now);
     }, (i) => i.flag());
 
 /// The host that a sign-in at this address is bound to.
-String linkHost(String url) => _door.call(2445, (o) => o.text(url), (i) => i.text());
+String linkHost(String url) => _door.call(2609, (o) => o.text(url), (i) => i.text());
 
 /// A USB board never replaces a chosen board elsewhere.
-RadioPlug radioPlug({required String kept, required bool hasRoute, required bool up}) => _door.call(2475, (o) {
+RadioPlug radioPlug({required String kept, required bool hasRoute, required bool up}) => _door.call(2640, (o) {
       o.text(kept);
       o.flag(hasRoute);
       o.flag(up);
     }, (i) => RadioPlug.values[i.u8()]);
 
-String radioName(int node) => _door.call(2476, (o) => o.u32(node), (i) => i.text());
+String radioName(int node) => _door.call(2641, (o) => o.u32(node), (i) => i.text());
 
 /// Newest conversations first, with a group placed by the last of its members to send or hear.
-RecentRoutes recentRoutes(List<RouteUsed> used, List<RecentGroup> groups) => _door.call(2498, (o) {
+RecentRoutes recentRoutes(List<RouteUsed> used, List<RecentGroup> groups) => _door.call(2665, (o) {
       o.list(used, (v) => _putRouteUsed(o, v));
       o.list(groups, (v) => _putRecentGroup(o, v));
     }, (i) => _readRecentRoutes(i));
 
 /// The bytes a hosting claim is sent and authenticated with.
-RewardClaim rewardClaim({required String hub, required String path, required int now, required int last}) => _door.call(2499, (o) {
+RewardClaim rewardClaim({required String hub, required String path, required int now, required int last}) => _door.call(2666, (o) {
       o.text(hub);
       o.text(path);
       o.i64(now);
       o.i64(last);
     }, (i) => _readRewardClaim(i));
 
-RewardList rewardList(int status, Uint8List body) => _door.call(2500, (o) {
+RewardList rewardList(int status, Uint8List body) => _door.call(2667, (o) {
       o.u32(status);
       o.bytes(body);
     }, (i) => _readRewardList(i));
 
 /// Read the device's choices before a connection can be made.
-TunnelChoices tunnelChoices({required String way, required String hop, required String hops, required String onions}) => _door.call(2501, (o) {
+TunnelChoices tunnelChoices({required String way, required String hop, required String hops, required String onions}) => _door.call(2668, (o) {
       o.text(way);
       o.text(hop);
       o.text(hops);
       o.text(onions);
     }, (i) => _readTunnelChoices(i));
 
-bool tunnelLocal(String host) => _door.call(2502, (o) => o.text(host), (i) => i.flag());
+bool tunnelLocal(String host) => _door.call(2669, (o) => o.text(host), (i) => i.flag());
 
 /// A hop must be different from the relay it dials. Check this before contacting it.
-HopChoice tunnelHop(String typed, String relay) => _door.call(2503, (o) {
+HopChoice tunnelHop(String typed, String relay) => _door.call(2670, (o) {
       o.text(typed);
       o.text(relay);
     }, (i) => _readHopChoice(i));
 
 /// Where the hop says it can take a connection.
-List<String>? tunnelDestinations(String body) => _door.call(2504, (o) => o.text(body), (i) => i.maybe(() => i.list(() => i.text())));
+List<String>? tunnelDestinations(String body) => _door.call(2671, (o) => o.text(body), (i) => i.maybe(() => i.list(() => i.text())));
 
-TunnelNo? tunnelCheck({required TunnelWay way, required bool tor, required String relay, List<String>? destinations}) => _door.call(2505, (o) {
+TunnelNo? tunnelCheck({required TunnelWay way, required bool tor, required String relay, List<String>? destinations}) => _door.call(2672, (o) {
       o.u8(way.index);
       o.flag(tor);
       o.text(relay);
       o.maybe(destinations, (v) => o.list(v, (v) => o.text(v)));
     }, (i) => i.maybe(() => TunnelNo.values[i.u8()]));
 
-int tunnelPort(String scheme, int port) => _door.call(2506, (o) {
+int tunnelPort(String scheme, int port) => _door.call(2673, (o) {
       o.text(scheme);
       o.u32(port);
     }, (i) => i.u32());
 
-DialPlan tunnelDial({required Exits exits, required String host, required String scheme, required int port, required int direct}) => _door.call(2507, (o) {
+DialPlan tunnelDial({required Exits exits, required String host, required String scheme, required int port, required int direct}) => _door.call(2674, (o) {
       _putExits(o, exits);
       o.text(host);
       o.text(scheme);
@@ -29482,63 +31316,63 @@ DialPlan tunnelDial({required Exits exits, required String host, required String
       o.i64(direct);
     }, (i) => _readDialPlan(i));
 
-OnionName? tunnelLearn(String host, String onion) => _door.call(2508, (o) {
+OnionName? tunnelLearn(String host, String onion) => _door.call(2675, (o) {
       o.text(host);
       o.text(onion);
     }, (i) => i.maybe(() => _readOnionName(i)));
 
 /// The order on the network page, including Direct while it is stopped.
-List<String> routeOrder({required List<String> routes, required List<String> order, required bool direct}) => _door.call(2509, (o) {
+List<String> routeOrder({required List<String> routes, required List<String> order, required bool direct}) => _door.call(2676, (o) {
       o.list(routes, (v) => o.text(v));
       o.list(order, (v) => o.text(v));
       o.flag(direct);
     }, (i) => i.list(() => i.text()));
 
-List<RouteSummary> routeSummary({required bool on, required bool anyone, required List<RouteStatus> routes}) => _door.call(2510, (o) {
+List<RouteSummary> routeSummary({required bool on, required bool anyone, required List<RouteStatus> routes}) => _door.call(2677, (o) {
       o.flag(on);
       o.flag(anyone);
       o.list(routes, (v) => _putRouteStatus(o, v));
     }, (i) => i.list(() => _readRouteSummary(i)));
 
-VpnTimers vpnTimers() => _door.call(2515, (o) {}, (i) => _readVpnTimers(i));
+VpnTimers vpnTimers() => _door.call(2682, (o) {}, (i) => _readVpnTimers(i));
 
-VpnDeviceState vpnDeviceState(int? code, String? state) => _door.call(2516, (o) {
+VpnDeviceState vpnDeviceState(int? code, String? state) => _door.call(2683, (o) {
       o.maybe(code, (v) => o.i64(v));
       o.maybe(state, (v) => o.text(v));
     }, (i) => VpnDeviceState.values[i.u8()]);
 
-VpnOffer vpnOffer({required bool store, required bool page, required bool ios}) => _door.call(2517, (o) {
+VpnOffer vpnOffer({required bool store, required bool page, required bool ios}) => _door.call(2684, (o) {
       o.flag(store);
       o.flag(page);
       o.flag(ios);
     }, (i) => VpnOffer.values[i.u8()]);
 
-String vpnUser() => _door.call(2518, (o) {}, (i) => i.text());
+String vpnUser() => _door.call(2685, (o) {}, (i) => i.text());
 
-VpnPortError? vpnPortError(int port) => _door.call(2519, (o) => o.i64(port), (i) => i.maybe(() => VpnPortError.values[i.u8()]));
+VpnPortError? vpnPortError(int port) => _door.call(2686, (o) => o.i64(port), (i) => i.maybe(() => VpnPortError.values[i.u8()]));
 
-bool vpnResumeCheck(bool offered, bool wanted) => _door.call(2520, (o) {
+bool vpnResumeCheck(bool offered, bool wanted) => _door.call(2687, (o) {
       o.flag(offered);
       o.flag(wanted);
     }, (i) => i.flag());
 
-bool vpnFollow(VpnPhase phase) => _door.call(2521, (o) => o.u8(phase.index), (i) => i.flag());
+bool vpnFollow(VpnPhase phase) => _door.call(2688, (o) => o.u8(phase.index), (i) => i.flag());
 
-int vpnPrice(List<VpnPack> packs, int gb) => _door.call(2522, (o) {
+int vpnPrice(List<VpnPack> packs, int gb) => _door.call(2689, (o) {
       o.list(packs, (v) => _putVpnPack(o, v));
       o.i64(gb);
     }, (i) => i.i64());
 
-VpnRequest vpnRequest({String? body, required int time, required Uint8List signature, required Uint8List key}) => _door.call(2523, (o) {
+VpnRequest vpnRequest({String? body, required int time, required Uint8List signature, required Uint8List key}) => _door.call(2690, (o) {
       o.maybe(body, (v) => o.text(v));
       o.i64(time);
       o.bytes(signature);
       o.bytes(key);
     }, (i) => _readVpnRequest(i));
 
-bool vpnKey(String key) => _door.call(2524, (o) => o.text(key), (i) => i.flag());
+bool vpnKey(String key) => _door.call(2691, (o) => o.text(key), (i) => i.flag());
 
-String vpnWalletWords({required String wallet, required String node, required String device, required String hubId, required String nonce}) => _door.call(2525, (o) {
+String vpnWalletWords({required String wallet, required String node, required String device, required String hubId, required String nonce}) => _door.call(2692, (o) {
       o.text(wallet);
       o.text(node);
       o.text(device);
@@ -29546,7 +31380,7 @@ String vpnWalletWords({required String wallet, required String node, required St
       o.text(nonce);
     }, (i) => i.text());
 
-Uint8List vpnAppWords({required String path, required int time, required String sha}) => _door.call(2526, (o) {
+Uint8List vpnAppWords({required String path, required int time, required String sha}) => _door.call(2693, (o) {
       o.text(path);
       o.i64(time);
       o.text(sha);
@@ -29554,170 +31388,170 @@ Uint8List vpnAppWords({required String path, required int time, required String 
 
 /// What the person typed, or a link that was shared, as a relay's address; empty for nothing, none for what is no
 /// address.
-String? relayTidy(String typed) => _door.call(2540, (o) => o.text(typed), (i) => i.maybe(() => i.text()));
+String? relayTidy(String typed) => _door.call(2707, (o) => o.text(typed), (i) => i.maybe(() => i.text()));
 
 /// A hub's address in the one way it is kept and compared.
-String? relayCanonical(String address) => _door.call(2541, (o) => o.text(address), (i) => i.maybe(() => i.text()));
+String? relayCanonical(String address) => _door.call(2708, (o) => o.text(address), (i) => i.maybe(() => i.text()));
 
 /// Whether it can be the relay in `maya@relay.example.com`.
-bool relayIsHost(String host) => _door.call(2542, (o) => o.text(host), (i) => i.flag());
+bool relayIsHost(String host) => _door.call(2709, (o) => o.text(host), (i) => i.flag());
 
 /// The relay in someone's app that this is the address of.
-Hosted? relayHosted(String address) => _door.call(2543, (o) => o.text(address), (i) => i.maybe(() => _readHosted(i)));
+Hosted? relayHosted(String address) => _door.call(2710, (o) => o.text(address), (i) => i.maybe(() => _readHosted(i)));
 
-String relayWritten(Hosted relay) => _door.call(2544, (o) => _putHosted(o, relay), (i) => i.text());
+String relayWritten(Hosted relay) => _door.call(2711, (o) => _putHosted(o, relay), (i) => i.text());
 
-bool relayIsHosted(String address) => _door.call(2545, (o) => o.text(address), (i) => i.flag());
+bool relayIsHosted(String address) => _door.call(2712, (o) => o.text(address), (i) => i.flag());
 
 /// The hub of a relay on the network one is on.
-String relayLocalHub(String address, int port) => _door.call(2546, (o) {
+String relayLocalHub(String address, int port) => _door.call(2713, (o) {
       o.text(address);
       o.u16(port);
     }, (i) => i.text());
 
 /// The link that hands over a relay's address, and the address such a link hands over.
-String relayLinkTo(String address) => _door.call(2547, (o) => o.text(address), (i) => i.text());
+String relayLinkTo(String address) => _door.call(2714, (o) => o.text(address), (i) => i.text());
 
-String? relayInLink(String link) => _door.call(2548, (o) => o.text(link), (i) => i.maybe(() => i.text()));
+String? relayInLink(String link) => _door.call(2715, (o) => o.text(link), (i) => i.maybe(() => i.text()));
 
-List<OfficialIs> relaysOfficial() => _door.call(2549, (o) {}, (i) => i.list(() => _readOfficialIs(i)));
+List<OfficialIs> relaysOfficial() => _door.call(2716, (o) {}, (i) => i.list(() => _readOfficialIs(i)));
 
 /// The code of the one of Uplink's own relays that is at this address, under any of its names.
-String? relayOfficial(String address) => _door.call(2550, (o) => o.text(address), (i) => i.maybe(() => i.text()));
+String? relayOfficial(String address) => _door.call(2717, (o) => o.text(address), (i) => i.maybe(() => i.text()));
 
 /// Whether a host name by itself is one of the site's names, now or before.
-bool isSiteHost(String host) => _door.call(2551, (o) => o.text(host), (i) => i.flag());
+bool isSiteHost(String host) => _door.call(2718, (o) => o.text(host), (i) => i.flag());
 
 /// Whether it is the first of them.
-bool relayIsHome(String address) => _door.call(2552, (o) => o.text(address), (i) => i.flag());
+bool relayIsHome(String address) => _door.call(2719, (o) => o.text(address), (i) => i.flag());
 
 /// The host that a link or a username made on this relay names. None for Uplink's own, which goes without saying.
-String? relayForLinks(String address) => _door.call(2553, (o) => o.text(address), (i) => i.maybe(() => i.text()));
+String? relayForLinks(String address) => _door.call(2720, (o) => o.text(address), (i) => i.maybe(() => i.text()));
 
 /// How far the first of Uplink's relays is from another, by what that says at `/mesh`; none where they have no link.
-int? relayOnward(String mesh) => _door.call(2554, (o) => o.text(mesh), (i) => i.maybe(() => i.i64()));
+int? relayOnward(String mesh) => _door.call(2721, (o) => o.text(mesh), (i) => i.maybe(() => i.i64()));
 
 /// The least version a feed asks everyone for. None for one it does not offer itself, or that is no version.
-String? versionRequired(String least, String offered) => _door.call(2555, (o) {
+String? versionRequired(String least, String offered) => _door.call(2722, (o) {
       o.text(least);
       o.text(offered);
     }, (i) => i.maybe(() => i.text()));
 
-bool versionBehind(String installed, String least) => _door.call(2556, (o) {
+bool versionBehind(String installed, String least) => _door.call(2723, (o) {
       o.text(installed);
       o.text(least);
     }, (i) => i.flag());
 
 /// The address that an account's record names for the relay in use.
-String? relayHere(RelayInUse here) => _door.call(2557, (o) => _putRelayInUse(o, here), (i) => i.maybe(() => i.text()));
+String? relayHere(RelayInUse here) => _door.call(2724, (o) => _putRelayInUse(o, here), (i) => i.maybe(() => i.text()));
 
 /// Whether the host after a username's `@` is the relay in use, or one with the same usernames, as Uplink's all have.
-bool relayHostIsHere(RelayInUse here, String host) => _door.call(2558, (o) {
+bool relayHostIsHere(RelayInUse here, String host) => _door.call(2725, (o) {
       _putRelayInUse(o, here);
       o.text(host);
     }, (i) => i.flag());
 
 /// The choices the profile reads before it begins.
-List<String> profileKeys(String address, String username) => _door.call(2559, (o) {
+List<String> profileKeys(String address, String username) => _door.call(2726, (o) {
       o.text(address);
       o.text(username);
     }, (i) => i.list(() => i.text()));
 
 /// Networks in the order the app offers them.
-List<HandleNetwork> handleNetworks() => _door.call(2593, (o) {}, (i) => i.list(() => _readHandleNetwork(i)));
+List<HandleNetwork> handleNetworks() => _door.call(2760, (o) {}, (i) => i.list(() => _readHandleNetwork(i)));
 
 /// The page of an account where a handle alone names one.
-String? handlePage(String network, String handle) => _door.call(2594, (o) {
+String? handlePage(String network, String handle) => _door.call(2761, (o) {
       o.text(network);
       o.text(handle);
     }, (i) => i.maybe(() => i.text()));
 
-String handleTidy(String typed) => _door.call(2595, (o) => o.text(typed), (i) => i.text());
+String handleTidy(String typed) => _door.call(2762, (o) => o.text(typed), (i) => i.text());
 
-bool handleFits(String network, String handle) => _door.call(2596, (o) {
+bool handleFits(String network, String handle) => _door.call(2763, (o) {
       o.text(network);
       o.text(handle);
     }, (i) => i.flag());
 
-String handleKey(String network, String handle) => _door.call(2597, (o) {
+String handleKey(String network, String handle) => _door.call(2764, (o) {
       o.text(network);
       o.text(handle);
     }, (i) => i.text());
 
-List<String> handleSplit(String typed) => _door.call(2598, (o) => o.text(typed), (i) => i.list(() => i.text()));
+List<String> handleSplit(String typed) => _door.call(2765, (o) => o.text(typed), (i) => i.list(() => i.text()));
 
-WrittenNumber handleNumber(String typed) => _door.call(2599, (o) => o.text(typed), (i) => _readWrittenNumber(i));
+WrittenNumber handleNumber(String typed) => _door.call(2766, (o) => o.text(typed), (i) => _readWrittenNumber(i));
 
-String? handleTextCode(String text) => _door.call(2600, (o) => o.text(text), (i) => i.maybe(() => i.text()));
+String? handleTextCode(String text) => _door.call(2767, (o) => o.text(text), (i) => i.maybe(() => i.text()));
 
-String usernameHash(String name) => _door.call(2601, (o) => o.text(name), (i) => i.text());
+String usernameHash(String name) => _door.call(2768, (o) => o.text(name), (i) => i.text());
 
-bool usernameDirectory(String a, String b) => _door.call(2602, (o) {
+bool usernameDirectory(String a, String b) => _door.call(2769, (o) {
       o.text(a);
       o.text(b);
     }, (i) => i.flag());
 
-String profileBare(String name) => _door.call(2603, (o) => o.text(name), (i) => i.text());
+String profileBare(String name) => _door.call(2770, (o) => o.text(name), (i) => i.text());
 
-String profileMark(String picture) => _door.call(2604, (o) => o.text(picture), (i) => i.text());
+String profileMark(String picture) => _door.call(2771, (o) => o.text(picture), (i) => i.text());
 
-bool profileBannerFits(String picture) => _door.call(2605, (o) => o.text(picture), (i) => i.flag());
+bool profileBannerFits(String picture) => _door.call(2772, (o) => o.text(picture), (i) => i.flag());
 
-bool profilePhotoFits(String picture) => _door.call(2606, (o) => o.text(picture), (i) => i.flag());
+bool profilePhotoFits(String picture) => _door.call(2773, (o) => o.text(picture), (i) => i.flag());
 
-ProfileLayout profileLayout() => _door.call(2607, (o) {}, (i) => _readProfileLayout(i));
+ProfileLayout profileLayout() => _door.call(2774, (o) {}, (i) => _readProfileLayout(i));
 
-String profileLinkLabel(String name) => _door.call(2608, (o) => o.text(name), (i) => i.text());
+String profileLinkLabel(String name) => _door.call(2775, (o) => o.text(name), (i) => i.text());
 
-String profileLinkAddress(String address) => _door.call(2609, (o) => o.text(address), (i) => i.text());
+String profileLinkAddress(String address) => _door.call(2776, (o) => o.text(address), (i) => i.text());
 
-String? profileLinkProblem(String name, String address) => _door.call(2610, (o) {
+String? profileLinkProblem(String name, String address) => _door.call(2777, (o) {
       o.text(name);
       o.text(address);
     }, (i) => i.maybe(() => i.text()));
 
-ProfileLink profileLink(String name, String address) => _door.call(2611, (o) {
+ProfileLink profileLink(String name, String address) => _door.call(2778, (o) {
       o.text(name);
       o.text(address);
     }, (i) => _readProfileLink(i));
 
-List<ProfileLink>? profileLinks(String text) => _door.call(2612, (o) => o.text(text), (i) => i.maybe(() => i.list(() => _readProfileLink(i))));
+List<ProfileLink>? profileLinks(String text) => _door.call(2779, (o) => o.text(text), (i) => i.maybe(() => i.list(() => _readProfileLink(i))));
 
-String? profileWorn(String text) => _door.call(2613, (o) => o.text(text), (i) => i.maybe(() => i.text()));
+String? profileWorn(String text) => _door.call(2780, (o) => o.text(text), (i) => i.maybe(() => i.text()));
 
-String profileScore(String key) => _door.call(2614, (o) => o.text(key), (i) => i.text());
+String profileScore(String key) => _door.call(2781, (o) => o.text(key), (i) => i.text());
 
-List<ProfileNote>? profileNotes(String score) => _door.call(2615, (o) => o.text(score), (i) => i.maybe(() => i.list(() => _readProfileNote(i))));
+List<ProfileNote>? profileNotes(String score) => _door.call(2782, (o) => o.text(score), (i) => i.maybe(() => i.list(() => _readProfileNote(i))));
 
-String? profileDid(Uint8List key) => _door.call(2616, (o) => o.bytes(key), (i) => i.maybe(() => i.text()));
+String? profileDid(Uint8List key) => _door.call(2783, (o) => o.bytes(key), (i) => i.maybe(() => i.text()));
 
-Uint8List? profileDidKey(String did) => _door.call(2617, (o) => o.text(did), (i) => i.maybe(() => i.bytes()));
+Uint8List? profileDidKey(String did) => _door.call(2784, (o) => o.text(did), (i) => i.maybe(() => i.bytes()));
 
-String profileStatement(String text) => _door.call(2618, (o) => o.text(text), (i) => i.text());
+String profileStatement(String text) => _door.call(2785, (o) => o.text(text), (i) => i.text());
 
 /// Empty, long or marked where the words cannot be signed.
-String? profileRefusal(String text) => _door.call(2619, (o) => o.text(text), (i) => i.maybe(() => i.text()));
+String? profileRefusal(String text) => _door.call(2786, (o) => o.text(text), (i) => i.maybe(() => i.text()));
 
-String? profileToSign({required String text, required Uint8List key, required int at}) => _door.call(2620, (o) {
+String? profileToSign({required String text, required Uint8List key, required int at}) => _door.call(2787, (o) {
       o.text(text);
       o.bytes(key);
       o.i64(at);
     }, (i) => i.maybe(() => i.text()));
 
-String? profileProof({required String text, required Uint8List key, required int at, required Uint8List signature}) => _door.call(2621, (o) {
+String? profileProof({required String text, required Uint8List key, required int at, required Uint8List signature}) => _door.call(2788, (o) {
       o.text(text);
       o.bytes(key);
       o.i64(at);
       o.bytes(signature);
     }, (i) => i.maybe(() => i.text()));
 
-ProfileProof profileCheck(String text) => _door.call(2622, (o) => o.text(text), (i) => _readProfileProof(i));
+ProfileProof profileCheck(String text) => _door.call(2789, (o) => o.text(text), (i) => _readProfileProof(i));
 
 /// Which of some friends are shown, by their places among them: of those under one username, the newest.
-List<int> friendsShown(List<NamedSince> all) => _door.call(2629, (o) => o.list(all, (v) => _putNamedSince(o, v)), (i) => i.u32s());
+List<int> friendsShown(List<NamedSince> all) => _door.call(2796, (o) => o.list(all, (v) => _putNamedSince(o, v)), (i) => i.u32s());
 
 /// The account backup can be read before friends begin on this device.
-bool friendObsolete({required int at, int? gone, required bool retired, required bool formerly}) => _door.call(2661, (o) {
+bool friendObsolete({required int at, int? gone, required bool retired, required bool formerly}) => _door.call(2829, (o) {
       o.i64(at);
       o.maybe(gone, (v) => o.i64(v));
       o.flag(retired);
@@ -29725,9 +31559,9 @@ bool friendObsolete({required int at, int? gone, required bool retired, required
     }, (i) => i.flag());
 
 /// Begins looking only once the username is whole. A remote relay waits for Add.
-FriendQuery? friendQuery(String typed) => _door.call(2662, (o) => o.text(typed), (i) => i.maybe(() => _readFriendQuery(i)));
+FriendQuery? friendQuery(String typed) => _door.call(2830, (o) => o.text(typed), (i) => i.maybe(() => _readFriendQuery(i)));
 
-RequestChoice friendRequestChoice({required String found, String? known, required bool queued, String? id, required int price, required bool spends, required bool store, required bool holds}) => _door.call(2663, (o) {
+RequestChoice friendRequestChoice({required String found, String? known, required bool queued, String? id, required int price, required bool spends, required bool store, required bool holds}) => _door.call(2831, (o) {
       o.text(found);
       o.maybe(known, (v) => o.text(v));
       o.flag(queued);
@@ -29740,7 +31574,7 @@ RequestChoice friendRequestChoice({required String found, String? known, require
 
 /// Check that the priced identity is still the one found before paying. Keep the receipt
 /// and the name together, even when the drawer has closed before payment finishes.
-PaidRequest? friendPayment({required RequestChoice choice, required String name, String? looked, String? id, required String receipt}) => _door.call(2664, (o) {
+PaidRequest? friendPayment({required RequestChoice choice, required String name, String? looked, String? id, required String receipt}) => _door.call(2832, (o) {
       _putRequestChoice(o, choice);
       o.text(name);
       o.maybe(looked, (v) => o.text(v));
@@ -29748,7 +31582,7 @@ PaidRequest? friendPayment({required RequestChoice choice, required String name,
       o.text(receipt);
     }, (i) => i.maybe(() => _readPaidRequest(i)));
 
-PersonBlock friendBlockChoice({String? network, required bool remote, required bool on, required bool thread}) => _door.call(2665, (o) {
+PersonBlock friendBlockChoice({String? network, required bool remote, required bool on, required bool thread}) => _door.call(2833, (o) {
       o.maybe(network, (v) => o.text(v));
       o.flag(remote);
       o.flag(on);
@@ -29756,34 +31590,40 @@ PersonBlock friendBlockChoice({String? network, required bool remote, required b
     }, (i) => _readPersonBlock(i));
 
 /// Whether to show the Uplink presence, ahead of another network's.
-bool friendPresence({PersonPresence? own, PersonPresence? other, required bool apart}) => _door.call(2666, (o) {
+bool friendPresence({PersonPresence? own, PersonPresence? other, required bool apart}) => _door.call(2834, (o) {
       o.maybe(own, (v) => _putPersonPresence(o, v));
       o.maybe(other, (v) => _putPersonPresence(o, v));
       o.flag(apart);
     }, (i) => i.flag());
 
-bool friendCanVouch({required bool paired, required bool signs, required String state}) => _door.call(2667, (o) {
+bool friendCanVouch({required bool paired, required bool signs, required String state}) => _door.call(2835, (o) {
       o.flag(paired);
       o.flag(signs);
       o.text(state);
     }, (i) => i.flag());
 
-IntroductionLimits introductionLimits() => _door.call(2668, (o) {}, (i) => _readIntroductionLimits(i));
+/// Subscriptions in the order opened. Looking at a live card again leaves it in place.
+VouchWatch? friendVouchWatch(String id, List<String> watching) => _door.call(2836, (o) {
+      o.text(id);
+      o.list(watching, (v) => o.text(v));
+    }, (i) => i.maybe(() => _readVouchWatch(i)));
 
-bool introductionWaits({required IntroRole role, required bool offered, required bool approved, required bool connected}) => _door.call(2669, (o) {
+IntroductionLimits introductionLimits() => _door.call(2837, (o) {}, (i) => _readIntroductionLimits(i));
+
+bool introductionWaits({required IntroRole role, required bool offered, required bool approved, required bool connected}) => _door.call(2838, (o) {
       o.u8(role.index);
       o.flag(offered);
       o.flag(approved);
       o.flag(connected);
     }, (i) => i.flag());
 
-List<String> friendGroupChosen(List<ChosenFriend> chosen, List<ChosenFriend> current) => _door.call(2670, (o) {
+List<String> friendGroupChosen(List<ChosenFriend> chosen, List<ChosenFriend> current) => _door.call(2839, (o) {
       o.list(chosen, (v) => _putChosenFriend(o, v));
       o.list(current, (v) => _putChosenFriend(o, v));
     }, (i) => i.list(() => i.text()));
 
 /// A lookup belongs to one chosen network and one account and workspace on it.
-bool contactCurrent({required int generation, required int current, required bool ready, required bool sameNetwork, required bool sameAccount, String? scope, required List<String> scopes}) => _door.call(2671, (o) {
+bool contactCurrent({required int generation, required int current, required bool ready, required bool sameNetwork, required bool sameAccount, String? scope, required List<String> scopes}) => _door.call(2840, (o) {
       o.u32(generation);
       o.u32(current);
       o.flag(ready);
@@ -29793,25 +31633,25 @@ bool contactCurrent({required int generation, required int current, required boo
       o.list(scopes, (v) => o.text(v));
     }, (i) => i.flag());
 
-List<int> contactResults({required String network, required List<InvitationContact> found, required List<String> hidden}) => _door.call(2672, (o) {
+List<int> contactResults({required String network, required List<InvitationContact> found, required List<String> hidden}) => _door.call(2841, (o) {
       o.text(network);
       o.list(found, (v) => _putInvitationContact(o, v));
       o.list(hidden, (v) => o.text(v));
     }, (i) => i.u32s());
 
-bool contactOpen({required String network, required String id, required bool hidden, required bool confirmed}) => _door.call(2673, (o) {
+bool contactOpen({required String network, required String id, required bool hidden, required bool confirmed}) => _door.call(2842, (o) {
       o.text(network);
       o.text(id);
       o.flag(hidden);
       o.flag(confirmed);
     }, (i) => i.flag());
 
-String? contactNumber(String name, List<NamedPhone> found) => _door.call(2674, (o) {
+String? contactNumber(String name, List<NamedPhone> found) => _door.call(2843, (o) {
       o.text(name);
       o.list(found, (v) => _putNamedPhone(o, v));
     }, (i) => i.maybe(() => i.text()));
 
-OtherReaches? contactOthers({String? network, required String id, required String name, required bool listed, required List<ReachedPerson> all}) => _door.call(2675, (o) {
+OtherReaches? contactOthers({String? network, required String id, required String name, required bool listed, required List<ReachedPerson> all}) => _door.call(2844, (o) {
       o.maybe(network, (v) => o.text(v));
       o.text(id);
       o.text(name);
@@ -29820,29 +31660,84 @@ OtherReaches? contactOthers({String? network, required String id, required Strin
     }, (i) => i.maybe(() => _readOtherReaches(i)));
 
 /// One entry per phone number. A username friend who is also on the phone appears just once.
-List<InviteCandidate> inviteCandidates({required List<Invitable> friends, required List<InviteContact> phone, required String typed}) => _door.call(2676, (o) {
+List<InviteCandidate> inviteCandidates({required List<Invitable> friends, required List<InviteContact> phone, required String typed}) => _door.call(2845, (o) {
       o.list(friends, (v) => _putInvitable(o, v));
       o.list(phone, (v) => _putInviteContact(o, v));
       o.text(typed);
     }, (i) => i.list(() => _readInviteCandidate(i)));
 
 /// Re-evaluate the picks against the unfiltered list. A number typed and picked is still picked.
-List<InviteCandidate> invitePicked({required List<InviteCandidate> all, required List<InviteCandidate> typed, required List<String> chosen}) => _door.call(2677, (o) {
+List<InviteCandidate> invitePicked({required List<InviteCandidate> all, required List<InviteCandidate> typed, required List<String> chosen}) => _door.call(2846, (o) {
       o.list(all, (v) => _putInviteCandidate(o, v));
       o.list(typed, (v) => _putInviteCandidate(o, v));
       o.list(chosen, (v) => o.text(v));
     }, (i) => i.list(() => _readInviteCandidate(i)));
 
-InviteDelivery inviteDelivery({required List<InviteCandidate> chosen, required List<String> inside, required bool confirmed, required bool canText}) => _door.call(2678, (o) {
+InviteDelivery inviteDelivery({required List<InviteCandidate> chosen, required List<String> inside, required bool confirmed, required bool canText}) => _door.call(2847, (o) {
       o.list(chosen, (v) => _putInviteCandidate(o, v));
       o.list(inside, (v) => o.text(v));
       o.flag(confirmed);
       o.flag(canText);
     }, (i) => _readInviteDelivery(i));
 
+BuddyCard? buddyCard(String text) => _door.call(2850, (o) => o.text(text), (i) => i.maybe(() => _readBuddyCard(i)));
+
+String buddyWrite(BuddyCard card, bool undated) => _door.call(2851, (o) {
+      _putBuddyCard(o, card);
+      o.flag(undated);
+    }, (i) => i.text());
+
+/// Removals travel only between matching identities. An old computer can send a JSON string or an object.
+BuddyHandover buddyHandoverRead(String what, String? id) => _door.call(2852, (o) {
+      o.text(what);
+      o.maybe(id, (v) => o.text(v));
+    }, (i) => _readBuddyHandover(i));
+
+/// A full handover carries the identity and optionally the old chat store. A list-only answer
+/// can instead be just a stamp. Both say which account is signed in, even on an unchanged list.
+String? buddyHandoverAnswer({required BuddyOwner owner, required List<BuddyCard> cards, String? have, required String list, required String gone, Uint8List? scalar, Uint8List? chats}) => _door.call(2853, (o) {
+      _putBuddyOwner(o, owner);
+      o.list(cards, (v) => _putBuddyCard(o, v));
+      o.maybe(have, (v) => o.text(v));
+      o.text(list);
+      o.text(gone);
+      o.maybe(scalar, (v) => o.bytes(v));
+      o.maybe(chats, (v) => o.bytes(v));
+    }, (i) => i.maybe(() => i.text()));
+
+String buddiesGone(String text) => _door.call(2854, (o) => o.text(text), (i) => i.text());
+
+/// Which username someone stands for and which conversation an address opens
+/// need not have the same answer. The latter uses the last accepted id, even
+/// when a different one is newer. A contest also keeps an address unblocked.
+BuddyIndex buddyIndex(List<BuddyIndexEntry> all) => _door.call(2855, (o) => o.list(all, (v) => _putBuddyIndexEntry(o, v)), (i) => _readBuddyIndex(i));
+
+List<int> buddyIdIndices(List<String> ids) => _door.call(2856, (o) => o.list(ids, (v) => o.text(v)), (i) => i.u32s());
+
+String? buddyAddress(String address) => _door.call(2857, (o) => o.text(address), (i) => i.maybe(() => i.text()));
+
+String buddyIntroductions({required String owner, required String mine, required List<IntroRow> items}) => _door.call(2858, (o) {
+      o.text(owner);
+      o.text(mine);
+      o.list(items, (v) => _putIntroRow(o, v));
+    }, (i) => i.text());
+
+PairedIntroductions? buddyIntroductionsRead(String text) => _door.call(2859, (o) => o.text(text), (i) => i.maybe(() => _readPairedIntroductions(i)));
+
+List<int> buddyIntroducible({required String mine, required List<String> shown, required List<String> blocked}) => _door.call(2860, (o) {
+      o.text(mine);
+      o.list(shown, (v) => o.text(v));
+      o.list(blocked, (v) => o.text(v));
+    }, (i) => i.u32s());
+
+DirectoryShare buddyDirectoryShare(String device, List<String> siblings) => _door.call(2861, (o) {
+      o.text(device);
+      o.list(siblings, (v) => o.text(v));
+    }, (i) => _readDirectoryShare(i));
+
 /// The record this is, as JSON, where it is signed and good at `now`: of the account `whose` and with this key in
 /// base64, where they are known.
-HomeIs? homeCheck({required String json, required int now, String? whose, String? key}) => _door.call(2681, (o) {
+HomeIs? homeCheck({required String json, required int now, String? whose, String? key}) => _door.call(2864, (o) {
       o.text(json);
       o.i64(now);
       o.maybe(whose, (v) => o.text(v));
@@ -29850,13 +31745,13 @@ HomeIs? homeCheck({required String json, required int now, String? whose, String
     }, (i) => i.maybe(() => _readHomeIs(i)));
 
 /// Whether the first of two records of an account is believed, and not the other.
-bool homeIsNewer(String one, String other) => _door.call(2682, (o) {
+bool homeIsNewer(String one, String other) => _door.call(2865, (o) {
       o.text(one);
       o.text(other);
     }, (i) => i.flag());
 
 /// The move this is, as JSON, where both keys signed it: from the account `old`, where that is known.
-MoveIs? moveCheck({required String json, required int now, String? old}) => _door.call(2683, (o) {
+MoveIs? moveCheck({required String json, required int now, String? old}) => _door.call(2866, (o) {
       o.text(json);
       o.i64(now);
       o.maybe(old, (v) => o.text(v));
@@ -29864,7 +31759,7 @@ MoveIs? moveCheck({required String json, required int now, String? old}) => _doo
 
 /// What the old key signs for a move to the new one; or with its signature, what the new key signs. None for what no
 /// move can say.
-Uint8List? moveToSign({required Uint8List old, required Uint8List to, required String device, required int at, Uint8List? signed}) => _door.call(2684, (o) {
+Uint8List? moveToSign({required Uint8List old, required Uint8List to, required String device, required int at, Uint8List? signed}) => _door.call(2867, (o) {
       o.bytes(old);
       o.bytes(to);
       o.text(device);
@@ -29873,7 +31768,7 @@ Uint8List? moveToSign({required Uint8List old, required Uint8List to, required S
     }, (i) => i.maybe(() => i.bytes()));
 
 /// The move with both signatures.
-MoveIs? moveSigned({required Uint8List old, required Uint8List to, required String device, required int at, required Uint8List byOld, required Uint8List byTo}) => _door.call(2685, (o) {
+MoveIs? moveSigned({required Uint8List old, required Uint8List to, required String device, required int at, required Uint8List byOld, required Uint8List byTo}) => _door.call(2868, (o) {
       o.bytes(old);
       o.bytes(to);
       o.text(device);
@@ -29883,11 +31778,11 @@ MoveIs? moveSigned({required Uint8List old, required Uint8List to, required Stri
     }, (i) => i.maybe(() => _readMoveIs(i)));
 
 /// What a link says that adds someone. None for any other text.
-AddLink? addLinkRead(String text) => _door.call(2686, (o) => o.text(text), (i) => i.maybe(() => _readAddLink(i)));
+AddLink? addLinkRead(String text) => _door.call(2869, (o) => o.text(text), (i) => i.maybe(() => _readAddLink(i)));
 
 /// The link that adds the account `id` by its `username`. The relay it is on is said only with the account, which holds
 /// what that relay answers to it.
-String addLink({required String username, String? id, String? relay, String? referral}) => _door.call(2687, (o) {
+String addLink({required String username, String? id, String? relay, String? referral}) => _door.call(2870, (o) {
       o.text(username);
       o.maybe(id, (v) => o.text(v));
       o.maybe(relay, (v) => o.text(v));
@@ -29895,12 +31790,12 @@ String addLink({required String username, String? id, String? relay, String? ref
     }, (i) => i.text());
 
 /// Whether it can be a username.
-bool usernameFits(String typed) => _door.call(2688, (o) => o.text(typed), (i) => i.flag());
+bool usernameFits(String typed) => _door.call(2871, (o) => o.text(typed), (i) => i.flag());
 
-Username usernameSplit(String typed) => _door.call(2689, (o) => o.text(typed), (i) => _readUsername(i));
+Username usernameSplit(String typed) => _door.call(2872, (o) => o.text(typed), (i) => _readUsername(i));
 
 /// The sixty digits two accounts share, by their names and keys. None where one is no key.
-String? safetyNumber({required String myId, required String myKey, required String theirId, required String theirKey}) => _door.call(2690, (o) {
+String? safetyNumber({required String myId, required String myKey, required String theirId, required String theirKey}) => _door.call(2873, (o) {
       o.text(myId);
       o.text(myKey);
       o.text(theirId);
@@ -29908,50 +31803,50 @@ String? safetyNumber({required String myId, required String myKey, required Stri
     }, (i) => i.maybe(() => i.text()));
 
 /// What the code on the other's screen carries.
-String safetyCode(String digits) => _door.call(2691, (o) => o.text(digits), (i) => i.text());
+String safetyCode(String digits) => _door.call(2874, (o) => o.text(digits), (i) => i.text());
 
-Scanned safetyCompare(String scanned, String digits) => _door.call(2692, (o) {
+Scanned safetyCompare(String scanned, String digits) => _door.call(2875, (o) {
       o.text(scanned);
       o.text(digits);
     }, (i) => Scanned.values[i.u8()]);
 
 /// Whether a friend was compared under the key held for them now. `kept` is every friend who was.
-bool safetyWasCompared({required String kept, required String id, required String key}) => _door.call(2693, (o) {
+bool safetyWasCompared({required String kept, required String id, required String key}) => _door.call(2876, (o) {
       o.text(kept);
       o.text(id);
       o.text(key);
     }, (i) => i.flag());
 
 /// The friends who were compared, with this one under `key`, or without them.
-String safetyMark({required String kept, required String id, String? key}) => _door.call(2694, (o) {
+String safetyMark({required String kept, required String id, String? key}) => _door.call(2877, (o) {
       o.text(kept);
       o.text(id);
       o.maybe(key, (v) => o.text(v));
     }, (i) => i.text());
 
 /// The 33 bytes of an account's key, in base64 or in hex.
-Uint8List? accountKey(String key) => _door.call(2695, (o) => o.text(key), (i) => i.maybe(() => i.bytes()));
+Uint8List? accountKey(String key) => _door.call(2878, (o) => o.text(key), (i) => i.maybe(() => i.bytes()));
 
 /// The files that some words from a friend are the card of. None for any other words.
-FilesSent? filesSentRead(String words) => _door.call(2696, (o) => o.text(words), (i) => i.maybe(() => _readFilesSent(i)));
+FilesSent? filesSentRead(String words) => _door.call(2879, (o) => o.text(words), (i) => i.maybe(() => _readFilesSent(i)));
 
 /// The files of a card that came without its words, as JSON.
-FilesSent? filesSentOf(String card) => _door.call(2697, (o) => o.text(card), (i) => i.maybe(() => _readFilesSent(i)));
+FilesSent? filesSentOf(String card) => _door.call(2880, (o) => o.text(card), (i) => i.maybe(() => _readFilesSent(i)));
 
 /// The card of some files, the JSON of `s`, their seed, and `a`, a list of them. None where they are too many.
-Card? filesSentCard(String card) => _door.call(2698, (o) => o.text(card), (i) => i.maybe(() => _readCard(i)));
+Card? filesSentCard(String card) => _door.call(2881, (o) => o.text(card), (i) => i.maybe(() => _readCard(i)));
 
 /// What a list shows of a message: a card's line, or the message as it is.
-String filesSentPreview(String words) => _door.call(2699, (o) => o.text(words), (i) => i.text());
+String filesSentPreview(String words) => _door.call(2882, (o) => o.text(words), (i) => i.text());
 
 /// How many bytes the small picture of each may have where so many files go together.
-int filesSentPictureRoom(int files) => _door.call(2700, (o) => o.u32(files), (i) => i.u32());
+int filesSentPictureRoom(int files) => _door.call(2883, (o) => o.u32(files), (i) => i.u32());
 
 /// The seed of the space an account keeps the files it sends friends in, from the key its devices share.
-String filesSentSeed(Uint8List sharedKey) => _door.call(2701, (o) => o.bytes(sharedKey), (i) => i.text());
+String filesSentSeed(Uint8List sharedKey) => _door.call(2884, (o) => o.bytes(sharedKey), (i) => i.text());
 
 /// What Settings can offer for this account and this device.
-AccountOptions accountOptions({required String system, required bool store, required bool keepsWords, required bool browser, required bool standalone, required bool paired, required bool follows}) => _door.call(2702, (o) {
+AccountOptions accountOptions({required String system, required bool store, required bool keepsWords, required bool browser, required bool standalone, required bool paired, required bool follows}) => _door.call(2885, (o) {
       o.text(system);
       o.flag(store);
       o.flag(keepsWords);
@@ -29963,7 +31858,7 @@ AccountOptions accountOptions({required String system, required bool store, requ
 
 /// Which proof is required to show recovery words, list devices, list this
 /// device again, or change the backup.
-String accountProof({required String page, required bool keepsWords, required bool noPassword, required bool hasKeys}) => _door.call(2703, (o) {
+String accountProof({required String page, required bool keepsWords, required bool noPassword, required bool hasKeys}) => _door.call(2886, (o) {
       o.text(page);
       o.flag(keepsWords);
       o.flag(noPassword);
@@ -29971,29 +31866,29 @@ String accountProof({required String page, required bool keepsWords, required bo
     }, (i) => i.text());
 
 /// Ask a newly linked network again while its profile has no name.
-int? entryProfileRetry({required int reads, required bool named, required bool ready}) => _door.call(2704, (o) {
+int? entryProfileRetry({required int reads, required bool named, required bool ready}) => _door.call(2887, (o) {
       o.u32(reads);
       o.flag(named);
       o.flag(ready);
     }, (i) => i.maybe(() => i.u32()));
 
 /// The code both devices compare when approving a request by password.
-String entryComparison(String request, String by) => _door.call(2705, (o) {
+String entryComparison(String request, String by) => _door.call(2888, (o) {
       o.text(request);
       o.text(by);
     }, (i) => i.text());
 
 /// The account name, or nothing if it cannot be claimed.
-String? entryName(String typed) => _door.call(2706, (o) => o.text(typed), (i) => i.maybe(() => i.text()));
+String? entryName(String typed) => _door.call(2889, (o) => o.text(typed), (i) => i.maybe(() => i.text()));
 
 /// Whether the password and its confirmation can be used for a new backup.
-String? entryPassword(String password, String? again) => _door.call(2707, (o) {
+String? entryPassword(String password, String? again) => _door.call(2890, (o) {
       o.text(password);
       o.maybe(again, (v) => o.text(v));
     }, (i) => i.maybe(() => i.text()));
 
 /// Checks only what the sign-in form can check before asking the account.
-String? entryCredentials({required String name, required bool passwordEmpty, required bool verify, required String code}) => _door.call(2708, (o) {
+String? entryCredentials({required String name, required bool passwordEmpty, required bool verify, required String code}) => _door.call(2891, (o) {
       o.text(name);
       o.flag(passwordEmpty);
       o.flag(verify);
@@ -30001,10 +31896,10 @@ String? entryCredentials({required String name, required bool passwordEmpty, req
     }, (i) => i.maybe(() => i.text()));
 
 /// A number with its country code for a relay that still asks the person for it.
-String? entryNumber(String typed) => _door.call(2709, (o) => o.text(typed), (i) => i.maybe(() => i.text()));
+String? entryNumber(String typed) => _door.call(2892, (o) => o.text(typed), (i) => i.maybe(() => i.text()));
 
 /// Whether the phone and this computer would become different identities, and whether the account also differs.
-String entryIdentity({required bool paired, required bool changes, required String address, String? phone}) => _door.call(2710, (o) {
+String entryIdentity({required bool paired, required bool changes, required String address, String? phone}) => _door.call(2893, (o) {
       o.flag(paired);
       o.flag(changes);
       o.text(address);
@@ -30012,20 +31907,20 @@ String entryIdentity({required bool paired, required bool changes, required Stri
     }, (i) => i.text());
 
 /// Which of the typed words, if any, is not in the list. No words appear in the answer.
-int entryWordError(List<String> typed) => _door.call(2711, (o) => o.list(typed, (v) => o.text(v)), (i) => i.i32());
+int entryWordError(List<String> typed) => _door.call(2894, (o) => o.list(typed, (v) => o.text(v)), (i) => i.i32());
 
 /// The three positions asked for in the written check, in increasing order.
-List<int> entryAskWords(List<int> shuffled) => _door.call(2712, (o) => o.u32s(shuffled), (i) => i.u32s());
+List<int> entryAskWords(List<int> shuffled) => _door.call(2895, (o) => o.u32s(shuffled), (i) => i.u32s());
 
 /// The next chip may have been pressed twice before the page could redraw.
-String entryChip({required List<int> tapped, required int index, required bool matches}) => _door.call(2713, (o) {
+String entryChip({required List<int> tapped, required int index, required bool matches}) => _door.call(2896, (o) {
       o.u32s(tapped);
       o.u32(index);
       o.flag(matches);
     }, (i) => i.text());
 
 /// Three typed answers or twelve taps. Reusing a chip is not a second word.
-bool entryWordsMatch({required List<String> draft, required List<int> positions, required List<String> answers, required bool typed}) => _door.call(2714, (o) {
+bool entryWordsMatch({required List<String> draft, required List<int> positions, required List<String> answers, required bool typed}) => _door.call(2897, (o) {
       o.list(draft, (v) => o.text(v));
       o.u32s(positions);
       o.list(answers, (v) => o.text(v));
@@ -30033,9 +31928,9 @@ bool entryWordsMatch({required List<String> draft, required List<int> positions,
     }, (i) => i.flag());
 
 /// The reminder returns fifteen days after creating a passwordless account or pressing Later.
-int entryRemindAt(int now) => _door.call(2715, (o) => o.i64(now), (i) => i.i64());
+int entryRemindAt(int now) => _door.call(2898, (o) => o.i64(now), (i) => i.i64());
 
-bool entryReminder({required int now, required String at, required bool noPassword, required bool backedUp}) => _door.call(2716, (o) {
+bool entryReminder({required int now, required String at, required bool noPassword, required bool backedUp}) => _door.call(2899, (o) {
       o.i64(now);
       o.text(at);
       o.flag(noPassword);
@@ -30043,14 +31938,14 @@ bool entryReminder({required int now, required String at, required bool noPasswo
     }, (i) => i.flag());
 
 /// Whether a move may still be contested here.
-bool entryMayContest({required int now, required int moved, required bool keepsWords}) => _door.call(2717, (o) {
+bool entryMayContest({required int now, required int moved, required bool keepsWords}) => _door.call(2900, (o) {
       o.i64(now);
       o.i64(moved);
       o.flag(keepsWords);
     }, (i) => i.flag());
 
 /// What to do with the computer's first setup, without displacing a call, a prompt or another page.
-String entrySetup({required String kept, required bool computer, required bool browser, required bool named, required bool ended, required bool locked, required bool inCall, required bool current}) => _door.call(2718, (o) {
+String entrySetup({required String kept, required bool computer, required bool browser, required bool named, required bool ended, required bool locked, required bool inCall, required bool current}) => _door.call(2901, (o) {
       o.text(kept);
       o.flag(computer);
       o.flag(browser);
@@ -30062,20 +31957,20 @@ String entrySetup({required String kept, required bool computer, required bool b
     }, (i) => i.text());
 
 /// The networks still to connect after the last page of setup.
-List<String> entryConnect({required List<String> picked, required List<String> connected, required bool finished}) => _door.call(2719, (o) {
+List<String> entryConnect({required List<String> picked, required List<String> connected, required bool finished}) => _door.call(2902, (o) {
       o.list(picked, (v) => o.text(v));
       o.list(connected, (v) => o.text(v));
       o.flag(finished);
     }, (i) => i.list(() => i.text()));
 
-List<String> entrySources({required bool discord, required bool telegram, required bool signal}) => _door.call(2720, (o) {
+List<String> entrySources({required bool discord, required bool telegram, required bool signal}) => _door.call(2903, (o) {
       o.flag(discord);
       o.flag(telegram);
       o.flag(signal);
     }, (i) => i.list(() => i.text()));
 
 /// A starting profile made from another account's own public fields.
-SignupProfile entryProfile({required String source, required String name, required String handle, required String status, required String bio}) => _door.call(2721, (o) {
+SignupProfile entryProfile({required String source, required String name, required String handle, required String status, required String bio}) => _door.call(2904, (o) {
       o.text(source);
       o.text(name);
       o.text(handle);
@@ -30084,7 +31979,7 @@ SignupProfile entryProfile({required String source, required String name, requir
     }, (i) => _readSignupProfile(i));
 
 /// A pairing offer is always put to the person first.
-PairPage entryPair({required String phase, required bool offered, required bool accepted, required String relay}) => _door.call(2722, (o) {
+PairPage entryPair({required String phase, required bool offered, required bool accepted, required String relay}) => _door.call(2905, (o) {
       o.text(phase);
       o.flag(offered);
       o.flag(accepted);
@@ -30092,26 +31987,26 @@ PairPage entryPair({required String phase, required bool offered, required bool 
     }, (i) => _readPairPage(i));
 
 /// Which page handles a scanned code. The sign-in page checks it before opening any room.
-String accountScan(String text) => _door.call(2727, (o) => o.text(text), (i) => i.text());
+String accountScan(String text) => _door.call(2910, (o) => o.text(text), (i) => i.text());
 
-bool transferValid(String text) => _door.call(2728, (o) => o.text(text), (i) => i.flag());
+bool transferValid(String text) => _door.call(2911, (o) => o.text(text), (i) => i.flag());
 
 /// An ordinary PIN or a one-time code of the specified length.
-bool lockDigits(String typed, int? digits) => _door.call(2738, (o) {
+bool lockDigits(String typed, int? digits) => _door.call(2921, (o) {
       o.text(typed);
       o.maybe(digits, (v) => o.u32(v));
     }, (i) => i.flag());
 
-String lockSecond({required bool hasKeys, required bool canKey, required bool hasCode}) => _door.call(2739, (o) {
+String lockSecond({required bool hasKeys, required bool canKey, required bool hasCode}) => _door.call(2922, (o) {
       o.flag(hasKeys);
       o.flag(canKey);
       o.flag(hasCode);
     }, (i) => i.text());
 
-LockDelay lockDelay(int milliseconds) => _door.call(2740, (o) => o.i64(milliseconds), (i) => _readLockDelay(i));
+LockDelay lockDelay(int milliseconds) => _door.call(2923, (o) => o.i64(milliseconds), (i) => _readLockDelay(i));
 
 /// The next pad action after submitting a PIN. The old PIN is checked by the lock.
-String lockPinAction({required String mode, required bool known, bool? checked, bool? same}) => _door.call(2741, (o) {
+String lockPinAction({required String mode, required bool known, bool? checked, bool? same}) => _door.call(2924, (o) {
       o.text(mode);
       o.flag(known);
       o.maybe(checked, (v) => o.flag(v));
@@ -30120,7 +32015,7 @@ String lockPinAction({required String mode, required bool known, bool? checked, 
 
 /// When replacing keys a declined biometric prompt cancels this try. On
 /// a phone signing in another device it falls back to the PIN or password.
-String lockPrompt({required bool replacing, required bool hasPin, required bool biometric, required bool available, bool? answer, required bool noPassword}) => _door.call(2742, (o) {
+String lockPrompt({required bool replacing, required bool hasPin, required bool biometric, required bool available, bool? answer, required bool noPassword}) => _door.call(2925, (o) {
       o.flag(replacing);
       o.flag(hasPin);
       o.flag(biometric);
@@ -30130,14 +32025,14 @@ String lockPrompt({required bool replacing, required bool hasPin, required bool 
     }, (i) => i.text());
 
 /// Creating a PIN leaves the vault closed. Ask for proof on the next try.
-String vaultPrompt({required bool forcePin, required bool canBiometric, required bool hasPin}) => _door.call(2743, (o) {
+String vaultPrompt({required bool forcePin, required bool canBiometric, required bool hasPin}) => _door.call(2926, (o) {
       o.flag(forcePin);
       o.flag(canBiometric);
       o.flag(hasPin);
     }, (i) => i.text());
 
 /// Rechecked both before and after waiting for the window or the device store.
-bool vaultCurrent({required bool mounted, required bool sameTry, required bool grant, required bool sameAccount, required bool locked, required bool plugin}) => _door.call(2744, (o) {
+bool vaultCurrent({required bool mounted, required bool sameTry, required bool grant, required bool sameAccount, required bool locked, required bool plugin}) => _door.call(2927, (o) {
       o.flag(mounted);
       o.flag(sameTry);
       o.flag(grant);
@@ -30146,13 +32041,13 @@ bool vaultCurrent({required bool mounted, required bool sameTry, required bool g
       o.flag(plugin);
     }, (i) => i.flag());
 
-bool vaultRecent(int now, int last) => _door.call(2745, (o) {
+bool vaultRecent(int now, int last) => _door.call(2928, (o) {
       o.i64(now);
       o.i64(last);
     }, (i) => i.flag());
 
 /// The periodic check seals first. Reading again must never consume a one-time grant.
-String vaultTick({required int now, required int last, required bool active, required bool card, required bool verified, int? expires, required bool once, required int elapsed, required bool reading}) => _door.call(2746, (o) {
+String vaultTick({required int now, required int last, required bool active, required bool card, required bool verified, int? expires, required bool once, required int elapsed, required bool reading}) => _door.call(2929, (o) {
       o.i64(now);
       o.i64(last);
       o.flag(active);
@@ -30165,20 +32060,20 @@ String vaultTick({required int now, required int last, required bool active, req
     }, (i) => i.text());
 
 /// Reveal applies to one item and one value. Compare values in place to avoid copying a secret to the page model.
-VaultSelection vaultSelection({required List<String> items, String? previous, required bool sameValue, required bool shown}) => _door.call(2747, (o) {
+VaultSelection vaultSelection({required List<String> items, String? previous, required bool sameValue, required bool shown}) => _door.call(2930, (o) {
       o.list(items, (v) => o.text(v));
       o.maybe(previous, (v) => o.text(v));
       o.flag(sameValue);
       o.flag(shown);
     }, (i) => _readVaultSelection(i));
 
-String vaultBack({required String page, required int items, required bool selected}) => _door.call(2748, (o) {
+String vaultBack({required String page, required int items, required bool selected}) => _door.call(2931, (o) {
       o.text(page);
       o.u32(items);
       o.flag(selected);
     }, (i) => i.text());
 
-VaultSave? vaultSavePage({required String title, required bool hasValue, required String id, String? folder, String? oldFolder, required List<String> targets, required bool chat}) => _door.call(2749, (o) {
+VaultSave? vaultSavePage({required String title, required bool hasValue, required String id, String? folder, String? oldFolder, required List<String> targets, required bool chat}) => _door.call(2932, (o) {
       o.text(title);
       o.flag(hasValue);
       o.text(id);
@@ -30189,40 +32084,40 @@ VaultSave? vaultSavePage({required String title, required bool hasValue, require
     }, (i) => i.maybe(() => _readVaultSave(i)));
 
 /// Check again before sending a card and undo a grant when the send failed.
-String vaultCardAction({required bool verified, bool? sent, required bool closed}) => _door.call(2750, (o) {
+String vaultCardAction({required bool verified, bool? sent, required bool closed}) => _door.call(2933, (o) {
       o.flag(verified);
       o.maybe(sent, (v) => o.flag(v));
       o.flag(closed);
     }, (i) => i.text());
 
 /// How this file is shown, and the type to give it when sent.
-FileType fileType({required String name, required String mime, required bool heic}) => _door.call(2751, (o) {
+FileType fileType({required String name, required String mime, required bool heic}) => _door.call(2934, (o) {
       o.text(name);
       o.text(mime);
       o.flag(heic);
     }, (i) => _readFileType(i));
 
 /// An ending the system treats as a program.
-String? programEnding(String name) => _door.call(2752, (o) => o.text(name), (i) => i.maybe(() => i.text()));
+String? programEnding(String name) => _door.call(2935, (o) => o.text(name), (i) => i.maybe(() => i.text()));
 
 /// The ending it may be kept under.
-String keptEnding(String name) => _door.call(2753, (o) => o.text(name), (i) => i.text());
+String keptEnding(String name) => _door.call(2936, (o) => o.text(name), (i) => i.text());
 
 /// Whether the system knows the kind by the name alone.
-bool knownEnding(String name) => _door.call(2754, (o) => o.text(name), (i) => i.flag());
+bool knownEnding(String name) => _door.call(2937, (o) => o.text(name), (i) => i.flag());
 
 /// Whether opening these bytes would start a program.
-bool startsAsProgram(Uint8List head, bool known) => _door.call(2755, (o) {
+bool startsAsProgram(Uint8List head, bool known) => _door.call(2938, (o) {
       o.bytes(head);
       o.flag(known);
     }, (i) => i.flag());
 
-String dropId() => _door.call(2756, (o) {}, (i) => i.text());
+String dropId() => _door.call(2939, (o) {}, (i) => i.text());
 
-bool dropValidId(String id) => _door.call(2757, (o) => o.text(id), (i) => i.flag());
+bool dropValidId(String id) => _door.call(2940, (o) => o.text(id), (i) => i.flag());
 
 /// Return the feature to which the host can present a verified device.
-bool? dropIncoming({required String kind, required bool sealed, required bool key, required int checking, required String device}) => _door.call(2758, (o) {
+bool? dropIncoming({required String kind, required bool sealed, required bool key, required int checking, required String device}) => _door.call(2941, (o) {
       o.text(kind);
       o.flag(sealed);
       o.flag(key);
@@ -30232,25 +32127,25 @@ bool? dropIncoming({required String kind, required bool sealed, required bool ke
 
 /// Pick the callback before taking an asynchronous turn. A later grant
 /// cannot authorize an older packet.
-String? dropSlot(String peer, String packet) => _door.call(2759, (o) {
+String? dropSlot(String peer, String packet) => _door.call(2942, (o) {
       o.text(peer);
       o.text(packet);
     }, (i) => i.maybe(() => i.text()));
 
 /// What may be offered through Drop or Share Location.
-bool dropFits(String body, bool location) => _door.call(2760, (o) {
+bool dropFits(String body, bool location) => _door.call(2943, (o) {
       o.text(body);
       o.flag(location);
     }, (i) => i.flag());
 
 /// The seed an account's devices share for their files.
-String ownFilesSeed(Uint8List shared) => _door.call(2761, (o) => o.bytes(shared), (i) => i.text());
+String ownFilesSeed(Uint8List shared) => _door.call(2944, (o) => o.bytes(shared), (i) => i.text());
 
 /// The signer used by all devices for their own files.
-Uint8List? ownFilesKey(String seed) => _door.call(2762, (o) => o.text(seed), (i) => i.maybe(() => i.bytes()));
+Uint8List? ownFilesKey(String seed) => _door.call(2945, (o) => o.text(seed), (i) => i.maybe(() => i.bytes()));
 
 /// Explain a folder move from the rows already on screen.
-FileDenial? folderDenial({required List<String> folders, required List<FileAuthor> files, String? id, String? roster, required String me, required String from, String? to}) => _door.call(2771, (o) {
+FileDenial? folderDenial({required List<String> folders, required List<FileAuthor> files, String? id, String? roster, required String me, required String from, String? to}) => _door.call(2954, (o) {
       o.list(folders, (v) => o.text(v));
       o.list(files, (v) => _putFileAuthor(o, v));
       o.maybe(id, (v) => o.text(v));
@@ -30261,48 +32156,48 @@ FileDenial? folderDenial({required List<String> folders, required List<FileAutho
     }, (i) => i.maybe(() => FileDenial.values[i.u8()]));
 
 /// The same requests for a single operation as for a transfer or a reading.
-FileRequest filesEnsure({required String owner, String? roster, String? circle}) => _door.call(2772, (o) {
+FileRequest filesEnsure({required String owner, String? roster, String? circle}) => _door.call(2955, (o) {
       o.text(owner);
       o.maybe(roster, (v) => o.text(v));
       o.maybe(circle, (v) => o.text(v));
     }, (i) => _readFileRequest(i));
 
-FileRequest filesInfo() => _door.call(2773, (o) {}, (i) => _readFileRequest(i));
+FileRequest filesInfo() => _door.call(2956, (o) {}, (i) => _readFileRequest(i));
 
-FileRequest filesLog(int after) => _door.call(2774, (o) => o.i64(after), (i) => _readFileRequest(i));
+FileRequest filesLog(int after) => _door.call(2957, (o) => o.i64(after), (i) => _readFileRequest(i));
 
-FileRequest filesAppend(Uint8List sealed, int? after) => _door.call(2775, (o) {
+FileRequest filesAppend(Uint8List sealed, int? after) => _door.call(2958, (o) {
       o.bytes(sealed);
       o.maybe(after, (v) => o.i64(v));
     }, (i) => _readFileRequest(i));
 
-FileRequest filesReserve(int size) => _door.call(2776, (o) => o.i64(size), (i) => _readFileRequest(i));
+FileRequest filesReserve(int size) => _door.call(2959, (o) => o.i64(size), (i) => _readFileRequest(i));
 
-FileRequest filesState(String blob) => _door.call(2777, (o) => o.text(blob), (i) => _readFileRequest(i));
+FileRequest filesState(String blob) => _door.call(2960, (o) => o.text(blob), (i) => _readFileRequest(i));
 
-FileRequest filesPiece({required String blob, required int offset, required int length}) => _door.call(2778, (o) {
+FileRequest filesPiece({required String blob, required int offset, required int length}) => _door.call(2961, (o) {
       o.text(blob);
       o.i64(offset);
       o.i64(length);
     }, (i) => _readFileRequest(i));
 
-FileRequest filesFinish(String blob) => _door.call(2779, (o) => o.text(blob), (i) => _readFileRequest(i));
+FileRequest filesFinish(String blob) => _door.call(2962, (o) => o.text(blob), (i) => _readFileRequest(i));
 
-FileRequest filesRemove(String blob, String? roster) => _door.call(2780, (o) {
+FileRequest filesRemove(String blob, String? roster) => _door.call(2963, (o) {
       o.text(blob);
       o.maybe(roster, (v) => o.text(v));
     }, (i) => _readFileRequest(i));
 
-FileRange filesRange({required String blob, required int start, int? end}) => _door.call(2781, (o) {
+FileRange filesRange({required String blob, required int start, int? end}) => _door.call(2964, (o) {
       o.text(blob);
       o.i64(start);
       o.maybe(end, (v) => o.i64(v));
     }, (i) => _readFileRange(i));
 
-int fileTailFrom() => _door.call(2782, (o) {}, (i) => i.i64());
+int fileTailFrom() => _door.call(2965, (o) {}, (i) => i.i64());
 
 /// Read the two files together before there is a signer or a connection.
-FileRead? filesLoad({required String whole, String? tail, required String room, required String owner, String? id, String? roster}) => _door.call(2783, (o) {
+FileRead? filesLoad({required String whole, String? tail, required String room, required String owner, String? id, String? roster}) => _door.call(2966, (o) {
       o.text(whole);
       o.maybe(tail, (v) => o.text(v));
       o.text(room);
@@ -30312,7 +32207,7 @@ FileRead? filesLoad({required String whole, String? tail, required String room, 
     }, (i) => i.maybe(() => _readFileRead(i)));
 
 /// Show the same entries under a changed roster, including when offline.
-FileChanges? filesReplay({required List<String> entries, required String owner, String? id, String? roster, int? strict}) => _door.call(2784, (o) {
+FileChanges? filesReplay({required List<String> entries, required String owner, String? id, String? roster, int? strict}) => _door.call(2967, (o) {
       o.list(entries, (v) => o.text(v));
       o.text(owner);
       o.maybe(id, (v) => o.text(v));
@@ -30321,24 +32216,24 @@ FileChanges? filesReplay({required List<String> entries, required String owner, 
     }, (i) => i.maybe(() => _readFileChanges(i)));
 
 /// Replace the whole after a failed append, including any lines still on their way.
-String? filesRepair(String held, int mark) => _door.call(2785, (o) {
+String? filesRepair(String held, int mark) => _door.call(2968, (o) {
       o.text(held);
       o.i64(mark);
     }, (i) => i.maybe(() => i.text()));
 
 /// Check the device's roster or a roster that came in the log against the room owner.
-bool filesTrusted(String roster, String owner) => _door.call(2786, (o) {
+bool filesTrusted(String roster, String owner) => _door.call(2969, (o) {
       o.text(roster);
       o.text(owner);
     }, (i) => i.flag());
 
-bool filesFollows({required String roster, String? last, String? held}) => _door.call(2787, (o) {
+bool filesFollows({required String roster, String? last, String? held}) => _door.call(2970, (o) {
       o.text(roster);
       o.maybe(last, (v) => o.text(v));
       o.maybe(held, (v) => o.text(v));
     }, (i) => i.flag());
 
-bool filesPermits({String? roster, String? id, required String by, String? adder}) => _door.call(2788, (o) {
+bool filesPermits({String? roster, String? id, required String by, String? adder}) => _door.call(2971, (o) {
       o.maybe(roster, (v) => o.text(v));
       o.maybe(id, (v) => o.text(v));
       o.text(by);
@@ -30346,7 +32241,7 @@ bool filesPermits({String? roster, String? id, required String by, String? adder
     }, (i) => i.flag());
 
 /// Words for the holder of the device key.
-FileOpWords fileOpWords({required String entry, required String room, required int after, required String hash, required int revision, required Uint8List key}) => _door.call(2789, (o) {
+FileOpWords fileOpWords({required String entry, required String room, required int after, required String hash, required int revision, required Uint8List key}) => _door.call(2972, (o) {
       o.text(entry);
       o.text(room);
       o.i64(after);
@@ -30355,50 +32250,50 @@ FileOpWords fileOpWords({required String entry, required String room, required i
       o.bytes(key);
     }, (i) => _readFileOpWords(i));
 
-FileBelief fileBelief(String room, FileOpCheck entry) => _door.call(2790, (o) {
+FileBelief fileBelief(String room, FileOpCheck entry) => _door.call(2973, (o) {
       o.text(room);
       _putFileOpCheck(o, entry);
     }, (i) => _readFileBelief(i));
 
-String fileCleanName(String name) => _door.call(2791, (o) => o.text(name), (i) => i.text());
+String fileCleanName(String name) => _door.call(2974, (o) => o.text(name), (i) => i.text());
 
-String? fileCleanFolder(String path) => _door.call(2792, (o) => o.text(path), (i) => i.maybe(() => i.text()));
+String? fileCleanFolder(String path) => _door.call(2975, (o) => o.text(path), (i) => i.maybe(() => i.text()));
 
-Future<List<FileBelief>> fileBeliefs(String room, List<FileOpCheck> entries) => _door.ask(2793, (o) {
+Future<List<FileBelief>> fileBeliefs(String room, List<FileOpCheck> entries) => _door.ask(2976, (o) {
       o.text(room);
       o.list(entries, (v) => _putFileOpCheck(o, v));
     }, (i) => i.list(() => _readFileBelief(i)));
 
 /// Read a description using the same limits as a sealed log entry.
-FileDescriptor? filesReadDescriptor(String text, int at) => _door.call(2803, (o) {
+FileDescriptor? filesReadDescriptor(String text, int at) => _door.call(2986, (o) {
       o.text(text);
       o.i64(at);
     }, (i) => i.maybe(() => _readFileDescriptor(i)));
 
 /// Older signed chat attachments place the sender and time before the
 /// folder, thumbnail and dimensions. Preserve that exact order.
-String filesWriteDescriptor(FileDescriptor file) => _door.call(2804, (o) => _putFileDescriptor(o, file), (i) => i.text());
+String filesWriteDescriptor(FileDescriptor file) => _door.call(2987, (o) => _putFileDescriptor(o, file), (i) => i.text());
 
-List<int> filesOrder(List<FileSortKey> files, String sort) => _door.call(2805, (o) {
+List<int> filesOrder(List<FileSortKey> files, String sort) => _door.call(2988, (o) {
       o.list(files, (v) => _putFileSortKey(o, v));
       o.text(sort);
     }, (i) => i.u32s());
 
-List<String> filesSubfolders(List<String> folders, String? parent) => _door.call(2806, (o) {
+List<String> filesSubfolders(List<String> folders, String? parent) => _door.call(2989, (o) {
       o.list(folders, (v) => o.text(v));
       o.maybe(parent, (v) => o.text(v));
     }, (i) => i.list(() => i.text()));
 
-FileTotals filesTotals(List<FileMeasure> files, List<String> folders) => _door.call(2807, (o) {
+FileTotals filesTotals(List<FileMeasure> files, List<String> folders) => _door.call(2990, (o) {
       o.list(files, (v) => _putFileMeasure(o, v));
       o.list(folders, (v) => o.text(v));
     }, (i) => _readFileTotals(i));
 
-int? filesRetryAfter(String? header) => _door.call(2808, (o) => o.maybe(header, (v) => o.text(v)), (i) => i.maybe(() => i.i64()));
+int? filesRetryAfter(String? header) => _door.call(2991, (o) => o.maybe(header, (v) => o.text(v)), (i) => i.maybe(() => i.i64()));
 
-int filesHeaderExtra(int bytes) => _door.call(2809, (o) => o.i64(bytes), (i) => i.i64());
+int filesHeaderExtra(int bytes) => _door.call(2992, (o) => o.i64(bytes), (i) => i.i64());
 
-List<FileHeader> filesHttpHeaders({required String token, required Uint8List key, required int time, Uint8List? signature, String? sha, required int length}) => _door.call(2810, (o) {
+List<FileHeader> filesHttpHeaders({required String token, required Uint8List key, required int time, Uint8List? signature, String? sha, required int length}) => _door.call(2993, (o) {
       o.text(token);
       o.bytes(key);
       o.i64(time);
@@ -30408,72 +32303,72 @@ List<FileHeader> filesHttpHeaders({required String token, required Uint8List key
     }, (i) => i.list(() => _readFileHeader(i)));
 
 /// Read the same on-disk metadata that the signed log keeps.
-RelayFiles filesReadInfo(String text) => _door.call(2811, (o) => o.text(text), (i) => _readRelayFiles(i));
+RelayFiles filesReadInfo(String text) => _door.call(2994, (o) => o.text(text), (i) => _readRelayFiles(i));
 
-String filesWriteInfo(RelayFiles info) => _door.call(2812, (o) => _putRelayFiles(o, info), (i) => i.text());
+String filesWriteInfo(RelayFiles info) => _door.call(2995, (o) => _putRelayFiles(o, info), (i) => i.text());
 
 /// A direct request exposes the relay's original status, counters and
 /// error words. The transport reports the pause with that same response.
-FileRelayReply filesRelayReply(FileAnswer answer, FileReplyKind kind) => _door.call(2813, (o) {
+FileRelayReply filesRelayReply(FileAnswer answer, FileReplyKind kind) => _door.call(2996, (o) {
       _putFileAnswer(o, answer);
       o.u8(kind.index);
     }, (i) => _readFileRelayReply(i));
 
 /// A relay that ignored Range sends the entire file. Skip the unwanted
 /// prefix just once, even when it spans several network packets.
-int? filesReadStart(int status, int whole) => _door.call(2814, (o) {
+int? filesReadStart(int status, int whole) => _door.call(2997, (o) {
       o.i64(status);
       o.i64(whole);
     }, (i) => i.maybe(() => i.i64()));
 
-FileRelaySlice filesReadSlice({required int skip, int? left, required int length}) => _door.call(2815, (o) {
+FileRelaySlice filesReadSlice({required int skip, int? left, required int length}) => _door.call(2998, (o) {
       o.i64(skip);
       o.maybe(left, (v) => o.i64(v));
       o.i64(length);
     }, (i) => _readFileRelaySlice(i));
 
-Uint8List? filesPing(int seq, bool own) => _door.call(2816, (o) {
+Uint8List? filesPing(int seq, bool own) => _door.call(2999, (o) {
       o.i64(seq);
       o.flag(own);
     }, (i) => i.maybe(() => i.bytes()));
 
-FilePing? filesHeard(Uint8List clear) => _door.call(2817, (o) => o.bytes(clear), (i) => i.maybe(() => _readFilePing(i)));
+FilePing? filesHeard(Uint8List clear) => _door.call(3000, (o) => o.bytes(clear), (i) => i.maybe(() => _readFilePing(i)));
 
-bool filesRefresh({required bool waiting, required bool offline, required int elapsed}) => _door.call(2818, (o) {
+bool filesRefresh({required bool waiting, required bool offline, required int elapsed}) => _door.call(3001, (o) {
       o.flag(waiting);
       o.flag(offline);
       o.i64(elapsed);
     }, (i) => i.flag());
 
-String filesCachedName(String name) => _door.call(2819, (o) => o.text(name), (i) => i.text());
+String filesCachedName(String name) => _door.call(3002, (o) => o.text(name), (i) => i.text());
 
-FileRetention filesRetain(bool owned, int size) => _door.call(2820, (o) {
+FileRetention filesRetain(bool owned, int size) => _door.call(3003, (o) {
       o.flag(owned);
       o.i64(size);
     }, (i) => FileRetention.values[i.u8()]);
 
-FileUploadName filesUploadName({required String path, required bool windows, required bool browser, String? folder}) => _door.call(2821, (o) {
+FileUploadName filesUploadName({required String path, required bool windows, required bool browser, String? folder}) => _door.call(3004, (o) {
       o.text(path);
       o.flag(windows);
       o.flag(browser);
       o.maybe(folder, (v) => o.text(v));
     }, (i) => _readFileUploadName(i));
 
-List<int> filesOtherParts(List<String> parts, List<String> going) => _door.call(2822, (o) {
+List<int> filesOtherParts(List<String> parts, List<String> going) => _door.call(3005, (o) {
       o.list(parts, (v) => o.text(v));
       o.list(going, (v) => o.text(v));
     }, (i) => i.u32s());
 
 /// Which text renderer to use, in the order Markdown, plain, source.
 /// Contact and calendar attachments keep their structured actions.
-int? filesTextKind(String name, String mime) => _door.call(2825, (o) {
+int? filesTextKind(String name, String mime) => _door.call(3008, (o) {
       o.text(name);
       o.text(mime);
     }, (i) => i.maybe(() => i.u32()));
 
-FileTextLimits filesTextLimits() => _door.call(2826, (o) {}, (i) => _readFileTextLimits(i));
+FileTextLimits filesTextLimits() => _door.call(3009, (o) {}, (i) => _readFileTextLimits(i));
 
-bool filesTextAuto({required bool local, required bool onDevice, required int size}) => _door.call(2827, (o) {
+bool filesTextAuto({required bool local, required bool onDevice, required int size}) => _door.call(3010, (o) {
       o.flag(local);
       o.flag(onDevice);
       o.i64(size);
@@ -30481,24 +32376,24 @@ bool filesTextAuto({required bool local, required bool onDevice, required int si
 
 /// Read one extra byte so a page never cuts through a UTF-8 character.
 /// Prefer a paragraph or line break in the latter half of the page.
-FileTextPage? filesTextPage({required Uint8List bytes, required int start, required int limit, required bool preview}) => _door.call(2828, (o) {
+FileTextPage? filesTextPage({required Uint8List bytes, required int start, required int limit, required bool preview}) => _door.call(3011, (o) {
       o.bytes(bytes);
       o.i64(start);
       o.u32(limit);
       o.flag(preview);
     }, (i) => i.maybe(() => _readFileTextPage(i)));
 
-String? filesSticker(String name) => _door.call(2829, (o) => o.text(name), (i) => i.maybe(() => i.text()));
+String? filesSticker(String name) => _door.call(3012, (o) => o.text(name), (i) => i.maybe(() => i.text()));
 
 /// What the browser can read whole into the tab for a preview.
-bool filesPreview({required String name, required String mime, required int size}) => _door.call(2830, (o) {
+bool filesPreview({required String name, required String mime, required int size}) => _door.call(3013, (o) {
       o.text(name);
       o.text(mime);
       o.i64(size);
     }, (i) => i.flag());
 
 /// What must stay in the app instead of being handed to a system opener.
-bool filesRuns({required String path, String? name, String? real, required Uint8List head}) => _door.call(2831, (o) {
+bool filesRuns({required String path, String? name, String? real, required Uint8List head}) => _door.call(3014, (o) {
       o.text(path);
       o.maybe(name, (v) => o.text(v));
       o.maybe(real, (v) => o.text(v));
@@ -30506,17 +32401,17 @@ bool filesRuns({required String path, String? name, String? real, required Uint8
     }, (i) => i.flag());
 
 /// The files that can be drawn before their download mark has been written.
-bool filesDrawn(String path) => _door.call(2832, (o) => o.text(path), (i) => i.flag());
+bool filesDrawn(String path) => _door.call(3015, (o) => o.text(path), (i) => i.flag());
 
 /// Follow the open folder when an ancestor moves.
-String? filesFollow({String? here, required String from, String? to}) => _door.call(2833, (o) {
+String? filesFollow({String? here, required String from, String? to}) => _door.call(3016, (o) {
       o.maybe(here, (v) => o.text(v));
       o.text(from);
       o.maybe(to, (v) => o.text(v));
     }, (i) => i.maybe(() => i.text()));
 
 /// One attachment plan before the first local copy or upload.
-FilesPicks filesPicks({required List<String> paths, required List<int> sizes, required bool windows, required bool assistant, required bool drop}) => _door.call(2834, (o) {
+FilesPicks filesPicks({required List<String> paths, required List<int> sizes, required bool windows, required bool assistant, required bool drop}) => _door.call(3017, (o) {
       o.list(paths, (v) => o.text(v));
       o.i64s(sizes);
       o.flag(windows);
@@ -30525,7 +32420,7 @@ FilesPicks filesPicks({required List<String> paths, required List<int> sizes, re
     }, (i) => _readFilesPicks(i));
 
 /// Recheck the account and destination after a picker or a transfer returns.
-bool filesSameTarget({String? sender, String? recipient, String? nowSender, String? nowRecipient}) => _door.call(2835, (o) {
+bool filesSameTarget({String? sender, String? recipient, String? nowSender, String? nowRecipient}) => _door.call(3018, (o) {
       o.maybe(sender, (v) => o.text(v));
       o.maybe(recipient, (v) => o.text(v));
       o.maybe(nowSender, (v) => o.text(v));
@@ -30533,7 +32428,7 @@ bool filesSameTarget({String? sender, String? recipient, String? nowSender, Stri
     }, (i) => i.flag());
 
 /// A selected folder after the device has resolved links and dots.
-String? filesFolderProblem({required String path, String? home, required List<String> own, required List<String> others, required bool folds}) => _door.call(2836, (o) {
+String? filesFolderProblem({required String path, String? home, required List<String> own, required List<String> others, required bool folds}) => _door.call(3019, (o) {
       o.text(path);
       o.maybe(home, (v) => o.text(v));
       o.list(own, (v) => o.text(v));
@@ -30542,7 +32437,7 @@ String? filesFolderProblem({required String path, String? home, required List<St
     }, (i) => i.maybe(() => i.text()));
 
 /// Whether an entry counts when walking a folder. None means to include it.
-String? filesWalk({required String name, required int deep, required bool link, int? modified, required int latest}) => _door.call(2837, (o) {
+String? filesWalk({required String name, required int deep, required bool link, int? modified, required int latest}) => _door.call(3020, (o) {
       o.text(name);
       o.u32(deep);
       o.flag(link);
@@ -30552,34 +32447,34 @@ String? filesWalk({required String name, required int deep, required bool link, 
 
 /// Use the packet reader for the panel too, including the precision
 /// allowed on a shared area and the rejection of extra fields.
-DropPoint? dropReadPoint(String text) => _door.call(2838, (o) => o.text(text), (i) => i.maybe(() => _readDropPoint(i)));
+DropPoint? dropReadPoint(String text) => _door.call(3021, (o) => o.text(text), (i) => i.maybe(() => _readDropPoint(i)));
 
-DropPoint? dropPoint({required double lat, required double lon, required bool area}) => _door.call(2839, (o) {
+DropPoint? dropPoint({required double lat, required double lon, required bool area}) => _door.call(3022, (o) {
       o.f64(lat);
       o.f64(lon);
       o.flag(area);
     }, (i) => i.maybe(() => _readDropPoint(i)));
 
-DropPoint? dropEntered(String text) => _door.call(2840, (o) => o.text(text), (i) => i.maybe(() => _readDropPoint(i)));
+DropPoint? dropEntered(String text) => _door.call(3023, (o) => o.text(text), (i) => i.maybe(() => _readDropPoint(i)));
 
-int dropLifetime(bool clipboard) => _door.call(2841, (o) => o.flag(clipboard), (i) => i.i64());
+int dropLifetime(bool clipboard) => _door.call(3024, (o) => o.flag(clipboard), (i) => i.i64());
 
 /// A place the recipient can read. An area is rounded before a packet can be made.
-String? dropPlace({required double lat, required double lon, required bool area}) => _door.call(2842, (o) {
+String? dropPlace({required double lat, required double lon, required bool area}) => _door.call(3025, (o) {
       o.f64(lat);
       o.f64(lon);
       o.flag(area);
     }, (i) => i.maybe(() => i.text()));
 
 /// The map can fetch only tiles at this address, with a fresh permission.
-String? dropTile({required String url, required String method, required bool allowed}) => _door.call(2843, (o) {
+String? dropTile({required String url, required String method, required bool allowed}) => _door.call(3026, (o) {
       o.text(url);
       o.text(method);
       o.flag(allowed);
     }, (i) => i.maybe(() => i.text()));
 
 /// A map tile stays a week. Old tiles are looked for twice a day.
-StreetTile dropTileDue({required int now, int? modified, int? lastSweep}) => _door.call(2844, (o) {
+StreetTile dropTileDue({required int now, int? modified, int? lastSweep}) => _door.call(3027, (o) {
       o.i64(now);
       o.maybe(modified, (v) => o.i64(v));
       o.maybe(lastSweep, (v) => o.i64(v));
@@ -30587,14 +32482,14 @@ StreetTile dropTileDue({required int now, int? modified, int? lastSweep}) => _do
 
 /// None refuses a response. Otherwise the bytes may be displayed, and
 /// may be cached only if the server permits it.
-bool? dropTileResponse({required int status, String? mime, String? cache}) => _door.call(2845, (o) {
+bool? dropTileResponse({required int status, String? mime, String? cache}) => _door.call(3028, (o) {
       o.i64(status);
       o.maybe(mime, (v) => o.text(v));
       o.maybe(cache, (v) => o.text(v));
     }, (i) => i.maybe(() => i.flag()));
 
 /// Both ends check again when a device call comes back.
-bool dropAllowed({required bool own, required bool location, required bool signedIn, required bool verified, required bool hasKey}) => _door.call(2846, (o) {
+bool dropAllowed({required bool own, required bool location, required bool signedIn, required bool verified, required bool hasKey}) => _door.call(3029, (o) {
       o.flag(own);
       o.flag(location);
       o.flag(signedIn);
@@ -30603,19 +32498,19 @@ bool dropAllowed({required bool own, required bool location, required bool signe
     }, (i) => i.flag());
 
 /// Friends by name, or spaces in circle order. Equal names remain in their original order.
-List<String> filesTargets(List<FilesDestination> targets, bool friends) => _door.call(2847, (o) {
+List<String> filesTargets(List<FilesDestination> targets, bool friends) => _door.call(3030, (o) {
       o.list(targets, (v) => _putFilesDestination(o, v));
       o.flag(friends);
     }, (i) => i.list(() => i.text()));
 
 /// A folder before a connection is available. Apply the same roster and strict boundary as live files.
-Future<FilesPage?> filesOfflinePage(FilesHeld held, FilesLook look) => _door.ask(2848, (o) {
+Future<FilesPage?> filesOfflinePage(FilesHeld held, FilesLook look) => _door.ask(3031, (o) {
       _putFilesHeld(o, held);
       _putFilesLook(o, look);
     }, (i) => i.maybe(() => _readFilesPage(i)));
 
 /// The same choices for the log kept on disk.
-Future<FilesMenu?> filesOfflineMenu({required FilesHeld held, required String target, required bool isFolder, required FilesDevice device}) => _door.ask(2849, (o) {
+Future<FilesMenu?> filesOfflineMenu({required FilesHeld held, required String target, required bool isFolder, required FilesDevice device}) => _door.ask(3032, (o) {
       _putFilesHeld(o, held);
       o.text(target);
       o.flag(isFolder);
@@ -30623,25 +32518,25 @@ Future<FilesMenu?> filesOfflineMenu({required FilesHeld held, required String ta
     }, (i) => i.maybe(() => _readFilesMenu(i)));
 
 /// The paths eligible for inspection, once per entry. Inspect both stream siblings together.
-List<String> filesCacheNames(List<String> names, bool streamsOnly) => _door.call(2865, (o) {
+List<String> filesCacheNames(List<String> names, bool streamsOnly) => _door.call(3048, (o) {
       o.list(names, (v) => o.text(v));
       o.flag(streamsOnly);
     }, (i) => i.list(() => i.text()));
 
 /// A broken policy must be reported, never replaced with a smaller one.
-FilesLimits? filesCacheRead(String text) => _door.call(2866, (o) => o.text(text), (i) => i.maybe(() => _readFilesLimits(i)));
+FilesLimits? filesCacheRead(String text) => _door.call(3049, (o) => o.text(text), (i) => i.maybe(() => _readFilesLimits(i)));
 
 /// Encode the two choices in the order kept since version one.
-String? filesCacheWrite(FilesLimits limits) => _door.call(2867, (o) => _putFilesLimits(o, limits), (i) => i.maybe(() => i.text()));
+String? filesCacheWrite(FilesLimits limits) => _door.call(3050, (o) => _putFilesLimits(o, limits), (i) => i.maybe(() => i.text()));
 
 /// Tightening either bound calls for a sweep immediately after the new policy is durable.
-bool filesCacheTighter(FilesLimits current, FilesLimits next) => _door.call(2868, (o) {
+bool filesCacheTighter(FilesLimits current, FilesLimits next) => _door.call(3051, (o) {
       _putFilesLimits(o, current);
       _putFilesLimits(o, next);
     }, (i) => i.flag());
 
 /// A candidate's turn. The host passes live byte counts, including failed removals and replacements.
-bool filesCacheRemove({required bool stream, required int parts, required int modified, bool? clear, int? cutoff, int? limit, required int total}) => _door.call(2869, (o) {
+bool filesCacheRemove({required bool stream, required int parts, required int modified, bool? clear, int? cutoff, int? limit, required int total}) => _door.call(3052, (o) {
       o.flag(stream);
       o.u32(parts);
       o.i64(modified);
@@ -30652,47 +32547,47 @@ bool filesCacheRemove({required bool stream, required int parts, required int mo
     }, (i) => i.flag());
 
 /// Indices in deletion order. A stream's modified time is the later of its parts' times.
-Future<List<int>> filesCacheOrder(List<FilesCacheEntry> entries, bool? clear) => _door.ask(2870, (o) {
+Future<List<int>> filesCacheOrder(List<FilesCacheEntry> entries, bool? clear) => _door.ask(3053, (o) {
       o.list(entries, (v) => _putFilesCacheEntry(o, v));
       o.maybe(clear, (v) => o.flag(v));
     }, (i) => i.u32s());
 
 /// A circle or a group can never sign with a personal drive's key.
-Uint8List? filesDriveKey(CallChannel channel) => _door.call(2871, (o) => _putCallChannel(o, channel), (i) => i.maybe(() => i.bytes()));
+Uint8List? filesDriveKey(CallChannel channel) => _door.call(3054, (o) => _putCallChannel(o, channel), (i) => i.maybe(() => i.bytes()));
 
 /// A queued upload carries the circle alongside the old channel object.
-String uploadChannel(CallChannel channel) => _door.call(2872, (o) => _putCallChannel(o, channel), (i) => i.text());
+String uploadChannel(CallChannel channel) => _door.call(3055, (o) => _putCallChannel(o, channel), (i) => i.text());
 
 /// The queue restores a Files space even for uploads from another sort of space.
-CallChannel? uploadRoom(String text) => _door.call(2873, (o) => o.text(text), (i) => i.maybe(() => _readCallChannel(i)));
+CallChannel? uploadRoom(String text) => _door.call(3056, (o) => o.text(text), (i) => i.maybe(() => _readCallChannel(i)));
 
 /// Before the queue has been opened, drop personal uploads from every account.
 /// Keep unknown fields and the original order, and skip the write unless the queue changed.
-UploadKept? uploadsWithoutDrives(String text) => _door.call(2874, (o) => o.text(text), (i) => i.maybe(() => _readUploadKept(i)));
+UploadKept? uploadsWithoutDrives(String text) => _door.call(3057, (o) => o.text(text), (i) => i.maybe(() => _readUploadKept(i)));
 
-bool uploadShowProgress(int size, bool browser) => _door.call(2875, (o) {
+bool uploadShowProgress(int size, bool browser) => _door.call(3058, (o) {
       o.i64(size);
       o.flag(browser);
     }, (i) => i.flag());
 
-List<int> uploadSides(int most) => _door.call(2876, (o) => o.u32(most), (i) => i.u32s());
+List<int> uploadSides(int most) => _door.call(3059, (o) => o.u32(most), (i) => i.u32s());
 
-List<UploadRecord> uploadsRead(String text) => _door.call(2877, (o) => o.text(text), (i) => i.list(() => _readUploadRecord(i)));
+List<UploadRecord> uploadsRead(String text) => _door.call(3060, (o) => o.text(text), (i) => i.list(() => _readUploadRecord(i)));
 
 /// Rewrite a queue after signing out before the first upload starts.
-String uploadsKeep(List<UploadRecord> records) => _door.call(2878, (o) => o.list(records, (v) => _putUploadRecord(o, v)), (i) => i.text());
+String uploadsKeep(List<UploadRecord> records) => _door.call(3061, (o) => o.list(records, (v) => _putUploadRecord(o, v)), (i) => i.text());
 
 /// Parallel reads for this device and its connection.
-int fileReaders(bool call, int cores) => _door.call(2891, (o) {
+int fileReaders(bool call, int cores) => _door.call(3074, (o) {
       o.flag(call);
       o.u32(cores);
     }, (i) => i.u32());
 
-FolderDefaults folderDefaults() => _door.call(2899, (o) {}, (i) => _readFolderDefaults(i));
+FolderDefaults folderDefaults() => _door.call(3082, (o) {}, (i) => _readFolderDefaults(i));
 
 /// A burst restarts the timer. During a pass all changes coalesce until its end.
 /// Stopping the watch cancels that follow-up without releasing an active pass.
-FolderTrigger folderTrigger({required FolderWake wake, required FolderEvent event, required bool chosen, required int settle}) => _door.call(2900, (o) {
+FolderTrigger folderTrigger({required FolderWake wake, required FolderEvent event, required bool chosen, required int settle}) => _door.call(3083, (o) {
       o.u8(wake.index);
       o.u8(event.index);
       o.flag(chosen);
@@ -30700,14 +32595,14 @@ FolderTrigger folderTrigger({required FolderWake wake, required FolderEvent even
     }, (i) => _readFolderTrigger(i));
 
 /// A restored upload at the same local path may already be going to this drive.
-int? folderPending({required List<FolderQueued> queue, required String path, required String seed}) => _door.call(2901, (o) {
+int? folderPending({required List<FolderQueued> queue, required String path, required String seed}) => _door.call(3084, (o) {
       o.list(queue, (v) => _putFolderQueued(o, v));
       o.text(path);
       o.text(seed);
     }, (i) => i.maybe(() => i.u32()));
 
 /// A transfer removed from the page will never report another change.
-FolderOutcome folderOutcome({required UploadState state, required bool present, String? error, required String name}) => _door.call(2902, (o) {
+FolderOutcome folderOutcome({required UploadState state, required bool present, String? error, required String name}) => _door.call(3085, (o) {
       o.u8(state.index);
       o.flag(present);
       o.maybe(error, (v) => o.text(v));
@@ -30715,43 +32610,43 @@ FolderOutcome folderOutcome({required UploadState state, required bool present, 
     }, (i) => _readFolderOutcome(i));
 
 /// Local choices are outside the account. Personal files predate spaces.
-String? folderChoiceFile(String? space) => _door.call(2903, (o) => o.maybe(space, (v) => o.text(v)), (i) => i.maybe(() => i.text()));
+String? folderChoiceFile(String? space) => _door.call(3086, (o) => o.maybe(space, (v) => o.text(v)), (i) => i.maybe(() => i.text()));
 
-String? folderChoiceSpace(String name) => _door.call(2904, (o) => o.text(name), (i) => i.maybe(() => i.text()));
+String? folderChoiceSpace(String name) => _door.call(3087, (o) => o.text(name), (i) => i.maybe(() => i.text()));
 
 /// Even a legacy choice with an unknown space id reserves its folder.
-bool folderOtherChoice(String name) => _door.call(2905, (o) => o.text(name), (i) => i.flag());
+bool folderOtherChoice(String name) => _door.call(3088, (o) => o.text(name), (i) => i.flag());
 
-FolderChoice folderChoiceRead(String text) => _door.call(2906, (o) => o.text(text), (i) => _readFolderChoice(i));
+FolderChoice folderChoiceRead(String text) => _door.call(3089, (o) => o.text(text), (i) => _readFolderChoice(i));
 
-String folderChoiceWrite(String? root, String? name) => _door.call(2907, (o) {
+String folderChoiceWrite(String? root, String? name) => _door.call(3090, (o) {
       o.maybe(root, (v) => o.text(v));
       o.maybe(name, (v) => o.text(v));
     }, (i) => i.text());
 
-bool folderTaken({required String path, required List<String> others, required bool folds}) => _door.call(2908, (o) {
+bool folderTaken({required String path, required List<String> others, required bool folds}) => _door.call(3091, (o) {
       o.text(path);
       o.list(others, (v) => o.text(v));
       o.flag(folds);
     }, (i) => i.flag());
 
 /// Canonical paths lose trailing separators except for / and a drive root.
-String folderResolved(String path) => _door.call(2909, (o) => o.text(path), (i) => i.text());
+String folderResolved(String path) => _door.call(3092, (o) => o.text(path), (i) => i.text());
 
 /// The first N files are independent of filesystem enumeration order.
 /// Keep hidden positions so the cap is reported at the same point.
-List<FolderJobFile> folderOrder(List<String> names) => _door.call(2910, (o) => o.list(names, (v) => o.text(v)), (i) => i.list(() => _readFolderJobFile(i)));
+List<FolderJobFile> folderOrder(List<String> names) => _door.call(3093, (o) => o.list(names, (v) => o.text(v)), (i) => i.list(() => _readFolderJobFile(i)));
 
 /// Never probe a drive path that could escape the chosen folder.
-List<String> folderProbe(List<String> paths) => _door.call(2911, (o) => o.list(paths, (v) => o.text(v)), (i) => i.list(() => i.text()));
+List<String> folderProbe(List<String> paths) => _door.call(3094, (o) => o.list(paths, (v) => o.text(v)), (i) => i.list(() => i.text()));
 
-int? folderAvailable(int limit, int used) => _door.call(2912, (o) {
+int? folderAvailable(int limit, int used) => _door.call(3095, (o) {
       o.i64(limit);
       o.i64(used);
     }, (i) => i.maybe(() => i.i64()));
 
 /// Find the most recent matching entry in the list after a transfer.
-int? folderUploaded({required List<FolderUpload> files, required String name, String? folder, String? sha}) => _door.call(2913, (o) {
+int? folderUploaded({required List<FolderUpload> files, required String name, String? folder, String? sha}) => _door.call(3096, (o) {
       o.list(files, (v) => _putFolderUpload(o, v));
       o.text(name);
       o.maybe(folder, (v) => o.text(v));
@@ -30759,19 +32654,19 @@ int? folderUploaded({required List<FolderUpload> files, required String name, St
     }, (i) => i.maybe(() => i.u32()));
 
 /// Inspect the entries a pass would resume with, without starting a pass.
-String folderEntries(String? record, Uint8List? journal) => _door.call(2914, (o) {
+String folderEntries(String? record, Uint8List? journal) => _door.call(3097, (o) {
       o.maybe(record, (v) => o.text(v));
       o.maybe(journal, (v) => o.bytes(v));
     }, (i) => i.text());
 
 /// A folder's kept name is tied to the room and the full local path.
-String folderRecord(String room, String root) => _door.call(2915, (o) {
+String folderRecord(String room, String root) => _door.call(3098, (o) {
       o.text(room);
       o.text(root);
     }, (i) => i.text());
 
 /// The bytes to give the device that signs a file or link request.
-Uint8List fileWords({required String method, required String path, required int time, required String sha}) => _door.call(2921, (o) {
+Uint8List fileWords({required String method, required String path, required int time, required String sha}) => _door.call(3104, (o) {
       o.text(method);
       o.text(path);
       o.i64(time);
@@ -30779,57 +32674,57 @@ Uint8List fileWords({required String method, required String path, required int 
     }, (i) => i.bytes());
 
 /// A link to the viewer. The key never goes to the relay.
-String dealUrl({required String id, required Uint8List key, required String host}) => _door.call(2922, (o) {
+String dealUrl({required String id, required Uint8List key, required String host}) => _door.call(3105, (o) {
       o.text(id);
       o.bytes(key);
       o.text(host);
     }, (i) => i.text());
 
 /// Make the sealed request for a new link, omitting the file descriptions outside it.
-FileRequest? dealMake({required String room, required Uint8List key, required int end, required LinkDetails details}) => _door.call(2923, (o) {
+FileRequest? dealMake({required String room, required Uint8List key, required int end, required LinkDetails details}) => _door.call(3106, (o) {
       o.text(room);
       o.bytes(key);
       o.i64(end);
       _putLinkDetails(o, details);
     }, (i) => i.maybe(() => _readFileRequest(i)));
 
-FileRequest dealList() => _door.call(2924, (o) {}, (i) => _readFileRequest(i));
+FileRequest dealList() => _door.call(3107, (o) {}, (i) => _readFileRequest(i));
 
-FileRequest dealLooks(String id) => _door.call(2925, (o) => o.text(id), (i) => _readFileRequest(i));
+FileRequest dealLooks(String id) => _door.call(3108, (o) => o.text(id), (i) => _readFileRequest(i));
 
-FileRequest dealChange({required String id, bool? on, int? end}) => _door.call(2926, (o) {
+FileRequest dealChange({required String id, bool? on, int? end}) => _door.call(3109, (o) {
       o.text(id);
       o.maybe(on, (v) => o.flag(v));
       o.maybe(end, (v) => o.i64(v));
     }, (i) => _readFileRequest(i));
 
-FileRequest dealRemove(String id) => _door.call(2927, (o) => o.text(id), (i) => _readFileRequest(i));
+FileRequest dealRemove(String id) => _door.call(3110, (o) => o.text(id), (i) => _readFileRequest(i));
 
-LinkVisit? dealVisit(String record, Uint8List key) => _door.call(2928, (o) {
+LinkVisit? dealVisit(String record, Uint8List key) => _door.call(3111, (o) {
       o.text(record);
       o.bytes(key);
     }, (i) => i.maybe(() => _readLinkVisit(i)));
 
 /// Only the descriptions the device has a key for.
-Future<List<SharedLink>> dealLinks(String answer, String keys) => _door.ask(2929, (o) {
+Future<List<SharedLink>> dealLinks(String answer, String keys) => _door.ask(3112, (o) {
       o.text(answer);
       o.text(keys);
     }, (i) => i.list(() => _readSharedLink(i)));
 
-Future<List<LinkVisit>> dealViews(String answer, Uint8List key) => _door.ask(2930, (o) {
+Future<List<LinkVisit>> dealViews(String answer, Uint8List key) => _door.ask(3113, (o) {
       o.text(answer);
       o.bytes(key);
     }, (i) => i.list(() => _readLinkVisit(i)));
 
 /// Whether the wallet signed the words put to it.
-bool packSigned({required String key, required String words, required String signature}) => _door.call(2931, (o) {
+bool packSigned({required String key, required String words, required String signature}) => _door.call(3114, (o) {
       o.text(key);
       o.text(words);
       o.text(signature);
     }, (i) => i.flag());
 
 /// A package and its approval outside the registry.
-bool packApproved({required String approval, required String id, required String version, required String sha256, required List<String> keys, required List<String> retired}) => _door.call(2932, (o) {
+bool packApproved({required String approval, required String id, required String version, required String sha256, required List<String> keys, required List<String> retired}) => _door.call(3115, (o) {
       o.text(approval);
       o.text(id);
       o.text(version);
@@ -30839,29 +32734,29 @@ bool packApproved({required String approval, required String id, required String
     }, (i) => i.flag());
 
 /// An individual withdrawal.
-bool packWithdrawn(String revocation, List<String> keys) => _door.call(2933, (o) {
+bool packWithdrawn(String revocation, List<String> keys) => _door.call(3116, (o) {
       o.text(revocation);
       o.list(keys, (v) => o.text(v));
     }, (i) => i.flag());
 
 /// Who may review packages, as the contract answered.
-List<String>? packTeam(String answer) => _door.call(2934, (o) => o.text(answer), (i) => i.maybe(() => i.list(() => i.text())));
+List<String>? packTeam(String answer) => _door.call(3117, (o) => o.text(answer), (i) => i.maybe(() => i.list(() => i.text())));
 
 /// What a reviewer signs for one visit to the queue.
-String packVisit(String key, int at) => _door.call(2935, (o) {
+String packVisit(String key, int at) => _door.call(3118, (o) {
       o.text(key);
       o.i64(at);
     }, (i) => i.text());
 
 /// What a reviewer signs to approve one package.
-String packApprove({required String id, required String version, required String sha256}) => _door.call(2936, (o) {
+String packApprove({required String id, required String version, required String sha256}) => _door.call(3119, (o) {
       o.text(id);
       o.text(version);
       o.text(sha256);
     }, (i) => i.text());
 
 /// What a reviewer signs to withdraw one package.
-String packRevoke({required String id, required String sha256, required int at, required String why}) => _door.call(2937, (o) {
+String packRevoke({required String id, required String sha256, required int at, required String why}) => _door.call(3120, (o) {
       o.text(id);
       o.text(sha256);
       o.i64(at);
@@ -30869,23 +32764,23 @@ String packRevoke({required String id, required String sha256, required int at, 
     }, (i) => i.text());
 
 /// A development copy's id, even where its rules have errors.
-String? packId(Uint8List bytes) => _door.call(2938, (o) => o.bytes(bytes), (i) => i.maybe(() => i.text()));
+String? packId(Uint8List bytes) => _door.call(3121, (o) => o.bytes(bytes), (i) => i.maybe(() => i.text()));
 
 /// Check a file or the bytes a reviewer received. Only valid packs can be signed.
-AuthorCheck authorCheck({required Uint8List bytes, required String app, required bool submission}) => _door.call(2950, (o) {
+AuthorCheck authorCheck({required Uint8List bytes, required String app, required bool submission}) => _door.call(3133, (o) {
       o.bytes(bytes);
       o.text(app);
       o.flag(submission);
     }, (i) => _readAuthorCheck(i));
 
-AuthorVersion authorVersion({required String value, String? current, required bool approved}) => _door.call(2951, (o) {
+AuthorVersion authorVersion({required String value, String? current, required bool approved}) => _door.call(3134, (o) {
       o.text(value);
       o.maybe(current, (v) => o.text(v));
       o.flag(approved);
     }, (i) => _readAuthorVersion(i));
 
 /// Take edits from a saved draft only for the same plugin. The rest comes from its new file.
-AuthorDraft? authorOpen({required String base, String? draft, String? current, String? start, AuthorEarlier? from, required List<AuthorEarlier> earlier}) => _door.call(2952, (o) {
+AuthorDraft? authorOpen({required String base, String? draft, String? current, String? start, AuthorEarlier? from, required List<AuthorEarlier> earlier}) => _door.call(3135, (o) {
       o.text(base);
       o.maybe(draft, (v) => o.text(v));
       o.maybe(current, (v) => o.text(v));
@@ -30894,7 +32789,7 @@ AuthorDraft? authorOpen({required String base, String? draft, String? current, S
       o.list(earlier, (v) => _putAuthorEarlier(o, v));
     }, (i) => i.maybe(() => _readAuthorDraft(i)));
 
-AuthorForm? authorForm({required String base, required String fields, String? user, required List<String> shots, required String app, String? current, required bool available}) => _door.call(2953, (o) {
+AuthorForm? authorForm({required String base, required String fields, String? user, required List<String> shots, required String app, String? current, required bool available}) => _door.call(3136, (o) {
       o.text(base);
       o.text(fields);
       o.maybe(user, (v) => o.text(v));
@@ -30904,14 +32799,14 @@ AuthorForm? authorForm({required String base, required String fields, String? us
       o.flag(available);
     }, (i) => i.maybe(() => _readAuthorForm(i)));
 
-ReviewList reviewList({required List<ReviewEntry> open, required List<ReviewEntry> recent, required String query}) => _door.call(2954, (o) {
+ReviewList reviewList({required List<ReviewEntry> open, required List<ReviewEntry> recent, required String query}) => _door.call(3137, (o) {
       o.list(open, (v) => _putReviewEntry(o, v));
       o.list(recent, (v) => _putReviewEntry(o, v));
       o.text(query);
     }, (i) => _readReviewList(i));
 
 /// Compute hashes locally. A previous version is eligible for revocation only if it belongs to this plugin.
-ReviewAudit reviewAudit({required Uint8List bytes, required String app, required ReviewListing row, Uint8List? previous, String? advertised}) => _door.call(2955, (o) {
+ReviewAudit reviewAudit({required Uint8List bytes, required String app, required ReviewListing row, Uint8List? previous, String? advertised}) => _door.call(3138, (o) {
       o.bytes(bytes);
       o.text(app);
       _putReviewListing(o, row);
@@ -30920,33 +32815,33 @@ ReviewAudit reviewAudit({required Uint8List bytes, required String app, required
     }, (i) => _readReviewAudit(i));
 
 /// A missing download blocks approval without claiming a mismatch.
-String? reviewBlocked(ReviewAudit read, ReviewAccess access) => _door.call(2956, (o) {
+String? reviewBlocked(ReviewAudit read, ReviewAccess access) => _door.call(3139, (o) {
       _putReviewAudit(o, read);
       _putReviewAccess(o, access);
     }, (i) => i.maybe(() => i.text()));
 
-String? reviewPretty(Uint8List bytes) => _door.call(2957, (o) => o.bytes(bytes), (i) => i.maybe(() => i.text()));
+String? reviewPretty(Uint8List bytes) => _door.call(3140, (o) => o.bytes(bytes), (i) => i.maybe(() => i.text()));
 
-List<String>? reviewDiff({required List<String> before, required List<String> after, required int most}) => _door.call(2958, (o) {
+List<String>? reviewDiff({required List<String> before, required List<String> after, required int most}) => _door.call(3141, (o) {
       o.list(before, (v) => o.text(v));
       o.list(after, (v) => o.text(v));
       o.u32(most);
     }, (i) => i.maybe(() => i.list(() => i.text())));
 
-List<String> reviewShown(List<String> lines, int context) => _door.call(2959, (o) {
+List<String> reviewShown(List<String> lines, int context) => _door.call(3142, (o) {
       o.list(lines, (v) => o.text(v));
       o.u32(context);
     }, (i) => i.list(() => i.text()));
 
 /// What this copy can do here, in the order to show it before consent.
-List<String>? packLines({required String digest, Uint8List? package, required bool phone}) => _door.call(2960, (o) {
+List<String>? packLines({required String digest, Uint8List? package, required bool phone}) => _door.call(3143, (o) {
       o.text(digest);
       o.maybe(package, (v) => o.bytes(v));
       o.flag(phone);
     }, (i) => i.maybe(() => i.list(() => i.text())));
 
 /// The command for an offered button. Check the text again at the moment of the press.
-PackPress? packButton({required String digest, Uint8List? package, required PackOffer offer, required PackText text}) => _door.call(2961, (o) {
+PackPress? packButton({required String digest, Uint8List? package, required PackOffer offer, required PackText text}) => _door.call(3144, (o) {
       o.text(digest);
       o.maybe(package, (v) => o.bytes(v));
       _putPackOffer(o, offer);
@@ -30954,14 +32849,14 @@ PackPress? packButton({required String digest, Uint8List? package, required Pack
     }, (i) => i.maybe(() => _readPackPress(i)));
 
 /// Copy and toast limits are shared across a pack's buttons and its open pages.
-PackRecent? packSpoke({PackRecent? had, required bool copy, required int now}) => _door.call(2962, (o) {
+PackRecent? packSpoke({PackRecent? had, required bool copy, required int now}) => _door.call(3145, (o) {
       o.maybe(had, (v) => _putPackRecent(o, v));
       o.flag(copy);
       o.i64(now);
     }, (i) => i.maybe(() => _readPackRecent(i)));
 
 /// A tool's values live only as long as its page. Its named fields and what a press may do are checked here.
-PackPage? packPage({required String digest, Uint8List? package, required List<PackField> kept, PackField? edit, int? press, PackPlayer? player}) => _door.call(2963, (o) {
+PackPage? packPage({required String digest, Uint8List? package, required List<PackField> kept, PackField? edit, int? press, PackPlayer? player}) => _door.call(3146, (o) {
       o.text(digest);
       o.maybe(package, (v) => o.bytes(v));
       o.list(kept, (v) => _putPackField(o, v));
@@ -30971,13 +32866,13 @@ PackPage? packPage({required String digest, Uint8List? package, required List<Pa
     }, (i) => i.maybe(() => _readPackPage(i)));
 
 /// Whether packs may see this text and, if asked, act on it.
-bool packAllows(PackText text, bool act) => _door.call(2964, (o) {
+bool packAllows(PackText text, bool act) => _door.call(3147, (o) {
       _putPackText(o, text);
       o.flag(act);
     }, (i) => i.flag());
 
 /// A batch for one checked program. A menu or row uses tags already held by the list.
-List<PackResult>? packRun({required String digest, Uint8List? package, required List<PackTag> choices, required List<PackText> texts, PackPlace? at}) => _door.call(2965, (o) {
+List<PackResult>? packRun({required String digest, Uint8List? package, required List<PackTag> choices, required List<PackText> texts, PackPlace? at}) => _door.call(3148, (o) {
       o.text(digest);
       o.maybe(package, (v) => o.bytes(v));
       o.list(choices, (v) => _putPackTag(o, v));
@@ -30986,7 +32881,7 @@ List<PackResult>? packRun({required String digest, Uint8List? package, required 
     }, (i) => i.maybe(() => i.list(() => _readPackResult(i))));
 
 /// Accounts for time spent on a pack after its first run. A slow text is tried twice before it counts.
-PackCost packCost({PackCost? had, required int at, required int took, required int count, int? again}) => _door.call(2966, (o) {
+PackCost packCost({PackCost? had, required int at, required int took, required int count, int? again}) => _door.call(3149, (o) {
       o.maybe(had, (v) => _putPackCost(o, v));
       o.i64(at);
       o.i64(took);
@@ -30995,43 +32890,43 @@ PackCost packCost({PackCost? had, required int at, required int took, required i
     }, (i) => _readPackCost(i));
 
 /// The same host over HTTPS, or HTTP on this device only.
-String? marketPlace(String hub) => _door.call(2967, (o) => o.text(hub), (i) => i.maybe(() => i.text()));
+String? marketPlace(String hub) => _door.call(3150, (o) => o.text(hub), (i) => i.maybe(() => i.text()));
 
-bool marketHome(String hub) => _door.call(2968, (o) => o.text(hub), (i) => i.flag());
+bool marketHome(String hub) => _door.call(3151, (o) => o.text(hub), (i) => i.flag());
 
-bool marketCode(String code) => _door.call(2969, (o) => o.text(code), (i) => i.flag());
+bool marketCode(String code) => _door.call(3152, (o) => o.text(code), (i) => i.flag());
 
 /// The words of a submission, report, or decision.
-String marketWords(String typed) => _door.call(2970, (o) => o.text(typed), (i) => i.text());
+String marketWords(String typed) => _door.call(3153, (o) => o.text(typed), (i) => i.text());
 
-String? marketProblem(String words, int most) => _door.call(2971, (o) {
+String? marketProblem(String words, int most) => _door.call(3154, (o) {
       o.text(words);
       o.u32(most);
     }, (i) => i.maybe(() => i.text()));
 
-String marketCut(String words, int most) => _door.call(2972, (o) {
+String marketCut(String words, int most) => _door.call(3155, (o) {
       o.text(words);
       o.u32(most);
     }, (i) => i.text());
 
 /// Does the developer have any submissions or listings to ask about?
-bool marketWanted(String kept) => _door.call(2973, (o) => o.text(kept), (i) => i.flag());
+bool marketWanted(String kept) => _door.call(3156, (o) => o.text(kept), (i) => i.flag());
 
 /// The developer sent a submission just now.
-String marketSubmitted({required String kept, required String id, required String status}) => _door.call(2974, (o) {
+String marketSubmitted({required String kept, required String id, required String status}) => _door.call(3157, (o) {
       o.text(kept);
       o.text(id);
       o.text(status);
     }, (i) => i.text());
 
 /// What became of the developer's own submissions and listings.
-MarketHeard marketHeard(String kept, String said) => _door.call(2975, (o) {
+MarketHeard marketHeard(String kept, String said) => _door.call(3158, (o) {
       o.text(kept);
       o.text(said);
     }, (i) => _readMarketHeard(i));
 
 /// Sign the exact bytes passed to the transport, including the path of a relay mounted below the root.
-Future<MarketRequest?> marketRequest({required MarketOp op, required String hub, required String id, required int number, Uint8List? body, String? mark, required MarketSigner signer}) => _door.ask(2976, (o) {
+Future<MarketRequest?> marketRequest({required MarketOp op, required String hub, required String id, required int number, Uint8List? body, String? mark, required MarketSigner signer}) => _door.ask(3159, (o) {
       o.u8(op.index);
       o.text(hub);
       o.text(id);
@@ -31042,35 +32937,35 @@ Future<MarketRequest?> marketRequest({required MarketOp op, required String hub,
     }, (i) => i.maybe(() => _readMarketRequest(i)));
 
 /// A file stays on the host. JSON answers cross once, after applying the operation's limits.
-Future<MarketResponse> marketResponse({required MarketOp op, required int status, required Uint8List body, required bool review}) => _door.ask(2977, (o) {
+Future<MarketResponse> marketResponse({required MarketOp op, required int status, required Uint8List body, required bool review}) => _door.ask(3160, (o) {
       o.u8(op.index);
       o.u32(status);
       o.bytes(body);
       o.flag(review);
     }, (i) => _readMarketResponse(i));
 
-String marketLive(String hub) => _door.call(2982, (o) => o.text(hub), (i) => i.text());
+String marketLive(String hub) => _door.call(3165, (o) => o.text(hub), (i) => i.text());
 
-bool marketRefresh({int? last, required int now, required bool force}) => _door.call(2983, (o) {
+bool marketRefresh({int? last, required int now, required bool force}) => _door.call(3166, (o) {
       o.maybe(last, (v) => o.i64(v));
       o.i64(now);
       o.flag(force);
     }, (i) => i.flag());
 
-bool marketBegin({required bool started, required bool testing, required bool allowed}) => _door.call(2984, (o) {
+bool marketBegin({required bool started, required bool testing, required bool allowed}) => _door.call(3167, (o) {
       o.flag(started);
       o.flag(testing);
       o.flag(allowed);
     }, (i) => i.flag());
 
-bool marketLoading({required bool reading, required bool empty, required bool problem}) => _door.call(2985, (o) {
+bool marketLoading({required bool reading, required bool empty, required bool problem}) => _door.call(3168, (o) {
       o.flag(reading);
       o.flag(empty);
       o.flag(problem);
     }, (i) => i.flag());
 
 /// The device supplies catalog bytes or a failure. An unchanged answer keeps the previous ETag.
-MarketRead marketCatalog({required String kept, String? catalog, String? mark, String? error, required String hub, required int now}) => _door.call(2986, (o) {
+MarketRead marketCatalog({required String kept, String? catalog, String? mark, String? error, required String hub, required int now}) => _door.call(3169, (o) {
       o.text(kept);
       o.maybe(catalog, (v) => o.text(v));
       o.maybe(mark, (v) => o.text(v));
@@ -31079,58 +32974,58 @@ MarketRead marketCatalog({required String kept, String? catalog, String? mark, S
       o.i64(now);
     }, (i) => _readMarketRead(i));
 
-bool marketWithdrawals(String text) => _door.call(2987, (o) => o.text(text), (i) => i.flag());
+bool marketWithdrawals(String text) => _door.call(3170, (o) => o.text(text), (i) => i.flag());
 
-List<String> marketMarks(String kept) => _door.call(2988, (o) => o.text(kept), (i) => i.list(() => i.text()));
+List<String> marketMarks(String kept) => _door.call(3171, (o) => o.text(kept), (i) => i.list(() => i.text()));
 
-String? marketSaveMarks(List<String> known, List<String> added) => _door.call(2989, (o) {
+String? marketSaveMarks(List<String> known, List<String> added) => _door.call(3172, (o) {
       o.list(known, (v) => o.text(v));
       o.list(added, (v) => o.text(v));
     }, (i) => i.maybe(() => i.text()));
 
-int marketWorkers(int count) => _door.call(2990, (o) => o.u32(count), (i) => i.u32());
+int marketWorkers(int count) => _door.call(3173, (o) => o.u32(count), (i) => i.u32());
 
-bool marketMatches(String key, Uint8List bytes) => _door.call(2991, (o) {
+bool marketMatches(String key, Uint8List bytes) => _door.call(3174, (o) {
       o.text(key);
       o.bytes(bytes);
     }, (i) => i.flag());
 
-List<String> marketTrim(List<MarketFile> files, String newest) => _door.call(2992, (o) {
+List<String> marketTrim(List<MarketFile> files, String newest) => _door.call(3175, (o) {
       o.list(files, (v) => _putMarketFile(o, v));
       o.text(newest);
     }, (i) => i.list(() => i.text()));
 
-int marketLimit() => _door.call(2993, (o) {}, (i) => i.u32());
+int marketLimit() => _door.call(3176, (o) {}, (i) => i.u32());
 
-String? marketCurrent({required String id, required String mine, required String catalog}) => _door.call(2994, (o) {
+String? marketCurrent({required String id, required String mine, required String catalog}) => _door.call(3177, (o) {
       o.text(id);
       o.text(mine);
       o.text(catalog);
     }, (i) => i.maybe(() => i.text()));
 
-bool marketId(String id) => _door.call(2995, (o) => o.text(id), (i) => i.flag());
+bool marketId(String id) => _door.call(3178, (o) => o.text(id), (i) => i.flag());
 
-MarketDraftPlan? marketDraft({required String raw, String? dir, required String separator, required List<bool> fresh}) => _door.call(2996, (o) {
+MarketDraftPlan? marketDraft({required String raw, String? dir, required String separator, required List<bool> fresh}) => _door.call(3179, (o) {
       o.text(raw);
       o.maybe(dir, (v) => o.text(v));
       o.text(separator);
       o.list(fresh, (v) => o.flag(v));
     }, (i) => i.maybe(() => _readMarketDraftPlan(i)));
 
-bool marketOpenSubmission(String status) => _door.call(2997, (o) => o.text(status), (i) => i.flag());
+bool marketOpenSubmission(String status) => _door.call(3180, (o) => o.text(status), (i) => i.flag());
 
-bool marketSupports({required String version, required String format, required List<String> formats}) => _door.call(2998, (o) {
+bool marketSupports({required String version, required String format, required List<String> formats}) => _door.call(3181, (o) {
       o.text(version);
       o.text(format);
       o.list(formats, (v) => o.text(v));
     }, (i) => i.flag());
 
-MarketAdmin marketTeamPlan(int? age, bool force) => _door.call(2999, (o) {
+MarketAdmin marketTeamPlan(int? age, bool force) => _door.call(3182, (o) {
       o.maybe(age, (v) => o.i64(v));
       o.flag(force);
     }, (i) => _readMarketAdmin(i));
 
-MarketAccess marketAccess({required String address, String? wallet, required List<String> admins, String? device, required String key, int? issued, required int now, required int lifetime}) => _door.call(3000, (o) {
+MarketAccess marketAccess({required String address, String? wallet, required List<String> admins, String? device, required String key, int? issued, required int now, required int lifetime}) => _door.call(3183, (o) {
       o.text(address);
       o.maybe(wallet, (v) => o.text(v));
       o.list(admins, (v) => o.text(v));
@@ -31141,19 +33036,19 @@ MarketAccess marketAccess({required String address, String? wallet, required Lis
       o.i64(lifetime);
     }, (i) => _readMarketAccess(i));
 
-int marketTime(int now, int last) => _door.call(3001, (o) {
+int marketTime(int now, int last) => _door.call(3184, (o) {
       o.i64(now);
       o.i64(last);
     }, (i) => i.i64());
 
-List<MarketPicture> marketPictures({required int width, required int height, required bool icon, required int min}) => _door.call(3002, (o) {
+List<MarketPicture> marketPictures({required int width, required int height, required bool icon, required int min}) => _door.call(3185, (o) {
       o.u32(width);
       o.u32(height);
       o.flag(icon);
       o.u32(min);
     }, (i) => i.list(() => _readMarketPicture(i)));
 
-bool marketPicture({required Uint8List bytes, required bool icon, required int min, required int max, required int most, required int chars}) => _door.call(3003, (o) {
+bool marketPicture({required Uint8List bytes, required bool icon, required int min, required int max, required int most, required int chars}) => _door.call(3186, (o) {
       o.bytes(bytes);
       o.flag(icon);
       o.u32(min);
@@ -31163,77 +33058,77 @@ bool marketPicture({required Uint8List bytes, required bool icon, required int m
     }, (i) => i.flag());
 
 /// Review only plain, bounded eight-bit PNGs. No native device decoder sees a submitted picture.
-Uint8List? marketPixels(Uint8List bytes, int most) => _door.call(3004, (o) {
+Uint8List? marketPixels(Uint8List bytes, int most) => _door.call(3187, (o) {
       o.bytes(bytes);
       o.u32(most);
     }, (i) => i.maybe(() => i.bytes()));
 
-String? marketPath(String hub, List<String> segments) => _door.call(3009, (o) {
+String? marketPath(String hub, List<String> segments) => _door.call(3192, (o) {
       o.text(hub);
       o.list(segments, (v) => o.text(v));
     }, (i) => i.maybe(() => i.text()));
 
-bool marketNumber(int number) => _door.call(3010, (o) => o.i64(number), (i) => i.flag());
+bool marketNumber(int number) => _door.call(3193, (o) => o.i64(number), (i) => i.flag());
 
-String? marketModel(MarketModel kind, String raw) => _door.call(3011, (o) {
+String? marketModel(MarketModel kind, String raw) => _door.call(3194, (o) {
       o.u8(kind.index);
       o.text(raw);
     }, (i) => i.maybe(() => i.text()));
 
-MarketCounts marketCounts(String raw) => _door.call(3012, (o) => o.text(raw), (i) => _readMarketCounts(i));
+MarketCounts marketCounts(String raw) => _door.call(3195, (o) => o.text(raw), (i) => _readMarketCounts(i));
 
 /// The instructions for the model chosen on this device.
-String? recapPrompt({required String kind, required String text, required String code, required String language}) => _door.call(3013, (o) {
+String? recapPrompt({required String kind, required String text, required String code, required String language}) => _door.call(3196, (o) {
       o.text(kind);
       o.text(text);
       o.text(code);
       o.text(language);
     }, (i) => i.maybe(() => i.text()));
 
-String recapShortPrompt(String code, String language) => _door.call(3014, (o) {
+String recapShortPrompt(String code, String language) => _door.call(3197, (o) {
       o.text(code);
       o.text(language);
     }, (i) => i.text());
 
-String recapName({required String kind, required String text, required String code}) => _door.call(3015, (o) {
+String recapName({required String kind, required String text, required String code}) => _door.call(3198, (o) {
       o.text(kind);
       o.text(text);
       o.text(code);
     }, (i) => i.text());
 
-bool recapAllowed(String text, bool recap) => _door.call(3016, (o) {
+bool recapAllowed(String text, bool recap) => _door.call(3199, (o) {
       o.text(text);
       o.flag(recap);
     }, (i) => i.flag());
 
-String? recapClean(String answer) => _door.call(3017, (o) => o.text(answer), (i) => i.maybe(() => i.text()));
+String? recapClean(String answer) => _door.call(3200, (o) => o.text(answer), (i) => i.maybe(() => i.text()));
 
-String? recapChecked(String answer, String transcript) => _door.call(3018, (o) {
+String? recapChecked(String answer, String transcript) => _door.call(3201, (o) {
       o.text(answer);
       o.text(transcript);
     }, (i) => i.maybe(() => i.text()));
 
-String? recapLabel(String answer) => _door.call(3019, (o) => o.text(answer), (i) => i.maybe(() => i.text()));
+String? recapLabel(String answer) => _door.call(3202, (o) => o.text(answer), (i) => i.maybe(() => i.text()));
 
 /// An unread conversation, newest messages first, with addresses for the speakers.
-String? recapUnread(List<RecapSource> lines, List<RecapPerson> people) => _door.call(3020, (o) {
+String? recapUnread(List<RecapSource> lines, List<RecapPerson> people) => _door.call(3203, (o) {
       o.list(lines, (v) => _putRecapSource(o, v));
       o.list(people, (v) => _putRecapPerson(o, v));
     }, (i) => i.maybe(() => i.text()));
 
-String recapTranscript(List<RecapSource> lines) => _door.call(3021, (o) => o.list(lines, (v) => _putRecapSource(o, v)), (i) => i.text());
+String recapTranscript(List<RecapSource> lines) => _door.call(3204, (o) => o.list(lines, (v) => _putRecapSource(o, v)), (i) => i.text());
 
 /// The recent sections of the open chat in order, with hidden and empty messages already omitted.
-List<RecapSection> recapSections(List<List<RecapSource>> groups) => _door.call(3022, (o) => o.list(groups, (v) => o.list(v, (v) => _putRecapSource(o, v))), (i) => i.list(() => _readRecapSection(i)));
+List<RecapSection> recapSections(List<List<RecapSource>> groups) => _door.call(3205, (o) => o.list(groups, (v) => o.list(v, (v) => _putRecapSource(o, v))), (i) => i.list(() => _readRecapSection(i)));
 
 /// The whole week is split in one pass. The device recognizes its translated attachment labels.
-List<RecapBatch> recapWeek(List<RecapSource> lines, List<bool> files) => _door.call(3023, (o) {
+List<RecapBatch> recapWeek(List<RecapSource> lines, List<bool> files) => _door.call(3206, (o) {
       o.list(lines, (v) => _putRecapSource(o, v));
       o.list(files, (v) => o.flag(v));
     }, (i) => i.list(() => _readRecapBatch(i)));
 
 /// Rows are oldest first for every source, including texts. Only metadata crosses here.
-List<RecapSelection> recapSelect({required String network, required String source, required String title, required int at, required int unread, required int mentions, required bool snippet, required int since, required List<RecapStamp> rows}) => _door.call(3024, (o) {
+List<RecapSelection> recapSelect({required String network, required String source, required String title, required int at, required int unread, required int mentions, required bool snippet, required int since, required List<RecapStamp> rows}) => _door.call(3207, (o) {
       o.text(network);
       o.text(source);
       o.text(title);
@@ -31246,53 +33141,53 @@ List<RecapSelection> recapSelect({required String network, required String sourc
     }, (i) => i.list(() => _readRecapSelection(i)));
 
 /// Combine active rooms once across circles and choose the room to open for each.
-List<RecapGroup> recapGroups(List<List<RecapCluster>> circles) => _door.call(3025, (o) => o.list(circles, (v) => o.list(v, (v) => _putRecapCluster(o, v))), (i) => i.list(() => _readRecapGroup(i)));
+List<RecapGroup> recapGroups(List<List<RecapCluster>> circles) => _door.call(3208, (o) => o.list(circles, (v) => o.list(v, (v) => _putRecapCluster(o, v))), (i) => i.list(() => _readRecapGroup(i)));
 
 /// Only the public room id or workspace key belongs in a preference.
-RecapSources recapSources({required String community, required String raw, required List<RecapVisibility> changes}) => _door.call(3026, (o) {
+RecapSources recapSources({required String community, required String raw, required List<RecapVisibility> changes}) => _door.call(3209, (o) {
       o.text(community);
       o.text(raw);
       o.list(changes, (v) => _putRecapVisibility(o, v));
     }, (i) => _readRecapSources(i));
 
-List<String> recapWriters(List<RecapSource> lines) => _door.call(3027, (o) => o.list(lines, (v) => _putRecapSource(o, v)), (i) => i.list(() => i.text()));
+List<String> recapWriters(List<RecapSource> lines) => _door.call(3210, (o) => o.list(lines, (v) => _putRecapSource(o, v)), (i) => i.list(() => i.text()));
 
-bool recapWorth(List<int> lengths) => _door.call(3028, (o) => o.u32s(lengths), (i) => i.flag());
+bool recapWorth(List<int> lengths) => _door.call(3211, (o) => o.u32s(lengths), (i) => i.flag());
 
-int recapTail({required int count, required int most, required bool summary}) => _door.call(3029, (o) {
+int recapTail({required int count, required int most, required bool summary}) => _door.call(3212, (o) {
       o.u32(count);
       o.u32(most);
       o.flag(summary);
     }, (i) => i.u32());
 
 /// Completed sentences count even when the model declined to supply an answer.
-RecapProgress recapProgress(List<RecapDemand> cards, bool model) => _door.call(3030, (o) {
+RecapProgress recapProgress(List<RecapDemand> cards, bool model) => _door.call(3213, (o) {
       o.list(cards, (v) => _putRecapDemand(o, v));
       o.flag(model);
     }, (i) => _readRecapProgress(i));
 
-RecapLimits recapLimits() => _door.call(3031, (o) {}, (i) => _readRecapLimits(i));
+RecapLimits recapLimits() => _door.call(3214, (o) {}, (i) => _readRecapLimits(i));
 
 /// Re-read a room when a name depends on an address book that can change silently.
 /// Its first expiring message includes hidden messages in the source snapshot.
-RecapValidity recapValidity({required int since, required int unread, required List<RecapCacheRow> rows}) => _door.call(3032, (o) {
+RecapValidity recapValidity({required int since, required int unread, required List<RecapCacheRow> rows}) => _door.call(3215, (o) {
       o.i64(since);
       o.u32(unread);
       o.list(rows, (v) => _putRecapCacheRow(o, v));
     }, (i) => _readRecapValidity(i));
 
-bool recapWanted({required bool visible, required bool unread, required int at, required int from}) => _door.call(3033, (o) {
+bool recapWanted({required bool visible, required bool unread, required int at, required int from}) => _door.call(3216, (o) {
       o.flag(visible);
       o.flag(unread);
       o.i64(at);
       o.i64(from);
     }, (i) => i.flag());
 
-List<int> recapWeekOrder(List<int> times) => _door.call(3034, (o) => o.i64s(times), (i) => i.u32s());
+List<int> recapWeekOrder(List<int> times) => _door.call(3217, (o) => o.i64s(times), (i) => i.u32s());
 
 /// Providers without a history API can return overlapping snapshots.
 /// Retain only one eligible copy of each row while reading older pages.
-RecapWindow recapWindow({required int from, required int until, required int last, required List<String> cursors, required int first, required List<RecapHistoryRow> rows}) => _door.call(3035, (o) {
+RecapWindow recapWindow({required int from, required int until, required int last, required List<String> cursors, required int first, required List<RecapHistoryRow> rows}) => _door.call(3218, (o) {
       o.i64(from);
       o.i64(until);
       o.i64(last);
@@ -31301,14 +33196,14 @@ RecapWindow recapWindow({required int from, required int until, required int las
       o.list(rows, (v) => _putRecapHistoryRow(o, v));
     }, (i) => _readRecapWindow(i));
 
-List<RecapHistoryGroup> recapHistory({required String kind, required int from, required int until, required List<RecapHistoryRow> rows}) => _door.call(3036, (o) {
+List<RecapHistoryGroup> recapHistory({required String kind, required int from, required int until, required List<RecapHistoryRow> rows}) => _door.call(3219, (o) {
       o.text(kind);
       o.i64(from);
       o.i64(until);
       o.list(rows, (v) => _putRecapHistoryRow(o, v));
     }, (i) => i.list(() => _readRecapHistoryGroup(i)));
 
-RecapFetch recapFetch({required String network, required String chat, required int last, required int from, required int until, required List<String> roots, required List<RecapHeld> held}) => _door.call(3037, (o) {
+RecapFetch recapFetch({required String network, required String chat, required int last, required int from, required int until, required List<String> roots, required List<RecapHeld> held}) => _door.call(3220, (o) {
       o.text(network);
       o.text(chat);
       o.i64(last);
@@ -31319,7 +33214,7 @@ RecapFetch recapFetch({required String network, required String chat, required i
     }, (i) => _readRecapFetch(i));
 
 /// A single-day read includes old unread chats. The weekly scan has no page cap.
-RecapPhonePage recapPhonePage({required bool weekly, required int from, required int lot, required int offset, int? next, int? floor, required List<int> seen, required int wanted, required List<RecapPhoneChat> rows}) => _door.call(3038, (o) {
+RecapPhonePage recapPhonePage({required bool weekly, required int from, required int lot, required int offset, int? next, int? floor, required List<int> seen, required int wanted, required List<RecapPhoneChat> rows}) => _door.call(3221, (o) {
       o.flag(weekly);
       o.i64(from);
       o.u32(lot);
@@ -31331,7 +33226,7 @@ RecapPhonePage recapPhonePage({required bool weekly, required int from, required
       o.list(rows, (v) => _putRecapPhoneChat(o, v));
     }, (i) => _readRecapPhonePage(i));
 
-RecapMore recapMore({required int limit, required int previous, required int received, int? oldest, required int from}) => _door.call(3039, (o) {
+RecapMore recapMore({required int limit, required int previous, required int received, int? oldest, required int from}) => _door.call(3222, (o) {
       o.i64(limit);
       o.i64(previous);
       o.i64(received);
@@ -31339,16 +33234,16 @@ RecapMore recapMore({required int limit, required int previous, required int rec
       o.i64(from);
     }, (i) => _readRecapMore(i));
 
-bool recapReload(List<int> ids) => _door.call(3040, (o) => o.i64s(ids), (i) => i.flag());
+bool recapReload(List<int> ids) => _door.call(3223, (o) => o.i64s(ids), (i) => i.flag());
 
-int recapCoverage(int count, List<RecapCoverage> batches) => _door.call(3041, (o) {
+int recapCoverage(int count, List<RecapCoverage> batches) => _door.call(3224, (o) {
       o.u32(count);
       o.list(batches, (v) => _putRecapCoverage(o, v));
     }, (i) => i.u32());
 
-List<String> recapReplyChoices(List<String> answers) => _door.call(3042, (o) => o.list(answers, (v) => o.text(v)), (i) => i.list(() => i.text()));
+List<String> recapReplyChoices(List<String> answers) => _door.call(3225, (o) => o.list(answers, (v) => o.text(v)), (i) => i.list(() => i.text()));
 
-LocalQuestion recapLocal({required String kind, required String text, required String code, required String language, String? model}) => _door.call(3043, (o) {
+LocalQuestion recapLocal({required String kind, required String text, required String code, required String language, String? model}) => _door.call(3226, (o) {
       o.text(kind);
       o.text(text);
       o.text(code);
@@ -31356,26 +33251,26 @@ LocalQuestion recapLocal({required String kind, required String text, required S
       o.maybe(model, (v) => o.text(v));
     }, (i) => _readLocalQuestion(i));
 
-String? recapLocalResult(String? answer) => _door.call(3044, (o) => o.maybe(answer, (v) => o.text(v)), (i) => i.maybe(() => i.text()));
+String? recapLocalResult(String? answer) => _door.call(3227, (o) => o.maybe(answer, (v) => o.text(v)), (i) => i.maybe(() => i.text()));
 
-LocalSettings recapLocalSettings() => _door.call(3045, (o) {}, (i) => _readLocalSettings(i));
+LocalSettings recapLocalSettings() => _door.call(3228, (o) {}, (i) => _readLocalSettings(i));
 
-String recapBody(String line) => _door.call(3046, (o) => o.text(line), (i) => i.text());
+String recapBody(String line) => _door.call(3229, (o) => o.text(line), (i) => i.text());
 
-String recapLanguage({required String selected, required String app, required List<String> available}) => _door.call(3047, (o) {
+String recapLanguage({required String selected, required String app, required List<String> available}) => _door.call(3230, (o) {
       o.text(selected);
       o.text(app);
       o.list(available, (v) => o.text(v));
     }, (i) => i.text());
 
-LocalActivity recapActivity({required bool active, required bool waiting, required int queued, required int preparing}) => _door.call(3048, (o) {
+LocalActivity recapActivity({required bool active, required bool waiting, required int queued, required int preparing}) => _door.call(3231, (o) {
       o.flag(active);
       o.flag(waiting);
       o.u32(queued);
       o.u32(preparing);
     }, (i) => _readLocalActivity(i));
 
-String recapModelState({required bool supported, required bool installed, required bool downloading, required bool failed, required bool individual}) => _door.call(3049, (o) {
+String recapModelState({required bool supported, required bool installed, required bool downloading, required bool failed, required bool individual}) => _door.call(3232, (o) {
       o.flag(supported);
       o.flag(installed);
       o.flag(downloading);
@@ -31383,7 +33278,7 @@ String recapModelState({required bool supported, required bool installed, requir
       o.flag(individual);
     }, (i) => i.text());
 
-bool recapReadUnread({required bool reading, required bool saved, required bool seen, required bool digest, required bool available}) => _door.call(3050, (o) {
+bool recapReadUnread({required bool reading, required bool saved, required bool seen, required bool digest, required bool available}) => _door.call(3233, (o) {
       o.flag(reading);
       o.flag(saved);
       o.flag(seen);
@@ -31391,22 +33286,22 @@ bool recapReadUnread({required bool reading, required bool saved, required bool 
       o.flag(available);
     }, (i) => i.flag());
 
-bool recapIgnore({required bool muted, required bool blocked, required List<bool> people}) => _door.call(3051, (o) {
+bool recapIgnore({required bool muted, required bool blocked, required List<bool> people}) => _door.call(3234, (o) {
       o.flag(muted);
       o.flag(blocked);
       o.list(people, (v) => o.flag(v));
     }, (i) => i.flag());
 
-List<String> recapOldKeys(List<String> names) => _door.call(3052, (o) => o.list(names, (v) => o.text(v)), (i) => i.list(() => i.text()));
+List<String> recapOldKeys(List<String> names) => _door.call(3235, (o) => o.list(names, (v) => o.text(v)), (i) => i.list(() => i.text()));
 
 /// The pause between requests for a model.
-int recapRest(int work, bool unseen) => _door.call(3053, (o) {
+int recapRest(int work, bool unseen) => _door.call(3236, (o) {
       o.i64(work);
       o.flag(unseen);
     }, (i) => i.i64());
 
 /// Local time is supplied by the device, including an offset change within the coming week.
-int? recapPlan({required String text, required int sent, required int offset, int? change, required int next}) => _door.call(3064, (o) {
+int? recapPlan({required String text, required int sent, required int offset, int? change, required int next}) => _door.call(3247, (o) {
       o.text(text);
       o.i64(sent);
       o.i64(offset);
@@ -31414,7 +33309,7 @@ int? recapPlan({required String text, required int sent, required int offset, in
       o.i64(next);
     }, (i) => i.maybe(() => i.i64()));
 
-bool recapOpenChat({required bool muted, required bool blocked, required bool archived, required bool snoozed, required bool deleted, required bool hidden, required bool held, required bool scam, required bool service, required bool away}) => _door.call(3065, (o) {
+bool recapOpenChat({required bool muted, required bool blocked, required bool archived, required bool snoozed, required bool deleted, required bool hidden, required bool held, required bool scam, required bool service, required bool away}) => _door.call(3248, (o) {
       o.flag(muted);
       o.flag(blocked);
       o.flag(archived);
@@ -31427,21 +33322,21 @@ bool recapOpenChat({required bool muted, required bool blocked, required bool ar
       o.flag(away);
     }, (i) => i.flag());
 
-String recapHide({required String raw, required String chat, required bool hide}) => _door.call(3066, (o) {
+String recapHide({required String raw, required String chat, required bool hide}) => _door.call(3249, (o) {
       o.text(raw);
       o.text(chat);
       o.flag(hide);
     }, (i) => i.text());
 
-String recapTopicKey(String id, String? address) => _door.call(3067, (o) {
+String recapTopicKey(String id, String? address) => _door.call(3250, (o) {
       o.text(id);
       o.maybe(address, (v) => o.text(v));
     }, (i) => i.text());
 
-bool recapTopicAllowed(String words) => _door.call(3068, (o) => o.text(words), (i) => i.flag());
+bool recapTopicAllowed(String words) => _door.call(3251, (o) => o.text(words), (i) => i.flag());
 
 /// The caller resolves the references again from local messages only, immediately before the edit.
-String? recapEditTopics({required String raw, required String action, required String name, required String refs, required String visible, required bool flag, required String earlier, required String later}) => _door.call(3069, (o) {
+String? recapEditTopics({required String raw, required String action, required String name, required String refs, required String visible, required bool flag, required String earlier, required String later}) => _door.call(3252, (o) {
       o.text(raw);
       o.text(action);
       o.text(name);
@@ -31453,38 +33348,38 @@ String? recapEditTopics({required String raw, required String action, required S
     }, (i) => i.maybe(() => i.text()));
 
 /// Oldest first, with the end index exclusive.
-List<RecapRange> recapRanges({required List<RecapMark> marks, required bool turns, required List<String> bookmarks, required List<List<String>> folds}) => _door.call(3070, (o) {
+List<RecapRange> recapRanges({required List<RecapMark> marks, required bool turns, required List<String> bookmarks, required List<List<String>> folds}) => _door.call(3253, (o) {
       o.list(marks, (v) => _putRecapMark(o, v));
       o.flag(turns);
       o.list(bookmarks, (v) => o.text(v));
       o.list(folds, (v) => o.list(v, (v) => o.text(v)));
     }, (i) => i.list(() => _readRecapRange(i)));
 
-RecapExcerpt recapExcerpt(List<RecapMark> marks) => _door.call(3071, (o) => o.list(marks, (v) => _putRecapMark(o, v)), (i) => _readRecapExcerpt(i));
+RecapExcerpt recapExcerpt(List<RecapMark> marks) => _door.call(3254, (o) => o.list(marks, (v) => _putRecapMark(o, v)), (i) => _readRecapExcerpt(i));
 
-List<RecapChunk> recapChunks(List<RecapMark> marks, List<RecapRange> ranges) => _door.call(3072, (o) {
+List<RecapChunk> recapChunks(List<RecapMark> marks, List<RecapRange> ranges) => _door.call(3255, (o) {
       o.list(marks, (v) => _putRecapMark(o, v));
       o.list(ranges, (v) => _putRecapRange(o, v));
     }, (i) => i.list(() => _readRecapChunk(i)));
 
-List<String> recapWords(String text) => _door.call(3073, (o) => o.text(text), (i) => i.list(() => i.text()));
+List<String> recapWords(String text) => _door.call(3256, (o) => o.text(text), (i) => i.list(() => i.text()));
 
-List<List<String>> recapFolds(String raw) => _door.call(3074, (o) => o.text(raw), (i) => i.list(() => i.list(() => i.text())));
+List<List<String>> recapFolds(String raw) => _door.call(3257, (o) => o.text(raw), (i) => i.list(() => i.list(() => i.text())));
 
-String recapFolded(List<List<String>> groups) => _door.call(3075, (o) => o.list(groups, (v) => o.list(v, (v) => o.text(v))), (i) => i.text());
+String recapFolded(List<List<String>> groups) => _door.call(3258, (o) => o.list(groups, (v) => o.list(v, (v) => o.text(v))), (i) => i.text());
 
-bool recapTakes(String layout, String kind) => _door.call(3076, (o) {
+bool recapTakes(String layout, String kind) => _door.call(3259, (o) {
       o.text(layout);
       o.text(kind);
     }, (i) => i.flag());
 
-List<RecapTileSize> recapSizes() => _door.call(3077, (o) {}, (i) => i.list(() => _readRecapTileSize(i)));
+List<RecapTileSize> recapSizes() => _door.call(3260, (o) {}, (i) => i.list(() => _readRecapTileSize(i)));
 
-RecapTileOptions recapTileOptions(String raw) => _door.call(3078, (o) => o.text(raw), (i) => _readRecapTileOptions(i));
+RecapTileOptions recapTileOptions(String raw) => _door.call(3261, (o) => o.text(raw), (i) => _readRecapTileOptions(i));
 
-String recapTileData(RecapTileOptions options) => _door.call(3079, (o) => _putRecapTileOptions(o, options), (i) => i.text());
+String recapTileData(RecapTileOptions options) => _door.call(3262, (o) => _putRecapTileOptions(o, options), (i) => i.text());
 
-RecapGrid? recapGrid({required String layout, required String action, required String key, required int x, required int y, required int minimum, required String options}) => _door.call(3080, (o) {
+RecapGrid? recapGrid({required String layout, required String action, required String key, required int x, required int y, required int minimum, required String options}) => _door.call(3263, (o) {
       o.text(layout);
       o.text(action);
       o.text(key);
@@ -31495,7 +33390,7 @@ RecapGrid? recapGrid({required String layout, required String action, required S
     }, (i) => i.maybe(() => _readRecapGrid(i)));
 
 /// Apply a single edit to the original layout of a gesture.
-String? recapLayout({required String layout, required String action, required String key, required int x, required int y, required int minimum, required String options}) => _door.call(3081, (o) {
+String? recapLayout({required String layout, required String action, required String key, required int x, required int y, required int minimum, required String options}) => _door.call(3264, (o) {
       o.text(layout);
       o.text(action);
       o.text(key);
@@ -31505,31 +33400,31 @@ String? recapLayout({required String layout, required String action, required St
       o.text(options);
     }, (i) => i.maybe(() => i.text()));
 
-TopicOwner? topicOwner({String? id, String? address, required bool locked}) => _door.call(3082, (o) {
+TopicOwner? topicOwner({String? id, String? address, required bool locked}) => _door.call(3265, (o) {
       o.maybe(id, (v) => o.text(v));
       o.maybe(address, (v) => o.text(v));
       o.flag(locked);
     }, (i) => i.maybe(() => _readTopicOwner(i)));
 
-TopicSaved topicSaved(String raw) => _door.call(3083, (o) => o.text(raw), (i) => _readTopicSaved(i));
+TopicSaved topicSaved(String raw) => _door.call(3266, (o) => o.text(raw), (i) => _readTopicSaved(i));
 
-String topicWriteDetails(TopicDetails topic) => _door.call(3084, (o) => _putTopicDetails(o, topic), (i) => i.text());
+String topicWriteDetails(TopicDetails topic) => _door.call(3267, (o) => _putTopicDetails(o, topic), (i) => i.text());
 
-TopicReference? topicReadRef(String raw) => _door.call(3085, (o) => o.text(raw), (i) => i.maybe(() => _readTopicReference(i)));
+TopicReference? topicReadRef(String raw) => _door.call(3268, (o) => o.text(raw), (i) => i.maybe(() => _readTopicReference(i)));
 
-String topicWriteRef(TopicReference source) => _door.call(3086, (o) => _putTopicReference(o, source), (i) => i.text());
+String topicWriteRef(TopicReference source) => _door.call(3269, (o) => _putTopicReference(o, source), (i) => i.text());
 
 /// The account adapter resolves tombstones. Import in its order, keeping local-only quotes.
-String? topicTake({required String raw, required List<TopicImport> more, required List<TopicPreference> choices, required List<TopicImport> removed}) => _door.call(3087, (o) {
+String? topicTake({required String raw, required List<TopicImport> more, required List<TopicPreference> choices, required List<TopicImport> removed}) => _door.call(3270, (o) {
       o.text(raw);
       o.list(more, (v) => _putTopicImport(o, v));
       o.list(choices, (v) => _putTopicPreference(o, v));
       o.list(removed, (v) => _putTopicImport(o, v));
     }, (i) => i.maybe(() => i.text()));
 
-int topicTextLimit() => _door.call(3088, (o) {}, (i) => i.u32());
+int topicTextLimit() => _door.call(3271, (o) {}, (i) => i.u32());
 
-bool topicEligibleText({required String kind, required bool notice, required bool missing, required String state, required bool outgoing, required bool blocked, required String words}) => _door.call(3089, (o) {
+bool topicEligibleText({required String kind, required bool notice, required bool missing, required String state, required bool outgoing, required bool blocked, required String words}) => _door.call(3272, (o) {
       o.text(kind);
       o.flag(notice);
       o.flag(missing);
@@ -31539,19 +33434,19 @@ bool topicEligibleText({required String kind, required bool notice, required boo
       o.text(words);
     }, (i) => i.flag());
 
-bool topicConversation({required bool archived, required bool ignored, required bool snoozed}) => _door.call(3090, (o) {
+bool topicConversation({required bool archived, required bool ignored, required bool snoozed}) => _door.call(3273, (o) {
       o.flag(archived);
       o.flag(ignored);
       o.flag(snoozed);
     }, (i) => i.flag());
 
-bool topicDirect({required bool group, required int people, required bool username}) => _door.call(3091, (o) {
+bool topicDirect({required bool group, required int people, required bool username}) => _door.call(3274, (o) {
       o.flag(group);
       o.u32(people);
       o.flag(username);
     }, (i) => i.flag());
 
-TopicReference? topicTextRef({required TopicMessage message, required bool group, String? groupId, required List<String> people, String? friend, required bool contested}) => _door.call(3092, (o) {
+TopicReference? topicTextRef({required TopicMessage message, required bool group, String? groupId, required List<String> people, String? friend, required bool contested}) => _door.call(3275, (o) {
       _putTopicMessage(o, message);
       o.flag(group);
       o.maybe(groupId, (v) => o.text(v));
@@ -31560,7 +33455,7 @@ TopicReference? topicTextRef({required TopicMessage message, required bool group
       o.flag(contested);
     }, (i) => i.maybe(() => _readTopicReference(i)));
 
-bool topicLinkedMessage({required bool merged, required bool ready, required bool event, required String id, required bool threaded, required String state, required String words, required bool mine, required String sender, required bool blocked}) => _door.call(3093, (o) {
+bool topicLinkedMessage({required bool merged, required bool ready, required bool event, required String id, required bool threaded, required String state, required String words, required bool mine, required String sender, required bool blocked}) => _door.call(3276, (o) {
       o.flag(merged);
       o.flag(ready);
       o.flag(event);
@@ -31573,14 +33468,14 @@ bool topicLinkedMessage({required bool merged, required bool ready, required boo
       o.flag(blocked);
     }, (i) => i.flag());
 
-bool topicLinkedChat({required bool service, required bool muted, required bool blocked, required bool scam}) => _door.call(3094, (o) {
+bool topicLinkedChat({required bool service, required bool muted, required bool blocked, required bool scam}) => _door.call(3277, (o) {
       o.flag(service);
       o.flag(muted);
       o.flag(blocked);
       o.flag(scam);
     }, (i) => i.flag());
 
-TopicReference? topicLinkedRef({required TopicMessage message, required String network, String? account, required int versions, required bool permitted}) => _door.call(3095, (o) {
+TopicReference? topicLinkedRef({required TopicMessage message, required String network, String? account, required int versions, required bool permitted}) => _door.call(3278, (o) {
       _putTopicMessage(o, message);
       o.text(network);
       o.maybe(account, (v) => o.text(v));
@@ -31588,7 +33483,7 @@ TopicReference? topicLinkedRef({required TopicMessage message, required String n
       o.flag(permitted);
     }, (i) => i.maybe(() => _readTopicReference(i)));
 
-bool topicSpaceVisible({required bool signedIn, required bool archived, required bool snoozed, required bool excluded, required bool outside, required bool circle, required bool present, required bool removed, required bool kicked, required bool admins, required bool admin, required bool paid, required bool broken}) => _door.call(3096, (o) {
+bool topicSpaceVisible({required bool signedIn, required bool archived, required bool snoozed, required bool excluded, required bool outside, required bool circle, required bool present, required bool removed, required bool kicked, required bool admins, required bool admin, required bool paid, required bool broken}) => _door.call(3279, (o) {
       o.flag(signedIn);
       o.flag(archived);
       o.flag(snoozed);
@@ -31604,7 +33499,7 @@ bool topicSpaceVisible({required bool signedIn, required bool archived, required
       o.flag(broken);
     }, (i) => i.flag());
 
-bool topicSpaceMessage({required bool hangout, required bool editable, required String words, required bool blocked, required bool excluded}) => _door.call(3097, (o) {
+bool topicSpaceMessage({required bool hangout, required bool editable, required String words, required bool blocked, required bool excluded}) => _door.call(3280, (o) {
       o.flag(hangout);
       o.flag(editable);
       o.text(words);
@@ -31612,7 +33507,7 @@ bool topicSpaceMessage({required bool hangout, required bool editable, required 
       o.flag(excluded);
     }, (i) => i.flag());
 
-TopicReference topicSpaceRef({required String room, required String chat, required String message, required int at, required String sender, required String words, int? edited}) => _door.call(3098, (o) {
+TopicReference topicSpaceRef({required String room, required String chat, required String message, required int at, required String sender, required String words, int? edited}) => _door.call(3281, (o) {
       o.text(room);
       o.text(chat);
       o.text(message);
@@ -31622,14 +33517,14 @@ TopicReference topicSpaceRef({required String room, required String chat, requir
       o.maybe(edited, (v) => o.i64(v));
     }, (i) => _readTopicReference(i));
 
-bool topicTranscript({required String seed, required bool people, required bool blocked, required bool exists}) => _door.call(3099, (o) {
+bool topicTranscript({required String seed, required bool people, required bool blocked, required bool exists}) => _door.call(3282, (o) {
       o.text(seed);
       o.flag(people);
       o.flag(blocked);
       o.flag(exists);
     }, (i) => i.flag());
 
-TopicReference? topicCallRef({required String room, required String recording, required int start, required int end, required int at, required String speaker, required String words}) => _door.call(3100, (o) {
+TopicReference? topicCallRef({required String room, required String recording, required int start, required int end, required int at, required String speaker, required String words}) => _door.call(3283, (o) {
       o.text(room);
       o.text(recording);
       o.i64(start);
@@ -31640,40 +33535,40 @@ TopicReference? topicCallRef({required String room, required String recording, r
     }, (i) => i.maybe(() => _readTopicReference(i)));
 
 /// Text lookups are grouped by thread before linked sources are checked.
-TopicLookups topicLookups(List<TopicReference> refs) => _door.call(3101, (o) => o.list(refs, (v) => _putTopicReference(o, v)), (i) => _readTopicLookups(i));
+TopicLookups topicLookups(List<TopicReference> refs) => _door.call(3284, (o) => o.list(refs, (v) => _putTopicReference(o, v)), (i) => _readTopicLookups(i));
 
-TopicScanLimits topicScanLimits() => _door.call(3102, (o) {}, (i) => _readTopicScanLimits(i));
+TopicScanLimits topicScanLimits() => _door.call(3285, (o) {}, (i) => _readTopicScanLimits(i));
 
-TopicScan? topicScanOpen(List<TopicDetails> topics) => _door.call(3103, (o) => o.list(topics, (v) => _putTopicDetails(o, v)), (i) => i.maybe(() => _readTopicScan(i)));
+TopicScan? topicScanOpen(List<TopicDetails> topics) => _door.call(3286, (o) => o.list(topics, (v) => _putTopicDetails(o, v)), (i) => i.maybe(() => _readTopicScan(i)));
 
-TopicState topicScanState() => _door.call(3104, (o) {}, (i) => _readTopicState(i));
+TopicState topicScanState() => _door.call(3287, (o) {}, (i) => _readTopicState(i));
 
-TopicState topicScanChanged({required TopicState state, required String provider, int? thread, required bool revisit}) => _door.call(3105, (o) {
+TopicState topicScanChanged({required TopicState state, required String provider, int? thread, required bool revisit}) => _door.call(3288, (o) {
       _putTopicState(o, state);
       o.text(provider);
       o.maybe(thread, (v) => o.i64(v));
       o.flag(revisit);
     }, (i) => _readTopicState(i));
 
-bool topicScanListen(TopicState state, String provider) => _door.call(3106, (o) {
+bool topicScanListen(TopicState state, String provider) => _door.call(3289, (o) {
       _putTopicState(o, state);
       o.text(provider);
     }, (i) => i.flag());
 
-TopicState? topicScanNotice({required TopicState state, required TopicStamps group, required bool busy}) => _door.call(3107, (o) {
+TopicState? topicScanNotice({required TopicState state, required TopicStamps group, required bool busy}) => _door.call(3290, (o) {
       _putTopicState(o, state);
       _putTopicStamps(o, group);
       o.flag(busy);
     }, (i) => i.maybe(() => _readTopicState(i)));
 
-bool topicScanPending(TopicState state) => _door.call(3108, (o) => _putTopicState(o, state), (i) => i.flag());
+bool topicScanPending(TopicState state) => _door.call(3291, (o) => _putTopicState(o, state), (i) => i.flag());
 
-TopicPass topicScanBegin(TopicState state, List<TopicStamps> heard) => _door.call(3109, (o) {
+TopicPass topicScanBegin(TopicState state, List<TopicStamps> heard) => _door.call(3292, (o) {
       _putTopicState(o, state);
       o.list(heard, (v) => _putTopicStamps(o, v));
     }, (i) => _readTopicPass(i));
 
-TopicPass topicScanPlan({required TopicPass pass, required TopicScan scan, required List<TopicExample> rows, required List<TopicStamps> asked, required List<String> providers}) => _door.call(3110, (o) {
+TopicPass topicScanPlan({required TopicPass pass, required TopicScan scan, required List<TopicExample> rows, required List<TopicStamps> asked, required List<String> providers}) => _door.call(3293, (o) {
       _putTopicPass(o, pass);
       _putTopicScan(o, scan);
       o.list(rows, (v) => _putTopicExample(o, v));
@@ -31681,13 +33576,13 @@ TopicPass topicScanPlan({required TopicPass pass, required TopicScan scan, requi
       o.list(providers, (v) => o.text(v));
     }, (i) => _readTopicPass(i));
 
-List<TopicChat> topicScanChats(TopicState state, TopicStamps group) => _door.call(3111, (o) {
+List<TopicChat> topicScanChats(TopicState state, TopicStamps group) => _door.call(3294, (o) {
       _putTopicState(o, state);
       _putTopicStamps(o, group);
     }, (i) => i.list(() => _readTopicChat(i)));
 
 /// Only matches need live permission and the four source hashes.
-List<TopicFits> topicScanWords({required List<TopicDetails> topics, required List<TopicExample> examples, required String provider, required String chat, required List<TopicWords> rows}) => _door.call(3112, (o) {
+List<TopicFits> topicScanWords({required List<TopicDetails> topics, required List<TopicExample> examples, required String provider, required String chat, required List<TopicWords> rows}) => _door.call(3295, (o) {
       o.list(topics, (v) => _putTopicDetails(o, v));
       o.list(examples, (v) => _putTopicExample(o, v));
       o.text(provider);
@@ -31695,7 +33590,7 @@ List<TopicFits> topicScanWords({required List<TopicDetails> topics, required Lis
       o.list(rows, (v) => _putTopicWords(o, v));
     }, (i) => i.list(() => _readTopicFits(i)));
 
-TopicBatch topicScanNamed({required TopicBatch batch, required List<TopicDetails> topics, TopicStamp? stamp, required List<String> previous, required List<TopicNamed> rows}) => _door.call(3113, (o) {
+TopicBatch topicScanNamed({required TopicBatch batch, required List<TopicDetails> topics, TopicStamp? stamp, required List<String> previous, required List<TopicNamed> rows}) => _door.call(3296, (o) {
       _putTopicBatch(o, batch);
       o.list(topics, (v) => _putTopicDetails(o, v));
       o.maybe(stamp, (v) => _putTopicStamp(o, v));
@@ -31703,7 +33598,7 @@ TopicBatch topicScanNamed({required TopicBatch batch, required List<TopicDetails
       o.list(rows, (v) => _putTopicNamed(o, v));
     }, (i) => _readTopicBatch(i));
 
-TopicState topicScanFinish({required TopicState state, required String provider, required TopicBatch batch, required List<int> threads, required bool failed, TopicStamps? current}) => _door.call(3114, (o) {
+TopicState topicScanFinish({required TopicState state, required String provider, required TopicBatch batch, required List<int> threads, required bool failed, TopicStamps? current}) => _door.call(3297, (o) {
       _putTopicState(o, state);
       o.text(provider);
       _putTopicBatch(o, batch);
@@ -31712,33 +33607,33 @@ TopicState topicScanFinish({required TopicState state, required String provider,
       o.maybe(current, (v) => _putTopicStamps(o, v));
     }, (i) => _readTopicState(i));
 
-TopicState topicScanInterrupted({required TopicState state, required List<String> providers, required List<int> threads}) => _door.call(3115, (o) {
+TopicState topicScanInterrupted({required TopicState state, required List<String> providers, required List<int> threads}) => _door.call(3298, (o) {
       _putTopicState(o, state);
       o.list(providers, (v) => o.text(v));
       o.i64s(threads);
     }, (i) => _readTopicState(i));
 
-List<TopicSuggestion> topicScanHits(TopicState state, String name) => _door.call(3116, (o) {
+List<TopicSuggestion> topicScanHits(TopicState state, String name) => _door.call(3299, (o) {
       _putTopicState(o, state);
       o.text(name);
     }, (i) => i.list(() => _readTopicSuggestion(i)));
 
-int topicScanCount(TopicState state, String? name) => _door.call(3117, (o) {
+int topicScanCount(TopicState state, String? name) => _door.call(3300, (o) {
       _putTopicState(o, state);
       o.maybe(name, (v) => o.text(v));
     }, (i) => i.u32());
 
-MapWarmState mapWarmOpen(bool phone, List<String> blocked) => _door.call(3118, (o) {
+MapWarmState mapWarmOpen(bool phone, List<String> blocked) => _door.call(3301, (o) {
       o.flag(phone);
       o.list(blocked, (v) => o.text(v));
     }, (i) => _readMapWarmState(i));
 
-MapWarmState? mapWarmReset(MapWarmState state, List<String>? blocked) => _door.call(3119, (o) {
+MapWarmState? mapWarmReset(MapWarmState state, List<String>? blocked) => _door.call(3302, (o) {
       _putMapWarmState(o, state);
       o.maybe(blocked, (v) => o.list(v, (v) => o.text(v)));
     }, (i) => i.maybe(() => _readMapWarmState(i)));
 
-MapWarmState? mapWarmSettings({required MapWarmState state, required bool front, required bool generate, required bool summaries, required bool maps}) => _door.call(3120, (o) {
+MapWarmState? mapWarmSettings({required MapWarmState state, required bool front, required bool generate, required bool summaries, required bool maps}) => _door.call(3303, (o) {
       _putMapWarmState(o, state);
       o.flag(front);
       o.flag(generate);
@@ -31746,31 +33641,31 @@ MapWarmState? mapWarmSettings({required MapWarmState state, required bool front,
       o.flag(maps);
     }, (i) => i.maybe(() => _readMapWarmState(i)));
 
-MapWarmState? mapWarmTexts({required MapWarmState state, required List<MapText> rows, required bool replace}) => _door.call(3121, (o) {
+MapWarmState? mapWarmTexts({required MapWarmState state, required List<MapText> rows, required bool replace}) => _door.call(3304, (o) {
       _putMapWarmState(o, state);
       o.list(rows, (v) => _putMapText(o, v));
       o.flag(replace);
     }, (i) => i.maybe(() => _readMapWarmState(i)));
 
-MapWarmState? mapWarmNear({required MapWarmState state, String? network, required String chat}) => _door.call(3122, (o) {
+MapWarmState? mapWarmNear({required MapWarmState state, String? network, required String chat}) => _door.call(3305, (o) {
       _putMapWarmState(o, state);
       o.maybe(network, (v) => o.text(v));
       o.text(chat);
     }, (i) => i.maybe(() => _readMapWarmState(i)));
 
-MapWarmState? mapWarmJoined({required MapWarmState state, required String network, required String workspace, required List<MapChannel> channels}) => _door.call(3123, (o) {
+MapWarmState? mapWarmJoined({required MapWarmState state, required String network, required String workspace, required List<MapChannel> channels}) => _door.call(3306, (o) {
       _putMapWarmState(o, state);
       o.text(network);
       o.text(workspace);
       o.list(channels, (v) => _putMapChannel(o, v));
     }, (i) => i.maybe(() => _readMapWarmState(i)));
 
-MapWindow? mapWarmWindow(MapWarmState state, List<String> networks) => _door.call(3124, (o) {
+MapWindow? mapWarmWindow(MapWarmState state, List<String> networks) => _door.call(3307, (o) {
       _putMapWarmState(o, state);
       o.list(networks, (v) => o.text(v));
     }, (i) => i.maybe(() => _readMapWindow(i)));
 
-MapSelection mapWarmChoose({required MapWarmState state, required int visible, required int joined, required List<MapInbox> chats, required int now}) => _door.call(3125, (o) {
+MapSelection mapWarmChoose({required MapWarmState state, required int visible, required int joined, required List<MapInbox> chats, required int now}) => _door.call(3308, (o) {
       _putMapWarmState(o, state);
       o.u32(visible);
       o.u32(joined);
@@ -31778,7 +33673,7 @@ MapSelection mapWarmChoose({required MapWarmState state, required int visible, r
       o.i64(now);
     }, (i) => _readMapSelection(i));
 
-MapReadStep mapWarmRead({required MapWarmState state, required String key, required MapStamp stamp, int? count, required String network, required bool composite, required bool assistant, required bool loaded}) => _door.call(3126, (o) {
+MapReadStep mapWarmRead({required MapWarmState state, required String key, required MapStamp stamp, int? count, required String network, required bool composite, required bool assistant, required bool loaded}) => _door.call(3309, (o) {
       _putMapWarmState(o, state);
       o.text(key);
       _putMapStamp(o, stamp);
@@ -31789,53 +33684,53 @@ MapReadStep mapWarmRead({required MapWarmState state, required String key, requi
       o.flag(loaded);
     }, (i) => _readMapReadStep(i));
 
-MapWarmState? mapWarmLoad({required MapWarmState state, required String key, required int now}) => _door.call(3127, (o) {
+MapWarmState? mapWarmLoad({required MapWarmState state, required String key, required int now}) => _door.call(3310, (o) {
       _putMapWarmState(o, state);
       o.text(key);
       o.i64(now);
     }, (i) => i.maybe(() => _readMapWarmState(i)));
 
-MapRooms mapWarmSpaces(MapWarmState state, List<MapSpace> rooms) => _door.call(3128, (o) {
+MapRooms mapWarmSpaces(MapWarmState state, List<MapSpace> rooms) => _door.call(3311, (o) {
       _putMapWarmState(o, state);
       o.list(rooms, (v) => _putMapSpace(o, v));
     }, (i) => _readMapRooms(i));
 
-MapWarmState? mapWarmSpace({required MapWarmState state, required String room, int? stamp, required bool read}) => _door.call(3129, (o) {
+MapWarmState? mapWarmSpace({required MapWarmState state, required String room, int? stamp, required bool read}) => _door.call(3312, (o) {
       _putMapWarmState(o, state);
       o.text(room);
       o.maybe(stamp, (v) => o.i64(v));
       o.flag(read);
     }, (i) => i.maybe(() => _readMapWarmState(i)));
 
-MapWarmState? mapWarmText({required MapWarmState state, required int id, required MapTextStamp stamp, required bool read}) => _door.call(3130, (o) {
+MapWarmState? mapWarmText({required MapWarmState state, required int id, required MapTextStamp stamp, required bool read}) => _door.call(3313, (o) {
       _putMapWarmState(o, state);
       o.i64(id);
       _putMapTextStamp(o, stamp);
       o.flag(read);
     }, (i) => i.maybe(() => _readMapWarmState(i)));
 
-List<MapPart> mapWarmParts(List<String?> threads) => _door.call(3131, (o) => o.list(threads, (v) => o.maybe(v, (v) => o.text(v))), (i) => i.list(() => _readMapPart(i)));
+List<MapPart> mapWarmParts(List<String?> threads) => _door.call(3314, (o) => o.list(threads, (v) => o.maybe(v, (v) => o.text(v))), (i) => i.list(() => _readMapPart(i)));
 
-List<String> mapWarmRoots(List<MapThread> threads) => _door.call(3132, (o) => o.list(threads, (v) => _putMapThread(o, v)), (i) => i.list(() => i.text()));
+List<String> mapWarmRoots(List<MapThread> threads) => _door.call(3315, (o) => o.list(threads, (v) => _putMapThread(o, v)), (i) => i.list(() => i.text()));
 
-bool mapWarmEnough(int count) => _door.call(3133, (o) => o.u32(count), (i) => i.flag());
+bool mapWarmEnough(int count) => _door.call(3316, (o) => o.u32(count), (i) => i.flag());
 
 /// The first queued adapter operation, with the gap to the following one.
-MapWarmTask? mapWarmNext(List<String> keys, bool history) => _door.call(3134, (o) {
+MapWarmTask? mapWarmNext(List<String> keys, bool history) => _door.call(3317, (o) {
       o.list(keys, (v) => o.text(v));
       o.flag(history);
     }, (i) => i.maybe(() => _readMapWarmTask(i)));
 
-bool mapWarmMembers(List<bool> readable) => _door.call(3135, (o) => o.list(readable, (v) => o.flag(v)), (i) => i.flag());
+bool mapWarmMembers(List<bool> readable) => _door.call(3318, (o) => o.list(readable, (v) => o.flag(v)), (i) => i.flag());
 
-bool mapWarmChannel(bool member, bool workspace) => _door.call(3136, (o) {
+bool mapWarmChannel(bool member, bool workspace) => _door.call(3319, (o) {
       o.flag(member);
       o.flag(workspace);
     }, (i) => i.flag());
 
 /// Local summaries and summaries received over the network have different keys.
 /// Keep the exact 0.16.6 address, including the optional model and language suffixes.
-ChatMapAddress chatMapAddress({required String chat, required String lines, String? model, required bool ollama, required String language}) => _door.call(3137, (o) {
+ChatMapAddress chatMapAddress({required String chat, required String lines, String? model, required bool ollama, required String language}) => _door.call(3320, (o) {
       o.text(chat);
       o.text(lines);
       o.maybe(model, (v) => o.text(v));
@@ -31843,10 +33738,10 @@ ChatMapAddress chatMapAddress({required String chat, required String lines, Stri
       o.text(language);
     }, (i) => _readChatMapAddress(i));
 
-List<ChatMapSaved> chatMapSaved(String raw) => _door.call(3138, (o) => o.text(raw), (i) => i.list(() => _readChatMapSaved(i)));
+List<ChatMapSaved> chatMapSaved(String raw) => _door.call(3321, (o) => o.text(raw), (i) => i.list(() => _readChatMapSaved(i)));
 
 /// Each of sixteen buckets keeps its last thirty-two answers in insertion order.
-String? chatMapSave({required List<ChatMapSaved> saved, required String key, required String answer}) => _door.call(3139, (o) {
+String? chatMapSave({required List<ChatMapSaved> saved, required String key, required String answer}) => _door.call(3322, (o) {
       o.list(saved, (v) => _putChatMapSaved(o, v));
       o.text(key);
       o.text(answer);
@@ -31854,43 +33749,43 @@ String? chatMapSave({required List<ChatMapSaved> saved, required String key, req
 
 /// Local progress already reaches the reader through chat_map_answer. Only
 /// incoming desktop changes (including their removal) invalidate the map again.
-ChatMapSync chatMapSync({required bool previous, required bool desktop, required bool sending}) => _door.call(3140, (o) {
+ChatMapSync chatMapSync({required bool previous, required bool desktop, required bool sending}) => _door.call(3323, (o) {
       o.flag(previous);
       o.flag(desktop);
       o.flag(sending);
     }, (i) => _readChatMapSync(i));
 
-String chatMapInboxKey(String network, String chat) => _door.call(3141, (o) {
+String chatMapInboxKey(String network, String chat) => _door.call(3324, (o) {
       o.text(network);
       o.text(chat);
     }, (i) => i.text());
 
-String chatMapThreadKey(String parent, String root) => _door.call(3142, (o) {
+String chatMapThreadKey(String parent, String root) => _door.call(3325, (o) {
       o.text(parent);
       o.text(root);
     }, (i) => i.text());
 
-String chatMapBookmarkKey(String chat) => _door.call(3143, (o) => o.text(chat), (i) => i.text());
+String chatMapBookmarkKey(String chat) => _door.call(3326, (o) => o.text(chat), (i) => i.text());
 
-String chatMapFoldKey(String chat) => _door.call(3144, (o) => o.text(chat), (i) => i.text());
+String chatMapFoldKey(String chat) => _door.call(3327, (o) => o.text(chat), (i) => i.text());
 
-List<String> chatMapBookmarks(String raw) => _door.call(3145, (o) => o.text(raw), (i) => i.list(() => i.text()));
+List<String> chatMapBookmarks(String raw) => _door.call(3328, (o) => o.text(raw), (i) => i.list(() => i.text()));
 
-bool chatMapNotice(String? notice) => _door.call(3146, (o) => o.maybe(notice, (v) => o.text(v)), (i) => i.flag());
+bool chatMapNotice(String? notice) => _door.call(3329, (o) => o.maybe(notice, (v) => o.text(v)), (i) => i.flag());
 
-List<String> chatMapBlocked(List<ChatMapFriend> friends) => _door.call(3147, (o) => o.list(friends, (v) => _putChatMapFriend(o, v)), (i) => i.list(() => i.text()));
+List<String> chatMapBlocked(List<ChatMapFriend> friends) => _door.call(3330, (o) => o.list(friends, (v) => _putChatMapFriend(o, v)), (i) => i.list(() => i.text()));
 
-ChatMapLimits chatMapLimits() => _door.call(3148, (o) {}, (i) => _readChatMapLimits(i));
+ChatMapLimits chatMapLimits() => _door.call(3331, (o) {}, (i) => _readChatMapLimits(i));
 
-bool chatMapSources({required bool chosen, required bool available, required bool synced}) => _door.call(3149, (o) {
+bool chatMapSources({required bool chosen, required bool available, required bool synced}) => _door.call(3332, (o) {
       o.flag(chosen);
       o.flag(available);
       o.flag(synced);
     }, (i) => i.flag());
 
-List<int> chatMapRecent(List<int> oldest) => _door.call(3150, (o) => o.u32s(oldest), (i) => i.u32s());
+List<int> chatMapRecent(List<int> oldest) => _door.call(3333, (o) => o.u32s(oldest), (i) => i.u32s());
 
-ChatMapChoice? chatMapSubmit({ChatMapPanel? prior, required String chat, required List<ChatMapItem> rows, required bool local, required bool desktop, required bool background, required int now}) => _door.call(3151, (o) {
+ChatMapChoice? chatMapSubmit({ChatMapPanel? prior, required String chat, required List<ChatMapItem> rows, required bool local, required bool desktop, required bool background, required int now}) => _door.call(3334, (o) {
       o.maybe(prior, (v) => _putChatMapPanel(o, v));
       o.text(chat);
       o.list(rows, (v) => _putChatMapItem(o, v));
@@ -31900,21 +33795,21 @@ ChatMapChoice? chatMapSubmit({ChatMapPanel? prior, required String chat, require
       o.i64(now);
     }, (i) => i.maybe(() => _readChatMapChoice(i)));
 
-String? chatMapEvict(List<ChatMapIdle> recent) => _door.call(3152, (o) => o.list(recent, (v) => _putChatMapIdle(o, v)), (i) => i.maybe(() => i.text()));
+String? chatMapEvict(List<ChatMapIdle> recent) => _door.call(3335, (o) => o.list(recent, (v) => _putChatMapIdle(o, v)), (i) => i.maybe(() => i.text()));
 
-ChatMapPanel chatMapRestore(ChatMapPanel panel, List<ChatMapLabel> answers) => _door.call(3153, (o) {
+ChatMapPanel chatMapRestore(ChatMapPanel panel, List<ChatMapLabel> answers) => _door.call(3336, (o) {
       _putChatMapPanel(o, panel);
       o.list(answers, (v) => _putChatMapLabel(o, v));
     }, (i) => _readChatMapPanel(i));
 
-String? chatMapNext(List<ChatMapIdle> recent) => _door.call(3154, (o) => o.list(recent, (v) => _putChatMapIdle(o, v)), (i) => i.maybe(() => i.text()));
+String? chatMapNext(List<ChatMapIdle> recent) => _door.call(3337, (o) => o.list(recent, (v) => _putChatMapIdle(o, v)), (i) => i.maybe(() => i.text()));
 
-ChatMapPop chatMapPop(ChatMapPanel panel, int now) => _door.call(3155, (o) {
+ChatMapPop chatMapPop(ChatMapPanel panel, int now) => _door.call(3338, (o) {
       _putChatMapPanel(o, panel);
       o.i64(now);
     }, (i) => _readChatMapPop(i));
 
-bool chatMapWanted({required ChatMapPanel panel, required ChatMapRequest request, required bool local, required bool desktop, required bool allowed}) => _door.call(3156, (o) {
+bool chatMapWanted({required ChatMapPanel panel, required ChatMapRequest request, required bool local, required bool desktop, required bool allowed}) => _door.call(3339, (o) {
       _putChatMapPanel(o, panel);
       _putChatMapRequest(o, request);
       o.flag(local);
@@ -31922,21 +33817,21 @@ bool chatMapWanted({required ChatMapPanel panel, required ChatMapRequest request
       o.flag(allowed);
     }, (i) => i.flag());
 
-ChatMapPanel chatMapDenied(ChatMapPanel panel) => _door.call(3157, (o) => _putChatMapPanel(o, panel), (i) => _readChatMapPanel(i));
+ChatMapPanel chatMapDenied(ChatMapPanel panel) => _door.call(3340, (o) => _putChatMapPanel(o, panel), (i) => _readChatMapPanel(i));
 
-ChatMapResult? chatMapAnswer({required ChatMapPanel panel, required ChatMapRequest request, String? answer, required int now}) => _door.call(3158, (o) {
+ChatMapResult? chatMapAnswer({required ChatMapPanel panel, required ChatMapRequest request, String? answer, required int now}) => _door.call(3341, (o) {
       _putChatMapPanel(o, panel);
       _putChatMapRequest(o, request);
       o.maybe(answer, (v) => o.text(v));
       o.i64(now);
     }, (i) => i.maybe(() => _readChatMapResult(i)));
 
-List<String?> chatMapLabels(ChatMapPanel panel, List<ChatMapLabel> rows) => _door.call(3159, (o) {
+List<String?> chatMapLabels(ChatMapPanel panel, List<ChatMapLabel> rows) => _door.call(3342, (o) {
       _putChatMapPanel(o, panel);
       o.list(rows, (v) => _putChatMapLabel(o, v));
     }, (i) => i.list(() => i.maybe(() => i.text())));
 
-int chatMapVersion({required int version, bool? generated, bool? synced, required bool local, required bool desktop}) => _door.call(3160, (o) {
+int chatMapVersion({required int version, bool? generated, bool? synced, required bool local, required bool desktop}) => _door.call(3343, (o) {
       o.u32(version);
       o.maybe(generated, (v) => o.flag(v));
       o.maybe(synced, (v) => o.flag(v));
@@ -31944,13 +33839,13 @@ int chatMapVersion({required int version, bool? generated, bool? synced, require
       o.flag(desktop);
     }, (i) => i.u32());
 
-ChatMapPublish chatMapSynced(ChatMapPanel panel, ChatMapSync change) => _door.call(3161, (o) {
+ChatMapPublish chatMapSynced(ChatMapPanel panel, ChatMapSync change) => _door.call(3344, (o) {
       _putChatMapPanel(o, panel);
       _putChatMapSync(o, change);
     }, (i) => _readChatMapPublish(i));
 
 /// Addresses of rows stay with the app, separate from the sheet of public display data.
-RecapSheet recapSheet({String? owner, required int now, required int offset, required String layout, required List<String> kinds, required List<RecapCard> cards, required List<RecapCard> quiet, required List<RecapDraft> drafts, required List<RecapRoom> rooms, required List<RecapSpace> spaces, required List<RecapLater> later, required List<RecapReminder> reminders, required List<RecapChanged> changes, required List<RecapCall> calls, required List<RecapNetwork> networks, required String scheduled, required String thread}) => _door.call(3162, (o) {
+RecapSheet recapSheet({String? owner, required int now, required int offset, required String layout, required List<String> kinds, required List<RecapCard> cards, required List<RecapCard> quiet, required List<RecapDraft> drafts, required List<RecapRoom> rooms, required List<RecapSpace> spaces, required List<RecapLater> later, required List<RecapReminder> reminders, required List<RecapChanged> changes, required List<RecapCall> calls, required List<RecapNetwork> networks, required String scheduled, required String thread}) => _door.call(3345, (o) {
       o.maybe(owner, (v) => o.text(v));
       o.i64(now);
       o.i64(offset);
@@ -31971,115 +33866,115 @@ RecapSheet recapSheet({String? owner, required int now, required int offset, req
     }, (i) => _readRecapSheet(i));
 
 /// Restore a pending burst and include each new source, or take the chats whose turn it is.
-RecapClock recapClock({RecapClock? previous, required List<String> changed, required int now}) => _door.call(3163, (o) {
+RecapClock recapClock({RecapClock? previous, required List<String> changed, required int now}) => _door.call(3346, (o) {
       o.maybe(previous, (v) => _putRecapClock(o, v));
       o.list(changed, (v) => o.text(v));
       o.i64(now);
     }, (i) => _readRecapClock(i));
 
 /// Refresh all sources that the provider reported, including ones that have gone quiet.
-List<String> recapDay({required List<RecapCard> rows, required List<String> sources, required int now}) => _door.call(3164, (o) {
+List<String> recapDay({required List<RecapCard> rows, required List<String> sources, required int now}) => _door.call(3347, (o) {
       o.list(rows, (v) => _putRecapCard(o, v));
       o.list(sources, (v) => o.text(v));
       o.i64(now);
     }, (i) => i.list(() => i.text()));
 
 /// A Discord server as the picker shows it.
-String clonePreview(String body) => _door.call(3165, (o) => o.text(body), (i) => i.text());
+String clonePreview(String body) => _door.call(3348, (o) => o.text(body), (i) => i.text());
 
 /// A fresh plan of the circle a server would become.
-String clonePlan({required String body, List<String>? picked, required bool threads}) => _door.call(3166, (o) {
+String clonePlan({required String body, List<String>? picked, required bool threads}) => _door.call(3349, (o) {
       o.text(body);
       o.maybe(picked, (v) => o.list(v, (v) => o.text(v)));
       o.flag(threads);
     }, (i) => i.text());
 
-int cloneGrants(String value, bool role) => _door.call(3167, (o) {
+int cloneGrants(String value, bool role) => _door.call(3350, (o) {
       o.text(value);
       o.flag(role);
     }, (i) => i.u32());
 
-String cloneHue(int color) => _door.call(3168, (o) => o.i64(color), (i) => i.text());
+String cloneHue(int color) => _door.call(3351, (o) => o.i64(color), (i) => i.text());
 
-bool cloneArchiveSeed(String seed) => _door.call(3169, (o) => o.text(seed), (i) => i.flag());
+bool cloneArchiveSeed(String seed) => _door.call(3352, (o) => o.text(seed), (i) => i.flag());
 
-String? cloneMessage(String body) => _door.call(3170, (o) => o.text(body), (i) => i.maybe(() => i.text()));
+String? cloneMessage(String body) => _door.call(3353, (o) => o.text(body), (i) => i.maybe(() => i.text()));
 
-String? cloneIndex(String body) => _door.call(3171, (o) => o.text(body), (i) => i.maybe(() => i.text()));
+String? cloneIndex(String body) => _door.call(3354, (o) => o.text(body), (i) => i.maybe(() => i.text()));
 
-bool cloneHolds({required int at, int? after, int? before}) => _door.call(3172, (o) {
+bool cloneHolds({required int at, int? after, int? before}) => _door.call(3355, (o) {
       o.i64(at);
       o.maybe(after, (v) => o.i64(v));
       o.maybe(before, (v) => o.i64(v));
     }, (i) => i.flag());
 
-List<int> clonePalette() => _door.call(3173, (o) {}, (i) => i.i64s());
+List<int> clonePalette() => _door.call(3356, (o) {}, (i) => i.i64s());
 
-int cloneChunkSize() => _door.call(3174, (o) {}, (i) => i.u32());
+int cloneChunkSize() => _door.call(3357, (o) {}, (i) => i.u32());
 
-CloneDates cloneDates({required int a, required int aEnd, required int b, required int bEnd}) => _door.call(3175, (o) {
+CloneDates cloneDates({required int a, required int aEnd, required int b, required int bEnd}) => _door.call(3358, (o) {
       o.i64(a);
       o.i64(aEnd);
       o.i64(b);
       o.i64(bEnd);
     }, (i) => _readCloneDates(i));
 
-int cloneLast(int now, int days) => _door.call(3176, (o) {
+int cloneLast(int now, int days) => _door.call(3359, (o) {
       o.i64(now);
       o.i64(days);
     }, (i) => i.i64());
 
-int? clonePage(int count, int page) => _door.call(3177, (o) {
+int? clonePage(int count, int page) => _door.call(3360, (o) {
       o.u32(count);
       o.i64(page);
     }, (i) => i.maybe(() => i.u32()));
 
 /// A v1 archive page in reading order, ignoring malformed records.
-Future<String?> cloneChunk(Uint8List bytes) => _door.ask(3178, (o) => o.bytes(bytes), (i) => i.maybe(() => i.text()));
+Future<String?> cloneChunk(Uint8List bytes) => _door.ask(3361, (o) => o.bytes(bytes), (i) => i.maybe(() => i.text()));
 
-String cloneHelperQuery({required String chat, int? after, int? before, String? cursor}) => _door.call(3185, (o) {
+String cloneHelperQuery({required String chat, int? after, int? before, String? cursor}) => _door.call(3368, (o) {
       o.text(chat);
       o.maybe(after, (v) => o.i64(v));
       o.maybe(before, (v) => o.i64(v));
       o.maybe(cursor, (v) => o.text(v));
     }, (i) => i.text());
 
-CloneHelperPage cloneHelperReply(String body) => _door.call(3186, (o) => o.text(body), (i) => _readCloneHelperPage(i));
+CloneHelperPage cloneHelperReply(String body) => _door.call(3369, (o) => o.text(body), (i) => _readCloneHelperPage(i));
 
-String cloneTempName(String name) => _door.call(3187, (o) => o.text(name), (i) => i.text());
+String cloneTempName(String name) => _door.call(3370, (o) => o.text(name), (i) => i.text());
 
-String cloneUploadName(String name) => _door.call(3188, (o) => o.text(name), (i) => i.text());
+String cloneUploadName(String name) => _door.call(3371, (o) => o.text(name), (i) => i.text());
 
-String cloneArchiveWords(String body, List<String> names) => _door.call(3189, (o) {
+String cloneArchiveWords(String body, List<String> names) => _door.call(3372, (o) {
       o.text(body);
       o.list(names, (v) => o.text(v));
     }, (i) => i.text());
 
-int cloneArchiveCount(List<int> counts) => _door.call(3190, (o) => o.i64s(counts), (i) => i.i64());
+int cloneArchiveCount(List<int> counts) => _door.call(3373, (o) => o.i64s(counts), (i) => i.i64());
 
-UsageClock usageBegin() => _door.call(3191, (o) {}, (i) => _readUsageClock(i));
+UsageClock usageBegin() => _door.call(3374, (o) {}, (i) => _readUsageClock(i));
 
-UsageClock usageNewOwner(UsageClock clock) => _door.call(3192, (o) => _putUsageClock(o, clock), (i) => _readUsageClock(i));
+UsageClock usageNewOwner(UsageClock clock) => _door.call(3375, (o) => _putUsageClock(o, clock), (i) => _readUsageClock(i));
 
-UsageClock usageRevoke(UsageClock clock) => _door.call(3193, (o) => _putUsageClock(o, clock), (i) => _readUsageClock(i));
+UsageClock usageRevoke(UsageClock clock) => _door.call(3376, (o) => _putUsageClock(o, clock), (i) => _readUsageClock(i));
 
-List<String> usageFirsts() => _door.call(3194, (o) {}, (i) => i.list(() => i.text()));
+List<String> usageFirsts() => _door.call(3377, (o) {}, (i) => i.list(() => i.text()));
 
-int usageVerdict(int status, String? passed) => _door.call(3195, (o) {
+int usageVerdict(int status, String? passed) => _door.call(3378, (o) {
       o.i64(status);
       o.maybe(passed, (v) => o.text(v));
     }, (i) => i.i32());
 
-int usageRetry(int failures) => _door.call(3196, (o) => o.u32(failures), (i) => i.i64());
+int usageRetry(int failures) => _door.call(3379, (o) => o.u32(failures), (i) => i.i64());
 
-bool usagePermissions({required bool granted, required bool contacts, String? pending, required String previous}) => _door.call(3197, (o) {
+bool usagePermissions({required bool granted, required bool contacts, String? pending, required String previous}) => _door.call(3380, (o) {
       o.flag(granted);
       o.flag(contacts);
       o.maybe(pending, (v) => o.text(v));
       o.text(previous);
     }, (i) => i.flag());
 
-UsageAdded? usageAdd({required UsageClock clock, required String name, required String props, required String device, required int now, required String timestamp, required String owner, required String id, required String session, required String acknowledged, required List<String> pending, required List<bool> priorities}) => _door.call(3198, (o) {
+UsageAdded? usageAdd({required UsageClock clock, required String name, required String props, required String device, required int now, required String timestamp, required String owner, required String id, required String session, required String acknowledged, required List<String> pending, required List<bool> priorities}) => _door.call(3381, (o) {
       _putUsageClock(o, clock);
       o.text(name);
       o.text(props);
@@ -32094,16 +33989,16 @@ UsageAdded? usageAdd({required UsageClock clock, required String name, required 
       o.list(priorities, (v) => o.flag(v));
     }, (i) => i.maybe(() => _readUsageAdded(i)));
 
-List<UsageRow>? usageRestore({required String raw, required List<String> current, required bool enabled}) => _door.call(3199, (o) {
+List<UsageRow>? usageRestore({required String raw, required List<String> current, required bool enabled}) => _door.call(3382, (o) {
       o.text(raw);
       o.list(current, (v) => o.text(v));
       o.flag(enabled);
     }, (i) => i.maybe(() => i.list(() => _readUsageRow(i))));
 
-String usageSave(List<String> waiting) => _door.call(3200, (o) => o.list(waiting, (v) => o.text(v)), (i) => i.text());
+String usageSave(List<String> waiting) => _door.call(3383, (o) => o.list(waiting, (v) => o.text(v)), (i) => i.text());
 
 /// The caller supplies the flight on replies only. Waiting may have changed while the request was away.
-UsageReply usageSend({required UsageClock clock, required List<String> waiting, UsageFlight? sent, required int status, required int now, required bool enabled}) => _door.call(3201, (o) {
+UsageReply usageSend({required UsageClock clock, required List<String> waiting, UsageFlight? sent, required int status, required int now, required bool enabled}) => _door.call(3384, (o) {
       _putUsageClock(o, clock);
       o.list(waiting, (v) => o.text(v));
       o.maybe(sent, (v) => _putUsageFlight(o, v));
@@ -32112,9 +34007,9 @@ UsageReply usageSend({required UsageClock clock, required List<String> waiting, 
       o.flag(enabled);
     }, (i) => _readUsageReply(i));
 
-UsageOptions usageOptions(bool store) => _door.call(3202, (o) => o.flag(store), (i) => _readUsageOptions(i));
+UsageOptions usageOptions(bool store) => _door.call(3385, (o) => o.flag(store), (i) => _readUsageOptions(i));
 
-UsageLaunch usageLaunch({required String ran, required String version, required bool named, required String install, required String legacy, required bool identified, required String acknowledged, required bool sharing, int? startup}) => _door.call(3203, (o) {
+UsageLaunch usageLaunch({required String ran, required String version, required bool named, required String install, required String legacy, required bool identified, required String acknowledged, required bool sharing, int? startup}) => _door.call(3386, (o) {
       o.text(ran);
       o.text(version);
       o.flag(named);
@@ -32126,7 +34021,7 @@ UsageLaunch usageLaunch({required String ran, required String version, required 
       o.maybe(startup, (v) => o.i64(v));
     }, (i) => _readUsageLaunch(i));
 
-UsageDevice usageHardware({required String platform, required bool mobile, required bool browser, required bool paired, required bool texts, required bool standalone}) => _door.call(3204, (o) {
+UsageDevice usageHardware({required String platform, required bool mobile, required bool browser, required bool paired, required bool texts, required bool standalone}) => _door.call(3387, (o) {
       o.text(platform);
       o.flag(mobile);
       o.flag(browser);
@@ -32135,51 +34030,51 @@ UsageDevice usageHardware({required String platform, required bool mobile, requi
       o.flag(standalone);
     }, (i) => _readUsageDevice(i));
 
-String? usageCountry(List<String> regions) => _door.call(3205, (o) => o.list(regions, (v) => o.text(v)), (i) => i.maybe(() => i.text()));
+String? usageCountry(List<String> regions) => _door.call(3388, (o) => o.list(regions, (v) => o.text(v)), (i) => i.maybe(() => i.text()));
 
-String usageTimestamp(int ms, Uint8List entropy) => _door.call(3206, (o) {
+String usageTimestamp(int ms, Uint8List entropy) => _door.call(3389, (o) {
       o.i64(ms);
       o.bytes(entropy);
     }, (i) => i.text());
 
-bool usageValidOwner(String id) => _door.call(3207, (o) => o.text(id), (i) => i.flag());
+bool usageValidOwner(String id) => _door.call(3390, (o) => o.text(id), (i) => i.flag());
 
-String usagePseudonym(Uint8List entropy) => _door.call(3208, (o) => o.bytes(entropy), (i) => i.text());
+String usagePseudonym(Uint8List entropy) => _door.call(3391, (o) => o.bytes(entropy), (i) => i.text());
 
-bool usageDue({required int failures, int? due, required int requested}) => _door.call(3209, (o) {
+bool usageDue({required int failures, int? due, required int requested}) => _door.call(3392, (o) {
       o.u32(failures);
       o.maybe(due, (v) => o.i64(v));
       o.i64(requested);
     }, (i) => i.flag());
 
-String usageFrame(String stack) => _door.call(3210, (o) => o.text(stack), (i) => i.text());
+String usageFrame(String stack) => _door.call(3393, (o) => o.text(stack), (i) => i.text());
 
-String? usageError({required List<String> known, required String kind, required String place}) => _door.call(3211, (o) {
+String? usageError({required List<String> known, required String kind, required String place}) => _door.call(3394, (o) {
       o.list(known, (v) => o.text(v));
       o.text(kind);
       o.text(place);
     }, (i) => i.maybe(() => i.text()));
 
 /// Construct a relay batch including the already pseudonymous queued events.
-String? usageEnvelope({required String key, required String at, required List<String> items}) => _door.call(3212, (o) {
+String? usageEnvelope({required String key, required String at, required List<String> items}) => _door.call(3395, (o) {
       o.text(key);
       o.text(at);
       o.list(items, (v) => o.text(v));
     }, (i) => i.maybe(() => i.text()));
 
-GamePlaying? gameRead(String text, int now) => _door.call(3213, (o) {
+GamePlaying? gameRead(String text, int now) => _door.call(3396, (o) {
       o.text(text);
       o.i64(now);
     }, (i) => i.maybe(() => _readGamePlaying(i)));
 
-String gameWrite(GamePlaying game) => _door.call(3214, (o) => _putGamePlaying(o, game), (i) => i.text());
+String gameWrite(GamePlaying game) => _door.call(3397, (o) => _putGamePlaying(o, game), (i) => i.text());
 
-int gamePosition(GamePlaying game, int now) => _door.call(3215, (o) {
+int gamePosition(GamePlaying game, int now) => _door.call(3398, (o) {
       _putGamePlaying(o, game);
       o.i64(now);
     }, (i) => i.i64());
 
-GameRoster gameRoster({required List<GamePeer> previous, String? id, required String text, required int heard, required int now}) => _door.call(3216, (o) {
+GameRoster gameRoster({required List<GamePeer> previous, String? id, required String text, required int heard, required int now}) => _door.call(3399, (o) {
       o.list(previous, (v) => _putGamePeer(o, v));
       o.maybe(id, (v) => o.text(v));
       o.text(text);
@@ -32187,26 +34082,26 @@ GameRoster gameRoster({required List<GamePeer> previous, String? id, required St
       o.i64(now);
     }, (i) => _readGameRoster(i));
 
-bool gameFresh(int heard, int now) => _door.call(3217, (o) {
+bool gameFresh(int heard, int now) => _door.call(3400, (o) {
       o.i64(heard);
       o.i64(now);
     }, (i) => i.flag());
 
-GameFacts gameFacts(String text, String fallback) => _door.call(3218, (o) {
+GameFacts gameFacts(String text, String fallback) => _door.call(3401, (o) {
       o.text(text);
       o.text(fallback);
     }, (i) => _readGameFacts(i));
 
-String gameAppName(String bundle) => _door.call(3219, (o) => o.text(bundle), (i) => i.text());
+String gameAppName(String bundle) => _door.call(3402, (o) => o.text(bundle), (i) => i.text());
 
-List<String> gamePrograms(String output) => _door.call(3220, (o) => o.text(output), (i) => i.list(() => i.text()));
+List<String> gamePrograms(String output) => _door.call(3403, (o) => o.text(output), (i) => i.list(() => i.text()));
 
-GamePlan gamePlan(GamePrefs games, GamePrefs music) => _door.call(3221, (o) {
+GamePlan gamePlan(GamePrefs games, GamePrefs music) => _door.call(3404, (o) {
       _putGamePrefs(o, games);
       _putGamePrefs(o, music);
     }, (i) => _readGamePlan(i));
 
-GamePlaying? gameActivityNow({String? game, String? title, required String artist, required int length, required int position, required int now}) => _door.call(3222, (o) {
+GamePlaying? gameActivityNow({String? game, String? title, required String artist, required int length, required int position, required int now}) => _door.call(3405, (o) {
       o.maybe(game, (v) => o.text(v));
       o.maybe(title, (v) => o.text(v));
       o.text(artist);
@@ -32215,48 +34110,48 @@ GamePlaying? gameActivityNow({String? game, String? title, required String artis
       o.i64(now);
     }, (i) => i.maybe(() => _readGamePlaying(i)));
 
-String gameSharing(List<GamePeer> previous, int now) => _door.call(3223, (o) {
+String gameSharing(List<GamePeer> previous, int now) => _door.call(3406, (o) {
       o.list(previous, (v) => _putGamePeer(o, v));
       o.i64(now);
     }, (i) => i.text());
 
-List<String> gameDetected(List<String> found, List<GameFacts> facts) => _door.call(3224, (o) {
+List<String> gameDetected(List<String> found, List<GameFacts> facts) => _door.call(3407, (o) {
       o.list(found, (v) => o.text(v));
       o.list(facts, (v) => _putGameFacts(o, v));
     }, (i) => i.list(() => i.text()));
 
-bool gameSong({required bool playing, required String title, required bool ad}) => _door.call(3225, (o) {
+bool gameSong({required bool playing, required String title, required bool ad}) => _door.call(3408, (o) {
       o.flag(playing);
       o.text(title);
       o.flag(ad);
     }, (i) => i.flag());
 
-String? gameSession(String sessions) => _door.call(3226, (o) => o.text(sessions), (i) => i.maybe(() => i.text()));
+String? gameSession(String sessions) => _door.call(3409, (o) => o.text(sessions), (i) => i.maybe(() => i.text()));
 
-String? gameProgram(String path, List<String> extra) => _door.call(3227, (o) {
+String? gameProgram(String path, List<String> extra) => _door.call(3410, (o) {
       o.text(path);
       o.list(extra, (v) => o.text(v));
     }, (i) => i.maybe(() => i.text()));
 
-String? gameBundle(String path) => _door.call(3228, (o) => o.text(path), (i) => i.maybe(() => i.text()));
+String? gameBundle(String path) => _door.call(3411, (o) => o.text(path), (i) => i.maybe(() => i.text()));
 
-bool gamePlayer(String id) => _door.call(3229, (o) => o.text(id), (i) => i.flag());
+bool gamePlayer(String id) => _door.call(3412, (o) => o.text(id), (i) => i.flag());
 
 /// Only the names reach presence. Unrecognised Mac programs need a local lookup in their Info.plist.
-GameScan gameScan({required List<String> paths, required List<String> extra, required bool mac}) => _door.call(3230, (o) {
+GameScan gameScan({required List<String> paths, required List<String> extra, required bool mac}) => _door.call(3413, (o) {
       o.list(paths, (v) => o.text(v));
       o.list(extra, (v) => o.text(v));
       o.flag(mac);
     }, (i) => _readGameScan(i));
 
-GameList gameList({required List<GameSeen> seen, required List<String> found, required List<String> hidden, required int now}) => _door.call(3231, (o) {
+GameList gameList({required List<GameSeen> seen, required List<String> found, required List<String> hidden, required int now}) => _door.call(3414, (o) {
       o.list(seen, (v) => _putGameSeen(o, v));
       o.list(found, (v) => o.text(v));
       o.list(hidden, (v) => o.text(v));
       o.i64(now);
     }, (i) => _readGameList(i));
 
-GamePlaying? gameHeard({required String name, int? since, required bool music, required String artist, required int length, required int now}) => _door.call(3232, (o) {
+GamePlaying? gameHeard({required String name, int? since, required bool music, required String artist, required int length, required int now}) => _door.call(3415, (o) {
       o.text(name);
       o.maybe(since, (v) => o.i64(v));
       o.flag(music);
@@ -32265,13 +34160,13 @@ GamePlaying? gameHeard({required String name, int? since, required bool music, r
       o.i64(now);
     }, (i) => i.maybe(() => _readGamePlaying(i)));
 
-bool gameSameSong(GamePlaying song, GamePlaying previous) => _door.call(3233, (o) {
+bool gameSameSong(GamePlaying song, GamePlaying previous) => _door.call(3416, (o) {
       _putGamePlaying(o, song);
       _putGamePlaying(o, previous);
     }, (i) => i.flag());
 
 /// A change of audience also clears the old audience's last announcement.
-GameNotice gameNotice({GamePlaying? found, GamePlaying? previous, required bool gameFriends, required bool gameSpaces, required bool musicFriends, required bool musicSpaces, required bool wasFriends, required bool wasSpaces, int? told, required int again, required int now}) => _door.call(3234, (o) {
+GameNotice gameNotice({GamePlaying? found, GamePlaying? previous, required bool gameFriends, required bool gameSpaces, required bool musicFriends, required bool musicSpaces, required bool wasFriends, required bool wasSpaces, int? told, required int again, required int now}) => _door.call(3417, (o) {
       o.maybe(found, (v) => _putGamePlaying(o, v));
       o.maybe(previous, (v) => _putGamePlaying(o, v));
       o.flag(gameFriends);
@@ -32285,15 +34180,15 @@ GameNotice gameNotice({GamePlaying? found, GamePlaying? previous, required bool 
       o.i64(now);
     }, (i) => _readGameNotice(i));
 
-String noteKind() => _door.call(3235, (o) {}, (i) => i.text());
+String noteKind() => _door.call(3418, (o) {}, (i) => i.text());
 
-String? noteRoom({required bool started, required bool own, required bool keep}) => _door.call(3236, (o) {
+String? noteRoom({required bool started, required bool own, required bool keep}) => _door.call(3419, (o) {
       o.flag(started);
       o.flag(own);
       o.flag(keep);
     }, (i) => i.maybe(() => i.text()));
 
-NoteEnvelope? noteIncoming({required bool sealed, required bool own, String? me, required String peer, required String kind, required String hello, String? device, String? declared}) => _door.call(3237, (o) {
+NoteEnvelope? noteIncoming({required bool sealed, required bool own, String? me, required String peer, required String kind, required String hello, String? device, String? declared}) => _door.call(3420, (o) {
       o.flag(sealed);
       o.flag(own);
       o.maybe(me, (v) => o.text(v));
@@ -32304,64 +34199,64 @@ NoteEnvelope? noteIncoming({required bool sealed, required bool own, String? me,
       o.maybe(declared, (v) => o.text(v));
     }, (i) => i.maybe(() => _readNoteEnvelope(i)));
 
-NoteDelays noteDelays() => _door.call(3238, (o) {}, (i) => _readNoteDelays(i));
+NoteDelays noteDelays() => _door.call(3421, (o) {}, (i) => _readNoteDelays(i));
 
-NoteSession noteOpen(String raw) => _door.call(3239, (o) => o.text(raw), (i) => _readNoteSession(i));
+NoteSession noteOpen(String raw) => _door.call(3422, (o) => o.text(raw), (i) => _readNoteSession(i));
 
-String noteParagraphs(List<String> messages) => _door.call(3240, (o) => o.list(messages, (v) => o.text(v)), (i) => i.text());
+String noteParagraphs(List<String> messages) => _door.call(3423, (o) => o.list(messages, (v) => o.text(v)), (i) => i.text());
 
 /// A keystroke needs only the text and the timer. Never copy the saved history just for typing.
-NoteTyping? noteEdit(String before, String text) => _door.call(3241, (o) {
+NoteTyping? noteEdit(String before, String text) => _door.call(3424, (o) {
       o.text(before);
       o.text(text);
     }, (i) => i.maybe(() => _readNoteTyping(i)));
 
-NoteWork noteFlush(NoteSession state, int now) => _door.call(3242, (o) {
+NoteWork noteFlush(NoteSession state, int now) => _door.call(3425, (o) {
       _putNoteSession(o, state);
       o.i64(now);
     }, (i) => _readNoteWork(i));
 
-NoteWork noteKeep(NoteSession state) => _door.call(3243, (o) => _putNoteSession(o, state), (i) => _readNoteWork(i));
+NoteWork noteKeep(NoteSession state) => _door.call(3426, (o) => _putNoteSession(o, state), (i) => _readNoteWork(i));
 
-NoteWork noteFold({required NoteSession state, required List<NoteMessage> messages, required int now}) => _door.call(3244, (o) {
+NoteWork noteFold({required NoteSession state, required List<NoteMessage> messages, required int now}) => _door.call(3427, (o) {
       _putNoteSession(o, state);
       o.list(messages, (v) => _putNoteMessage(o, v));
       o.i64(now);
     }, (i) => _readNoteWork(i));
 
-NoteWork noteReceive({required NoteSession state, required String message, required int now}) => _door.call(3245, (o) {
+NoteWork noteReceive({required NoteSession state, required String message, required int now}) => _door.call(3428, (o) {
       _putNoteSession(o, state);
       o.text(message);
       o.i64(now);
     }, (i) => _readNoteWork(i));
 
-NoteWork noteAsk({required NoteSession state, required String device, required int now}) => _door.call(3246, (o) {
+NoteWork noteAsk({required NoteSession state, required String device, required int now}) => _door.call(3429, (o) {
       _putNoteSession(o, state);
       o.text(device);
       o.i64(now);
     }, (i) => _readNoteWork(i));
 
-NoteWork notePosted({required NoteSession state, required NotePost post, required bool went, required int now}) => _door.call(3247, (o) {
+NoteWork notePosted({required NoteSession state, required NotePost post, required bool went, required int now}) => _door.call(3430, (o) {
       _putNoteSession(o, state);
       _putNotePost(o, post);
       o.flag(went);
       o.i64(now);
     }, (i) => _readNoteWork(i));
 
-NoteWork noteAlarm({required NoteSession state, required NoteClock clock, required int now}) => _door.call(3248, (o) {
+NoteWork noteAlarm({required NoteSession state, required NoteClock clock, required int now}) => _door.call(3431, (o) {
       _putNoteSession(o, state);
       o.u8(clock.index);
       o.i64(now);
     }, (i) => _readNoteWork(i));
 
-ThemeDetails themeDetails(ThemeColours look) => _door.call(3249, (o) => _putThemeColours(o, look), (i) => _readThemeDetails(i));
+ThemeDetails themeDetails(ThemeColours look) => _door.call(3432, (o) => _putThemeColours(o, look), (i) => _readThemeDetails(i));
 
-ThemeColours? themeRead(String text) => _door.call(3250, (o) => o.text(text), (i) => i.maybe(() => _readThemeColours(i)));
+ThemeColours? themeRead(String text) => _door.call(3433, (o) => o.text(text), (i) => i.maybe(() => _readThemeColours(i)));
 
-List<ThemeColours> themeSaved(String raw) => _door.call(3251, (o) => o.text(raw), (i) => i.list(() => _readThemeColours(i)));
+List<ThemeColours> themeSaved(String raw) => _door.call(3434, (o) => o.text(raw), (i) => i.list(() => _readThemeColours(i)));
 
 /// A local edit can replace an existing code. Shared edits only add or remove a valid code.
-String? themeEdit({required String raw, required String code, String? replacing, required bool add, required bool shared}) => _door.call(3252, (o) {
+String? themeEdit({required String raw, required String code, String? replacing, required bool add, required bool shared}) => _door.call(3435, (o) {
       o.text(raw);
       o.text(code);
       o.maybe(replacing, (v) => o.text(v));
@@ -32369,7 +34264,7 @@ String? themeEdit({required String raw, required String code, String? replacing,
       o.flag(shared);
     }, (i) => i.maybe(() => i.text()));
 
-ThemeChoice themeChoose({required String used, String? next, required bool ghost, required String bubble, required String before}) => _door.call(3253, (o) {
+ThemeChoice themeChoose({required String used, String? next, required bool ghost, required String bubble, required String before}) => _door.call(3436, (o) {
       o.text(used);
       o.maybe(next, (v) => o.text(v));
       o.flag(ghost);
@@ -32377,16 +34272,16 @@ ThemeChoice themeChoose({required String used, String? next, required bool ghost
       o.text(before);
     }, (i) => _readThemeChoice(i));
 
-bool signInNetwork(List<String> interfaces) => _door.call(3254, (o) => o.list(interfaces, (v) => o.text(v)), (i) => i.flag());
+bool signInNetwork(List<String> interfaces) => _door.call(3437, (o) => o.list(interfaces, (v) => o.text(v)), (i) => i.flag());
 
-int signInWait(int begins) => _door.call(3255, (o) => o.u32(begins), (i) => i.i64());
+int signInWait(int begins) => _door.call(3438, (o) => o.u32(begins), (i) => i.i64());
 
-HelpAnswer signInAnswer(String raw, bool status) => _door.call(3256, (o) {
+HelpAnswer signInAnswer(String raw, bool status) => _door.call(3439, (o) {
       o.text(raw);
       o.flag(status);
     }, (i) => _readHelpAnswer(i));
 
-HelpChoice signInChoice({required bool can, required bool off, required int on, required bool syncing, required bool was, required String saved, required bool remember}) => _door.call(3257, (o) {
+HelpChoice signInChoice({required bool can, required bool off, required int on, required bool syncing, required bool was, required String saved, required bool remember}) => _door.call(3440, (o) {
       o.flag(can);
       o.flag(off);
       o.i64(on);
@@ -32396,7 +34291,7 @@ HelpChoice signInChoice({required bool can, required bool off, required int on, 
       o.flag(remember);
     }, (i) => _readHelpChoice(i));
 
-HelpStep signInStep({required Uint8List memory, required HelpEvent event, required int now, HelpTelegram? telegram, HelpScreen? screen, List<String>? networks, required String id, required String body, required bool yes, required int number, HelpAnswer? answer}) => _door.call(3258, (o) {
+HelpStep signInStep({required Uint8List memory, required HelpEvent event, required int now, HelpTelegram? telegram, HelpScreen? screen, List<String>? networks, required String id, required String body, required bool yes, required int number, HelpAnswer? answer}) => _door.call(3441, (o) {
       o.bytes(memory);
       o.u8(event.index);
       o.i64(now);
@@ -32410,7 +34305,7 @@ HelpStep signInStep({required Uint8List memory, required HelpEvent event, requir
       o.maybe(answer, (v) => _putHelpAnswer(o, v));
     }, (i) => _readHelpStep(i));
 
-LoginOffer loginOffer({required String service, required String client, required bool supportsCode, required bool hasApp, required bool hasPage, required bool pages, required bool ready, required bool ownSession, required bool workspaces, required bool passcode}) => _door.call(3259, (o) {
+LoginOffer loginOffer({required String service, required String client, required bool supportsCode, required bool hasApp, required bool hasPage, required bool pages, required bool ready, required bool ownSession, required bool workspaces, required bool passcode}) => _door.call(3442, (o) {
       o.text(service);
       o.text(client);
       o.flag(supportsCode);
@@ -32424,24 +34319,24 @@ LoginOffer loginOffer({required String service, required String client, required
     }, (i) => _readLoginOffer(i));
 
 /// A synced sign-in can finish while the user is reading a warning or choosing another way.
-LoginChoice loginChoose({required bool ready, required bool supportsCode, required LoginWay previous, required LoginWay next}) => _door.call(3260, (o) {
+LoginChoice loginChoose({required bool ready, required bool supportsCode, required LoginWay previous, required LoginWay next}) => _door.call(3443, (o) {
       o.flag(ready);
       o.flag(supportsCode);
       o.u8(previous.index);
       o.u8(next.index);
     }, (i) => _readLoginChoice(i));
 
-LoginArrival loginIncoming({required bool ready, required bool passcode, required bool finishing}) => _door.call(3261, (o) {
+LoginArrival loginIncoming({required bool ready, required bool passcode, required bool finishing}) => _door.call(3444, (o) {
       o.flag(ready);
       o.flag(passcode);
       o.flag(finishing);
     }, (i) => LoginArrival.values[i.u8()]);
 
 /// The host reports field presence and validity. No field contents are needed here.
-LoginForm loginForm(LoginFields fields) => _door.call(3262, (o) => _putLoginFields(o, fields), (i) => _readLoginForm(i));
+LoginForm loginForm(LoginFields fields) => _door.call(3445, (o) => _putLoginFields(o, fields), (i) => _readLoginForm(i));
 
 /// A retryable failure reopens the choice, even after approval has begun.
-LoginCode loginCode({required bool error, required bool again, required bool who, required bool approved, required bool check, required bool app, required bool drawn}) => _door.call(3263, (o) {
+LoginCode loginCode({required bool error, required bool again, required bool who, required bool approved, required bool check, required bool app, required bool drawn}) => _door.call(3446, (o) {
       o.flag(error);
       o.flag(again);
       o.flag(who);
@@ -32451,7 +34346,7 @@ LoginCode loginCode({required bool error, required bool again, required bool who
       o.flag(drawn);
     }, (i) => _readLoginCode(i));
 
-LoginTelegram loginTelegram({required String step, required String shown, required bool ready, required bool byCode, required bool asked, required bool remote, required bool phoneReady}) => _door.call(3264, (o) {
+LoginTelegram loginTelegram({required String step, required String shown, required bool ready, required bool byCode, required bool asked, required bool remote, required bool phoneReady}) => _door.call(3447, (o) {
       o.text(step);
       o.text(shown);
       o.flag(ready);
@@ -32461,26 +34356,26 @@ LoginTelegram loginTelegram({required String step, required String shown, requir
       o.flag(phoneReady);
     }, (i) => _readLoginTelegram(i));
 
-String loginError(String message) => _door.call(3265, (o) => o.text(message), (i) => i.text());
+String loginError(String message) => _door.call(3448, (o) => o.text(message), (i) => i.text());
 
 /// Distinguish an empty server, which Matrix accepts, from an incomplete form.
-String? loginMatrix({required String server, required String user, required bool hasPassword}) => _door.call(3266, (o) {
+String? loginMatrix({required String server, required String user, required bool hasPassword}) => _door.call(3449, (o) {
       o.text(server);
       o.text(user);
       o.flag(hasPassword);
     }, (i) => i.maybe(() => i.text()));
 
-LoginWindow loginWindow(String state, bool active) => _door.call(3267, (o) {
+LoginWindow loginWindow(String state, bool active) => _door.call(3450, (o) {
       o.text(state);
       o.flag(active);
     }, (i) => _readLoginWindow(i));
 
-LoginDevice loginDevice(String client, String? app) => _door.call(3268, (o) {
+LoginDevice loginDevice(String client, String? app) => _door.call(3451, (o) {
       o.text(client);
       o.maybe(app, (v) => o.text(v));
     }, (i) => _readLoginDevice(i));
 
-LoginPairing loginPairing({required bool phone, required bool byNumber, required bool drawn, required bool qr, required bool code, required bool available}) => _door.call(3269, (o) {
+LoginPairing loginPairing({required bool phone, required bool byNumber, required bool drawn, required bool qr, required bool code, required bool available}) => _door.call(3452, (o) {
       o.flag(phone);
       o.flag(byNumber);
       o.flag(drawn);
@@ -32489,16 +34384,16 @@ LoginPairing loginPairing({required bool phone, required bool byNumber, required
       o.flag(available);
     }, (i) => _readLoginPairing(i));
 
-String? loginNumber(String current, String? suggested) => _door.call(3270, (o) {
+String? loginNumber(String current, String? suggested) => _door.call(3453, (o) {
       o.text(current);
       o.maybe(suggested, (v) => o.text(v));
     }, (i) => i.maybe(() => i.text()));
 
-LoginLaunch loginWhatsapp(String code) => _door.call(3271, (o) => o.text(code), (i) => _readLoginLaunch(i));
+LoginLaunch loginWhatsapp(String code) => _door.call(3454, (o) => o.text(code), (i) => _readLoginLaunch(i));
 
-LoginLaunch loginSignal() => _door.call(3272, (o) {}, (i) => _readLoginLaunch(i));
+LoginLaunch loginSignal() => _door.call(3455, (o) {}, (i) => _readLoginLaunch(i));
 
-LoginShare loginShare({required bool closed, required bool code, required bool asking, required bool sharing, required bool open, required bool linked}) => _door.call(3273, (o) {
+LoginShare loginShare({required bool closed, required bool code, required bool asking, required bool sharing, required bool open, required bool linked}) => _door.call(3456, (o) {
       o.flag(closed);
       o.flag(code);
       o.flag(asking);
@@ -32507,70 +34402,70 @@ LoginShare loginShare({required bool closed, required bool code, required bool a
       o.flag(linked);
     }, (i) => _readLoginShare(i));
 
-int? loginAsk(List<String> pending, List<String> raised) => _door.call(3274, (o) {
+int? loginAsk(List<String> pending, List<String> raised) => _door.call(3457, (o) {
       o.list(pending, (v) => o.text(v));
       o.list(raised, (v) => o.text(v));
     }, (i) => i.maybe(() => i.u32()));
 
-List<LoginApp> loginApps({required List<LoginApp> known, required List<LoginCandidate> networks, required String texts}) => _door.call(3275, (o) {
+List<LoginApp> loginApps({required List<LoginApp> known, required List<LoginCandidate> networks, required String texts}) => _door.call(3458, (o) {
       o.list(known, (v) => _putLoginApp(o, v));
       o.list(networks, (v) => _putLoginCandidate(o, v));
       o.text(texts);
     }, (i) => i.list(() => _readLoginApp(i)));
 
-LoginConnect loginConnect(bool enabled, String state) => _door.call(3276, (o) {
+LoginConnect loginConnect(bool enabled, String state) => _door.call(3459, (o) {
       o.flag(enabled);
       o.text(state);
     }, (i) => _readLoginConnect(i));
 
 /// The official list comes first. Each group keeps Settings' order.
-LoginGroups loginGroups(List<LoginNetwork> networks) => _door.call(3277, (o) => o.list(networks, (v) => _putLoginNetwork(o, v)), (i) => _readLoginGroups(i));
+LoginGroups loginGroups(List<LoginNetwork> networks) => _door.call(3460, (o) => o.list(networks, (v) => _putLoginNetwork(o, v)), (i) => _readLoginGroups(i));
 
-LoginCard loginCard(LoginNetwork network) => _door.call(3278, (o) => _putLoginNetwork(o, network), (i) => _readLoginCard(i));
+LoginCard loginCard(LoginNetwork network) => _door.call(3461, (o) => _putLoginNetwork(o, network), (i) => _readLoginCard(i));
 
-LoginHealth loginHealth(List<LoginLink> links) => _door.call(3279, (o) => o.list(links, (v) => _putLoginLink(o, v)), (i) => _readLoginHealth(i));
+LoginHealth loginHealth(List<LoginLink> links) => _door.call(3462, (o) => o.list(links, (v) => _putLoginLink(o, v)), (i) => _readLoginHealth(i));
 
-LoginClock loginAgo(int at, int now) => _door.call(3280, (o) {
+LoginClock loginAgo(int at, int now) => _door.call(3463, (o) {
       o.i64(at);
       o.i64(now);
     }, (i) => _readLoginClock(i));
 
-LoginPage? loginPage(String service) => _door.call(3281, (o) => o.text(service), (i) => i.maybe(() => _readLoginPage(i)));
+LoginPage? loginPage(String service) => _door.call(3464, (o) => o.text(service), (i) => i.maybe(() => _readLoginPage(i)));
 
-bool profileClient(String client) => _door.call(3282, (o) => o.text(client), (i) => i.flag());
+bool profileClient(String client) => _door.call(3465, (o) => o.text(client), (i) => i.flag());
 
-ProfileAttempt profileAttempt(String client, String redirect) => _door.call(3283, (o) {
+ProfileAttempt profileAttempt(String client, String redirect) => _door.call(3466, (o) {
       o.text(client);
       o.text(redirect);
     }, (i) => _readProfileAttempt(i));
 
 /// None leaves the attempt open. A refusal is the empty result and closes the listener.
-String? profileArrived({required int port, required String state, required ProfileArrival arrival}) => _door.call(3284, (o) {
+String? profileArrived({required int port, required String state, required ProfileArrival arrival}) => _door.call(3467, (o) {
       o.i64(port);
       o.text(state);
       _putProfileArrival(o, arrival);
     }, (i) => i.maybe(() => i.text()));
 
-String profileExchange({required String client, required String verifier, required String redirect, required String code}) => _door.call(3285, (o) {
+String profileExchange({required String client, required String verifier, required String redirect, required String code}) => _door.call(3468, (o) {
       o.text(client);
       o.text(verifier);
       o.text(redirect);
       o.text(code);
     }, (i) => i.text());
 
-String? profileBearer(String response) => _door.call(3286, (o) => o.text(response), (i) => i.maybe(() => i.text()));
+String? profileBearer(String response) => _door.call(3469, (o) => o.text(response), (i) => i.maybe(() => i.text()));
 
-String? profileLabel(String response) => _door.call(3287, (o) => o.text(response), (i) => i.maybe(() => i.text()));
+String? profileLabel(String response) => _door.call(3470, (o) => o.text(response), (i) => i.maybe(() => i.text()));
 
-bool profileAvailable({required bool configured, required bool desktop, required bool standalone}) => _door.call(3288, (o) {
+bool profileAvailable({required bool configured, required bool desktop, required bool standalone}) => _door.call(3471, (o) {
       o.flag(configured);
       o.flag(desktop);
       o.flag(standalone);
     }, (i) => i.flag());
 
-bool profileReturn(String problem) => _door.call(3289, (o) => o.text(problem), (i) => i.flag());
+bool profileReturn(String problem) => _door.call(3472, (o) => o.text(problem), (i) => i.flag());
 
-bool profileRestore({String? owner, String? current, required bool changed, required bool busy, String? name}) => _door.call(3290, (o) {
+bool profileRestore({String? owner, String? current, required bool changed, required bool busy, String? name}) => _door.call(3473, (o) {
       o.maybe(owner, (v) => o.text(v));
       o.maybe(current, (v) => o.text(v));
       o.flag(changed);
@@ -32578,12 +34473,12 @@ bool profileRestore({String? owner, String? current, required bool changed, requ
       o.maybe(name, (v) => o.text(v));
     }, (i) => i.flag());
 
-StreamShape? streamShape(int size, int chunk) => _door.call(3291, (o) {
+StreamShape? streamShape(int size, int chunk) => _door.call(3474, (o) {
       o.i64(size);
       o.i64(chunk);
     }, (i) => i.maybe(() => _readStreamShape(i)));
 
-int? streamBytes({required int size, required int chunk, required int index}) => _door.call(3292, (o) {
+int? streamBytes({required int size, required int chunk, required int index}) => _door.call(3475, (o) {
       o.i64(size);
       o.i64(chunk);
       o.i64(index);
@@ -32591,13 +34486,13 @@ int? streamBytes({required int size, required int chunk, required int index}) =>
 
 /// A playlist may ask the player to visit addresses chosen by the sender.
 /// Use the same restricted types for a browser Blob and the loopback server.
-String streamType(String mime) => _door.call(3293, (o) => o.text(mime), (i) => i.text());
+String streamType(String mime) => _door.call(3476, (o) => o.text(mime), (i) => i.text());
 
-String streamName(String name) => _door.call(3294, (o) => o.text(name), (i) => i.text());
+String streamName(String name) => _door.call(3477, (o) => o.text(name), (i) => i.text());
 
 /// Authorize before answering anything about the file. A body is supplied
 /// only for GET, with offsets into its first and last authenticated chunks.
-StreamReply streamReply({String? token, String? supplied, required String method, String? header, required String mime, required int size, required int chunk}) => _door.call(3295, (o) {
+StreamReply streamReply({String? token, String? supplied, required String method, String? header, required String mime, required int size, required int chunk}) => _door.call(3478, (o) {
       o.maybe(token, (v) => o.text(v));
       o.maybe(supplied, (v) => o.text(v));
       o.text(method);
@@ -32609,7 +34504,7 @@ StreamReply streamReply({String? token, String? supplied, required String method
 
 /// Prefer chunks at and immediately ahead of the reader. A speculative
 /// fetch further out can fill empty slots but never displaces those bytes.
-StreamCache streamCache({required List<int> held, int? cursor, required int first, required int last}) => _door.call(3296, (o) {
+StreamCache streamCache({required List<int> held, int? cursor, required int first, required int last}) => _door.call(3479, (o) {
       o.i64s(held);
       o.maybe(cursor, (v) => o.i64(v));
       o.i64(first);
@@ -32617,14 +34512,14 @@ StreamCache streamCache({required List<int> held, int? cursor, required int firs
     }, (i) => _readStreamCache(i));
 
 /// First satisfiable interval requested by the local player. Both ends are inclusive.
-StreamSpan? streamRange(String header, int size) => _door.call(3297, (o) {
+StreamSpan? streamRange(String header, int size) => _door.call(3480, (o) {
       o.text(header);
       o.i64(size);
     }, (i) => i.maybe(() => _readStreamSpan(i)));
 
 /// Stage a finished download next to its destination. Only the host can
 /// publish it, after this call confirms the digest of the staged bytes.
-Future<StreamAssembly> streamAssemble({required String path, required String destination, Uint8List? slots, required int size, required int chunk, required String sha}) => _door.ask(3298, (o) {
+Future<StreamAssembly> streamAssemble({required String path, required String destination, Uint8List? slots, required int size, required int chunk, required String sha}) => _door.ask(3481, (o) {
       o.text(path);
       o.text(destination);
       o.maybe(slots, (v) => o.bytes(v));
@@ -32633,55 +34528,55 @@ Future<StreamAssembly> streamAssemble({required String path, required String des
       o.text(sha);
     }, (i) => StreamAssembly.values[i.u8()]);
 
-PluginFolder pluginFolder({required String saved, required String shipped, required List<String> approvals}) => _door.call(3308, (o) {
+PluginFolder pluginFolder({required String saved, required String shipped, required List<String> approvals}) => _door.call(3491, (o) {
       o.text(saved);
       o.text(shipped);
       o.list(approvals, (v) => o.text(v));
     }, (i) => _readPluginFolder(i));
 
-bool pluginWithdrawalsNeedTeam(String raw) => _door.call(3309, (o) => o.text(raw), (i) => i.flag());
+bool pluginWithdrawalsNeedTeam(String raw) => _door.call(3492, (o) => o.text(raw), (i) => i.flag());
 
-DevelopmentSource? pluginSourceRead(String raw) => _door.call(3310, (o) => o.text(raw), (i) => i.maybe(() => _readDevelopmentSource(i)));
+DevelopmentSource? pluginSourceRead(String raw) => _door.call(3493, (o) => o.text(raw), (i) => i.maybe(() => _readDevelopmentSource(i)));
 
-String pluginSourceWrite(DevelopmentSource source) => _door.call(3311, (o) => _putDevelopmentSource(o, source), (i) => i.text());
+String pluginSourceWrite(DevelopmentSource source) => _door.call(3494, (o) => _putDevelopmentSource(o, source), (i) => i.text());
 
-DevelopmentRead pluginReload(DevelopmentSource source, bool desktop) => _door.call(3312, (o) {
+DevelopmentRead pluginReload(DevelopmentSource source, bool desktop) => _door.call(3495, (o) {
       _putDevelopmentSource(o, source);
       o.flag(desktop);
     }, (i) => _readDevelopmentRead(i));
 
-String? pluginDevelopmentProblem(bool allowed, bool enabled) => _door.call(3313, (o) {
+String? pluginDevelopmentProblem(bool allowed, bool enabled) => _door.call(3496, (o) {
       o.flag(allowed);
       o.flag(enabled);
     }, (i) => i.maybe(() => i.text()));
 
-PluginDownload pluginDownload() => _door.call(3314, (o) {}, (i) => _readPluginDownload(i));
+PluginDownload pluginDownload() => _door.call(3497, (o) {}, (i) => _readPluginDownload(i));
 
-bool pluginDownloadAllowed({required String scheme, required String host, required bool desktop}) => _door.call(3315, (o) {
+bool pluginDownloadAllowed({required String scheme, required String host, required bool desktop}) => _door.call(3498, (o) {
       o.text(scheme);
       o.text(host);
       o.flag(desktop);
     }, (i) => i.flag());
 
-String pluginDownloadStep({required int status, required bool redirect, required bool location, required int hops}) => _door.call(3316, (o) {
+String pluginDownloadStep({required int status, required bool redirect, required bool location, required int hops}) => _door.call(3499, (o) {
       o.i32(status);
       o.flag(redirect);
       o.flag(location);
       o.u32(hops);
     }, (i) => i.text());
 
-List<PluginDiagnostic>? pluginDiagnostics({required List<PluginDiagnostic> recent, required String line, required int at, required bool forced}) => _door.call(3317, (o) {
+List<PluginDiagnostic>? pluginDiagnostics({required List<PluginDiagnostic> recent, required String line, required int at, required bool forced}) => _door.call(3500, (o) {
       o.list(recent, (v) => _putPluginDiagnostic(o, v));
       o.text(line);
       o.i64(at);
       o.flag(forced);
     }, (i) => i.maybe(() => i.list(() => _readPluginDiagnostic(i))));
 
-List<String> palettePrefixes() => _door.call(3318, (o) {}, (i) => i.list(() => i.text()));
+List<String> palettePrefixes() => _door.call(3501, (o) {}, (i) => i.list(() => i.text()));
 
-String paletteBack(String panel) => _door.call(3319, (o) => o.text(panel), (i) => i.text());
+String paletteBack(String panel) => _door.call(3502, (o) => o.text(panel), (i) => i.text());
 
-PaletteQuestion paletteQuestion({required String panel, required bool scoped, required bool local, required bool filters, required bool collection, required bool advanced, required bool all, required bool typed}) => _door.call(3320, (o) {
+PaletteQuestion paletteQuestion({required String panel, required bool scoped, required bool local, required bool filters, required bool collection, required bool advanced, required bool all, required bool typed}) => _door.call(3503, (o) {
       o.text(panel);
       o.flag(scoped);
       o.flag(local);
@@ -32692,7 +34587,7 @@ PaletteQuestion paletteQuestion({required String panel, required bool scoped, re
       o.flag(typed);
     }, (i) => _readPaletteQuestion(i));
 
-PaletteControls paletteControls({required SearchKind kind, required bool scoped, required List<SearchField> filters, required bool collection, required bool home, required bool typed, required int saved}) => _door.call(3321, (o) {
+PaletteControls paletteControls({required SearchKind kind, required bool scoped, required List<SearchField> filters, required bool collection, required bool home, required bool typed, required int saved}) => _door.call(3504, (o) {
       o.u8(kind.index);
       o.flag(scoped);
       o.list(filters, (v) => o.u8(v.index));
@@ -32702,7 +34597,7 @@ PaletteControls paletteControls({required SearchKind kind, required bool scoped,
       o.u32(saved);
     }, (i) => _readPaletteControls(i));
 
-PalettePicker palettePicker({required SearchField field, required SearchKind kind, String? original, required String typed, required List<SearchFilter> chosen, required List<SearchFilter> values}) => _door.call(3322, (o) {
+PalettePicker palettePicker({required SearchField field, required SearchKind kind, String? original, required String typed, required List<SearchFilter> chosen, required List<SearchFilter> values}) => _door.call(3505, (o) {
       o.u8(field.index);
       o.u8(kind.index);
       o.maybe(original, (v) => o.text(v));
@@ -32712,51 +34607,51 @@ PalettePicker palettePicker({required SearchField field, required SearchKind kin
     }, (i) => _readPalettePicker(i));
 
 /// A missing scope must never silently broaden a saved search.
-String paletteRestore({required bool scoped, required bool available, required bool manage, required bool panel}) => _door.call(3323, (o) {
+String paletteRestore({required bool scoped, required bool available, required bool manage, required bool panel}) => _door.call(3506, (o) {
       o.flag(scoped);
       o.flag(available);
       o.flag(manage);
       o.flag(panel);
     }, (i) => i.text());
 
-List<SearchFilter> paletteToggle(List<SearchFilter> chosen, SearchFilter filter) => _door.call(3324, (o) {
+List<SearchFilter> paletteToggle(List<SearchFilter> chosen, SearchFilter filter) => _door.call(3507, (o) {
       o.list(chosen, (v) => _putSearchFilter(o, v));
       _putSearchFilter(o, filter);
     }, (i) => i.list(() => _readSearchFilter(i)));
 
-List<PaletteTag> paletteTags({required List<String> labels, required List<String> selected, required String typed}) => _door.call(3325, (o) {
+List<PaletteTag> paletteTags({required List<String> labels, required List<String> selected, required String typed}) => _door.call(3508, (o) {
       o.list(labels, (v) => o.text(v));
       o.list(selected, (v) => o.text(v));
       o.text(typed);
     }, (i) => i.list(() => _readPaletteTag(i)));
 
-SearchFilter paletteTagFilter(String label) => _door.call(3326, (o) => o.text(label), (i) => _readSearchFilter(i));
+SearchFilter paletteTagFilter(String label) => _door.call(3509, (o) => o.text(label), (i) => _readSearchFilter(i));
 
-PaletteRule paletteRule(SavedSearch rule) => _door.call(3327, (o) => _putSavedSearch(o, rule), (i) => _readPaletteRule(i));
+PaletteRule paletteRule(SavedSearch rule) => _door.call(3510, (o) => _putSavedSearch(o, rule), (i) => _readPaletteRule(i));
 
-PaletteTrial paletteTrial({required String panel, required bool whole, required String typed, required int total}) => _door.call(3328, (o) {
+PaletteTrial paletteTrial({required String panel, required bool whole, required String typed, required int total}) => _door.call(3511, (o) {
       o.text(panel);
       o.flag(whole);
       o.text(typed);
       o.u32(total);
     }, (i) => _readPaletteTrial(i));
 
-PaletteInput paletteInput(PaletteTyped typed) => _door.call(3329, (o) => _putPaletteTyped(o, typed), (i) => _readPaletteInput(i));
+PaletteInput paletteInput(PaletteTyped typed) => _door.call(3512, (o) => _putPaletteTyped(o, typed), (i) => _readPaletteInput(i));
 
-int paletteReloadDelay() => _door.call(3330, (o) {}, (i) => i.u32());
+int paletteReloadDelay() => _door.call(3513, (o) {}, (i) => i.u32());
 
-List<SearchKind> paletteKinds(bool scoped, bool plugins) => _door.call(3331, (o) {
+List<SearchKind> paletteKinds(bool scoped, bool plugins) => _door.call(3514, (o) {
       o.flag(scoped);
       o.flag(plugins);
     }, (i) => i.list(() => SearchKind.values[i.u8()]));
 
-SearchKind paletteScopeKind({SearchKind? saved, SearchKind? local, required bool files}) => _door.call(3332, (o) {
+SearchKind paletteScopeKind({SearchKind? saved, SearchKind? local, required bool files}) => _door.call(3515, (o) {
       o.maybe(saved, (v) => o.u8(v.index));
       o.maybe(local, (v) => o.u8(v.index));
       o.flag(files);
     }, (i) => SearchKind.values[i.u8()]);
 
-String paletteRun({required String id, required bool ranking, required bool enabled, required bool present, required bool blocked, required bool same}) => _door.call(3333, (o) {
+String paletteRun({required String id, required bool ranking, required bool enabled, required bool present, required bool blocked, required bool same}) => _door.call(3516, (o) {
       o.text(id);
       o.flag(ranking);
       o.flag(enabled);
@@ -32765,14 +34660,14 @@ String paletteRun({required String id, required bool ranking, required bool enab
       o.flag(same);
     }, (i) => i.text());
 
-PaletteAnswerPlan? paletteAnswer({int? asked, int? told, required int received, required bool ranking}) => _door.call(3334, (o) {
+PaletteAnswerPlan? paletteAnswer({int? asked, int? told, required int received, required bool ranking}) => _door.call(3517, (o) {
       o.maybe(asked, (v) => o.i64(v));
       o.maybe(told, (v) => o.i64(v));
       o.i64(received);
       o.flag(ranking);
     }, (i) => i.maybe(() => _readPaletteAnswerPlan(i)));
 
-PalettePosition palettePosition({required List<String> ids, required List<bool> enabled, String? keep, required bool searching, required bool answer, required SearchKind kind, required bool choosing}) => _door.call(3335, (o) {
+PalettePosition palettePosition({required List<String> ids, required List<bool> enabled, String? keep, required bool searching, required bool answer, required SearchKind kind, required bool choosing}) => _door.call(3518, (o) {
       o.list(ids, (v) => o.text(v));
       o.list(enabled, (v) => o.flag(v));
       o.maybe(keep, (v) => o.text(v));
@@ -32782,16 +34677,16 @@ PalettePosition palettePosition({required List<String> ids, required List<bool> 
       o.flag(choosing);
     }, (i) => _readPalettePosition(i));
 
-int? paletteMove({required List<bool> enabled, required int cursor, required int delta, required bool edge}) => _door.call(3336, (o) {
+int? paletteMove({required List<bool> enabled, required int cursor, required int delta, required bool edge}) => _door.call(3519, (o) {
       o.list(enabled, (v) => o.flag(v));
       o.i32(cursor);
       o.i32(delta);
       o.flag(edge);
     }, (i) => i.maybe(() => i.u32()));
 
-int pluginChatThread(String key) => _door.call(3337, (o) => o.text(key), (i) => i.i64());
+int pluginChatThread(String key) => _door.call(3520, (o) => o.text(key), (i) => i.i64());
 
-String pluginManual({required String filed, required bool present, required bool builtin, required bool paused, required PackText text}) => _door.call(3338, (o) {
+String pluginManual({required String filed, required bool present, required bool builtin, required bool paused, required PackText text}) => _door.call(3521, (o) {
       o.text(filed);
       o.flag(present);
       o.flag(builtin);
@@ -32799,7 +34694,7 @@ String pluginManual({required String filed, required bool present, required bool
       _putPackText(o, text);
     }, (i) => i.text());
 
-List<int> pluginExtraTabs({required List<PluginTab> choices, required String primary, required String plugin, required bool hidden, required bool filed, required PackText text}) => _door.call(3339, (o) {
+List<int> pluginExtraTabs({required List<PluginTab> choices, required String primary, required String plugin, required bool hidden, required bool filed, required PackText text}) => _door.call(3522, (o) {
       o.list(choices, (v) => _putPluginTab(o, v));
       o.text(primary);
       o.text(plugin);
@@ -32808,40 +34703,40 @@ List<int> pluginExtraTabs({required List<PluginTab> choices, required String pri
       _putPackText(o, text);
     }, (i) => i.u32s());
 
-PluginCodeStep pluginCode({PluginCode? state, required String event, required PluginMessageMark mark, bool? result}) => _door.call(3340, (o) {
+PluginCodeStep pluginCode({PluginCode? state, required String event, required PluginMessageMark mark, bool? result}) => _door.call(3523, (o) {
       o.maybe(state, (v) => _putPluginCode(o, v));
       o.text(event);
       _putPluginMessageMark(o, mark);
       o.maybe(result, (v) => o.flag(v));
     }, (i) => _readPluginCodeStep(i));
 
-PluginArrival pluginArrival({required List<bool> external, required bool section, required bool remote}) => _door.call(3341, (o) {
+PluginArrival pluginArrival({required List<bool> external, required bool section, required bool remote}) => _door.call(3524, (o) {
       o.list(external, (v) => o.flag(v));
       o.flag(section);
       o.flag(remote);
     }, (i) => _readPluginArrival(i));
 
-PluginCounts pluginTally({required List<PluginColumn> columns, required List<PluginTally> texts, required List<PluginTally> chats}) => _door.call(3342, (o) {
+PluginCounts pluginTally({required List<PluginColumn> columns, required List<PluginTally> texts, required List<PluginTally> chats}) => _door.call(3525, (o) {
       o.list(columns, (v) => _putPluginColumn(o, v));
       o.list(texts, (v) => _putPluginTally(o, v));
       o.list(chats, (v) => _putPluginTally(o, v));
     }, (i) => _readPluginCounts(i));
 
-PluginListControls pluginListControls({required List<PluginColumn> columns, required List<int> counts, required int others, required bool showOthers}) => _door.call(3343, (o) {
+PluginListControls pluginListControls({required List<PluginColumn> columns, required List<int> counts, required int others, required bool showOthers}) => _door.call(3526, (o) {
       o.list(columns, (v) => _putPluginColumn(o, v));
       o.u32s(counts);
       o.u32(others);
       o.flag(showOthers);
     }, (i) => _readPluginListControls(i));
 
-bool pluginVisible({PluginColumn? column, String? selected, required bool searching, required bool others}) => _door.call(3344, (o) {
+bool pluginVisible({PluginColumn? column, String? selected, required bool searching, required bool others}) => _door.call(3527, (o) {
       o.maybe(column, (v) => _putPluginColumn(o, v));
       o.maybe(selected, (v) => o.text(v));
       o.flag(searching);
       o.flag(others);
     }, (i) => i.flag());
 
-List<int> pluginPick({required List<PluginColumn> columns, required List<PluginThread> rows, required List<int> also, String? selected, required bool searching, required bool others}) => _door.call(3345, (o) {
+List<int> pluginPick({required List<PluginColumn> columns, required List<PluginThread> rows, required List<int> also, String? selected, required bool searching, required bool others}) => _door.call(3528, (o) {
       o.list(columns, (v) => _putPluginColumn(o, v));
       o.list(rows, (v) => _putPluginThread(o, v));
       o.i64s(also);
@@ -32850,32 +34745,32 @@ List<int> pluginPick({required List<PluginColumn> columns, required List<PluginT
       o.flag(others);
     }, (i) => i.u32s());
 
-List<PluginThreads> pluginGroups(List<String> columns, List<PluginThread> rows) => _door.call(3346, (o) {
+List<PluginThreads> pluginGroups(List<String> columns, List<PluginThread> rows) => _door.call(3529, (o) {
       o.list(columns, (v) => o.text(v));
       o.list(rows, (v) => _putPluginThread(o, v));
     }, (i) => i.list(() => _readPluginThreads(i)));
 
-int pluginUnreadLimit() => _door.call(3347, (o) {}, (i) => i.u32());
+int pluginUnreadLimit() => _door.call(3530, (o) {}, (i) => i.u32());
 
-PluginUnreadView pluginUnread(List<PluginUnread> messages) => _door.call(3348, (o) => o.list(messages, (v) => _putPluginUnread(o, v)), (i) => _readPluginUnreadView(i));
+PluginUnreadView pluginUnread(List<PluginUnread> messages) => _door.call(3531, (o) => o.list(messages, (v) => _putPluginUnread(o, v)), (i) => _readPluginUnreadView(i));
 
-List<PluginMute> pluginToUnmute({required String raw, required List<PluginThread> listed, required List<String> enabled}) => _door.call(3349, (o) {
+List<PluginMute> pluginToUnmute({required String raw, required List<PluginThread> listed, required List<String> enabled}) => _door.call(3532, (o) {
       o.text(raw);
       o.list(listed, (v) => _putPluginThread(o, v));
       o.list(enabled, (v) => o.text(v));
     }, (i) => i.list(() => _readPluginMute(i)));
 
-String pluginUnmuted(String raw, List<PluginMute> undo) => _door.call(3350, (o) {
+String pluginUnmuted(String raw, List<PluginMute> undo) => _door.call(3533, (o) {
       o.text(raw);
       o.list(undo, (v) => _putPluginMute(o, v));
     }, (i) => i.text());
 
-String pluginMuted(String raw, PluginMute entry) => _door.call(3351, (o) {
+String pluginMuted(String raw, PluginMute entry) => _door.call(3534, (o) {
       o.text(raw);
       _putPluginMute(o, entry);
     }, (i) => i.text());
 
-String pluginIncomingStep({required String action, required bool builtin, required bool waiting, bool? checked, required bool already, required String raw, required int thread}) => _door.call(3352, (o) {
+String pluginIncomingStep({required String action, required bool builtin, required bool waiting, bool? checked, required bool already, required String raw, required int thread}) => _door.call(3535, (o) {
       o.text(action);
       o.flag(builtin);
       o.flag(waiting);
@@ -32885,34 +34780,34 @@ String pluginIncomingStep({required String action, required bool builtin, requir
       o.i64(thread);
     }, (i) => i.text());
 
-bool resourceHere(bool browser, bool store) => _door.call(3353, (o) {
+bool resourceHere(bool browser, bool store) => _door.call(3536, (o) {
       o.flag(browser);
       o.flag(store);
     }, (i) => i.flag());
 
-ResourceLimits resourceLimits() => _door.call(3354, (o) {}, (i) => _readResourceLimits(i));
+ResourceLimits resourceLimits() => _door.call(3537, (o) {}, (i) => _readResourceLimits(i));
 
-ResourceEntry? resourceEntry(String raw) => _door.call(3355, (o) => o.text(raw), (i) => i.maybe(() => _readResourceEntry(i)));
+ResourceEntry? resourceEntry(String raw) => _door.call(3538, (o) => o.text(raw), (i) => i.maybe(() => _readResourceEntry(i)));
 
-String resourceRecord(ResourceEntry entry) => _door.call(3356, (o) => _putResourceEntry(o, entry), (i) => i.text());
+String resourceRecord(ResourceEntry entry) => _door.call(3539, (o) => _putResourceEntry(o, entry), (i) => i.text());
 
-List<ResourceEntry>? resourceHub(Uint8List bytes) => _door.call(3357, (o) => o.bytes(bytes), (i) => i.maybe(() => i.list(() => _readResourceEntry(i))));
+List<ResourceEntry>? resourceHub(Uint8List bytes) => _door.call(3540, (o) => o.bytes(bytes), (i) => i.maybe(() => i.list(() => _readResourceEntry(i))));
 
-ResourceEntry? resourceFind(List<ResourceEntry> entries, String id) => _door.call(3358, (o) {
+ResourceEntry? resourceFind(List<ResourceEntry> entries, String id) => _door.call(3541, (o) {
       o.list(entries, (v) => _putResourceEntry(o, v));
       o.text(id);
     }, (i) => i.maybe(() => _readResourceEntry(i)));
 
-List<int> resourceMetadata(List<String> paths) => _door.call(3359, (o) => o.list(paths, (v) => o.text(v)), (i) => i.u32s());
+List<int> resourceMetadata(List<String> paths) => _door.call(3542, (o) => o.list(paths, (v) => o.text(v)), (i) => i.u32s());
 
-List<ResourceEntry> resourceInstalled(List<String> records, List<String> archives) => _door.call(3360, (o) {
+List<ResourceEntry> resourceInstalled(List<String> records, List<String> archives) => _door.call(3543, (o) {
       o.list(records, (v) => o.text(v));
       o.list(archives, (v) => o.text(v));
     }, (i) => i.list(() => _readResourceEntry(i)));
 
-List<ResourceSprite> resourceSprites(List<ResourceFile> files) => _door.call(3361, (o) => o.list(files, (v) => _putResourceFile(o, v)), (i) => i.list(() => _readResourceSprite(i)));
+List<ResourceSprite> resourceSprites(List<ResourceFile> files) => _door.call(3544, (o) => o.list(files, (v) => _putResourceFile(o, v)), (i) => i.list(() => _readResourceSprite(i)));
 
-ResourceStep resourceStep({required ResourceState state, required String event, required bool here, required bool pictures, required String chosen, String? current, required String id}) => _door.call(3362, (o) {
+ResourceStep resourceStep({required ResourceState state, required String event, required bool here, required bool pictures, required String chosen, String? current, required String id}) => _door.call(3545, (o) {
       _putResourceState(o, state);
       o.text(event);
       o.flag(here);
@@ -32922,28 +34817,28 @@ ResourceStep resourceStep({required ResourceState state, required String event, 
       o.text(id);
     }, (i) => _readResourceStep(i));
 
-String pluginSyncId(String id) => _door.call(3363, (o) => o.text(id), (i) => i.text());
+String pluginSyncId(String id) => _door.call(3546, (o) => o.text(id), (i) => i.text());
 
-int pluginSyncSeed() => _door.call(3364, (o) {}, (i) => i.i64());
+int pluginSyncSeed() => _door.call(3547, (o) {}, (i) => i.i64());
 
-int pluginSyncSaid(PluginSaid? line, bool enabled) => _door.call(3365, (o) {
+int pluginSyncSaid(PluginSaid? line, bool enabled) => _door.call(3548, (o) {
       o.maybe(line, (v) => _putPluginSaid(o, v));
       o.flag(enabled);
     }, (i) => i.i64());
 
-List<PluginHere> pluginSyncHere(List<LocalPlugin> plugins) => _door.call(3366, (o) => o.list(plugins, (v) => _putLocalPlugin(o, v)), (i) => i.list(() => _readPluginHere(i)));
+List<PluginHere> pluginSyncHere(List<LocalPlugin> plugins) => _door.call(3549, (o) => o.list(plugins, (v) => _putLocalPlugin(o, v)), (i) => i.list(() => _readPluginHere(i)));
 
-String pluginSyncTurn(LocalPlugin plugin, bool on) => _door.call(3367, (o) {
+String pluginSyncTurn(LocalPlugin plugin, bool on) => _door.call(3550, (o) {
       _putLocalPlugin(o, plugin);
       o.flag(on);
     }, (i) => i.text());
 
-PluginFetchPlan pluginSyncListing(String listed, String? synced) => _door.call(3368, (o) {
+PluginFetchPlan pluginSyncListing(String listed, String? synced) => _door.call(3551, (o) {
       o.text(listed);
       o.maybe(synced, (v) => o.text(v));
     }, (i) => _readPluginFetchPlan(i));
 
-PluginFetchPlan pluginSyncFetch({required bool allowed, required bool installed, SyncedListing? listing, required bool withdrawn, String? synced, PluginRetry? retry, required int now}) => _door.call(3369, (o) {
+PluginFetchPlan pluginSyncFetch({required bool allowed, required bool installed, SyncedListing? listing, required bool withdrawn, String? synced, PluginRetry? retry, required int now}) => _door.call(3552, (o) {
       o.flag(allowed);
       o.flag(installed);
       o.maybe(listing, (v) => _putSyncedListing(o, v));
@@ -32953,42 +34848,42 @@ PluginFetchPlan pluginSyncFetch({required bool allowed, required bool installed,
       o.i64(now);
     }, (i) => _readPluginFetchPlan(i));
 
-PluginFetchPlan pluginSyncReply({required bool ok, required String code, PluginRetry? previous, required int now}) => _door.call(3370, (o) {
+PluginFetchPlan pluginSyncReply({required bool ok, required String code, PluginRetry? previous, required int now}) => _door.call(3553, (o) {
       o.flag(ok);
       o.text(code);
       o.maybe(previous, (v) => _putPluginRetry(o, v));
       o.i64(now);
     }, (i) => _readPluginFetchPlan(i));
 
-String? pluginSettingValue(String? value, List<String> allowed) => _door.call(3371, (o) {
+String? pluginSettingValue(String? value, List<String> allowed) => _door.call(3554, (o) {
       o.maybe(value, (v) => o.text(v));
       o.list(allowed, (v) => o.text(v));
     }, (i) => i.maybe(() => i.text()));
 
-List<PortableMatch> pluginConnections(String account, List<PortableNetwork> networks) => _door.call(3372, (o) {
+List<PortableMatch> pluginConnections(String account, List<PortableNetwork> networks) => _door.call(3555, (o) {
       o.text(account);
       o.list(networks, (v) => _putPortableNetwork(o, v));
     }, (i) => i.list(() => _readPortableMatch(i)));
 
-List<PortableRow> pluginConnectionRows({required List<CarriedConnection> links, required List<PortableService> services, required List<PortableListed> known}) => _door.call(3373, (o) {
+List<PortableRow> pluginConnectionRows({required List<CarriedConnection> links, required List<PortableService> services, required List<PortableListed> known}) => _door.call(3556, (o) {
       o.list(links, (v) => _putCarriedConnection(o, v));
       o.list(services, (v) => _putPortableService(o, v));
       o.list(known, (v) => _putPortableListed(o, v));
     }, (i) => i.list(() => _readPortableRow(i)));
 
-List<PortableKey> pluginSettings(String account, PortableSetting setting) => _door.call(3374, (o) {
+List<PortableKey> pluginSettings(String account, PortableSetting setting) => _door.call(3557, (o) {
       o.text(account);
       _putPortableSetting(o, setting);
     }, (i) => i.list(() => _readPortableKey(i)));
 
-List<int> pluginDrafts({required String account, required String chat, required List<CarriedDraft> drafts, required int at}) => _door.call(3375, (o) {
+List<int> pluginDrafts({required String account, required String chat, required List<CarriedDraft> drafts, required int at}) => _door.call(3558, (o) {
       o.text(account);
       o.text(chat);
       o.list(drafts, (v) => _putCarriedDraft(o, v));
       o.i64(at);
     }, (i) => i.u32s());
 
-int pluginTagBatch({required bool now, required int done, required int initial, required int elapsed, required int slice}) => _door.call(3376, (o) {
+int pluginTagBatch({required bool now, required int done, required int initial, required int elapsed, required int slice}) => _door.call(3559, (o) {
       o.flag(now);
       o.i64(done);
       o.i64(initial);
@@ -32996,35 +34891,35 @@ int pluginTagBatch({required bool now, required int done, required int initial, 
       o.i64(slice);
     }, (i) => i.u32());
 
-List<String> embedHosts(String id) => _door.call(3377, (o) => o.text(id), (i) => i.list(() => i.text()));
+List<String> embedHosts(String id) => _door.call(3560, (o) => o.text(id), (i) => i.list(() => i.text()));
 
-String? embedEndpoint(String id, String url) => _door.call(3378, (o) {
+String? embedEndpoint(String id, String url) => _door.call(3561, (o) {
       o.text(id);
       o.text(url);
     }, (i) => i.maybe(() => i.text()));
 
-EmbedLink embedLink(EmbedAddress address, bool others) => _door.call(3379, (o) {
+EmbedLink embedLink(EmbedAddress address, bool others) => _door.call(3562, (o) {
       _putEmbedAddress(o, address);
       o.flag(others);
     }, (i) => _readEmbedLink(i));
 
-bool embedWorthShowing(String? title, String? image) => _door.call(3380, (o) {
+bool embedWorthShowing(String? title, String? image) => _door.call(3563, (o) {
       o.maybe(title, (v) => o.text(v));
       o.maybe(image, (v) => o.text(v));
     }, (i) => i.flag());
 
-EmbedStep embedStart({required String url, required EmbedLink link, required String key}) => _door.call(3381, (o) {
+EmbedStep embedStart({required String url, required EmbedLink link, required String key}) => _door.call(3564, (o) {
       o.text(url);
       _putEmbedLink(o, link);
       o.text(key);
     }, (i) => _readEmbedStep(i));
 
-EmbedData embedPage(String html, String? service) => _door.call(3382, (o) {
+EmbedData embedPage(String html, String? service) => _door.call(3565, (o) {
       o.text(html);
       o.maybe(service, (v) => o.text(v));
     }, (i) => _readEmbedData(i));
 
-EmbedStep embedRead({required String url, String? service, required String phase, required int status, required String body}) => _door.call(3383, (o) {
+EmbedStep embedRead({required String url, String? service, required String phase, required int status, required String body}) => _door.call(3566, (o) {
       o.text(url);
       o.maybe(service, (v) => o.text(v));
       o.text(phase);
@@ -33032,7 +34927,7 @@ EmbedStep embedRead({required String url, String? service, required String phase
       o.text(body);
     }, (i) => _readEmbedStep(i));
 
-EmbedStep embedChoose({required String url, String? service, required EmbedStep step, required List<String> resolved, required List<EmbedAddress> addresses}) => _door.call(3384, (o) {
+EmbedStep embedChoose({required String url, String? service, required EmbedStep step, required List<String> resolved, required List<EmbedAddress> addresses}) => _door.call(3567, (o) {
       o.text(url);
       o.maybe(service, (v) => o.text(v));
       _putEmbedStep(o, step);
@@ -33040,14 +34935,88 @@ EmbedStep embedChoose({required String url, String? service, required EmbedStep 
       o.list(addresses, (v) => _putEmbedAddress(o, v));
     }, (i) => _readEmbedStep(i));
 
-EmbedLimits embedLimits() => _door.call(3385, (o) {}, (i) => _readEmbedLimits(i));
+EmbedLimits embedLimits() => _door.call(3568, (o) {}, (i) => _readEmbedLimits(i));
 
-String embedRoute(bool picture) => _door.call(3386, (o) => o.flag(picture), (i) => i.text());
+String embedRoute(bool picture) => _door.call(3569, (o) => o.flag(picture), (i) => i.text());
 
-EmbedLinks embedLinks(String text, int cached) => _door.call(3387, (o) {
+EmbedLinks embedLinks(String text, int cached) => _door.call(3570, (o) {
       o.text(text);
       o.u32(cached);
     }, (i) => _readEmbedLinks(i));
+
+String mastodonServer(String said) => _door.call(3571, (o) => o.text(said), (i) => i.text());
+
+bool socialDelete(String id, bool mine) => _door.call(3572, (o) {
+      o.text(id);
+      o.flag(mine);
+    }, (i) => i.flag());
+
+OfficePlan officePlan({required String id, required String client, required String temp}) => _door.call(3573, (o) {
+      o.text(id);
+      o.text(client);
+      o.text(temp);
+    }, (i) => _readOfficePlan(i));
+
+OfficeLetter officeLetter({required int seq, required String op, required String args}) => _door.call(3574, (o) {
+      o.u32(seq);
+      o.text(op);
+      o.text(args);
+    }, (i) => _readOfficeLetter(i));
+
+OfficeTarget officeTarget({required String id, required String network, required String contact, required bool hidden}) => _door.call(3575, (o) {
+      o.text(id);
+      o.text(network);
+      o.text(contact);
+      o.flag(hidden);
+    }, (i) => OfficeTarget.values[i.u8()]);
+
+bool officeFailedWrite(String op) => _door.call(3576, (o) => o.text(op), (i) => i.flag());
+
+bool officeSaved(String kept) => _door.call(3577, (o) => o.text(kept), (i) => i.flag());
+
+bool officeWanted({required bool disposed, required String enabled, required String kept}) => _door.call(3578, (o) {
+      o.flag(disposed);
+      o.text(enabled);
+      o.text(kept);
+    }, (i) => i.flag());
+
+List<String> officePeople(String result, List<String> hidden) => _door.call(3579, (o) {
+      o.text(result);
+      o.list(hidden, (v) => o.text(v));
+    }, (i) => i.list(() => i.text()));
+
+String? officeFile({String? folder, required int id, String? path}) => _door.call(3580, (o) {
+      o.maybe(folder, (v) => o.text(v));
+      o.i64(id);
+      o.maybe(path, (v) => o.text(v));
+    }, (i) => i.maybe(() => i.text()));
+
+bool officeAnswered(bool ready, String? fault) => _door.call(3581, (o) {
+      o.flag(ready);
+      o.maybe(fault, (v) => o.text(v));
+    }, (i) => i.flag());
+
+String? officeProbe(bool now, String? first) => _door.call(3582, (o) {
+      o.flag(now);
+      o.maybe(first, (v) => o.text(v));
+    }, (i) => i.maybe(() => i.text()));
+
+String officePlain(String html) => _door.call(3583, (o) => o.text(html), (i) => i.text());
+
+String officeChallenge(String verifier) => _door.call(3584, (o) => o.text(verifier), (i) => i.text());
+
+List<String> officeScopes(bool google) => _door.call(3585, (o) => o.flag(google), (i) => i.list(() => i.text()));
+
+bool officeDelete({required bool mine, required bool sent, required bool googleAdapter}) => _door.call(3586, (o) {
+      o.flag(mine);
+      o.flag(sent);
+      o.flag(googleAdapter);
+    }, (i) => i.flag());
+
+bool officeThreads(bool google, bool group) => _door.call(3587, (o) {
+      o.flag(google);
+      o.flag(group);
+    }, (i) => i.flag());
 
 /// What can be asked of a core that is running. Each is a turn of its own, in the order they are asked.
 extension Turns on Core {
@@ -34874,45 +36843,45 @@ Future<DeckChange?> deckKnown({required int call, required int id, required Song
 /// Begins with what was kept: the texts, copies and read marks that nobody said they have, and the askings of the
 /// account's other devices that are open. What is of the conversations waits until those are open. `phone`: this device
 /// keeps the records for numbers and acts on them. Any other goes by usernames alone.
-Future<void> friendsBegin(bool phone, Routes routes) => _turn(1393, (o) {
+Future<void> friendsBegin(bool phone, Routes routes) => _turn(1401, (o) {
       o.flag(phone);
       _putRoutes(o, routes);
     }, (i) {});
 
-Future<void> friendsEnd() => _turn(1394, (o) {}, (i) {});
+Future<void> friendsEnd() => _turn(1402, (o) {}, (i) {});
 
 /// The account is signed out of: what is left of its copies, its marks and its catching up is nobody's.
-Future<void> friendsForget() => _turn(1395, (o) {}, (i) {});
+Future<void> friendsForget() => _turn(1403, (o) {}, (i) {});
 
 /// Something about the routes or the people changed, and the routes are as they say now.
-Future<void> friendsRoutes(Routes routes) => _turn(1396, (o) => _putRoutes(o, routes), (i) {});
+Future<void> friendsRoutes(Routes routes) => _turn(1404, (o) => _putRoutes(o, routes), (i) {});
 
 /// What went to an install and is still waiting for its answer, as it went. It said that it never came.
-Future<Uint8List?> friendsHeldFor(String to, String id) => _turn(1397, (o) {
+Future<Uint8List?> friendsHeldFor(String to, String id) => _turn(1405, (o) {
       o.text(to);
       o.text(id);
     }, (i) => i.maybe(() => i.bytes()));
 
 /// Looks whether a relay answers, where that is not known. The person sees something that friends could be offered in.
-Future<void> friendsLook() => _turn(1398, (o) {}, (i) {});
+Future<void> friendsLook() => _turn(1406, (o) {}, (i) {});
 
 /// Asks someone to be friends. Where no key of theirs is here this phone's goes first, and the asking waits for
 /// theirs. [`friends_did`] says when it is done, as for all that has a ticket.
-Future<void> contactAdd(int ticket, String address) => _turn(1399, (o) {
+Future<void> contactAdd(int ticket, String address) => _turn(1407, (o) {
       o.u32(ticket);
       o.text(address);
     }, (i) {});
 
-Future<void> contactAccept(String address) => _turn(1400, (o) => o.text(address), (i) {});
+Future<void> contactAccept(String address) => _turn(1408, (o) => o.text(address), (i) {});
 
-Future<void> contactDecline(String address) => _turn(1401, (o) => o.text(address), (i) {});
+Future<void> contactDecline(String address) => _turn(1409, (o) => o.text(address), (i) {});
 
 /// Stops being friends, or takes the asking back.
-Future<void> contactRemove(String address) => _turn(1402, (o) => o.text(address), (i) {});
+Future<void> contactRemove(String address) => _turn(1410, (o) => o.text(address), (i) {});
 
 /// Sends words to a friend, or keeps them with the person's notes. It did not go where this is no friend, where no route
 /// is up that costs nothing, or where every route refused it, one of them maybe saying why. `tune`: the person's own.
-Future<void> friendSend({required int ticket, required String address, required String words, String? tune}) => _turn(1403, (o) {
+Future<void> friendSend({required int ticket, required String address, required String words, String? tune}) => _turn(1411, (o) {
       o.u32(ticket);
       o.text(address);
       o.text(words);
@@ -34921,31 +36890,31 @@ Future<void> friendSend({required int ticket, required String address, required 
 
 /// Tells a friend who is using the app now that the person is typing to them, or has stopped; and whether they have the
 /// conversation open, where that is to be said.
-Future<void> friendTypes({required String address, required bool on, bool? here}) => _turn(1404, (o) {
+Future<void> friendTypes({required String address, required bool on, bool? here}) => _turn(1412, (o) {
       o.text(address);
       o.flag(on);
       o.maybe(here, (v) => o.flag(v));
     }, (i) {});
 
 /// The person has read a conversation up to `at`, or a space, which is `s:` and its seed.
-Future<void> friendsRead(String key, int at) => _turn(1405, (o) {
+Future<void> friendsRead(String key, int at) => _turn(1413, (o) {
       o.text(key);
       o.i64(at);
     }, (i) {});
 
 /// Friends were taken in from the account's kept copy. What they said was passed over while they were nobody here, so
 /// all of it is asked for again.
-Future<void> friendsCatchUpAgain() => _turn(1406, (o) {}, (i) {});
+Future<void> friendsCatchUpAgain() => _turn(1414, (o) {}, (i) {});
 
 /// This device has just become one of an account's: it asks for all that the others hold.
-Future<void> friendsNowOfAccount() => _turn(1407, (o) {}, (i) {});
+Future<void> friendsNowOfAccount() => _turn(1415, (o) {}, (i) {});
 
 /// Where everyone stands, once the records have been read, and again each time they are.
-Stream<FriendsNow> friends() => _watch(1408, (o) {}, (i) => _readFriendsNow(i));
+Stream<FriendsNow> friends() => _watch(1416, (o) {}, (i) => _readFriendsNow(i));
 
 /// Signs in with the cookies of a browser, that calls itself `agent` and was at `site`. X wants a passcode too. False
 /// where one that it can't do without is missing, and nothing was begun.
-Future<bool> linkedSignIn({required LinkedService network, required List<Cookie> cookies, required String passcode, required String agent, required String site}) => _turn(1411, (o) {
+Future<bool> linkedSignIn({required LinkedService network, required List<Cookie> cookies, required String passcode, required String agent, required String site}) => _turn(1420, (o) {
       o.u8(network.index);
       o.list(cookies, (v) => _putCookie(o, v));
       o.text(passcode);
@@ -34954,17 +36923,17 @@ Future<bool> linkedSignIn({required LinkedService network, required List<Cookie>
     }, (i) => i.flag());
 
 /// Has a code made that another device signs this one in by.
-Future<void> linkedSignInByCode(LinkedService network) => _turn(1412, (o) => o.u8(network.index), (i) {});
+Future<void> linkedSignInByCode(LinkedService network) => _turn(1421, (o) => o.u8(network.index), (i) {});
 
 /// Signs in with a phone number: WhatsApp gives a code to type there, and Telegram sends one.
-Future<void> linkedSignInByPhone(LinkedService network, String number) => _turn(1413, (o) {
+Future<void> linkedSignInByPhone(LinkedService network, String number) => _turn(1422, (o) {
       o.u8(network.index);
       o.text(number);
     }, (i) {});
 
 /// Signs in on a server of Matrix, by its name, its address or a whole id. `plain`: the person was asked, and goes on
 /// though anyone on the way there can read it.
-Future<void> linkedSignInAt({required String server, required String user, required String password, required bool plain}) => _turn(1414, (o) {
+Future<void> linkedSignInAt({required String server, required String user, required String password, required bool plain}) => _turn(1423, (o) {
       o.text(server);
       o.text(user);
       o.text(password);
@@ -34972,95 +36941,105 @@ Future<void> linkedSignInAt({required String server, required String user, requi
     }, (i) {});
 
 /// The same in the browser, which comes back to `redirect` with what [`linked_came_back`] takes.
-Future<void> linkedSignInByBrowser({required String server, required String redirect, required bool plain}) => _turn(1415, (o) {
+Future<void> linkedSignInByBrowser({required String server, required String redirect, required bool plain}) => _turn(1424, (o) {
       o.text(server);
       o.text(redirect);
       o.flag(plain);
     }, (i) {});
 
-Future<void> linkedCameBack(String token) => _turn(1416, (o) => o.text(token), (i) {});
+Future<void> linkedCameBack(String token) => _turn(1425, (o) => o.text(token), (i) {});
 
 /// The code that Telegram sent, and the password the person set for their account there.
-Future<void> linkedSendCode(String code) => _turn(1417, (o) => o.text(code), (i) {});
+Future<void> linkedSendCode(String code) => _turn(1426, (o) => o.text(code), (i) {});
 
-Future<void> linkedSendPassword(String password) => _turn(1418, (o) => o.text(password), (i) {});
+Future<void> linkedSendPassword(String password) => _turn(1427, (o) => o.text(password), (i) {});
 
 /// The person begins to sign in to Telegram, or begins again from the number.
-Future<void> linkedSignInThere(bool again) => _turn(1419, (o) => o.flag(again), (i) {});
+Future<void> linkedSignInThere(bool again) => _turn(1428, (o) => o.flag(again), (i) {});
 
 /// The person left the sign-in.
-Future<void> linkedLeaveSigning(LinkedService network) => _turn(1420, (o) => o.u8(network.index), (i) {});
+Future<void> linkedLeaveSigning(LinkedService network) => _turn(1429, (o) => o.u8(network.index), (i) {});
 
 /// Has the recovery key of the person's Matrix account sign this device.
-Future<void> linkedUnlock(int number, String key) => _turn(1421, (o) {
+Future<void> linkedUnlock(int number, String key) => _turn(1430, (o) {
       o.i64(number);
       o.text(key);
     }, (i) {});
 
 /// Lets another device of the person's in to Telegram, by the link that it shows.
-Future<void> linkedApprove(int number, String link) => _turn(1422, (o) {
+Future<void> linkedApprove(int number, String link) => _turn(1431, (o) {
       o.i64(number);
       o.text(link);
     }, (i) {});
 
 /// Telegram is to look to its connection: the network under the device is another, or it was asleep.
-Future<void> linkedLookToIt() => _turn(1423, (o) {}, (i) {});
+Future<void> linkedLookToIt() => _turn(1432, (o) {}, (i) {});
 
 /// Pins a chat on Telegram itself, or puts it away in the archive there.
-Future<void> linkedPinChat({required int number, required String chat, required bool on}) => _turn(1424, (o) {
+Future<void> linkedPinChat({required int number, required String chat, required bool on}) => _turn(1433, (o) {
       o.i64(number);
       o.text(chat);
       o.flag(on);
     }, (i) {});
 
-Future<void> linkedArchive({required int number, required String chat, required bool on}) => _turn(1425, (o) {
+Future<void> linkedArchive({required int number, required String chat, required bool on}) => _turn(1434, (o) {
       o.i64(number);
       o.text(chat);
       o.flag(on);
     }, (i) {});
 
 /// The person is in this app, or no longer.
-Future<void> linkedIsHere(LinkedService network, bool on) => _turn(1426, (o) {
+Future<void> linkedIsHere(LinkedService network, bool on) => _turn(1435, (o) {
       o.u8(network.index);
       o.flag(on);
     }, (i) {});
 
 /// Asks the helper of an account for something the account has no part in: `args` is a JSON object.
 /// [`linked_answered`](crate::running::linked_answered) has the answer under `number`.
-Future<void> linkedAsk({required LinkedService network, required int number, required String op, required String args}) => _turn(1427, (o) {
+Future<void> linkedAsk({required LinkedService network, required int number, required String op, required String args}) => _turn(1436, (o) {
       o.u8(network.index);
       o.i64(number);
       o.text(op);
       o.text(args);
     }, (i) {});
 
+/// The names the service knows for the people on one reaction.
+Future<void> linkedReactors({required LinkedService network, required int number, required String chat, required String message, required String key, required List<String> users}) => _turn(1437, (o) {
+      o.u8(network.index);
+      o.i64(number);
+      o.text(chat);
+      o.text(message);
+      o.text(key);
+      o.list(users, (v) => o.text(v));
+    }, (i) {});
+
 /// Looks up people in the network's own directory.
-Future<void> linkedLookUp({required LinkedService network, required int number, required String query}) => _turn(1428, (o) {
+Future<void> linkedLookUp({required LinkedService network, required int number, required String query}) => _turn(1438, (o) {
       o.u8(network.index);
       o.i64(number);
       o.text(query);
     }, (i) {});
 
 /// Blocks someone at the network itself, or no longer.
-Future<void> linkedBlock({required LinkedService network, required int number, required String who, required bool on}) => _turn(1429, (o) {
+Future<void> linkedBlock({required LinkedService network, required int number, required String who, required bool on}) => _turn(1439, (o) {
       o.u8(network.index);
       o.i64(number);
       o.text(who);
       o.flag(on);
     }, (i) {});
 
-Future<void> linkedBlocked(LinkedService network, int number) => _turn(1430, (o) {
+Future<void> linkedBlocked(LinkedService network, int number) => _turn(1440, (o) {
       o.u8(network.index);
       o.i64(number);
     }, (i) {});
 
-Future<void> linkedGroup({required LinkedService network, required int number, required String chat}) => _turn(1431, (o) {
+Future<void> linkedGroup({required LinkedService network, required int number, required String chat}) => _turn(1441, (o) {
       o.u8(network.index);
       o.i64(number);
       o.text(chat);
     }, (i) {});
 
-Future<void> linkedChangeGroup({required LinkedService network, required int number, required String chat, required LinkedGroupChange change}) => _turn(1432, (o) {
+Future<void> linkedChangeGroup({required LinkedService network, required int number, required String chat, required LinkedGroupChange change}) => _turn(1442, (o) {
       o.u8(network.index);
       o.i64(number);
       o.text(chat);
@@ -35068,14 +37047,14 @@ Future<void> linkedChangeGroup({required LinkedService network, required int num
     }, (i) {});
 
 /// Checks the helper named by this build each time it is to start.
-Future<HelperWork> helperWant({required String name, required HelperFilePin pin, int? size}) => _turn(1435, (o) {
+Future<HelperWork> helperWant({required String name, required HelperFilePin pin, int? size}) => _turn(1445, (o) {
       o.text(name);
       _putHelperFilePin(o, pin);
       o.maybe(size, (v) => o.i64(v));
     }, (i) => _readHelperWork(i));
 
 /// A file operation finished. Neither a partial file nor an unchecked one is ever handed back to run.
-Future<HelperWork> helperDid({required String name, required HelperTask task, required int size, required String sha}) => _turn(1436, (o) {
+Future<HelperWork> helperDid({required String name, required HelperTask task, required int size, required String sha}) => _turn(1446, (o) {
       o.text(name);
       o.u8(task.index);
       o.i64(size);
@@ -35083,13 +37062,13 @@ Future<HelperWork> helperDid({required String name, required HelperTask task, re
     }, (i) => _readHelperWork(i));
 
 /// The caller stopped waiting or could not finish a file operation.
-Future<void> helperCancel(String name) => _turn(1437, (o) => o.text(name), (i) {});
+Future<void> helperCancel(String name) => _turn(1447, (o) => o.text(name), (i) {});
 
 /// Begins an account with what is kept of it in the device's database. The file `old_form` has it as an older version of
 /// the app keeps it, and is taken in where such a version wrote it. `off` and `hidden` are the workspaces the person
 /// switched off, and took off the rail. `leaving`: it was signed out of, and no helper was told of that. `client` is for
 /// Telegram alone. What the app keeps of messages that were chosen comes back, as it was last given to [`linked_keep_chosen`].
-Future<String?> linkedBegin({required LinkedService network, String? oldForm, required List<String> off, required List<String> hidden, required bool leaving, LinkedClient? client}) => _turn(1473, (o) {
+Future<String?> linkedBegin({required LinkedService network, String? oldForm, required List<String> off, required List<String> hidden, required bool leaving, LinkedClient? client}) => _turn(1520, (o) {
       o.u8(network.index);
       o.maybe(oldForm, (v) => o.text(v));
       o.list(off, (v) => o.text(v));
@@ -35099,87 +37078,89 @@ Future<String?> linkedBegin({required LinkedService network, String? oldForm, re
     }, (i) => i.maybe(() => i.text()));
 
 /// Lets go of an account, which stays kept.
-Future<void> linkedEnd(LinkedService network) => _turn(1474, (o) => o.u8(network.index), (i) {});
+Future<void> linkedEnd(LinkedService network) => _turn(1521, (o) => o.u8(network.index), (i) {});
 
 /// Keeps the accounts as an older version does, unless that was done less than `after` milliseconds ago and nothing was
 /// deleted since.
-Future<void> linkedKeepOldForm(int after) => _turn(1475, (o) => o.i64(after), (i) {});
+Future<void> linkedKeepOldForm(int after) => _turn(1522, (o) => o.i64(after), (i) {});
 
 /// Keeps what the app holds of messages that were chosen; none for nothing.
-Future<void> linkedKeepChosen(LinkedService network, String? said) => _turn(1476, (o) {
+Future<void> linkedKeepChosen(LinkedService network, String? said) => _turn(1523, (o) {
       o.u8(network.index);
       o.maybe(said, (v) => o.text(v));
     }, (i) {});
 
 /// The account's helper runs, and hears what [`linked_say`] gives. It is told first of a sign-out that is still untold.
-Future<void> linkedStarted(LinkedService network) => _turn(1477, (o) => o.u8(network.index), (i) {});
+Future<void> linkedStarted(LinkedService network) => _turn(1524, (o) => o.u8(network.index), (i) {});
 
 /// A line the helper said. Whether it said something new: a message that was held already is none.
-Future<bool> linkedCame(LinkedService network, String line) => _turn(1478, (o) {
+Future<bool> linkedCame(LinkedService network, String line) => _turn(1525, (o) {
       o.u8(network.index);
       o.text(line);
     }, (i) => i.flag());
 
+/// The same line, with the changes a workspace plugin subscribed to, evaluated in this turn.
+Future<List<WorkspaceNotice>> linkedFollowed(LinkedService network, String line) => _turn(1526, (o) {
+      o.u8(network.index);
+      o.text(line);
+    }, (i) => i.list(() => _readWorkspaceNotice(i)));
+
 /// The helper ended. Nothing it was asked will be answered.
-Future<void> linkedLost(LinkedService network) => _turn(1479, (o) => o.u8(network.index), (i) {});
+Future<void> linkedLost(LinkedService network) => _turn(1527, (o) => o.u8(network.index), (i) {});
 
 /// The person signed out: all that is held and kept of the account goes, and the helper is told as soon as one hears it.
 /// It is done once one was told; refused where none is there to be, which the next one is.
-Future<void> linkedSignOut(LinkedService network, int number) => _turn(1480, (o) {
+Future<void> linkedSignOut(LinkedService network, int number) => _turn(1528, (o) {
       o.u8(network.index);
       o.i64(number);
     }, (i) {});
 
 /// Asks the helper whether its service still answers. [`linked_pinged`] has what it says, under `number`.
-Future<void> linkedPing({required LinkedService network, required int number, required bool byHand}) => _turn(1481, (o) {
+Future<void> linkedPing({required LinkedService network, required int number, required bool byHand}) => _turn(1529, (o) {
       o.u8(network.index);
       o.u32(number);
       o.flag(byHand);
     }, (i) {});
 
 /// Whether something is on its way to the helper that is not to be cut short.
-Future<bool> linkedIsBusy(LinkedService network) => _turn(1482, (o) => o.u8(network.index), (i) => i.flag());
+Future<bool> linkedIsBusy(LinkedService network) => _turn(1530, (o) => o.u8(network.index), (i) => i.flag());
 
 /// The chat that is on screen: what comes in it is not counted as unread.
-Future<void> linkedWatch(LinkedService network, String? chat) => _turn(1483, (o) {
+Future<void> linkedWatch(LinkedService network, String? chat) => _turn(1531, (o) {
       o.u8(network.index);
       o.maybe(chat, (v) => o.text(v));
     }, (i) {});
 
 /// Has the feed give these chats' messages from now on.
-Future<void> linkedOpen(LinkedService network, List<String> chats) => _turn(1484, (o) {
+Future<void> linkedOpen(LinkedService network, List<String> chats) => _turn(1532, (o) {
       o.u8(network.index);
       o.list(chats, (v) => o.text(v));
     }, (i) {});
 
 /// The newest messages of a chat, for this once.
-Future<List<LinkedMessage>> linkedMessages({required LinkedService network, required String chat, required int newest}) => _turn(1485, (o) {
+Future<List<LinkedMessage>> linkedMessages({required LinkedService network, required String chat, required int newest}) => _turn(1533, (o) {
       o.u8(network.index);
       o.text(chat);
       o.u32(newest);
     }, (i) => i.list(() => _readLinkedMessage(i)));
 
-/// Messages and chats as a helper gives them, a JSON list, made ready to be shown and kept nowhere.
-Future<List<LinkedMessage>> linkedDraw({required LinkedService network, required String chat, required String messages}) => _turn(1486, (o) {
+/// Read one quiet history page without changing the sidebar or any read mark.
+Future<SnapshotPage?> linkedSnapshot({required LinkedService network, required SnapshotPlan plan, required String line, required List<String> deleted}) => _turn(1534, (o) {
       o.u8(network.index);
-      o.text(chat);
-      o.text(messages);
-    }, (i) => i.list(() => _readLinkedMessage(i)));
-
-Future<List<LinkedChat>> linkedDrawChats(LinkedService network, String chats) => _turn(1487, (o) {
-      o.u8(network.index);
-      o.text(chats);
-    }, (i) => i.list(() => _readLinkedChat(i)));
+      _putSnapshotPlan(o, plan);
+      o.text(line);
+      o.list(deleted, (v) => o.text(v));
+    }, (i) => i.maybe(() => _readSnapshotPage(i)));
 
 /// The workspaces the person switched off, and those they took off the rail.
-Future<void> linkedChosen({required LinkedService network, required List<String> off, required List<String> hidden}) => _turn(1488, (o) {
+Future<void> linkedChosen({required LinkedService network, required List<String> off, required List<String> hidden}) => _turn(1535, (o) {
       o.u8(network.index);
       o.list(off, (v) => o.text(v));
       o.list(hidden, (v) => o.text(v));
     }, (i) {});
 
 /// Sends words. They show at once as on their way.
-Future<void> linkedSend({required LinkedService network, required int number, required String chat, required LinkedWords words}) => _turn(1489, (o) {
+Future<void> linkedSend({required LinkedService network, required int number, required String chat, required LinkedWords words}) => _turn(1536, (o) {
       o.u8(network.index);
       o.i64(number);
       o.text(chat);
@@ -35187,7 +37168,7 @@ Future<void> linkedSend({required LinkedService network, required int number, re
     }, (i) {});
 
 /// Sends a file, with the words that go with it.
-Future<void> linkedSendFile({required LinkedService network, required int number, required String chat, required LinkedFile file, required LinkedWords words, required bool sticker}) => _turn(1490, (o) {
+Future<void> linkedSendFile({required LinkedService network, required int number, required String chat, required LinkedFile file, required LinkedWords words, required bool sticker}) => _turn(1537, (o) {
       o.u8(network.index);
       o.i64(number);
       o.text(chat);
@@ -35196,7 +37177,7 @@ Future<void> linkedSendFile({required LinkedService network, required int number
       o.flag(sticker);
     }, (i) {});
 
-Future<void> linkedReact({required LinkedService network, required int number, required String chat, required String id, required String emoji, required bool takes}) => _turn(1491, (o) {
+Future<void> linkedReact({required LinkedService network, required int number, required String chat, required String id, required String emoji, required bool takes}) => _turn(1538, (o) {
       o.u8(network.index);
       o.i64(number);
       o.text(chat);
@@ -35205,7 +37186,7 @@ Future<void> linkedReact({required LinkedService network, required int number, r
       o.flag(takes);
     }, (i) {});
 
-Future<void> linkedReword({required LinkedService network, required int number, required String chat, required String id, required String text, required List<LinkedMention> mentions}) => _turn(1492, (o) {
+Future<void> linkedReword({required LinkedService network, required int number, required String chat, required String id, required String text, required List<LinkedMention> mentions}) => _turn(1539, (o) {
       o.u8(network.index);
       o.i64(number);
       o.text(chat);
@@ -35215,7 +37196,7 @@ Future<void> linkedReword({required LinkedService network, required int number, 
     }, (i) {});
 
 /// Takes a message back for everyone, or lets go of it here alone.
-Future<void> linkedDelete({required LinkedService network, required int number, required String chat, required String id, required bool everyone}) => _turn(1493, (o) {
+Future<void> linkedDelete({required LinkedService network, required int number, required String chat, required String id, required bool everyone}) => _turn(1540, (o) {
       o.u8(network.index);
       o.i64(number);
       o.text(chat);
@@ -35224,20 +37205,20 @@ Future<void> linkedDelete({required LinkedService network, required int number, 
     }, (i) {});
 
 /// Lets go of a chat with its messages, for the account alone.
-Future<void> linkedDeleteChat({required LinkedService network, required int number, required String chat}) => _turn(1494, (o) {
+Future<void> linkedDeleteChat({required LinkedService network, required int number, required String chat}) => _turn(1541, (o) {
       o.u8(network.index);
       o.i64(number);
       o.text(chat);
     }, (i) {});
 
 /// The person writes in a chat.
-Future<void> linkedTyping(LinkedService network, String chat) => _turn(1495, (o) {
+Future<void> linkedTyping(LinkedService network, String chat) => _turn(1542, (o) {
       o.u8(network.index);
       o.text(chat);
     }, (i) {});
 
 /// Has a chat's messages brought where few are held, or those before the oldest of them.
-Future<void> linkedLoad({required LinkedService network, required int number, required String chat, required bool older}) => _turn(1496, (o) {
+Future<void> linkedLoad({required LinkedService network, required int number, required String chat, required bool older}) => _turn(1543, (o) {
       o.u8(network.index);
       o.i64(number);
       o.text(chat);
@@ -35245,7 +37226,7 @@ Future<void> linkedLoad({required LinkedService network, required int number, re
     }, (i) {});
 
 /// Has a page of a thread brought, from where the one before it ended, or the messages around one.
-Future<void> linkedLoadThread({required LinkedService network, required int number, required String chat, required String root, required String cursor, required String around}) => _turn(1497, (o) {
+Future<void> linkedLoadThread({required LinkedService network, required int number, required String chat, required String root, required String cursor, required String around}) => _turn(1544, (o) {
       o.u8(network.index);
       o.i64(number);
       o.text(chat);
@@ -35254,14 +37235,14 @@ Future<void> linkedLoadThread({required LinkedService network, required int numb
       o.text(around);
     }, (i) {});
 
-Future<void> linkedRead({required LinkedService network, required List<String> chats, required LinkedReading how}) => _turn(1498, (o) {
+Future<void> linkedRead({required LinkedService network, required List<String> chats, required LinkedReading how}) => _turn(1545, (o) {
       o.u8(network.index);
       o.list(chats, (v) => o.text(v));
       o.u8(how.index);
     }, (i) {});
 
 /// Replies in a thread were read up to one.
-Future<void> linkedReadThread({required LinkedService network, required String chat, required String root, required String upto}) => _turn(1499, (o) {
+Future<void> linkedReadThread({required LinkedService network, required String chat, required String root, required String upto}) => _turn(1546, (o) {
       o.u8(network.index);
       o.text(chat);
       o.text(root);
@@ -35269,7 +37250,7 @@ Future<void> linkedReadThread({required LinkedService network, required String c
     }, (i) {});
 
 /// Has the channels of a workspace listed, where that was a while ago: those the account is in, or with `all` every one.
-Future<void> linkedChannels({required LinkedService network, required int number, required String workspace, required bool all}) => _turn(1500, (o) {
+Future<void> linkedChannels({required LinkedService network, required int number, required String workspace, required bool all}) => _turn(1547, (o) {
       o.u8(network.index);
       o.i64(number);
       o.text(workspace);
@@ -35277,7 +37258,7 @@ Future<void> linkedChannels({required LinkedService network, required int number
     }, (i) {});
 
 /// Finds the chat with someone, or has the service open one. Nothing is written in it.
-Future<void> linkedOpenDirect({required LinkedService network, required int number, String? workspace, required String who, required String name}) => _turn(1501, (o) {
+Future<void> linkedOpenDirect({required LinkedService network, required int number, String? workspace, required String who, required String name}) => _turn(1548, (o) {
       o.u8(network.index);
       o.i64(number);
       o.maybe(workspace, (v) => o.text(v));
@@ -35285,19 +37266,19 @@ Future<void> linkedOpenDirect({required LinkedService network, required int numb
       o.text(name);
     }, (i) {});
 
-Future<void> linkedJoin({required LinkedService network, required int number, required String chat}) => _turn(1502, (o) {
+Future<void> linkedJoin({required LinkedService network, required int number, required String chat}) => _turn(1549, (o) {
       o.u8(network.index);
       o.i64(number);
       o.text(chat);
     }, (i) {});
 
-Future<void> linkedLeave({required LinkedService network, required int number, required String chat}) => _turn(1503, (o) {
+Future<void> linkedLeave({required LinkedService network, required int number, required String chat}) => _turn(1550, (o) {
       o.u8(network.index);
       o.i64(number);
       o.text(chat);
     }, (i) {});
 
-Future<void> linkedMakeChannel({required LinkedService network, required int number, required String workspace, required String name, required bool private}) => _turn(1504, (o) {
+Future<void> linkedMakeChannel({required LinkedService network, required int number, required String workspace, required String name, required bool private}) => _turn(1551, (o) {
       o.u8(network.index);
       o.i64(number);
       o.text(workspace);
@@ -35305,14 +37286,14 @@ Future<void> linkedMakeChannel({required LinkedService network, required int num
       o.flag(private);
     }, (i) {});
 
-Future<void> linkedSetTopic({required LinkedService network, required int number, required String chat, required String topic}) => _turn(1505, (o) {
+Future<void> linkedSetTopic({required LinkedService network, required int number, required String chat, required String topic}) => _turn(1552, (o) {
       o.u8(network.index);
       o.i64(number);
       o.text(chat);
       o.text(topic);
     }, (i) {});
 
-Future<void> linkedSetPurpose({required LinkedService network, required int number, required String chat, required String purpose}) => _turn(1506, (o) {
+Future<void> linkedSetPurpose({required LinkedService network, required int number, required String chat, required String purpose}) => _turn(1553, (o) {
       o.u8(network.index);
       o.i64(number);
       o.text(chat);
@@ -35320,13 +37301,13 @@ Future<void> linkedSetPurpose({required LinkedService network, required int numb
     }, (i) {});
 
 /// The messages pinned in a chat, the newest first.
-Future<void> linkedPins({required LinkedService network, required int number, required String chat}) => _turn(1507, (o) {
+Future<void> linkedPins({required LinkedService network, required int number, required String chat}) => _turn(1554, (o) {
       o.u8(network.index);
       o.i64(number);
       o.text(chat);
     }, (i) {});
 
-Future<void> linkedPin({required LinkedService network, required int number, required String chat, required String id, required bool takes}) => _turn(1508, (o) {
+Future<void> linkedPin({required LinkedService network, required int number, required String chat, required String id, required bool takes}) => _turn(1555, (o) {
       o.u8(network.index);
       o.i64(number);
       o.text(chat);
@@ -35335,7 +37316,7 @@ Future<void> linkedPin({required LinkedService network, required int number, req
     }, (i) {});
 
 /// Messages with these words in them, the newest first.
-Future<void> linkedSearch({required LinkedService network, required int number, required String workspace, required String words}) => _turn(1509, (o) {
+Future<void> linkedSearch({required LinkedService network, required int number, required String workspace, required String words}) => _turn(1556, (o) {
       o.u8(network.index);
       o.i64(number);
       o.text(workspace);
@@ -35343,7 +37324,7 @@ Future<void> linkedSearch({required LinkedService network, required int number, 
     }, (i) {});
 
 /// The people of a workspace with these letters in their name; everyone for none.
-Future<void> linkedMembers({required LinkedService network, required int number, required String workspace, required String letters}) => _turn(1510, (o) {
+Future<void> linkedMembers({required LinkedService network, required int number, required String workspace, required String letters}) => _turn(1557, (o) {
       o.u8(network.index);
       o.i64(number);
       o.text(workspace);
@@ -35351,7 +37332,7 @@ Future<void> linkedMembers({required LinkedService network, required int number,
     }, (i) {});
 
 /// Who is in a channel, a page at a time.
-Future<void> linkedChannelMembers({required LinkedService network, required int number, required String chat, required String cursor}) => _turn(1511, (o) {
+Future<void> linkedChannelMembers({required LinkedService network, required int number, required String chat, required String cursor}) => _turn(1558, (o) {
       o.u8(network.index);
       o.i64(number);
       o.text(chat);
@@ -35359,7 +37340,7 @@ Future<void> linkedChannelMembers({required LinkedService network, required int 
     }, (i) {});
 
 /// Who someone is, for a card of them. `workspace`: where they are a member. `username` is for one known by that alone.
-Future<void> linkedProfile({required LinkedService network, required int number, required String workspace, required String who, required String username}) => _turn(1512, (o) {
+Future<void> linkedProfile({required LinkedService network, required int number, required String workspace, required String who, required String username}) => _turn(1559, (o) {
       o.u8(network.index);
       o.i64(number);
       o.text(workspace);
@@ -35368,7 +37349,7 @@ Future<void> linkedProfile({required LinkedService network, required int number,
     }, (i) {});
 
 /// Has the service asked who of these is active.
-Future<void> linkedAskPresence({required LinkedService network, required int number, required String workspace, required List<String> who}) => _turn(1513, (o) {
+Future<void> linkedAskPresence({required LinkedService network, required int number, required String workspace, required List<String> who}) => _turn(1560, (o) {
       o.u8(network.index);
       o.i64(number);
       o.text(workspace);
@@ -35376,14 +37357,14 @@ Future<void> linkedAskPresence({required LinkedService network, required int num
     }, (i) {});
 
 /// Signs out of one workspace of several.
-Future<void> linkedSignOutOf({required LinkedService network, required int number, required String workspace}) => _turn(1514, (o) {
+Future<void> linkedSignOutOf({required LinkedService network, required int number, required String workspace}) => _turn(1561, (o) {
       o.u8(network.index);
       o.i64(number);
       o.text(workspace);
     }, (i) {});
 
 /// Starts a thread in a channel on Discord, or on a `message` of it.
-Future<void> linkedStartThread({required LinkedService network, required int number, required String parent, required String name, String? message, required bool private}) => _turn(1515, (o) {
+Future<void> linkedStartThread({required LinkedService network, required int number, required String parent, required String name, String? message, required bool private}) => _turn(1562, (o) {
       o.u8(network.index);
       o.i64(number);
       o.text(parent);
@@ -35393,7 +37374,7 @@ Future<void> linkedStartThread({required LinkedService network, required int num
     }, (i) {});
 
 /// Opens an archived thread again.
-Future<void> linkedReopenThread({required LinkedService network, required int number, required String parent, required String thread}) => _turn(1516, (o) {
+Future<void> linkedReopenThread({required LinkedService network, required int number, required String parent, required String thread}) => _turn(1563, (o) {
       o.u8(network.index);
       o.i64(number);
       o.text(parent);
@@ -35401,20 +37382,20 @@ Future<void> linkedReopenThread({required LinkedService network, required int nu
     }, (i) {});
 
 /// Where a file that was shown may be. None for one that wasn't.
-Future<LinkedPlace?> linkedFile(LinkedService network, int file) => _turn(1517, (o) {
+Future<LinkedPlace?> linkedFile(LinkedService network, int file) => _turn(1564, (o) {
       o.u8(network.index);
       o.u32(file);
     }, (i) => i.maybe(() => _readLinkedPlace(i)));
 
 /// A file is on this device, at `path`.
-Future<void> linkedFileHere({required LinkedService network, required int file, required String path}) => _turn(1518, (o) {
+Future<void> linkedFileHere({required LinkedService network, required int file, required String path}) => _turn(1565, (o) {
       o.u8(network.index);
       o.u32(file);
       o.text(path);
     }, (i) {});
 
 /// Has a file brought down to `path`. It is there once [`linked_file_here`] says so.
-Future<void> linkedBring({required LinkedService network, required int number, required int file, required String path}) => _turn(1519, (o) {
+Future<void> linkedBring({required LinkedService network, required int number, required int file, required String path}) => _turn(1566, (o) {
       o.u8(network.index);
       o.i64(number);
       o.u32(file);
@@ -35422,55 +37403,55 @@ Future<void> linkedBring({required LinkedService network, required int number, r
     }, (i) {});
 
 /// The pictures of these are wanted, as they are on screen. The service is asked for a few at a time.
-Future<void> linkedWantFaces({required LinkedService network, required List<String> who, String? workspace}) => _turn(1520, (o) {
+Future<void> linkedWantFaces({required LinkedService network, required List<String> who, String? workspace}) => _turn(1567, (o) {
       o.u8(network.index);
       o.list(who, (v) => o.text(v));
       o.maybe(workspace, (v) => o.text(v));
     }, (i) {});
 
 /// People's names or pictures came with something the account has no part in. An empty one says nothing.
-Future<void> linkedMeet(LinkedService network, List<LinkedFace> people) => _turn(1521, (o) {
+Future<void> linkedMeet(LinkedService network, List<LinkedFace> people) => _turn(1568, (o) {
       o.u8(network.index);
       o.list(people, (v) => _putLinkedFace(o, v));
     }, (i) {});
 
 /// An account, once it has begun.
-Stream<LinkedNews> linked(LinkedService network) => _watch(1522, (o) => o.u8(network.index), (i) => _readLinkedNews(i));
+Stream<LinkedNews> linked(LinkedService network) => _watch(1569, (o) => o.u8(network.index), (i) => _readLinkedNews(i));
 
 /// Begins with the groups the phone keeps, and what members are still owed. Before friends are begun nobody is one.
-Future<void> groupsBegin() => _turn(1541, (o) {}, (i) {});
+Future<void> groupsBegin() => _turn(1593, (o) {}, (i) {});
 
-Future<void> groupsEnd() => _turn(1542, (o) {}, (i) {});
+Future<void> groupsEnd() => _turn(1594, (o) {}, (i) {});
 
 /// Makes a group out of friends, with the person as its admin. [`friends_did`] says which it is.
-Future<void> groupMake({required int ticket, required String name, required List<String> addresses}) => _turn(1543, (o) {
+Future<void> groupMake({required int ticket, required String name, required List<String> addresses}) => _turn(1595, (o) {
       o.u32(ticket);
       o.text(name);
       o.list(addresses, (v) => o.text(v));
     }, (i) {});
 
-Future<void> groupRename({required int ticket, required String id, required String name}) => _turn(1544, (o) {
+Future<void> groupRename({required int ticket, required String id, required String name}) => _turn(1596, (o) {
       o.u32(ticket);
       o.text(id);
       o.text(name);
     }, (i) {});
 
 /// Adds a friend to a group.
-Future<void> groupAdd({required int ticket, required String id, required String address}) => _turn(1545, (o) {
+Future<void> groupAdd({required int ticket, required String id, required String address}) => _turn(1597, (o) {
       o.u32(ticket);
       o.text(id);
       o.text(address);
     }, (i) {});
 
 /// Takes a member out of a group.
-Future<void> groupRemove({required int ticket, required String id, required String member}) => _turn(1546, (o) {
+Future<void> groupRemove({required int ticket, required String id, required String member}) => _turn(1598, (o) {
       o.u32(ticket);
       o.text(id);
       o.text(member);
     }, (i) {});
 
 /// Makes a member an admin, or no longer one.
-Future<void> groupSetAdmin({required int ticket, required String id, required String member, required bool admin}) => _turn(1547, (o) {
+Future<void> groupSetAdmin({required int ticket, required String id, required String member, required bool admin}) => _turn(1599, (o) {
       o.u32(ticket);
       o.text(id);
       o.text(member);
@@ -35478,156 +37459,156 @@ Future<void> groupSetAdmin({required int ticket, required String id, required St
     }, (i) {});
 
 /// Leaves a group. Its conversation is kept.
-Future<void> groupLeave(int ticket, String id) => _turn(1548, (o) {
+Future<void> groupLeave(int ticket, String id) => _turn(1600, (o) {
       o.u32(ticket);
       o.text(id);
     }, (i) {});
 
 /// Sends words to everyone in a group. They did not go where the person is not in it or no route is up. Else they are
 /// kept in its conversation, as sent where a route took them for anyone.
-Future<void> groupSend({required int ticket, required String id, required String words}) => _turn(1549, (o) {
+Future<void> groupSend({required int ticket, required String id, required String words}) => _turn(1601, (o) {
       o.u32(ticket);
       o.text(id);
       o.text(words);
     }, (i) {});
 
 /// Tells those of a group who are using the app now that the person is typing there, or has stopped.
-Future<void> groupTypes(String id, bool on) => _turn(1550, (o) {
+Future<void> groupTypes(String id, bool on) => _turn(1602, (o) {
       o.text(id);
       o.flag(on);
     }, (i) {});
 
 /// Called when circles and spaces have been read and whenever the phone's verification changes.
-Future<void> invitesCheck({String? verified, required bool ready, required bool paired}) => _turn(1554, (o) {
+Future<void> invitesCheck({String? verified, required bool ready, required bool paired}) => _turn(1606, (o) {
       o.maybe(verified, (v) => o.text(v));
       o.flag(ready);
       o.flag(paired);
     }, (i) {});
 
-Future<void> invitesEnd() => _turn(1555, (o) {}, (i) {});
+Future<void> invitesEnd() => _turn(1607, (o) {}, (i) {});
 
-Future<void> invitesHeard(int ticket, String? answer) => _turn(1556, (o) {
+Future<void> invitesHeard(int ticket, String? answer) => _turn(1608, (o) {
       o.u32(ticket);
       o.maybe(answer, (v) => o.text(v));
     }, (i) {});
 
-Future<void> invitesOpened(int ticket, List<InviteOpened> all) => _turn(1557, (o) {
+Future<void> invitesOpened(int ticket, List<InviteOpened> all) => _turn(1609, (o) {
       o.u32(ticket);
       o.list(all, (v) => _putInviteOpened(o, v));
     }, (i) {});
 
-Future<void> invitesConfirmed(int ticket, List<String> held) => _turn(1558, (o) {
+Future<void> invitesConfirmed(int ticket, List<String> held) => _turn(1610, (o) {
       o.u32(ticket);
       o.list(held, (v) => o.text(v));
     }, (i) {});
 
-Stream<InviteJob> inviteJobs() => _watch(1559, (o) {}, (i) => _readInviteJob(i));
+Stream<InviteJob> inviteJobs() => _watch(1611, (o) {}, (i) => _readInviteJob(i));
 
 /// Begins with what was kept. `keys`: what `keep_circle_keys` had kept last, empty where nothing was, and none where
 /// the key store could not be read. `quantum`: keys are handed to this device safe from a quantum computer too.
-Future<void> circlesBegin({String? keys, required String device, required bool quantum}) => _turn(1580, (o) {
+Future<void> circlesBegin({String? keys, required String device, required bool quantum}) => _turn(1632, (o) {
       o.maybe(keys, (v) => o.text(v));
       o.text(device);
       o.flag(quantum);
     }, (i) {});
 
 /// Lets go of every circle's key, and of this device's inbox for them: the person signed out.
-Future<void> circlesForgetKeys() => _turn(1581, (o) {}, (i) {});
+Future<void> circlesForgetKeys() => _turn(1633, (o) {}, (i) {});
 
 /// Whether keys are handed to this device safe from a quantum computer too, from the next time it says how.
-Future<void> circlesQuantum(bool on) => _turn(1582, (o) => o.flag(on), (i) {});
+Future<void> circlesQuantum(bool on) => _turn(1634, (o) => o.flag(on), (i) {});
 
 /// Whose circles they are, by their public key, and the name they go by. From then on `sign` is asked for that
 /// account, and every circle's room is opened. Without a key, all are closed.
-Future<void> circlesSignIn(Uint8List? key, String name) => _turn(1583, (o) {
+Future<void> circlesSignIn(Uint8List? key, String name) => _turn(1635, (o) {
       o.maybe(key, (v) => o.bytes(v));
       o.text(name);
     }, (i) {});
 
 /// Keeps at once what past words changed: before the place reached in the room of `seed` is noted, for what came
 /// before that place does not come again; or in any, as the app is put away.
-Future<void> circlesKeep(String? seed) => _turn(1584, (o) => o.maybe(seed, (v) => o.text(v)), (i) {});
+Future<void> circlesKeep(String? seed) => _turn(1636, (o) => o.maybe(seed, (v) => o.text(v)), (i) {});
 
 /// This device is in a circle's room, or in it again, with who else is.
-Future<void> circleRoomIn(String seed, List<String> here) => _turn(1585, (o) {
+Future<void> circleRoomIn(String seed, List<String> here) => _turn(1637, (o) {
       o.text(seed);
       o.list(here, (v) => o.text(v));
     }, (i) {});
 
-Future<void> circleRoomOut(String seed) => _turn(1586, (o) => o.text(seed), (i) {});
+Future<void> circleRoomOut(String seed) => _turn(1638, (o) => o.text(seed), (i) {});
 
 /// Someone else came into it, or went.
-Future<void> circleRoomMoved({required String seed, required String id, required bool here}) => _turn(1587, (o) {
+Future<void> circleRoomMoved({required String seed, required String id, required bool here}) => _turn(1639, (o) {
       o.text(seed);
       o.text(id);
       o.flag(here);
     }, (i) {});
 
 /// A packet from the holder of `from` in a circle's room.
-Future<void> circleHeard({required String seed, required String from, required Uint8List sealed}) => _turn(1588, (o) {
+Future<void> circleHeard({required String seed, required String from, required Uint8List sealed}) => _turn(1640, (o) {
       o.text(seed);
       o.text(from);
       o.bytes(sealed);
     }, (i) {});
 
 /// Asks for a circle's newest record, with all the relay still has of its room.
-Future<void> circleAgain(int work, String seed) => _turn(1589, (o) {
+Future<void> circleAgain(int work, String seed) => _turn(1641, (o) {
       o.u32(work);
       o.text(seed);
     }, (i) {});
 
 /// People who were heard of in a circle's spaces. `all`: nobody is missing among those heard of so far.
-Future<void> circlePeople({required String seed, required List<SeenPerson> people, required bool all}) => _turn(1590, (o) {
+Future<void> circlePeople({required String seed, required List<SeenPerson> people, required bool all}) => _turn(1642, (o) {
       o.text(seed);
       o.list(people, (v) => _putSeenPerson(o, v));
       o.flag(all);
     }, (i) {});
 
 /// People that a circle turned out not to have.
-Future<void> circleForgetPeople(String seed, List<String> ids) => _turn(1591, (o) {
+Future<void> circleForgetPeople(String seed, List<String> ids) => _turn(1643, (o) {
       o.text(seed);
       o.list(ids, (v) => o.text(v));
     }, (i) {});
 
 /// Makes a circle. Its seed is what is said of the work.
-Future<void> circleMake(int work, NewCircle circle) => _turn(1592, (o) {
+Future<void> circleMake(int work, NewCircle circle) => _turn(1644, (o) {
       o.u32(work);
       _putNewCircle(o, circle);
     }, (i) {});
 
 /// Comes into the circle of a link, with what an invite to it says where one waits. The circle's seed.
-Future<String?> circleJoin(String link) => _turn(1593, (o) => o.text(link), (i) => i.maybe(() => i.text()));
+Future<String?> circleJoin(String link) => _turn(1645, (o) => o.text(link), (i) => i.maybe(() => i.text()));
 
 /// Holds the circle of a link for the person to say whether they come in. `from`: who sent it, empty where nobody
 /// did. Its seed, of one they are in too.
-Future<String?> circleOffer(String link, String from) => _turn(1594, (o) {
+Future<String?> circleOffer(String link, String from) => _turn(1646, (o) {
       o.text(link);
       o.text(from);
     }, (i) => i.maybe(() => i.text()));
 
 /// Whether there was such an invite.
-Future<bool> circleAnswer(String seed, InviteAnswer answer) => _turn(1595, (o) {
+Future<bool> circleAnswer(String seed, InviteAnswer answer) => _turn(1647, (o) {
       o.text(seed);
       o.u8(answer.index);
     }, (i) => i.flag());
 
 /// Ends the hosted blends, then publishes a single empty record before leaving.
-Future<void> circleDelete({required int work, required String seed, required String record}) => _turn(1596, (o) {
+Future<void> circleDelete({required int work, required String seed, required String record}) => _turn(1648, (o) {
       o.u32(work);
       o.text(seed);
       o.text(record);
     }, (i) {});
 
-Future<void> circleLeave(String seed) => _turn(1597, (o) => o.text(seed), (i) {});
+Future<void> circleLeave(String seed) => _turn(1649, (o) => o.text(seed), (i) {});
 
 /// The invite to a circle for a friend, a JSON object. `by`: the name the person goes by.
-Future<String?> circleInvite(String seed, String by) => _turn(1598, (o) {
+Future<String?> circleInvite(String seed, String by) => _turn(1650, (o) {
       o.text(seed);
       o.text(by);
     }, (i) => i.maybe(() => i.text()));
 
 /// Tries the smaller stand-in once if the first would not go.
-Future<void> circlePicture({required int work, required String seed, required bool banner, required String small, String? lighter, String? file}) => _turn(1599, (o) {
+Future<void> circlePicture({required int work, required String seed, required bool banner, required String small, String? lighter, String? file}) => _turn(1651, (o) {
       o.u32(work);
       o.text(seed);
       o.flag(banner);
@@ -35637,7 +37618,7 @@ Future<void> circlePicture({required int work, required String seed, required bo
     }, (i) {});
 
 /// Gives a circle another name, colour, icon or picture.
-Future<void> circleLook({required int work, required String seed, required CircleLook look}) => _turn(1600, (o) {
+Future<void> circleLook({required int work, required String seed, required CircleLook look}) => _turn(1652, (o) {
       o.u32(work);
       o.text(seed);
       _putCircleLook(o, look);
@@ -35645,7 +37626,7 @@ Future<void> circleLook({required int work, required String seed, required Circl
 
 /// Has a circle found by a word, or by none. `relay`: the host its link has to name, if any. Where a relay will not
 /// have the word, what is said of the work is why.
-Future<void> circleWord({required int work, required String seed, String? word, String? relay}) => _turn(1601, (o) {
+Future<void> circleWord({required int work, required String seed, String? word, String? relay}) => _turn(1653, (o) {
       o.u32(work);
       o.text(seed);
       o.maybe(word, (v) => o.text(v));
@@ -35653,23 +37634,23 @@ Future<void> circleWord({required int work, required String seed, String? word, 
     }, (i) {});
 
 /// Claims the words of the person's circles again: a relay lets go of one that is not.
-Future<void> circleWordsAgain(String? relay) => _turn(1602, (o) => o.maybe(relay, (v) => o.text(v)), (i) {});
+Future<void> circleWordsAgain(String? relay) => _turn(1654, (o) => o.maybe(relay, (v) => o.text(v)), (i) {});
 
 /// Looks up the link a word stands for, which is what is said of the work: nothing where no circle has it.
-Future<void> circleWordFind(int work, String word) => _turn(1603, (o) {
+Future<void> circleWordFind(int work, String word) => _turn(1655, (o) {
       o.u32(work);
       o.text(word);
     }, (i) {});
 
 /// `rules`: the automod's, as a JSON object.
-Future<void> circleAutomod({required int work, required String seed, required String rules}) => _turn(1604, (o) {
+Future<void> circleAutomod({required int work, required String seed, required String rules}) => _turn(1656, (o) {
       o.u32(work);
       o.text(seed);
       o.text(rules);
     }, (i) {});
 
 /// The words who comes in is greeted with, and the space they land in.
-Future<void> circleWelcome({required int work, required String seed, required String text, String? space}) => _turn(1605, (o) {
+Future<void> circleWelcome({required int work, required String seed, required String text, String? space}) => _turn(1657, (o) {
       o.u32(work);
       o.text(seed);
       o.text(text);
@@ -35677,20 +37658,20 @@ Future<void> circleWelcome({required int work, required String seed, required St
     }, (i) {});
 
 /// Where newcomers are greeted, and where the circle's own news is told; none for nowhere.
-Future<void> circleGreetSpace({required int work, required String seed, String? space}) => _turn(1606, (o) {
+Future<void> circleGreetSpace({required int work, required String seed, String? space}) => _turn(1658, (o) {
       o.u32(work);
       o.text(seed);
       o.maybe(space, (v) => o.text(v));
     }, (i) {});
 
-Future<void> circleSystemSpace({required int work, required String seed, String? space}) => _turn(1607, (o) {
+Future<void> circleSystemSpace({required int work, required String seed, String? space}) => _turn(1659, (o) {
       o.u32(work);
       o.text(seed);
       o.maybe(space, (v) => o.text(v));
     }, (i) {});
 
 /// `choices`: what else is set of the plugin, as a JSON object.
-Future<void> circlePlugin({required int work, required String seed, required String id, required bool on, required String choices}) => _turn(1608, (o) {
+Future<void> circlePlugin({required int work, required String seed, required String id, required bool on, required String choices}) => _turn(1660, (o) {
       o.u32(work);
       o.text(seed);
       o.text(id);
@@ -35699,14 +37680,14 @@ Future<void> circlePlugin({required int work, required String seed, required Str
     }, (i) {});
 
 /// Adds a space. Its seed is what is said of the work.
-Future<void> circleAddSpace({required int work, required String seed, required NewCircleSpace space}) => _turn(1609, (o) {
+Future<void> circleAddSpace({required int work, required String seed, required NewCircleSpace space}) => _turn(1661, (o) {
       o.u32(work);
       o.text(seed);
       _putNewCircleSpace(o, space);
     }, (i) {});
 
 /// Each none where it stays. `grouping`: the heading the space stands under, empty for none.
-Future<void> circleEditSpace({required int work, required String seed, required String space, String? name, SpaceKind? kind, String? grouping}) => _turn(1610, (o) {
+Future<void> circleEditSpace({required int work, required String seed, required String space, String? name, SpaceKind? kind, String? grouping}) => _turn(1662, (o) {
       o.u32(work);
       o.text(seed);
       o.text(space);
@@ -35715,28 +37696,28 @@ Future<void> circleEditSpace({required int work, required String seed, required 
       o.maybe(grouping, (v) => o.text(v));
     }, (i) {});
 
-Future<void> circleSlowMode({required int work, required String seed, required String space, required int seconds}) => _turn(1611, (o) {
+Future<void> circleSlowMode({required int work, required String seed, required String space, required int seconds}) => _turn(1663, (o) {
       o.u32(work);
       o.text(seed);
       o.text(space);
       o.i64(seconds);
     }, (i) {});
 
-Future<void> circleReadOnly({required int work, required String seed, required String space, required bool on}) => _turn(1612, (o) {
+Future<void> circleReadOnly({required int work, required String seed, required String space, required bool on}) => _turn(1664, (o) {
       o.u32(work);
       o.text(seed);
       o.text(space);
       o.flag(on);
     }, (i) {});
 
-Future<void> circleAdminsOnly({required int work, required String seed, required String space, required bool on}) => _turn(1613, (o) {
+Future<void> circleAdminsOnly({required int work, required String seed, required String space, required bool on}) => _turn(1665, (o) {
       o.u32(work);
       o.text(seed);
       o.text(space);
       o.flag(on);
     }, (i) {});
 
-Future<void> circleWriters({required int work, required String seed, required String space, required SpaceWriters who}) => _turn(1614, (o) {
+Future<void> circleWriters({required int work, required String seed, required String space, required SpaceWriters who}) => _turn(1666, (o) {
       o.u32(work);
       o.text(seed);
       o.text(space);
@@ -35744,7 +37725,7 @@ Future<void> circleWriters({required int work, required String seed, required St
     }, (i) {});
 
 /// Opens a space to the web, or closes it. It opens under a fresh seed, which is what is said of the work.
-Future<void> circleWeb({required int work, required String seed, required String space, required bool on}) => _turn(1615, (o) {
+Future<void> circleWeb({required int work, required String seed, required String space, required bool on}) => _turn(1667, (o) {
       o.u32(work);
       o.text(seed);
       o.text(space);
@@ -35752,14 +37733,14 @@ Future<void> circleWeb({required int work, required String seed, required String
     }, (i) {});
 
 /// Takes a space away; a blend it hosts is ended first.
-Future<void> circleRemoveSpace({required int work, required String seed, required String space}) => _turn(1616, (o) {
+Future<void> circleRemoveSpace({required int work, required String seed, required String space}) => _turn(1668, (o) {
       o.u32(work);
       o.text(seed);
       o.text(space);
     }, (i) {});
 
 /// Moves a space to a place among all of them.
-Future<void> circleMoveSpace({required int work, required String seed, required String space, required int to}) => _turn(1617, (o) {
+Future<void> circleMoveSpace({required int work, required String seed, required String space, required int to}) => _turn(1669, (o) {
       o.u32(work);
       o.text(seed);
       o.text(space);
@@ -35767,7 +37748,7 @@ Future<void> circleMoveSpace({required int work, required String seed, required 
     }, (i) {});
 
 /// Puts a space under a heading or none, before another there or last.
-Future<void> circlePlaceSpace({required int work, required String seed, required String space, String? grouping, String? before}) => _turn(1618, (o) {
+Future<void> circlePlaceSpace({required int work, required String seed, required String space, String? grouping, String? before}) => _turn(1670, (o) {
       o.u32(work);
       o.text(seed);
       o.text(space);
@@ -35775,26 +37756,26 @@ Future<void> circlePlaceSpace({required int work, required String seed, required
       o.maybe(before, (v) => o.text(v));
     }, (i) {});
 
-Future<void> circleAddGrouping({required int work, required String seed, required String name}) => _turn(1619, (o) {
+Future<void> circleAddGrouping({required int work, required String seed, required String name}) => _turn(1671, (o) {
       o.u32(work);
       o.text(seed);
       o.text(name);
     }, (i) {});
 
-Future<void> circleRenameGrouping({required int work, required String seed, required String from, required String to}) => _turn(1620, (o) {
+Future<void> circleRenameGrouping({required int work, required String seed, required String from, required String to}) => _turn(1672, (o) {
       o.u32(work);
       o.text(seed);
       o.text(from);
       o.text(to);
     }, (i) {});
 
-Future<void> circleRemoveGrouping({required int work, required String seed, required String name}) => _turn(1621, (o) {
+Future<void> circleRemoveGrouping({required int work, required String seed, required String name}) => _turn(1673, (o) {
       o.u32(work);
       o.text(seed);
       o.text(name);
     }, (i) {});
 
-Future<void> circleMoveGrouping({required int work, required String seed, required String name, required int to}) => _turn(1622, (o) {
+Future<void> circleMoveGrouping({required int work, required String seed, required String name, required int to}) => _turn(1674, (o) {
       o.u32(work);
       o.text(seed);
       o.text(name);
@@ -35802,7 +37783,7 @@ Future<void> circleMoveGrouping({required int work, required String seed, requir
     }, (i) {});
 
 /// Opens a space to other circles, or ends that.
-Future<void> circleBlend({required int work, required String seed, required String space, required bool on}) => _turn(1623, (o) {
+Future<void> circleBlend({required int work, required String seed, required String space, required bool on}) => _turn(1675, (o) {
       o.u32(work);
       o.text(seed);
       o.text(space);
@@ -35810,7 +37791,7 @@ Future<void> circleBlend({required int work, required String seed, required Stri
     }, (i) {});
 
 /// Makes an invite for one more circle, whose link is what is said of the work. `to`: whom it is for.
-Future<void> circleBlendInvite({required int work, required String seed, required String space, required String to}) => _turn(1624, (o) {
+Future<void> circleBlendInvite({required int work, required String seed, required String space, required String to}) => _turn(1676, (o) {
       o.u32(work);
       o.text(seed);
       o.text(space);
@@ -35818,7 +37799,7 @@ Future<void> circleBlendInvite({required int work, required String seed, require
     }, (i) {});
 
 /// Takes a circle out of a blend, by its id there; `unsent`: only an invite that never went out.
-Future<void> circleBlendRemove({required int work, required String seed, required String space, required String id, required bool unsent}) => _turn(1625, (o) {
+Future<void> circleBlendRemove({required int work, required String seed, required String space, required String id, required bool unsent}) => _turn(1677, (o) {
       o.u32(work);
       o.text(seed);
       o.text(space);
@@ -35827,13 +37808,13 @@ Future<void> circleBlendRemove({required int work, required String seed, require
     }, (i) {});
 
 /// Takes back the invites that nobody took up in time.
-Future<void> circleBlendSweep(String seed, String space) => _turn(1626, (o) {
+Future<void> circleBlendSweep(String seed, String space) => _turn(1678, (o) {
       o.text(seed);
       o.text(space);
     }, (i) {});
 
 /// Takes another circle's blend, by the link of its invite, into this one.
-Future<void> circleBlendJoin({required int work, required String seed, required String link, String? grouping}) => _turn(1627, (o) {
+Future<void> circleBlendJoin({required int work, required String seed, required String link, String? grouping}) => _turn(1679, (o) {
       o.u32(work);
       o.text(seed);
       o.text(link);
@@ -35841,7 +37822,7 @@ Future<void> circleBlendJoin({required int work, required String seed, required 
     }, (i) {});
 
 /// What a guest circle said in the room of a blend that is hosted here: `hi` or `bye`, with what it sealed.
-Future<void> circleBlendHeard({required String space, required String id, required String what, required String sealed}) => _turn(1628, (o) {
+Future<void> circleBlendHeard({required String space, required String id, required String what, required String sealed}) => _turn(1680, (o) {
       o.text(space);
       o.text(id);
       o.text(what);
@@ -35849,7 +37830,7 @@ Future<void> circleBlendHeard({required String space, required String id, requir
     }, (i) {});
 
 /// An entire role, or a new one, as it was reviewed.
-Future<void> circleReviewedRole({required int work, required String seed, required String record, required NewCircleRole role}) => _turn(1629, (o) {
+Future<void> circleReviewedRole({required int work, required String seed, required String record, required NewCircleRole role}) => _turn(1681, (o) {
       o.u32(work);
       o.text(seed);
       o.text(record);
@@ -35857,7 +37838,7 @@ Future<void> circleReviewedRole({required int work, required String seed, requir
     }, (i) {});
 
 /// The assignment or administrator change that the owner saw.
-Future<void> circleReviewedMember({required int work, required String seed, required String record, required String id, List<String>? roles, bool? admin}) => _turn(1630, (o) {
+Future<void> circleReviewedMember({required int work, required String seed, required String record, required String id, List<String>? roles, bool? admin}) => _turn(1682, (o) {
       o.u32(work);
       o.text(seed);
       o.text(record);
@@ -35867,7 +37848,7 @@ Future<void> circleReviewedMember({required int work, required String seed, requ
     }, (i) {});
 
 /// Changes a role, or everyone's rights, exactly as reviewed in the table.
-Future<void> circleReviewedGrant({required int work, required String seed, required String record, String? role, required CircleRight right}) => _turn(1631, (o) {
+Future<void> circleReviewedGrant({required int work, required String seed, required String record, String? role, required CircleRight right}) => _turn(1683, (o) {
       o.u32(work);
       o.text(seed);
       o.text(record);
@@ -35875,19 +37856,19 @@ Future<void> circleReviewedGrant({required int work, required String seed, requi
       o.u8(right.index);
     }, (i) {});
 
-Future<void> circleSaveRole({required int work, required String seed, required NewCircleRole role}) => _turn(1632, (o) {
+Future<void> circleSaveRole({required int work, required String seed, required NewCircleRole role}) => _turn(1684, (o) {
       o.u32(work);
       o.text(seed);
       _putNewCircleRole(o, role);
     }, (i) {});
 
-Future<void> circleDeleteRole({required int work, required String seed, required String role}) => _turn(1633, (o) {
+Future<void> circleDeleteRole({required int work, required String seed, required String role}) => _turn(1685, (o) {
       o.u32(work);
       o.text(seed);
       o.text(role);
     }, (i) {});
 
-Future<void> circleMoveRole({required int work, required String seed, required String role, required int to}) => _turn(1634, (o) {
+Future<void> circleMoveRole({required int work, required String seed, required String role, required int to}) => _turn(1686, (o) {
       o.u32(work);
       o.text(seed);
       o.text(role);
@@ -35895,14 +37876,14 @@ Future<void> circleMoveRole({required int work, required String seed, required S
     }, (i) {});
 
 /// What everyone may do, as bits.
-Future<void> circleEveryone({required int work, required String seed, required int rights}) => _turn(1635, (o) {
+Future<void> circleEveryone({required int work, required String seed, required int rights}) => _turn(1687, (o) {
       o.u32(work);
       o.text(seed);
       o.u32(rights);
     }, (i) {});
 
 /// What a space says of one right for a role, or `@` for everyone: allowed, refused, or nothing of its own.
-Future<void> circleExcept({required int work, required String seed, required String space, required String role, required CircleRight right, bool? state}) => _turn(1636, (o) {
+Future<void> circleExcept({required int work, required String seed, required String space, required String role, required CircleRight right, bool? state}) => _turn(1688, (o) {
       o.u32(work);
       o.text(seed);
       o.text(space);
@@ -35911,7 +37892,7 @@ Future<void> circleExcept({required int work, required String seed, required Str
       o.maybe(state, (v) => o.flag(v));
     }, (i) {});
 
-Future<void> circleClearExceptions({required int work, required String seed, required String space, required String role}) => _turn(1637, (o) {
+Future<void> circleClearExceptions({required int work, required String seed, required String space, required String role}) => _turn(1689, (o) {
       o.u32(work);
       o.text(seed);
       o.text(space);
@@ -35919,7 +37900,7 @@ Future<void> circleClearExceptions({required int work, required String seed, req
     }, (i) {});
 
 /// Gives someone these roles and no others.
-Future<void> circleRolesOf({required int work, required String seed, required String id, required List<String> roles}) => _turn(1638, (o) {
+Future<void> circleRolesOf({required int work, required String seed, required String id, required List<String> roles}) => _turn(1690, (o) {
       o.u32(work);
       o.text(seed);
       o.text(id);
@@ -35927,7 +37908,7 @@ Future<void> circleRolesOf({required int work, required String seed, required St
     }, (i) {});
 
 /// Changes what was reviewed only if all the people and the reviewed record still qualify.
-Future<void> circleReviewedRoles({required int work, required String seed, required String record, required List<String> ids, required RoleStep step, required String role}) => _turn(1639, (o) {
+Future<void> circleReviewedRoles({required int work, required String seed, required String record, required List<String> ids, required RoleStep step, required String role}) => _turn(1691, (o) {
       o.u32(work);
       o.text(seed);
       o.text(record);
@@ -35936,7 +37917,7 @@ Future<void> circleReviewedRoles({required int work, required String seed, requi
       o.text(role);
     }, (i) {});
 
-Future<void> circleReviewedRight({required int work, required String seed, required String record, required String id, required String space, required CircleRight right, required bool on}) => _turn(1640, (o) {
+Future<void> circleReviewedRight({required int work, required String seed, required String record, required String id, required String space, required CircleRight right, required bool on}) => _turn(1692, (o) {
       o.u32(work);
       o.text(seed);
       o.text(record);
@@ -35947,7 +37928,7 @@ Future<void> circleReviewedRight({required int work, required String seed, requi
     }, (i) {});
 
 /// One step with a role for several people, for all of them or none.
-Future<void> circleStepRole({required int work, required String seed, required List<String> ids, required RoleStep step, required String role}) => _turn(1641, (o) {
+Future<void> circleStepRole({required int work, required String seed, required List<String> ids, required RoleStep step, required String role}) => _turn(1693, (o) {
       o.u32(work);
       o.text(seed);
       o.list(ids, (v) => o.text(v));
@@ -35956,7 +37937,7 @@ Future<void> circleStepRole({required int work, required String seed, required L
     }, (i) {});
 
 /// Allows someone one thing in one space by name, or no longer.
-Future<void> circleDirect({required int work, required String seed, required String id, required String space, required CircleRight right, required bool on}) => _turn(1642, (o) {
+Future<void> circleDirect({required int work, required String seed, required String id, required String space, required CircleRight right, required bool on}) => _turn(1694, (o) {
       o.u32(work);
       o.text(seed);
       o.text(id);
@@ -35966,7 +37947,7 @@ Future<void> circleDirect({required int work, required String seed, required Str
     }, (i) {});
 
 /// Makes someone an admin with the owner's word, or no longer.
-Future<void> circleAdmin({required int work, required String seed, required String id, required bool on}) => _turn(1643, (o) {
+Future<void> circleAdmin({required int work, required String seed, required String id, required bool on}) => _turn(1695, (o) {
       o.u32(work);
       o.text(seed);
       o.text(id);
@@ -35974,7 +37955,7 @@ Future<void> circleAdmin({required int work, required String seed, required Stri
     }, (i) {});
 
 /// An admin who went on under another key is made one again, or not.
-Future<void> circleAdminAgain({required int work, required String seed, required String old, required String now, required bool yes}) => _turn(1644, (o) {
+Future<void> circleAdminAgain({required int work, required String seed, required String old, required String now, required bool yes}) => _turn(1696, (o) {
       o.u32(work);
       o.text(seed);
       o.text(old);
@@ -35983,7 +37964,7 @@ Future<void> circleAdminAgain({required int work, required String seed, required
     }, (i) {});
 
 /// Puts someone out, with another key for everyone else, or lets them back in.
-Future<void> circleMember({required int work, required String seed, required String id, required MemberStep step}) => _turn(1645, (o) {
+Future<void> circleMember({required int work, required String seed, required String id, required MemberStep step}) => _turn(1697, (o) {
       o.u32(work);
       o.text(seed);
       o.text(id);
@@ -35991,14 +37972,14 @@ Future<void> circleMember({required int work, required String seed, required Str
     }, (i) {});
 
 /// What the owner asks for being in the circle, a JSON object that is not signed yet, or nothing any more.
-Future<void> circlePay({required int work, required String seed, String? terms}) => _turn(1646, (o) {
+Future<void> circlePay({required int work, required String seed, String? terms}) => _turn(1698, (o) {
       o.u32(work);
       o.text(seed);
       o.maybe(terms, (v) => o.text(v));
     }, (i) {});
 
 /// Lets someone in for nothing, or no longer.
-Future<void> circleComped({required int work, required String seed, required String id, required bool on}) => _turn(1647, (o) {
+Future<void> circleComped({required int work, required String seed, required String id, required bool on}) => _turn(1699, (o) {
       o.u32(work);
       o.text(seed);
       o.text(id);
@@ -36006,23 +37987,23 @@ Future<void> circleComped({required int work, required String seed, required Str
     }, (i) {});
 
 /// Changes a circle's key for everyone in it.
-Future<void> circleNewKey(int work, String seed) => _turn(1648, (o) {
+Future<void> circleNewKey(int work, String seed) => _turn(1700, (o) {
       o.u32(work);
       o.text(seed);
     }, (i) {});
 
 /// Asks for a circle's newest key where this device lacks it; again at once where the person said so.
-Future<void> circleAskKey(String seed, bool again) => _turn(1649, (o) {
+Future<void> circleAskKey(String seed, bool again) => _turn(1701, (o) {
       o.text(seed);
       o.flag(again);
     }, (i) {});
 
 /// Something was said in a circle: its key is changed the sooner the more was said under it.
-Future<void> circleSaid(String seed) => _turn(1650, (o) => o.text(seed), (i) {});
+Future<void> circleSaid(String seed) => _turn(1702, (o) => o.text(seed), (i) {});
 
 /// Says in a circle what the person's own relay is to be there: offered, or granted where they may, with what it
 /// gives; or, where `chosen` is not so, no longer.
-Future<void> circleHostRelay({required int work, required String seed, required OwnRelay own, required bool chosen}) => _turn(1651, (o) {
+Future<void> circleHostRelay({required int work, required String seed, required OwnRelay own, required bool chosen}) => _turn(1703, (o) {
       o.u32(work);
       o.text(seed);
       _putOwnRelay(o, own);
@@ -36030,7 +38011,7 @@ Future<void> circleHostRelay({required int work, required String seed, required 
     }, (i) {});
 
 /// Accepts a relay someone offered; or ends one, as who offered it or who may sign the circle's record.
-Future<void> circleAnswerRelay({required int work, required String seed, required String relay, required bool yes}) => _turn(1652, (o) {
+Future<void> circleAnswerRelay({required int work, required String seed, required String relay, required bool yes}) => _turn(1704, (o) {
       o.u32(work);
       o.text(seed);
       o.text(relay);
@@ -36039,7 +38020,7 @@ Future<void> circleAnswerRelay({required int work, required String seed, require
 
 /// Signs that a relay is the person's own, to be paid for what it keeps, unless the card there is (`had`) will do.
 /// With no supplied card, return the current one, reusing the one remembered for this relay.
-Future<void> circleKeeperCard({required int work, required String relay, String? had}) => _turn(1653, (o) {
+Future<void> circleKeeperCard({required int work, required String relay, String? had}) => _turn(1705, (o) {
       o.u32(work);
       o.text(relay);
       o.maybe(had, (v) => o.text(v));
@@ -36049,7 +38030,7 @@ Future<void> circleKeeperCard({required int work, required String relay, String?
 /// `statement`: the move as both signed it, where the whole account started over; then the circles the old one owned
 /// go under the new. It is said in every circle but those in `done`, and what is said of the work is where it was, the
 /// seeds with a space between them.
-Future<void> circlesGoOn({required int work, required Uint8List old, String? statement, required List<String> done}) => _turn(1654, (o) {
+Future<void> circlesGoOn({required int work, required Uint8List old, String? statement, required List<String> done}) => _turn(1706, (o) {
       o.u32(work);
       o.bytes(old);
       o.maybe(statement, (v) => o.text(v));
@@ -36057,35 +38038,35 @@ Future<void> circlesGoOn({required int work, required Uint8List old, String? sta
     }, (i) {});
 
 /// The person says who the owner of a circle is that more than one claim, by the key. Whether that can be.
-Future<bool> circleChooseOwner(String seed, String key) => _turn(1655, (o) {
+Future<bool> circleChooseOwner(String seed, String key) => _turn(1707, (o) {
       o.text(seed);
       o.text(key);
     }, (i) => i.flag());
 
 /// The circles another device of the account has, a list as JSON. How many are new here.
-Future<int> circlesShared(String circles) => _turn(1656, (o) => o.text(circles), (i) => i.u32());
+Future<int> circlesShared(String circles) => _turn(1708, (o) => o.text(circles), (i) => i.u32());
 
 /// All there is to tell the paired computer, a JSON object with `circles` and `circles_gone`.
-Future<String> circlesForPair() => _turn(1657, (o) {}, (i) => i.text());
+Future<String> circlesForPair() => _turn(1709, (o) {}, (i) => i.text());
 
 /// What the paired computer says with one of `circle`, `circle-join` and `circle-forget` as its `op`, and what it is
 /// answered; both JSON objects.
-Future<String> circlesPairSays(String what) => _turn(1658, (o) => o.text(what), (i) => i.text());
+Future<String> circlesPairSays(String what) => _turn(1710, (o) => o.text(what), (i) => i.text());
 
 /// The same of the paired phone, whose list this computer takes over: what it lacks goes back to it by `tell_pair`.
-Future<void> circlesPairHas(String all) => _turn(1659, (o) => o.text(all), (i) {});
+Future<void> circlesPairHas(String all) => _turn(1711, (o) => o.text(all), (i) {});
 
 /// The same changes as the separate feeds, including a turn that changes only members or only blends.
-Stream<CircleUpdates> circleUpdates() => _watch(1660, (o) {}, (i) => _readCircleUpdates(i));
+Stream<CircleUpdates> circleUpdates() => _watch(1712, (o) {}, (i) => _readCircleUpdates(i));
 
 /// The circles, for as long as they are looked at.
-Stream<CirclesShown> circles() => _watch(1661, (o) {}, (i) => _readCirclesShown(i));
+Stream<CirclesShown> circles() => _watch(1713, (o) {}, (i) => _readCirclesShown(i));
 
 /// Starts again with this account's circles.
-Future<void> circlePagesBegin() => _turn(1675, (o) {}, (i) {});
+Future<void> circlePagesBegin() => _turn(1727, (o) {}, (i) {});
 
 /// Places known to the host that are outside the chat rooms.
-Future<void> circleCompany({required List<CircleCompany> spaces, required List<CircleAuthor> names, required String status, required String plate, required String me}) => _turn(1676, (o) {
+Future<void> circleCompany({required List<CircleCompany> spaces, required List<CircleAuthor> names, required String status, required String plate, required String me}) => _turn(1728, (o) {
       o.list(spaces, (v) => _putCircleCompany(o, v));
       o.list(names, (v) => _putCircleAuthor(o, v));
       o.text(status);
@@ -36094,10 +38075,10 @@ Future<void> circleCompany({required List<CircleCompany> spaces, required List<C
     }, (i) {});
 
 /// People by rank and then name, for every circle. A second reader starts with all rows too.
-Stream<List<CircleMembers>> circleMembers() => _watch(1677, (o) {}, (i) => i.list(() => _readCircleMembers(i)));
+Stream<List<CircleMembers>> circleMembers() => _watch(1729, (o) {}, (i) => i.list(() => _readCircleMembers(i)));
 
 /// Send the snapshot sequentially. Report failed positions, so repeated addressees remain distinct.
-Future<void> circleShare({required int work, required String seed, required String by, required List<String> friends}) => _turn(1694, (o) {
+Future<void> circleShare({required int work, required String seed, required String by, required List<String> friends}) => _turn(1746, (o) {
       o.u32(work);
       o.text(seed);
       o.text(by);
@@ -36105,76 +38086,76 @@ Future<void> circleShare({required int work, required String seed, required Stri
     }, (i) {});
 
 /// A room owned by a different running core reports its packet here.
-Future<void> blendPacket(String seed, String packet) => _turn(1736, (o) {
+Future<void> blendPacket(String seed, String packet) => _turn(1788, (o) {
       o.text(seed);
       o.text(packet);
     }, (i) {});
 
 /// A list handed over by a room running on a separate core.
-Future<void> blendList(String seed, String list) => _turn(1737, (o) {
+Future<void> blendList(String seed, String list) => _turn(1789, (o) {
       o.text(seed);
       o.text(list);
     }, (i) {});
 
 /// A friend's offer on the direct connection.
-Future<void> blendIncoming({required bool friend, required String by, required String envelope}) => _turn(1738, (o) {
+Future<void> blendIncoming({required bool friend, required String by, required String envelope}) => _turn(1790, (o) {
       o.flag(friend);
       o.text(by);
       o.text(envelope);
     }, (i) {});
 
 /// A link opened here or received from a friend.
-Future<String?> blendOffer(String link, String from) => _turn(1739, (o) {
+Future<String?> blendOffer(String link, String from) => _turn(1791, (o) {
       o.text(link);
       o.text(from);
     }, (i) => i.maybe(() => i.text()));
 
-Future<void> blendAnswer(String id, InviteAnswer answer) => _turn(1740, (o) {
+Future<void> blendAnswer(String id, InviteAnswer answer) => _turn(1792, (o) {
       o.text(id);
       o.u8(answer.index);
     }, (i) {});
 
-Future<void> blendSpeak(String seed, String circle) => _turn(1741, (o) {
+Future<void> blendSpeak(String seed, String circle) => _turn(1793, (o) {
       o.text(seed);
       o.text(circle);
     }, (i) {});
 
-Future<void> blendOpened(String seed) => _turn(1742, (o) => o.text(seed), (i) {});
+Future<void> blendOpened(String seed) => _turn(1794, (o) => o.text(seed), (i) {});
 
-Future<void> blendAsk(String seed) => _turn(1743, (o) => o.text(seed), (i) {});
+Future<void> blendAsk(String seed) => _turn(1795, (o) => o.text(seed), (i) {});
 
-Future<void> blendSettled(String seed) => _turn(1744, (o) => o.text(seed), (i) {});
+Future<void> blendSettled(String seed) => _turn(1796, (o) => o.text(seed), (i) {});
 
-Future<void> blendBring({required int work, required String circle, required String seed, required String guest}) => _turn(1745, (o) {
+Future<void> blendBring({required int work, required String circle, required String seed, required String guest}) => _turn(1797, (o) {
       o.u32(work);
       o.text(circle);
       o.text(seed);
       o.text(guest);
     }, (i) {});
 
-Future<void> blendsSweep(String? only) => _turn(1746, (o) => o.maybe(only, (v) => o.text(v)), (i) {});
+Future<void> blendsSweep(String? only) => _turn(1798, (o) => o.maybe(only, (v) => o.text(v)), (i) {});
 
-Future<void> blendLeave({required int work, required String circle, required String seed}) => _turn(1747, (o) {
+Future<void> blendLeave({required int work, required String circle, required String seed}) => _turn(1799, (o) {
       o.u32(work);
       o.text(circle);
       o.text(seed);
     }, (i) {});
 
-Stream<BlendView> blendsShown() => _watch(1748, (o) {}, (i) => _readBlendView(i));
+Stream<BlendView> blendsShown() => _watch(1800, (o) {}, (i) => _readBlendView(i));
 
 /// The relay is connected anew or no more, or another account is signed in to: what was read of the account's before is of
 /// no use, and whoever waits for it is told so.
-Future<void> accountAfresh() => _turn(1814, (o) {}, (i) {});
+Future<void> accountAfresh() => _turn(1866, (o) {}, (i) {});
 
 /// Reads what the relay keeps for the account, by its number there: 0 the lists, 1 the blob, and from 2 on the records. None
 /// where nothing is kept.
-Future<void> keptRead(int work, int index) => _turn(1815, (o) {
+Future<void> keptRead(int work, int index) => _turn(1867, (o) {
       o.u32(work);
       o.i64(index);
     }, (i) {});
 
 /// Writes the lists (0) or the blob (1). `from_read`: over the one read last, and not where another device wrote since.
-Future<void> keptWrite({required int work, required int index, required String whole, required bool fromRead}) => _turn(1816, (o) {
+Future<void> keptWrite({required int work, required int index, required String whole, required bool fromRead}) => _turn(1868, (o) {
       o.u32(work);
       o.i64(index);
       o.text(whole);
@@ -36182,79 +38163,79 @@ Future<void> keptWrite({required int work, required int index, required String w
     }, (i) {});
 
 /// Another device of the account opens the lists with this key.
-Future<void> listsKeyTake(String key) => _turn(1817, (o) => o.text(key), (i) {});
+Future<void> listsKeyTake(String key) => _turn(1869, (o) => o.text(key), (i) {});
 
 /// The records with these numbers are kept the same from now on, and nothing of them is before.
-Future<void> recordsBegin(List<int> slots) => _turn(1818, (o) => o.i64s(slots), (i) {});
+Future<void> recordsBegin(List<int> slots) => _turn(1870, (o) => o.i64s(slots), (i) {});
 
-Future<void> recordsEnd() => _turn(1819, (o) {}, (i) {});
+Future<void> recordsEnd() => _turn(1871, (o) {}, (i) {});
 
 /// Something that is in them may have changed here.
-Future<void> recordsTouched() => _turn(1820, (o) {}, (i) {});
+Future<void> recordsTouched() => _turn(1872, (o) {}, (i) {});
 
 /// They may have changed at the relay, or it is reached again.
-Future<void> recordsSoon() => _turn(1821, (o) {}, (i) {});
+Future<void> recordsSoon() => _turn(1873, (o) {}, (i) {});
 
 /// Reads them now. No `not` in the answer: what is here is the account's as it stands, or there is none.
-Future<void> recordsRead(int work) => _turn(1822, (o) => o.u32(work), (i) {});
+Future<void> recordsRead(int work) => _turn(1874, (o) => o.u32(work), (i) {});
 
 /// What the devices of `account` carry to each other for whoever asks for it is kept the same from now on; an empty one is
 /// none.
-Future<void> carryBegin(String account) => _turn(1823, (o) => o.text(account), (i) {});
+Future<void> carryBegin(String account) => _turn(1875, (o) => o.text(account), (i) {});
 
 /// The person wants a topic carried on this device, or no more: 0 for the chats of other apps, 1 choices, 2 reminders,
 /// 3 filters, 4 unfinished messages, 5 the settings of packs.
-Future<void> carry(int slot, bool on) => _turn(1824, (o) {
+Future<void> carry(int slot, bool on) => _turn(1876, (o) {
       o.u8(slot);
       o.flag(on);
     }, (i) {});
 
 /// Something that is carried may have changed here.
-Future<void> carryTouched() => _turn(1825, (o) {}, (i) {});
+Future<void> carryTouched() => _turn(1877, (o) {}, (i) {});
 
 /// It may have changed at the relay, or the relay is reached again.
-Future<void> carrySoon() => _turn(1826, (o) {}, (i) {});
+Future<void> carrySoon() => _turn(1878, (o) {}, (i) {});
 
 /// The person asks for what a relay lost to be mended.
-Future<void> carryMend() => _turn(1827, (o) {}, (i) {});
+Future<void> carryMend() => _turn(1879, (o) {}, (i) {});
 
-Future<void> connectionFirst(String name) => _turn(1828, (o) => o.text(name), (i) {});
+Future<void> connectionFirst(String name) => _turn(1880, (o) => o.text(name), (i) {});
 
-Future<void> connectionRename(String name, String label) => _turn(1829, (o) {
+Future<void> connectionRename(String name, String label) => _turn(1881, (o) {
       o.text(name);
       o.text(label);
     }, (i) {});
 
 /// Has a connection forgotten on every device, or told of again where it is here.
-Future<void> connectionList(String name, bool on) => _turn(1830, (o) {
+Future<void> connectionList(String name, bool on) => _turn(1882, (o) {
       o.text(name);
       o.flag(on);
     }, (i) {});
 
 /// Hides a connection on this device alone.
-Future<void> connectionHide(String name, bool yes) => _turn(1831, (o) {
+Future<void> connectionHide(String name, bool yes) => _turn(1883, (o) {
       o.text(name);
       o.flag(yes);
     }, (i) {});
 
 /// Keeps what is being written in a chat, or that it was sent or emptied. `from`: the one that was loaded there. What is
 /// kept now, if anything.
-Future<CarriedDraft?> draftWrite({required String chat, required String text, CarriedDraft? from}) => _turn(1832, (o) {
+Future<CarriedDraft?> draftWrite({required String chat, required String text, CarriedDraft? from}) => _turn(1884, (o) {
       o.text(chat);
       o.text(text);
       o.maybe(from, (v) => _putCarriedDraft(o, v));
     }, (i) => i.maybe(() => _readCarriedDraft(i)));
 
 /// How carrying goes.
-Stream<CarriedNow> carriedNow() => _watch(1833, (o) {}, (i) => _readCarriedNow(i));
+Stream<CarriedNow> carriedNow() => _watch(1885, (o) {}, (i) => _readCarriedNow(i));
 
 /// The accounts at other apps of all the account's devices.
-Stream<List<CarriedConnection>> carriedConnections() => _watch(1834, (o) {}, (i) => i.list(() => _readCarriedConnection(i)));
+Stream<List<CarriedConnection>> carriedConnections() => _watch(1886, (o) {}, (i) => i.list(() => _readCarriedConnection(i)));
 
 /// The unfinished messages of them, the one that was changed last first.
-Stream<List<CarriedDraft>> carriedDrafts() => _watch(1835, (o) {}, (i) => i.list(() => _readCarriedDraft(i)));
+Stream<List<CarriedDraft>> carriedDrafts() => _watch(1887, (o) {}, (i) => i.list(() => _readCarriedDraft(i)));
 
-Future<List<EntryStep>> accountMake({required int work, required EntryDevice device, required String words, Uint8List? identity, required String profile, required String key}) => _turn(1844, (o) {
+Future<List<EntryStep>> accountMake({required int work, required EntryDevice device, required String words, Uint8List? identity, required String profile, required String key}) => _turn(1899, (o) {
       o.u32(work);
       _putEntryDevice(o, device);
       o.text(words);
@@ -36263,7 +38244,7 @@ Future<List<EntryStep>> accountMake({required int work, required EntryDevice dev
       o.text(key);
     }, (i) => i.list(() => _readEntryStep(i)));
 
-Future<List<EntryStep>> accountPassword({required int work, required EntryDevice device, required String username, String? code, String? number, required bool approve, required bool text}) => _turn(1845, (o) {
+Future<List<EntryStep>> accountPassword({required int work, required EntryDevice device, required String username, String? code, String? number, required bool approve, required bool text}) => _turn(1900, (o) {
       o.u32(work);
       _putEntryDevice(o, device);
       o.text(username);
@@ -36273,13 +38254,13 @@ Future<List<EntryStep>> accountPassword({required int work, required EntryDevice
       o.flag(text);
     }, (i) => i.list(() => _readEntryStep(i)));
 
-Future<List<EntryStep>> accountWords({required int work, required EntryDevice device, required String words}) => _turn(1846, (o) {
+Future<List<EntryStep>> accountWords({required int work, required EntryDevice device, required String words}) => _turn(1901, (o) {
       o.u32(work);
       _putEntryDevice(o, device);
       o.text(words);
     }, (i) => i.list(() => _readEntryStep(i)));
 
-Future<List<EntryStep>> accountJoin({required int work, required EntryDevice device, required String backup, String? sealed, String? key, Uint8List? was, required bool paired, required bool friends, required bool moved}) => _turn(1847, (o) {
+Future<List<EntryStep>> accountJoin({required int work, required EntryDevice device, required String backup, String? sealed, String? key, Uint8List? was, required bool paired, required bool friends, required bool moved}) => _turn(1902, (o) {
       o.u32(work);
       _putEntryDevice(o, device);
       o.text(backup);
@@ -36291,7 +38272,7 @@ Future<List<EntryStep>> accountJoin({required int work, required EntryDevice dev
       o.flag(moved);
     }, (i) => i.list(() => _readEntryStep(i)));
 
-Future<List<EntryStep>> accountResume({required int work, required String words, required String device, required Uint8List identity, required String by}) => _turn(1848, (o) {
+Future<List<EntryStep>> accountResume({required int work, required String words, required String device, required Uint8List identity, required String by}) => _turn(1903, (o) {
       o.u32(work);
       o.text(words);
       o.text(device);
@@ -36300,7 +38281,7 @@ Future<List<EntryStep>> accountResume({required int work, required String words,
     }, (i) => i.list(() => _readEntryStep(i)));
 
 /// Seals this device's profile under a new password, or joins it with the relay's copy.
-Future<List<EntryStep>> accountRenew({required int work, required EntryDevice device, required String address, required String backup, required String key, required bool password, required bool lists}) => _turn(1849, (o) {
+Future<List<EntryStep>> accountRenew({required int work, required EntryDevice device, required String address, required String backup, required String key, required bool password, required bool lists}) => _turn(1904, (o) {
       o.u32(work);
       _putEntryDevice(o, device);
       o.text(address);
@@ -36311,22 +38292,22 @@ Future<List<EntryStep>> accountRenew({required int work, required EntryDevice de
     }, (i) => i.list(() => _readEntryStep(i)));
 
 /// The reply to a relay question. No answer is different from a refusal.
-Future<List<EntryStep>> entryHeard(int work, String? answer) => _turn(1850, (o) {
+Future<List<EntryStep>> entryHeard(int work, String? answer) => _turn(1905, (o) {
       o.u32(work);
       o.maybe(answer, (v) => o.text(v));
     }, (i) => i.list(() => _readEntryStep(i)));
 
-Future<List<EntryStep>> entryStretched(int work, String key) => _turn(1851, (o) {
+Future<List<EntryStep>> entryStretched(int work, String key) => _turn(1906, (o) {
       o.u32(work);
       o.text(key);
     }, (i) => i.list(() => _readEntryStep(i)));
 
-Future<List<EntryStep>> entryAwake(int work) => _turn(1852, (o) => o.u32(work), (i) => i.list(() => _readEntryStep(i)));
+Future<List<EntryStep>> entryAwake(int work) => _turn(1907, (o) => o.u32(work), (i) => i.list(() => _readEntryStep(i)));
 
 /// Abandons an unfinished operation, including its keys.
-Future<void> entryCancel(int work) => _turn(1853, (o) => o.u32(work), (i) {});
+Future<void> entryCancel(int work) => _turn(1908, (o) => o.u32(work), (i) {});
 
-Future<List<EntryStep>> recoveryMake({required int work, required RecoveryHere here, required Uint8List identity, required String words, required String next, required String key}) => _turn(1854, (o) {
+Future<List<EntryStep>> recoveryMake({required int work, required RecoveryHere here, required Uint8List identity, required String words, required String next, required String key}) => _turn(1909, (o) {
       o.u32(work);
       _putRecoveryHere(o, here);
       o.bytes(identity);
@@ -36335,20 +38316,26 @@ Future<List<EntryStep>> recoveryMake({required int work, required RecoveryHere h
       o.text(key);
     }, (i) => i.list(() => _readEntryStep(i)));
 
-Future<List<EntryStep>> recoveryContinue({required int work, required RecoveryHere here, required String kept, required bool start}) => _turn(1855, (o) {
+Future<List<EntryStep>> recoveryContinue({required int work, required RecoveryHere here, required String kept, required bool start}) => _turn(1910, (o) {
       o.u32(work);
       _putRecoveryHere(o, here);
       o.text(kept);
       o.flag(start);
     }, (i) => i.list(() => _readEntryStep(i)));
 
-Future<List<EntryStep>> recoverySwitch({required int work, required EntryDevice device, required String profile}) => _turn(1856, (o) {
+Future<List<EntryStep>> recoverySwitch({required int work, required EntryDevice device, required String profile}) => _turn(1911, (o) {
       o.u32(work);
       _putEntryDevice(o, device);
       o.text(profile);
     }, (i) => i.list(() => _readEntryStep(i)));
 
-Future<List<EntryStep>> recoveryTold({required int work, required RecoveryTold friends, required RecoveryTold circles, required bool computers, required String files, required bool copied}) => _turn(1857, (o) {
+/// A turn that cannot reach friends and circles yet waits for the next run of the account.
+Future<RecoveryDelivery?> recoveryDelivery(int work, bool ready) => _turn(1912, (o) {
+      o.u32(work);
+      o.flag(ready);
+    }, (i) => i.maybe(() => _readRecoveryDelivery(i)));
+
+Future<List<EntryStep>> recoveryTold({required int work, required RecoveryTold friends, required RecoveryTold circles, required bool computers, required String files, required bool copied}) => _turn(1913, (o) {
       o.u32(work);
       _putRecoveryTold(o, friends);
       _putRecoveryTold(o, circles);
@@ -36357,157 +38344,159 @@ Future<List<EntryStep>> recoveryTold({required int work, required RecoveryTold f
       o.flag(copied);
     }, (i) => i.list(() => _readEntryStep(i)));
 
+Future<void> linksStarted() => _turn(2006, (o) {}, (i) {});
+
 /// Which plugins are on is the same on every device of the account from now on, where the person has not switched that
 /// off.
-Future<void> switchesBegin() => _turn(1884, (o) {}, (i) {});
+Future<void> switchesBegin() => _turn(2007, (o) {}, (i) {});
 
 /// Brings this device and the account's others into step now; `account_said` once that is done.
-Future<void> switchesSync(int work) => _turn(1885, (o) => o.u32(work), (i) {});
+Future<void> switchesSync(int work) => _turn(2008, (o) => o.u32(work), (i) {});
 
 /// The app came to the front.
-Future<void> switchesFront() => _turn(1886, (o) {}, (i) {});
+Future<void> switchesFront() => _turn(2009, (o) {}, (i) {});
 
 /// The person switched a plugin, at its version where it is a pack.
-Future<void> pluginSwitched({required String id, required bool on, String? version}) => _turn(1887, (o) {
+Future<void> pluginSwitched({required String id, required bool on, String? version}) => _turn(2010, (o) {
       o.text(id);
       o.flag(on);
       o.maybe(version, (v) => o.text(v));
     }, (i) {});
 
 /// The person has them kept the same from now on, or no more.
-Future<void> switchesSet(bool on) => _turn(1888, (o) => o.flag(on), (i) {});
+Future<void> switchesSet(bool on) => _turn(2011, (o) => o.flag(on), (i) {});
 
 /// What one waited for may be there now, as the marketplace's list of packs.
-Future<void> switchesLookAgain() => _turn(1889, (o) {}, (i) {});
+Future<void> switchesLookAgain() => _turn(2012, (o) {}, (i) {});
 
 /// What was asked of a plugin with `plugin_turn` or `pack_fetch` is `done`, or to be tried again later.
-Future<void> pluginDone(String id, bool done) => _turn(1890, (o) {
+Future<void> pluginDone(String id, bool done) => _turn(2013, (o) {
       o.text(id);
       o.flag(done);
     }, (i) {});
 
 /// The account's sign-ins to other networks are the same on every device from now on.
-Future<void> signInsBegin() => _turn(1891, (o) {}, (i) {});
+Future<void> signInsBegin() => _turn(2014, (o) {}, (i) {});
 
-Future<void> signInsEnd() => _turn(1892, (o) {}, (i) {});
+Future<void> signInsEnd() => _turn(2015, (o) {}, (i) {});
 
 /// Brings this device and the account's others into step now; `account_said` once that is done.
-Future<void> signInsPull(int work) => _turn(1893, (o) => o.u32(work), (i) {});
+Future<void> signInsPull(int work) => _turn(2016, (o) => o.u32(work), (i) {});
 
 /// The person signed in to a network here, with `made` where the network can't say with what: a JSON object.
-Future<void> signInShare(String id, String made) => _turn(1894, (o) {
+Future<void> signInShare(String id, String made) => _turn(2017, (o) {
       o.text(id);
       o.text(made);
     }, (i) {});
 
 /// The person signed out of a network here.
-Future<void> signInUnshare(String id) => _turn(1895, (o) => o.text(id), (i) {});
+Future<void> signInUnshare(String id) => _turn(2018, (o) => o.text(id), (i) {});
 
 /// The person signed in with `one`, a sign-in that the account keeps.
-Future<void> signInTook(String id, String one) => _turn(1896, (o) {
+Future<void> signInTook(String id, String one) => _turn(2019, (o) {
       o.text(id);
       o.text(one);
     }, (i) {});
 
 /// The sign-in that the account keeps for a network, a JSON object.
-Future<void> signInKept(int work, String id) => _turn(1897, (o) {
+Future<void> signInKept(int work, String id) => _turn(2020, (o) {
       o.u32(work);
       o.text(id);
     }, (i) {});
 
 /// On a phone: a computer that follows it asks for the sign-ins here, and says which it has itself. `account_said` has
 /// the answer.
-Future<void> signInsAsked(int work, String question) => _turn(1898, (o) {
+Future<void> signInsAsked(int work, String question) => _turn(2021, (o) {
       o.u32(work);
       o.text(question);
     }, (i) {});
 
 /// The network that was to be started was, or can't be.
-Future<void> networkStarted(String id) => _turn(1899, (o) => o.text(id), (i) {});
+Future<void> networkStarted(String id) => _turn(2022, (o) => o.text(id), (i) {});
 
 /// How the networks stand has changed.
-Future<void> networksChanged() => _turn(1900, (o) {}, (i) {});
+Future<void> networksChanged() => _turn(2023, (o) {}, (i) {});
 
 /// The network was signed in to with what `network_sign_in` gave, or was not.
-Future<void> networkSignedIn(String id, bool went) => _turn(1901, (o) {
+Future<void> networkSignedIn(String id, bool went) => _turn(2024, (o) {
       o.text(id);
       o.flag(went);
     }, (i) {});
 
 /// What the person last said of each plugin.
-Stream<List<PluginSaid>> pluginsSaid() => _watch(1902, (o) {}, (i) => i.list(() => _readPluginSaid(i)));
+Stream<List<PluginSaid>> pluginsSaid() => _watch(2025, (o) {}, (i) => i.list(() => _readPluginSaid(i)));
 
 /// Begins or stops taking tasks on this computer alone.
-Future<void> assistantLocalStart(bool on) => _turn(1913, (o) => o.flag(on), (i) {});
+Future<void> assistantLocalStart(bool on) => _turn(2036, (o) => o.flag(on), (i) {});
 
 /// The local model answered, or the question was cancelled.
-Future<void> assistantLocalOver({required int number, required String answer, required bool failed}) => _turn(1914, (o) {
+Future<void> assistantLocalOver({required int number, required String answer, required bool failed}) => _turn(2037, (o) {
       o.u32(number);
       o.text(answer);
       o.flag(failed);
     }, (i) {});
 
 /// Takes this browser's rows, alongside those of the regular chats.
-Future<void> assistantsStore() => _turn(1915, (o) {}, (i) {});
+Future<void> assistantsStore() => _turn(2038, (o) {}, (i) {});
 
 /// Opens one chat. An account's rows belong to that account alone.
-Future<void> assistantBegin(Assistant who, String owner) => _turn(1916, (o) {
+Future<void> assistantBegin(Assistant who, String owner) => _turn(2039, (o) {
       o.u8(who.index);
       o.text(owner);
     }, (i) {});
 
 /// Writes a task or a message in its thread, and returns the new message's id.
-Future<String> assistantWrite(Assistant who, AssistantDraft draft) => _turn(1917, (o) {
+Future<String> assistantWrite(Assistant who, AssistantDraft draft) => _turn(2040, (o) {
       o.u8(who.index);
       _putAssistantDraft(o, draft);
     }, (i) => i.text());
 
 /// A message or a task's state from another of the account's devices.
-Future<void> assistantHeard(Assistant who, String body) => _turn(1918, (o) {
+Future<void> assistantHeard(Assistant who, String body) => _turn(2041, (o) {
       o.u8(who.index);
       o.text(body);
     }, (i) {});
 
 /// A task's state here, or only its live line.
-Future<void> assistantSay({required Assistant who, required String state, required bool live}) => _turn(1919, (o) {
+Future<void> assistantSay({required Assistant who, required String state, required bool live}) => _turn(2042, (o) {
       o.u8(who.index);
       o.text(state);
       o.flag(live);
     }, (i) {});
 
 /// Puts a task away or brings it back.
-Future<void> assistantArchive({required Assistant who, required String task, required bool away}) => _turn(1920, (o) {
+Future<void> assistantArchive({required Assistant who, required String task, required bool away}) => _turn(2043, (o) {
       o.u8(who.index);
       o.text(task);
       o.flag(away);
     }, (i) {});
 
 /// Stops a task on every device.
-Future<void> assistantStop(Assistant who, String task) => _turn(1921, (o) {
+Future<void> assistantStop(Assistant who, String task) => _turn(2044, (o) {
       o.u8(who.index);
       o.text(task);
     }, (i) {});
 
 /// Tells other devices whether this computer can take tasks.
-Future<void> assistantHere(Assistant who, String? device) => _turn(1922, (o) {
+Future<void> assistantHere(Assistant who, String? device) => _turn(2045, (o) {
       o.u8(who.index);
       o.maybe(device, (v) => o.text(v));
     }, (i) {});
 
 /// Tells other devices how each running task stands now.
-Future<void> assistantRunning(Assistant who) => _turn(1923, (o) => o.u8(who.index), (i) {});
+Future<void> assistantRunning(Assistant who) => _turn(2046, (o) => o.u8(who.index), (i) {});
 
 /// Asks the other devices for what they have.
-Future<void> assistantAsk(Assistant who) => _turn(1924, (o) => o.u8(who.index), (i) {});
+Future<void> assistantAsk(Assistant who) => _turn(2047, (o) => o.u8(who.index), (i) {});
 
 /// Tries what could not go before.
-Future<void> assistantRetry(Assistant who) => _turn(1925, (o) => o.u8(who.index), (i) {});
+Future<void> assistantRetry(Assistant who) => _turn(2048, (o) => o.u8(who.index), (i) {});
 
 /// The chat is open on this device.
-Future<void> assistantMark(Assistant who) => _turn(1926, (o) => o.u8(who.index), (i) {});
+Future<void> assistantMark(Assistant who) => _turn(2049, (o) => o.u8(who.index), (i) {});
 
 /// Replies to a message in a task's thread.
-Future<void> assistantReply({required Assistant who, required String at, required String text, required String model, required String effort}) => _turn(1927, (o) {
+Future<void> assistantReply({required Assistant who, required String at, required String text, required String model, required String effort}) => _turn(2050, (o) {
       o.u8(who.index);
       o.text(at);
       o.text(text);
@@ -36516,41 +38505,41 @@ Future<void> assistantReply({required Assistant who, required String at, require
     }, (i) {});
 
 /// Clears this device's copy.
-Future<void> assistantClear(Assistant who) => _turn(1928, (o) => o.u8(who.index), (i) {});
+Future<void> assistantClear(Assistant who) => _turn(2051, (o) => o.u8(who.index), (i) {});
 
 /// Keeps the version the previous release can read before the app is put away.
-Future<void> assistantsKeep() => _turn(1929, (o) {}, (i) {});
+Future<void> assistantsKeep() => _turn(2052, (o) {}, (i) {});
 
 /// Which computers can take a task.
-Stream<AssistantPresence> assistantPresence(Assistant who) => _watch(1930, (o) => o.u8(who.index), (i) => _readAssistantPresence(i));
+Stream<AssistantPresence> assistantPresence(Assistant who) => _watch(2053, (o) => o.u8(who.index), (i) => _readAssistantPresence(i));
 
 /// How many rows still have to go to the other devices.
-Stream<int> assistantOwed(Assistant who) => _watch(1931, (o) => o.u8(who.index), (i) => i.u32());
+Stream<int> assistantOwed(Assistant who) => _watch(2054, (o) => o.u8(who.index), (i) => i.u32());
 
 /// The rows of a chat and what changed in them.
-Stream<AssistantRows> assistantRows(Assistant who) => _watch(1932, (o) => o.u8(who.index), (i) => _readAssistantRows(i));
+Stream<AssistantRows> assistantRows(Assistant who) => _watch(2055, (o) => o.u8(who.index), (i) => _readAssistantRows(i));
 
 /// A single task with its own tools and conversation, isolated from the person's private chats.
-Future<bool> assistantWork(Assistant who, TaskInput input) => _turn(1969, (o) {
+Future<bool> assistantWork(Assistant who, TaskInput input) => _turn(2092, (o) {
       o.u8(who.index);
       _putTaskInput(o, input);
     }, (i) => i.flag());
 
 /// New words or cancellation during a separate task.
-Future<void> assistantPoke(TaskStepId id, bool stop) => _turn(1970, (o) {
+Future<void> assistantPoke(TaskStepId id, bool stop) => _turn(2093, (o) {
       _putTaskStepId(o, id);
       o.flag(stop);
     }, (i) {});
 
 /// What was written since the last step.
-Future<void> assistantTold({required TaskStepId id, required List<String> words, required String pictures}) => _turn(1971, (o) {
+Future<void> assistantTold({required TaskStepId id, required List<String> words, required String pictures}) => _turn(2094, (o) {
       _putTaskStepId(o, id);
       o.list(words, (v) => o.text(v));
       o.text(pictures);
     }, (i) {});
 
 /// This computer starts taking tasks, or has new settings.
-Future<void> assistantDesk({required Assistant who, required String device, required String settings, required bool hasKey, required DeskTimes times}) => _turn(1972, (o) {
+Future<void> assistantDesk({required Assistant who, required String device, required String settings, required bool hasKey, required DeskTimes times}) => _turn(2095, (o) {
       o.u8(who.index);
       o.text(device);
       o.text(settings);
@@ -36559,22 +38548,22 @@ Future<void> assistantDesk({required Assistant who, required String device, requ
     }, (i) {});
 
 /// This computer no longer takes tasks.
-Future<void> assistantLeave(Assistant who) => _turn(1973, (o) => o.u8(who.index), (i) {});
+Future<void> assistantLeave(Assistant who) => _turn(2096, (o) => o.u8(who.index), (i) {});
 
 /// The task's history, notes and available tools.
-Future<void> assistantHistory(TaskStepId id, TaskHistory history) => _turn(1974, (o) {
+Future<void> assistantHistory(TaskStepId id, TaskHistory history) => _turn(2097, (o) {
       _putTaskStepId(o, id);
       _putTaskHistory(o, history);
     }, (i) {});
 
 /// Where the requested files were saved.
-Future<void> assistantBrought(TaskStepId id, List<List<TaskFile>> files) => _turn(1975, (o) {
+Future<void> assistantBrought(TaskStepId id, List<List<TaskFile>> files) => _turn(2098, (o) {
       _putTaskStepId(o, id);
       o.list(files, (v) => o.list(v, (v) => _putTaskFile(o, v)));
     }, (i) {});
 
 /// A piece of a response. Only the first piece needs the status code.
-Future<void> assistantAnswer({required TaskStepId id, int? status, required Uint8List bytes, required bool done, required bool lost, int? retry}) => _turn(1976, (o) {
+Future<void> assistantAnswer({required TaskStepId id, int? status, required Uint8List bytes, required bool done, required bool lost, int? retry}) => _turn(2099, (o) {
       _putTaskStepId(o, id);
       o.maybe(status, (v) => o.u32(v));
       o.bytes(bytes);
@@ -36585,7 +38574,7 @@ Future<void> assistantAnswer({required TaskStepId id, int? status, required Uint
 
 /// A tool's result, in JSON, or the output of a shell command with its exit code.
 /// With a command, error says if the shell was interrupted while it ran.
-Future<void> assistantUsed({required TaskStepId id, required String content, required bool error, int? code}) => _turn(1977, (o) {
+Future<void> assistantUsed({required TaskStepId id, required String content, required bool error, int? code}) => _turn(2100, (o) {
       _putTaskStepId(o, id);
       o.text(content);
       o.flag(error);
@@ -36593,17 +38582,17 @@ Future<void> assistantUsed({required TaskStepId id, required String content, req
     }, (i) {});
 
 /// Everything for the task is closed and its conversation saved. These words go into its thread.
-Future<void> assistantOver({required TaskStepId id, required String words, TaskEnd? refusal}) => _turn(1978, (o) {
+Future<void> assistantOver({required TaskStepId id, required String words, TaskEnd? refusal}) => _turn(2101, (o) {
       _putTaskStepId(o, id);
       o.text(words);
       o.maybe(refusal, (v) => o.u8(v.index));
     }, (i) {});
 
 /// Start a request without handing the host any policy.
-Future<FixStep> circleFixStart(FixInput input) => _turn(2058, (o) => _putFixInput(o, input), (i) => _readFixStep(i));
+Future<FixStep> circleFixStart(FixInput input) => _turn(2181, (o) => _putFixInput(o, input), (i) => _readFixStep(i));
 
 /// A completed device operation or a host exception.
-Future<FixStep> circleFixNext({required int id, required FixRun reply, required bool stopped, String? exception}) => _turn(2059, (o) {
+Future<FixStep> circleFixNext({required int id, required FixRun reply, required bool stopped, String? exception}) => _turn(2182, (o) {
       o.u32(id);
       _putFixRun(o, reply);
       o.flag(stopped);
@@ -36611,16 +38600,16 @@ Future<FixStep> circleFixNext({required int id, required FixRun reply, required 
     }, (i) => _readFixStep(i));
 
 /// Drop an interrupted request.
-Future<void> circleFixClose(int id) => _turn(2060, (o) => o.u32(id), (i) {});
+Future<void> circleFixClose(int id) => _turn(2183, (o) => o.u32(id), (i) {});
 
 /// The service's sign-in page.
-Future<String?> pictureLogin(int id, PictureService service) => _turn(2074, (o) {
+Future<String?> pictureLogin(int id, PictureService service) => _turn(2197, (o) {
       o.u32(id);
       _putPictureService(o, service);
     }, (i) => i.maybe(() => i.text()));
 
 /// What to trade for a sign-in. Empty for a refusal and absent for a bad callback.
-Future<String?> pictureCallback({required int id, required String method, required String host, required String target}) => _turn(2075, (o) {
+Future<String?> pictureCallback({required int id, required String method, required String host, required String target}) => _turn(2198, (o) {
       o.u32(id);
       o.text(method);
       o.text(host);
@@ -36628,7 +38617,7 @@ Future<String?> pictureCallback({required int id, required String method, requir
     }, (i) => i.maybe(() => i.text()));
 
 /// A single picture, or only a check that this service is available.
-Future<PictureStep> pictureStart({required int id, required PictureService service, PictureKind? kind, required String prompt, String? tools}) => _turn(2076, (o) {
+Future<PictureStep> pictureStart({required int id, required PictureService service, PictureKind? kind, required String prompt, String? tools}) => _turn(2199, (o) {
       o.u32(id);
       _putPictureService(o, service);
       o.maybe(kind, (v) => o.u8(v.index));
@@ -36637,7 +38626,7 @@ Future<PictureStep> pictureStart({required int id, required PictureService servi
     }, (i) => _readPictureStep(i));
 
 /// More of the service's answer. No more is needed once there is a next step.
-Future<PictureStep?> pictureRead({required int id, required String contentType, String? session, required Uint8List bytes, required bool done}) => _turn(2077, (o) {
+Future<PictureStep?> pictureRead({required int id, required String contentType, String? session, required Uint8List bytes, required bool done}) => _turn(2200, (o) {
       o.u32(id);
       o.text(contentType);
       o.maybe(session, (v) => o.text(v));
@@ -36646,87 +38635,87 @@ Future<PictureStep?> pictureRead({required int id, required String contentType, 
     }, (i) => i.maybe(() => _readPictureStep(i)));
 
 /// What Codex brought, a notification sent or the end of a wait.
-Future<PictureStep> pictureNext(int id, String? answer) => _turn(2078, (o) {
+Future<PictureStep> pictureNext(int id, String? answer) => _turn(2201, (o) {
       o.u32(id);
       o.maybe(answer, (v) => o.text(v));
     }, (i) => _readPictureStep(i));
 
 /// The sign-in or drawing ended.
-Future<void> pictureClose(int id) => _turn(2079, (o) => o.u32(id), (i) {});
+Future<void> pictureClose(int id) => _turn(2202, (o) => o.u32(id), (i) {});
 
-Future<void> lockBegin(String? record) => _turn(2123, (o) => o.maybe(record, (v) => o.text(v)), (i) {});
+Future<void> lockBegin(String? record) => _turn(2246, (o) => o.maybe(record, (v) => o.text(v)), (i) {});
 
 /// Whether the new settings reached the key store.
-Future<void> lockChanged(bool kept) => _turn(2124, (o) => o.flag(kept), (i) {});
+Future<void> lockChanged(bool kept) => _turn(2247, (o) => o.flag(kept), (i) {});
 
-Future<void> lockNow() => _turn(2125, (o) {}, (i) {});
+Future<void> lockNow() => _turn(2248, (o) {}, (i) {});
 
-Future<void> lockLeave(bool behind) => _turn(2126, (o) => o.flag(behind), (i) {});
+Future<void> lockLeave(bool behind) => _turn(2249, (o) => o.flag(behind), (i) {});
 
-Future<void> lockBack() => _turn(2127, (o) {}, (i) {});
+Future<void> lockBack() => _turn(2250, (o) {}, (i) {});
 
-Future<void> lockTick() => _turn(2128, (o) {}, (i) {});
+Future<void> lockTick() => _turn(2251, (o) {}, (i) {});
 
-Future<LockStretch?> lockPin({required String pin, required bool set, required bool opens}) => _turn(2129, (o) {
+Future<LockStretch?> lockPin({required String pin, required bool set, required bool opens}) => _turn(2252, (o) {
       o.text(pin);
       o.flag(set);
       o.flag(opens);
     }, (i) => i.maybe(() => _readLockStretch(i)));
 
-Future<bool> lockStretched(int number, Uint8List hash) => _turn(2130, (o) {
+Future<bool> lockStretched(int number, Uint8List hash) => _turn(2253, (o) {
       o.u32(number);
       o.bytes(hash);
     }, (i) => i.flag());
 
-Future<bool> lockFinger(bool unlock) => _turn(2131, (o) => o.flag(unlock), (i) => i.flag());
+Future<bool> lockFinger(bool unlock) => _turn(2254, (o) => o.flag(unlock), (i) => i.flag());
 
-Future<bool> lockFingerGiven(bool unlock, bool given) => _turn(2132, (o) {
+Future<bool> lockFingerGiven(bool unlock, bool given) => _turn(2255, (o) {
       o.flag(unlock);
       o.flag(given);
     }, (i) => i.flag());
 
-Future<bool> lockCode(String typed) => _turn(2133, (o) => o.text(typed), (i) => i.flag());
+Future<bool> lockCode(String typed) => _turn(2256, (o) => o.text(typed), (i) => i.flag());
 
-Future<bool> lockUseCode(String? secret, String typed) => _turn(2134, (o) {
+Future<bool> lockUseCode(String? secret, String typed) => _turn(2257, (o) {
       o.maybe(secret, (v) => o.text(v));
       o.text(typed);
     }, (i) => i.flag());
 
-Future<KeyPrompt?> lockKey(bool add) => _turn(2135, (o) => o.flag(add), (i) => i.maybe(() => _readKeyPrompt(i)));
+Future<KeyPrompt?> lockKey(bool add) => _turn(2258, (o) => o.flag(add), (i) => i.maybe(() => _readKeyPrompt(i)));
 
 /// Empty for success, none if cancelled, otherwise why the system refused.
-Future<String?> lockKeyGiven(String? name, String? reply) => _turn(2136, (o) {
+Future<String?> lockKeyGiven(String? name, String? reply) => _turn(2259, (o) {
       o.maybe(name, (v) => o.text(v));
       o.maybe(reply, (v) => o.text(v));
     }, (i) => i.maybe(() => i.text()));
 
-Future<void> lockNameKey(String id, String? name) => _turn(2137, (o) {
+Future<void> lockNameKey(String id, String? name) => _turn(2260, (o) {
       o.text(id);
       o.maybe(name, (v) => o.text(v));
     }, (i) {});
 
-Future<void> lockAfter(int seconds) => _turn(2138, (o) => o.i64(seconds), (i) {});
+Future<void> lockAfter(int seconds) => _turn(2261, (o) => o.i64(seconds), (i) {});
 
-Future<void> lockBiometric(bool on) => _turn(2139, (o) => o.flag(on), (i) {});
+Future<void> lockBiometric(bool on) => _turn(2262, (o) => o.flag(on), (i) {});
 
-Future<void> lockRemove() => _turn(2140, (o) {}, (i) {});
+Future<void> lockRemove() => _turn(2263, (o) {}, (i) {});
 
-Stream<LockState> lockState() => _watch(2141, (o) {}, (i) => _readLockState(i));
+Stream<LockState> lockState() => _watch(2264, (o) {}, (i) => _readLockState(i));
 
 /// No record and no file for a new vault. Either one on its own is an error.
-Future<bool> vaultOpen({required String account, String? record, Uint8List? file}) => _turn(2151, (o) {
+Future<bool> vaultOpen({required String account, String? record, Uint8List? file}) => _turn(2278, (o) {
       o.text(account);
       o.maybe(record, (v) => o.text(v));
       o.maybe(file, (v) => o.bytes(v));
     }, (i) => i.flag());
 
-Future<void> vaultTouch() => _turn(2152, (o) {}, (i) {});
+Future<void> vaultTouch() => _turn(2279, (o) {}, (i) {});
 
-Future<void> vaultClose() => _turn(2153, (o) {}, (i) {});
+Future<void> vaultClose() => _turn(2280, (o) {}, (i) {});
 
-Future<int> vaultCollect(String name) => _turn(2154, (o) => o.text(name), (i) => i.i64());
+Future<int> vaultCollect(String name) => _turn(2281, (o) => o.text(name), (i) => i.i64());
 
-Future<int> vaultSave({required String id, required String title, required String kind, required String user, required String value, String? folder}) => _turn(2155, (o) {
+Future<int> vaultSave({required String id, required String title, required String kind, required String user, required String value, String? folder}) => _turn(2282, (o) {
       o.text(id);
       o.text(title);
       o.text(kind);
@@ -36735,9 +38724,9 @@ Future<int> vaultSave({required String id, required String title, required Strin
       o.maybe(folder, (v) => o.text(v));
     }, (i) => i.i64());
 
-Future<int> vaultDelete(String id) => _turn(2156, (o) => o.text(id), (i) => i.i64());
+Future<int> vaultDelete(String id) => _turn(2283, (o) => o.text(id), (i) => i.i64());
 
-Future<int> vaultShare({required String target, required String friend, required int lasts, required bool collection, required bool once}) => _turn(2157, (o) {
+Future<int> vaultShare({required String target, required String friend, required int lasts, required bool collection, required bool once}) => _turn(2284, (o) {
       o.text(target);
       o.text(friend);
       o.i64(lasts);
@@ -36745,70 +38734,70 @@ Future<int> vaultShare({required String target, required String friend, required
       o.flag(once);
     }, (i) => i.i64());
 
-Future<int> vaultRevoke(String id) => _turn(2158, (o) => o.text(id), (i) => i.i64());
+Future<int> vaultRevoke(String id) => _turn(2285, (o) => o.text(id), (i) => i.i64());
 
 /// The receipt from the key store. A missing record is different from a read that failed.
-Future<void> vaultSaved({required bool went, required bool read, String? record}) => _turn(2159, (o) {
+Future<void> vaultSaved({required bool went, required bool read, String? record}) => _turn(2286, (o) {
       o.flag(went);
       o.flag(read);
       o.maybe(record, (v) => o.text(v));
     }, (i) {});
 
 /// Friends with a verified safety number and a route.
-Future<void> vaultFriends(List<String> friends) => _turn(2160, (o) => o.list(friends, (v) => o.text(v)), (i) {});
+Future<void> vaultFriends(List<String> friends) => _turn(2287, (o) => o.list(friends, (v) => o.text(v)), (i) {});
 
-Future<bool> vaultLook(String friend, String grant) => _turn(2161, (o) {
+Future<bool> vaultLook(String friend, String grant) => _turn(2288, (o) {
       o.text(friend);
       o.text(grant);
     }, (i) => i.flag());
 
-Future<void> vaultHeard(String from, String packet) => _turn(2162, (o) {
+Future<void> vaultHeard(String from, String packet) => _turn(2289, (o) {
       o.text(from);
       o.text(packet);
     }, (i) {});
 
 /// What is on screen, after each successful write. Empty once closed.
-Stream<String> vaultItems() => _watch(2163, (o) {}, (i) => i.text());
+Stream<String> vaultItems() => _watch(2290, (o) {}, (i) => i.text());
 
 /// A share while it is being looked at. Empty while a change is being checked.
-Stream<String> vaultHanded() => _watch(2164, (o) {}, (i) => i.text());
+Stream<String> vaultHanded() => _watch(2291, (o) {}, (i) => i.text());
 
 /// Begin with the public book. These agents want tokens from the device store.
-Future<List<String>> agentsBegin() => _turn(2179, (o) {}, (i) => i.list(() => i.text()));
+Future<List<String>> agentsBegin() => _turn(2315, (o) {}, (i) => i.list(() => i.text()));
 
-Future<void> agentToken(String agent, String token) => _turn(2180, (o) {
+Future<void> agentToken(String agent, String token) => _turn(2316, (o) {
       o.text(agent);
       o.text(token);
     }, (i) {});
 
-Future<String?> agentByToken(String token) => _turn(2181, (o) => o.text(token), (i) => i.maybe(() => i.text()));
+Future<String?> agentByToken(String token) => _turn(2317, (o) => o.text(token), (i) => i.maybe(() => i.text()));
 
 /// The device has kept the agent's key and token.
-Future<bool> agentAdd(String text, String token) => _turn(2182, (o) {
+Future<bool> agentAdd(String text, String token) => _turn(2318, (o) {
       o.text(text);
       o.text(token);
     }, (i) => i.flag());
 
-Future<int?> agentRevoke(String agent) => _turn(2183, (o) => o.text(agent), (i) => i.maybe(() => i.i64()));
+Future<int?> agentRevoke(String agent) => _turn(2319, (o) => o.text(agent), (i) => i.maybe(() => i.i64()));
 
-Future<bool> agentRemove(String agent) => _turn(2184, (o) => o.text(agent), (i) => i.flag());
+Future<bool> agentRemove(String agent) => _turn(2320, (o) => o.text(agent), (i) => i.flag());
 
-Future<bool> agentHear(String text, bool mine) => _turn(2185, (o) {
+Future<bool> agentHear(String text, bool mine) => _turn(2321, (o) {
       o.text(text);
       o.flag(mine);
     }, (i) => i.flag());
 
-Future<List<String>> agentTold() => _turn(2186, (o) {}, (i) => i.list(() => i.text()));
+Future<List<String>> agentTold() => _turn(2322, (o) {}, (i) => i.list(() => i.text()));
 
-Future<bool> agentMaySend(String agent) => _turn(2187, (o) => o.text(agent), (i) => i.flag());
+Future<bool> agentMaySend(String agent) => _turn(2323, (o) => o.text(agent), (i) => i.flag());
 
-Future<void> agentSent(String agent) => _turn(2188, (o) => o.text(agent), (i) {});
+Future<void> agentSent(String agent) => _turn(2324, (o) => o.text(agent), (i) {});
 
-Stream<AgentBook> agentBook() => _watch(2189, (o) {}, (i) => _readAgentBook(i));
+Stream<AgentBook> agentBook() => _watch(2325, (o) {}, (i) => _readAgentBook(i));
 
 /// Holds what the relay says of a name to the chain: `name_compared` says how it stands. `moved`: the statement by
 /// which whoever it names went on under this key, where there is one.
-Future<void> nameCompare({required int number, required String name, required String id, required Uint8List key, String? moved}) => _turn(2191, (o) {
+Future<void> nameCompare({required int number, required String name, required String id, required Uint8List key, String? moved}) => _turn(2327, (o) {
       o.u32(number);
       o.text(name);
       o.text(id);
@@ -36817,19 +38806,19 @@ Future<void> nameCompare({required int number, required String name, required St
     }, (i) {});
 
 /// Learns what name an identity holds on the chain: `name_holding_said` says it, or `money_did` why not.
-Future<void> nameAskHolding(int number, String id) => _turn(2192, (o) {
+Future<void> nameAskHolding(int number, String id) => _turn(2328, (o) {
       o.u32(number);
       o.text(id);
     }, (i) {});
 
 /// Reads a name's record, and finds the transaction that made it: `name_proved` has them, or `money_did` why not.
-Future<void> nameProve(int number, String name) => _turn(2193, (o) {
+Future<void> nameProve(int number, String name) => _turn(2329, (o) {
       o.u32(number);
       o.text(name);
     }, (i) {});
 
 /// Reads something from a contract, straight from the chain: `money_did` has the answer in hex.
-Future<void> chainRead({required int number, required String contract, required String data}) => _turn(2194, (o) {
+Future<void> chainRead({required int number, required String contract, required String data}) => _turn(2330, (o) {
       o.u32(number);
       o.text(contract);
       o.text(data);
@@ -36837,7 +38826,7 @@ Future<void> chainRead({required int number, required String contract, required 
 
 /// Compares the account, recipient and wallet again after confirmation. On success money_did carries
 /// the card to put in this chat, also when signed and still on its way.
-Future<void> giftSend({required int number, required GiftReview shown, required GiftReview current, required String note}) => _turn(2201, (o) {
+Future<void> giftSend({required int number, required GiftReview shown, required GiftReview current, required String note}) => _turn(2339, (o) {
       o.u32(number);
       _putGiftReview(o, shown);
       _putGiftReview(o, current);
@@ -36845,21 +38834,21 @@ Future<void> giftSend({required int number, required GiftReview shown, required 
     }, (i) {});
 
 /// Asks about a card once. A silent relay can be asked again after a minute.
-Future<void> giftCheck({required String id, required int count, required String from, required String to}) => _turn(2202, (o) {
+Future<void> giftCheck({required String id, required int count, required String from, required String to}) => _turn(2340, (o) {
       o.text(id);
       o.i64(count);
       o.text(from);
       o.text(to);
     }, (i) {});
 
-Stream<GiftStatus> giftStatus({required String id, required int count, required String from, required String to}) => _watch(2203, (o) {
+Stream<GiftStatus> giftStatus({required String id, required int count, required String from, required String to}) => _watch(2341, (o) {
       o.text(id);
       o.i64(count);
       o.text(from);
       o.text(to);
     }, (i) => _readGiftStatus(i));
 
-Stream<GiftState> giftState({required String id, required int count, required String from, required String to}) => _watch(2204, (o) {
+Stream<GiftState> giftState({required String id, required int count, required String from, required String to}) => _watch(2342, (o) {
       o.text(id);
       o.i64(count);
       o.text(from);
@@ -36867,31 +38856,31 @@ Stream<GiftState> giftState({required String id, required int count, required St
     }, (i) => GiftState.values[i.u8()]);
 
 /// Begins with the balance, receipts and gifts in doubt kept for this account.
-Future<void> shopBegin({required bool store, required bool spends, required String hub}) => _turn(2216, (o) {
+Future<void> shopBegin({required bool store, required bool spends, required String hub}) => _turn(2354, (o) {
       o.flag(store);
       o.flag(spends);
       o.text(hub);
     }, (i) {});
 
 /// What was said on the hub. On another official relay, the first relay alone counts the account's Stardust.
-Future<void> shopHeard(String hub, String frame) => _turn(2217, (o) {
+Future<void> shopHeard(String hub, String frame) => _turn(2355, (o) {
       o.text(hub);
       o.text(frame);
     }, (i) {});
 
-Future<void> shopAccount(String owner) => _turn(2218, (o) => o.text(owner), (i) {});
+Future<void> shopAccount(String owner) => _turn(2356, (o) => o.text(owner), (i) {});
 
-Future<void> shopRefresh(String hub) => _turn(2219, (o) => o.text(hub), (i) {});
+Future<void> shopRefresh(String hub) => _turn(2357, (o) => o.text(hub), (i) {});
 
-Future<List<ShopGift>> shopTakeGifts() => _turn(2220, (o) {}, (i) => i.list(() => _readShopGift(i)));
+Future<List<ShopGift>> shopTakeGifts() => _turn(2358, (o) {}, (i) => i.list(() => _readShopGift(i)));
 
-Future<void> shopShowcase(int number, String badge) => _turn(2221, (o) {
+Future<void> shopShowcase(int number, String badge) => _turn(2359, (o) {
       o.u32(number);
       o.text(badge);
     }, (i) {});
 
 /// Buys just the item and level the person agreed to, at the price they saw.
-Future<void> shopBuy({required int number, required String item, required int price, required String owner, String? own, required bool chain}) => _turn(2222, (o) {
+Future<void> shopBuy({required int number, required String item, required int price, required String owner, String? own, required bool chain}) => _turn(2360, (o) {
       o.u32(number);
       o.text(item);
       o.i64(price);
@@ -36900,15 +38889,15 @@ Future<void> shopBuy({required int number, required String item, required int pr
       o.flag(chain);
     }, (i) {});
 
-Stream<ShopBalance> shopBalance() => _watch(2223, (o) {}, (i) => _readShopBalance(i));
+Stream<ShopBalance> shopBalance() => _watch(2361, (o) {}, (i) => _readShopBalance(i));
 
 /// The device has attached the pass screen to this core, including after a restart.
-Future<void> passViewsBegin() => _turn(2258, (o) {}, (i) {});
+Future<void> passViewsBegin() => _turn(2396, (o) {}, (i) {});
 
 /// Looks up how far someone paid for a circle, and with their `wallet` what they have there to post with and what the
 /// chain says that it asks, unless that is known already. `fresh`: whatever is known. `money_did` says when all of it
 /// is known, or that it can't be.
-Future<void> passLook({required int number, required String pay, required String id, String? wallet, required bool fresh}) => _turn(2259, (o) {
+Future<void> passLook({required int number, required String pay, required String id, String? wallet, required bool fresh}) => _turn(2397, (o) {
       o.u32(number);
       o.text(pay);
       o.text(id);
@@ -36918,7 +38907,7 @@ Future<void> passLook({required int number, required String pay, required String
 
 /// Puts what a circle is to ask on the chain, paid to this wallet; or `free`, takes it away there, so that nothing
 /// more can be paid.
-Future<void> passSetTerms({required int number, required String terms, required bool free}) => _turn(2260, (o) {
+Future<void> passSetTerms({required int number, required String terms, required bool free}) => _turn(2398, (o) {
       o.u32(number);
       o.text(terms);
       o.flag(free);
@@ -36926,7 +38915,7 @@ Future<void> passSetTerms({required int number, required String terms, required 
 
 /// Buys so many times the time that a circle sells. The person agrees twice: that the circle's contract may take the
 /// price, and to the payment. `money_did` says when that went, and `pass_confirmed` whether the chain has it.
-Future<void> passBuy({required int number, required String seed, required int times, String? shown, String? wallet}) => _turn(2261, (o) {
+Future<void> passBuy({required int number, required String seed, required int times, String? shown, String? wallet}) => _turn(2399, (o) {
       o.u32(number);
       o.text(seed);
       o.u32(times);
@@ -36935,7 +38924,7 @@ Future<void> passBuy({required int number, required String seed, required int ti
     }, (i) {});
 
 /// Puts in for so many posts, in the same way.
-Future<void> passDeposit({required int number, required String seed, required int posts, String? shown, String? wallet}) => _turn(2262, (o) {
+Future<void> passDeposit({required int number, required String seed, required int posts, String? shown, String? wallet}) => _turn(2400, (o) {
       o.u32(number);
       o.text(seed);
       o.u32(posts);
@@ -36944,14 +38933,14 @@ Future<void> passDeposit({required int number, required String seed, required in
     }, (i) {});
 
 /// Asks for what is left there; or `take`, once it may be had, takes it.
-Future<void> passLeave({required int number, required String seed, required bool take}) => _turn(2263, (o) {
+Future<void> passLeave({required int number, required String seed, required bool take}) => _turn(2401, (o) {
       o.u32(number);
       o.text(seed);
       o.flag(take);
     }, (i) {});
 
 /// Has the newest receipt of someone's posts paid out to this wallet, which the circle's payments go to.
-Future<void> passCollect({required int number, required String seed, required String id, required String wallet}) => _turn(2264, (o) {
+Future<void> passCollect({required int number, required String seed, required String id, required String wallet}) => _turn(2402, (o) {
       o.u32(number);
       o.text(seed);
       o.text(id);
@@ -36960,14 +38949,14 @@ Future<void> passCollect({required int number, required String seed, required St
 
 /// Pays for this account's next post from its own wallet. `pass_receipt` has what goes with it, or nothing where it
 /// may not be posted.
-Future<void> passStamp({required int number, required String seed, required String post}) => _turn(2265, (o) {
+Future<void> passStamp({required int number, required String seed, required String post}) => _turn(2403, (o) {
       o.u32(number);
       o.text(seed);
       o.text(post);
     }, (i) {});
 
 /// Whether what came with a post by someone pays for it: `post_paid` says so.
-Future<void> passCheck({required int number, required String seed, required String from, required String post, String? receipt}) => _turn(2266, (o) {
+Future<void> passCheck({required int number, required String seed, required String from, required String post, String? receipt}) => _turn(2404, (o) {
       o.u32(number);
       o.text(seed);
       o.text(from);
@@ -36976,84 +38965,84 @@ Future<void> passCheck({required int number, required String seed, required Stri
     }, (i) {});
 
 /// What the chain says of passes, and the receipts that may be collected: all of it first, and then what changed.
-Stream<PassNews> passes() => _watch(2267, (o) {}, (i) => _readPassNews(i));
+Stream<PassNews> passes() => _watch(2405, (o) {}, (i) => _readPassNews(i));
 
 /// What the relay says of the account's Stardust, as JSON; empty where it counts that itself.
-Future<void> stardustSaid(String said) => _turn(2273, (o) => o.text(said), (i) {});
+Future<void> stardustSaid(String said) => _turn(2412, (o) => o.text(said), (i) {});
 
 /// The relay said by itself what became of a spend.
-Future<void> stardustSpent(String said) => _turn(2274, (o) => o.text(said), (i) {});
+Future<void> stardustSpent(String said) => _turn(2413, (o) => o.text(said), (i) {});
 
 /// Makes this device's wallet the account's: `stardust_linked` says when it is, and `money_did` why it isn't.
-Future<void> stardustLink(int number) => _turn(2275, (o) => o.u32(number), (i) {});
+Future<void> stardustLink(int number) => _turn(2414, (o) => o.u32(number), (i) {});
 
 /// Spends so much, the price that was shown. `money_did` has the hash.
-Future<void> stardustSpend({required int number, required StardustFor what, required int count}) => _turn(2276, (o) {
+Future<void> stardustSpend({required int number, required StardustFor what, required int count}) => _turn(2415, (o) {
       o.u32(number);
       _putStardustFor(o, what);
       o.i64(count);
     }, (i) {});
 
 /// Takes Stardust out of the app where the relay counts it. The wallet claims it, once the person agreed.
-Future<void> stardustWithdraw(int number, int count) => _turn(2277, (o) {
+Future<void> stardustWithdraw(int number, int count) => _turn(2416, (o) {
       o.u32(number);
       o.i64(count);
     }, (i) {});
 
 /// Claims what left the app before.
-Future<void> stardustClaim(int number, String voucher) => _turn(2278, (o) {
+Future<void> stardustClaim(int number, String voucher) => _turn(2417, (o) {
       o.u32(number);
       o.text(voucher);
     }, (i) {});
 
 /// Puts Stardust from the wallet back into the app, once the person agreed.
-Future<void> stardustDeposit(int number, int count) => _turn(2279, (o) {
+Future<void> stardustDeposit(int number, int count) => _turn(2418, (o) {
       o.u32(number);
       o.i64(count);
     }, (i) {});
 
 /// Asks the relay on what terms it takes tips and paid first messages, unless it said so before.
-Future<void> stardustHold(int number) => _turn(2280, (o) => o.u32(number), (i) {});
+Future<void> stardustHold(int number) => _turn(2419, (o) => o.u32(number), (i) {});
 
-Future<void> stardustStanding(int number) => _turn(2281, (o) => o.u32(number), (i) {});
+Future<void> stardustStanding(int number) => _turn(2420, (o) => o.u32(number), (i) {});
 
 /// All that the relay says of the account's Stardust and its pieces: `money_did` has it, as JSON.
-Future<void> stardustAccount(int number) => _turn(2282, (o) => o.u32(number), (i) {});
+Future<void> stardustAccount(int number) => _turn(2421, (o) => o.u32(number), (i) {});
 
 /// What someone asks for a first message: `money_did` has it in digits.
-Future<void> firstMessagePrice(int number, String of) => _turn(2283, (o) {
+Future<void> firstMessagePrice(int number, String of) => _turn(2422, (o) {
       o.u32(number);
       o.text(of);
     }, (i) {});
 
 /// Asks the relay what this account asks for one.
-Future<void> firstMessageOwnPrice(int number) => _turn(2284, (o) => o.u32(number), (i) {});
+Future<void> firstMessageOwnPrice(int number) => _turn(2423, (o) => o.u32(number), (i) {});
 
 /// Asks so much for one from now on; 0 for nothing.
-Future<void> firstMessageSetPrice(int number, int count) => _turn(2285, (o) {
+Future<void> firstMessageSetPrice(int number, int count) => _turn(2424, (o) {
       o.u32(number);
       o.i64(count);
     }, (i) {});
 
 /// Looks whether what someone who asks says that they paid is held for this account.
-Future<void> firstMessageLook({required int number, required String asker, required String payment}) => _turn(2286, (o) {
+Future<void> firstMessageLook({required int number, required String asker, required String payment}) => _turn(2425, (o) {
       o.u32(number);
       o.text(asker);
       o.text(payment);
     }, (i) {});
 
 /// A chat shows these tips, and it isn't known yet whether they were paid.
-Future<void> tipsShown(List<String> ids) => _turn(2287, (o) => o.list(ids, (v) => o.text(v)), (i) {});
+Future<void> tipsShown(List<String> ids) => _turn(2426, (o) => o.list(ids, (v) => o.text(v)), (i) {});
 
-Stream<StardustNow> stardust() => _watch(2288, (o) {}, (i) => _readStardustNow(i));
+Stream<StardustNow> stardust() => _watch(2427, (o) {}, (i) => _readStardustNow(i));
 
 /// The tips that are known to be paid: all of them first, and then the new ones.
-Stream<List<Paid>> tipsPaid() => _watch(2289, (o) {}, (i) => i.list(() => _readPaid(i)));
+Stream<List<Paid>> tipsPaid() => _watch(2428, (o) {}, (i) => i.list(() => _readPaid(i)));
 
 /// Begins the wallet of this device. `kept`: what the store of secrets has under `wallet`, empty where it has
 /// nothing; none where it can't be read, and then nothing is written over it. `project` and `agent`: what
 /// WalletConnect knows the app by, with the kind of its name on a phone and that name.
-Future<void> walletBegin({String? kept, required String project, required String agent, required String appKind, required String app}) => _turn(2305, (o) {
+Future<void> walletBegin({String? kept, required String project, required String agent, required String appKind, required String app}) => _turn(2449, (o) {
       o.maybe(kept, (v) => o.text(v));
       o.text(project);
       o.text(agent);
@@ -37062,91 +39051,91 @@ Future<void> walletBegin({String? kept, required String project, required String
     }, (i) {});
 
 /// The address of the account's own wallet, whose key is at hand; none once the account was left.
-Future<void> walletOwn(String? address) => _turn(2306, (o) => o.maybe(address, (v) => o.text(v)), (i) {});
+Future<void> walletOwn(String? address) => _turn(2450, (o) => o.maybe(address, (v) => o.text(v)), (i) {});
 
 /// Chooses the built-in wallet over the connected one, or that one again.
-Future<void> walletUseOwn(bool yes) => _turn(2307, (o) => o.flag(yes), (i) {});
+Future<void> walletUseOwn(bool yes) => _turn(2451, (o) => o.flag(yes), (i) {});
 
 /// Waits for a wallet to connect. The link for it is in [`wallet`].
-Future<void> walletConnect() => _turn(2308, (o) {}, (i) {});
+Future<void> walletConnect() => _turn(2452, (o) {}, (i) {});
 
-Future<void> walletStopConnecting() => _turn(2309, (o) {}, (i) {});
+Future<void> walletStopConnecting() => _turn(2453, (o) {}, (i) {});
 
-Future<void> walletDisconnect() => _turn(2310, (o) {}, (i) {});
+Future<void> walletDisconnect() => _turn(2454, (o) {}, (i) {});
 
 /// A page that shows the wallet opened, or closed: the line to it stays while one is open.
-Future<void> walletShown(bool on) => _turn(2311, (o) => o.flag(on), (i) {});
+Future<void> walletShown(bool on) => _turn(2455, (o) => o.flag(on), (i) {});
 
 /// The app is in front again: what the wallet said meanwhile is asked for.
-Future<void> walletWake() => _turn(2312, (o) {}, (i) {});
+Future<void> walletWake() => _turn(2456, (o) {}, (i) {});
 
 /// Nobody waits any more for what the connected wallet is asked. A yes to it still counts.
-Future<void> walletStopWaiting() => _turn(2313, (o) {}, (i) {});
+Future<void> walletStopWaiting() => _turn(2457, (o) {}, (i) {});
 
 /// Pays, once the person agreed: in the connected wallet, or to what `wallet_agree` shows them. `money_did` says
 /// what came of it.
-Future<void> walletPay(int number, PaymentOrder order) => _turn(2314, (o) {
+Future<void> walletPay(int number, PaymentOrder order) => _turn(2458, (o) {
       o.u32(number);
       _putPaymentOrder(o, order);
     }, (i) {});
 
 /// What the person said to `wallet_agree`.
-Future<void> walletAgreed(int number, bool yes) => _turn(2315, (o) {
+Future<void> walletAgreed(int number, bool yes) => _turn(2459, (o) {
       o.u32(number);
       o.flag(yes);
     }, (i) {});
 
 /// Has a text signed by the wallet in use. `money_did` has the signature.
-Future<void> walletSignText(int number, String text) => _turn(2316, (o) {
+Future<void> walletSignText(int number, String text) => _turn(2460, (o) {
       o.u32(number);
       o.text(text);
     }, (i) {});
 
 /// Asks what the wallet in use has of a coin: `money_did` has it, in digits.
-Future<void> walletAskHeld(int number, String coin) => _turn(2317, (o) {
+Future<void> walletAskHeld(int number, String coin) => _turn(2461, (o) {
       o.u32(number);
       o.text(coin);
     }, (i) {});
 
 /// A payment card came on a screen, or left it. While it is there it is held to the chain.
-Future<void> cardShown(String words, bool on) => _turn(2318, (o) {
+Future<void> cardShown(String words, bool on) => _turn(2462, (o) {
       o.text(words);
       o.flag(on);
     }, (i) {});
 
 /// A friend shared an address in a message written at `at`.
-Future<void> friendAddress({required String id, required String words, required int at}) => _turn(2319, (o) {
+Future<void> friendAddress({required String id, required String words, required int at}) => _turn(2463, (o) {
       o.text(id);
       o.text(words);
       o.i64(at);
     }, (i) {});
 
 /// This account shared an address as its own.
-Future<void> ownAddressShared(String address) => _turn(2320, (o) => o.text(address), (i) {});
+Future<void> ownAddressShared(String address) => _turn(2464, (o) => o.text(address), (i) {});
 
 /// The line that `wallet_dial` asked for is open.
-Future<void> walletOpened(int line) => _turn(2321, (o) => o.u32(line), (i) {});
+Future<void> walletOpened(int line) => _turn(2465, (o) => o.u32(line), (i) {});
 
 /// It is closed, or never opened; with `turned_away` the other end wouldn't have it.
-Future<void> walletClosed({required int line, int? code, required bool turnedAway}) => _turn(2322, (o) {
+Future<void> walletClosed({required int line, int? code, required bool turnedAway}) => _turn(2466, (o) {
       o.u32(line);
       o.maybe(code, (v) => o.u32(v));
       o.flag(turnedAway);
     }, (i) {});
 
-Future<void> walletHeard(int line, String words) => _turn(2323, (o) {
+Future<void> walletHeard(int line, String words) => _turn(2467, (o) {
       o.u32(line);
       o.text(words);
     }, (i) {});
 
-Stream<WalletNow> wallet() => _watch(2324, (o) {}, (i) => _readWalletNow(i));
+Stream<WalletNow> wallet() => _watch(2468, (o) {}, (i) => _readWalletNow(i));
 
 /// All of it first, and then what changed.
-Stream<WalletNews> walletNews() => _watch(2325, (o) {}, (i) => _readWalletNews(i));
+Stream<WalletNews> walletNews() => _watch(2469, (o) {}, (i) => _readWalletNews(i));
 
 /// Begins the network of an account, on this device. `replaced`: the device whose place this one took, and when. The
 /// links, the routes and the keys are told after it. What was on its way is said not to have gone.
-Future<bool> netBegin({required String me, required String device, String? replaced, required int replacedAt}) => _turn(2327, (o) {
+Future<bool> netBegin({required String me, required String device, String? replaced, required int replacedAt}) => _turn(2471, (o) {
       o.text(me);
       o.text(device);
       o.maybe(replaced, (v) => o.text(v));
@@ -37155,114 +39144,114 @@ Future<bool> netBegin({required String me, required String device, String? repla
 
 /// What the system's store has under `fs_prekeys`, empty where it has nothing. Never told while the store can't be
 /// read: new keys would be written over those it has.
-Future<void> netUnlock(String secrets) => _turn(2328, (o) => o.text(secrets), (i) {});
+Future<void> netUnlock(String secrets) => _turn(2472, (o) => o.text(secrets), (i) {});
 
 /// Keeps now what would be kept in a while: the app is put away.
-Future<void> netSave() => _turn(2329, (o) {}, (i) {});
+Future<void> netSave() => _turn(2473, (o) {}, (i) {});
 
 /// Forgets all that is kept, for signing out.
-Future<void> netForget() => _turn(2330, (o) {}, (i) {});
+Future<void> netForget() => _turn(2474, (o) {}, (i) {});
 
 /// Whether this device is set to use post-quantum packets.
-Future<void> netPostQuantum(bool on) => _turn(2331, (o) => o.flag(on), (i) {});
+Future<void> netPostQuantum(bool on) => _turn(2475, (o) => o.flag(on), (i) {});
 
 /// The keys that changed of the people this account knows, itself among them; with `whole` all there are.
-Future<void> netKeys(bool whole, List<NetKey> keys) => _turn(2332, (o) {
+Future<void> netKeys(bool whole, List<NetKey> keys) => _turn(2476, (o) {
       o.flag(whole);
       o.list(keys, (v) => _putNetKey(o, v));
     }, (i) {});
 
 /// Adds a route, or tells what it is now.
-Future<void> routeIs(RouteIs route) => _turn(2333, (o) => _putRouteIs(o, route), (i) {});
+Future<void> routeIs(RouteIs route) => _turn(2477, (o) => _putRouteIs(o, route), (i) {});
 
-Future<void> routeGone(String id) => _turn(2334, (o) => o.text(id), (i) {});
+Future<void> routeGone(String id) => _turn(2478, (o) => o.text(id), (i) {});
 
 /// The order the routes are tried in, and those that are turned off.
-Future<void> routesAre(List<String> order, List<String> off) => _turn(2335, (o) {
+Future<void> routesAre(List<String> order, List<String> off) => _turn(2479, (o) {
       o.list(order, (v) => o.text(v));
       o.list(off, (v) => o.text(v));
     }, (i) {});
 
 /// Something came by a route that is not a link's.
-Future<void> routeCame(RouteCame it) => _turn(2336, (o) => _putRouteCame(o, it), (i) {});
+Future<void> routeCame(RouteCame it) => _turn(2480, (o) => _putRouteCame(o, it), (i) {});
 
 /// What everyone was last reached by, from the last run, the one longest quiet first.
-Future<void> routesUsedBefore(List<RouteUsed> kept) => _turn(2337, (o) => o.list(kept, (v) => _putRouteUsed(o, v)), (i) {});
+Future<void> routesUsedBefore(List<RouteUsed> kept) => _turn(2481, (o) => o.list(kept, (v) => _putRouteUsed(o, v)), (i) {});
 
-Future<void> routesUsedForget() => _turn(2338, (o) {}, (i) {});
+Future<void> routesUsedForget() => _turn(2482, (o) {}, (i) {});
 
 /// Sends an envelope by the first route that brings it to them.
-Future<void> netSend(NetSend it) => _turn(2339, (o) => _putNetSend(o, it), (i) {});
+Future<void> netSend(NetSend it) => _turn(2483, (o) => _putNetSend(o, it), (i) {});
 
 /// An envelope to someone that they haven't answered, as JSON, while it may still be sent again.
-Future<Uint8List?> netUnanswered(String who, String id) => _turn(2340, (o) {
+Future<Uint8List?> netUnanswered(String who, String id) => _turn(2484, (o) {
       o.text(who);
       o.text(id);
     }, (i) => i.maybe(() => i.bytes()));
 
 /// It is known by another way that they have it.
-Future<void> netHas(String who, String id) => _turn(2341, (o) {
+Future<void> netHas(String who, String id) => _turn(2485, (o) {
       o.text(who);
       o.text(id);
     }, (i) {});
 
 /// Whether someone keeps a ledger of what goes and comes: `net_logged` tells of it.
-Future<void> netLog(bool on) => _turn(2342, (o) => o.flag(on), (i) {});
+Future<void> netLog(bool on) => _turn(2486, (o) => o.flag(on), (i) {});
 
 /// Lets go of all that is held for someone, who is no friend any more.
-Future<void> netLetGo(String who) => _turn(2343, (o) => o.text(who), (i) {});
+Future<void> netLetGo(String who) => _turn(2487, (o) => o.text(who), (i) {});
 
 /// What everyone was last reached by, the one longest quiet first.
-Stream<RoutesUsed> routesUsed() => _watch(2344, (o) {}, (i) => _readRoutesUsed(i));
+Stream<RoutesUsed> routesUsed() => _watch(2488, (o) {}, (i) => _readRoutesUsed(i));
 
 /// The account's other devices that something is sealed for.
-Stream<List<NetDevice>> netDevices() => _watch(2345, (o) {}, (i) => i.list(() => _readNetDevice(i)));
+Stream<List<NetDevice>> netDevices() => _watch(2489, (o) {}, (i) => i.list(() => _readNetDevice(i)));
 
 /// Begins Direct for this account, after the board and its keys.
-Future<void> directBegin(DirectStart it) => _turn(2359, (o) => _putDirectStart(o, it), (i) {});
+Future<void> directBegin(DirectStart it) => _turn(2503, (o) => _putDirectStart(o, it), (i) {});
 
 /// The app is leaving this account or has switched Direct off.
-Future<void> directEnd() => _turn(2360, (o) {}, (i) {});
+Future<void> directEnd() => _turn(2504, (o) {}, (i) {});
 
 /// A change of routes, visibility, or use of the app.
-Future<void> directSet({required bool wanted, required bool invisible, required bool away}) => _turn(2361, (o) {
+Future<void> directSet({required bool wanted, required bool invisible, required bool away}) => _turn(2505, (o) {
       o.flag(wanted);
       o.flag(invisible);
       o.flag(away);
     }, (i) {});
 
 /// A new network can try addresses that failed on the old one.
-Future<void> directChanged() => _turn(2362, (o) {}, (i) {});
+Future<void> directChanged() => _turn(2506, (o) {}, (i) {});
 
-Future<void> directHelpersOnly(bool only) => _turn(2363, (o) => o.flag(only), (i) {});
+Future<void> directHelpersOnly(bool only) => _turn(2507, (o) => o.flag(only), (i) {});
 
 /// This node has a new address.
-Future<void> directHere(int generation, String hint) => _turn(2364, (o) {
+Future<void> directHere(int generation, String hint) => _turn(2508, (o) {
       o.u32(generation);
       o.text(hint);
     }, (i) {});
 
 /// A packet stream opened from another device.
-Future<void> directOpened({required int generation, required int line, required String node}) => _turn(2365, (o) {
+Future<void> directOpened({required int generation, required int line, required String node}) => _turn(2509, (o) {
       o.u32(generation);
       o.u32(line);
       o.text(node);
     }, (i) {});
 
-Future<void> directClosed(int line) => _turn(2366, (o) => o.u32(line), (i) {});
+Future<void> directClosed(int line) => _turn(2510, (o) => o.u32(line), (i) {});
 
 /// One whole frame, in the order in which it came.
-Future<void> directFrame(int line, Uint8List frame) => _turn(2367, (o) {
+Future<void> directFrame(int line, Uint8List frame) => _turn(2511, (o) {
       o.u32(line);
       o.bytes(frame);
     }, (i) {});
 
 /// The node went down after it started.
-Future<void> directDown(int generation) => _turn(2368, (o) => o.u32(generation), (i) {});
+Future<void> directDown(int generation) => _turn(2512, (o) => o.u32(generation), (i) {});
 
 /// The node is needed for a connection outside the packet route.
 /// A host with a packet already prepared can submit it to the same route as the board.
-Future<void> directPacket({required int number, required String to, required Uint8List packet, required RouteBy by, required int line}) => _turn(2369, (o) {
+Future<void> directPacket({required int number, required String to, required Uint8List packet, required RouteBy by, required int line}) => _turn(2513, (o) {
       o.u32(number);
       o.text(to);
       o.bytes(packet);
@@ -37270,48 +39259,48 @@ Future<void> directPacket({required int number, required String to, required Uin
       o.u32(line);
     }, (i) {});
 
-Future<void> directNeeded() => _turn(2370, (o) {}, (i) {});
+Future<void> directNeeded() => _turn(2514, (o) {}, (i) {});
 
-Future<void> directBusy(bool busy) => _turn(2371, (o) => o.flag(busy), (i) {});
+Future<void> directBusy(bool busy) => _turn(2515, (o) => o.flag(busy), (i) {});
 
-Future<void> directRefresh() => _turn(2372, (o) {}, (i) {});
+Future<void> directRefresh() => _turn(2516, (o) {}, (i) {});
 
-Future<void> directHelpers(List<String> said) => _turn(2373, (o) => o.list(said, (v) => o.text(v)), (i) {});
+Future<void> directHelpers(List<String> said) => _turn(2517, (o) => o.list(said, (v) => o.text(v)), (i) {});
 
-Stream<DirectNow> directNow() => _watch(2374, (o) {}, (i) => _readDirectNow(i));
+Stream<DirectNow> directNow() => _watch(2518, (o) {}, (i) => _readDirectNow(i));
 
 /// Begins with the contents of the files on this device.
-Future<void> ledgerBegin(String device, List<Kept> files) => _turn(2401, (o) {
+Future<void> ledgerBegin(String device, List<Kept> files) => _turn(2545, (o) {
       o.text(device);
       o.list(files, (v) => _putKept(o, v));
     }, (i) {});
 
 /// Ends the comparison. While paused the app goes on without keeping a list.
-Future<void> ledgerEnd(bool paused) => _turn(2402, (o) => o.flag(paused), (i) {});
+Future<void> ledgerEnd(bool paused) => _turn(2546, (o) => o.flag(paused), (i) {});
 
 /// Tries a comparison now. How many friends it dials.
-Future<int> ledgerCheck() => _turn(2403, (o) {}, (i) => i.u32());
+Future<int> ledgerCheck() => _turn(2547, (o) {}, (i) => i.u32());
 
-Stream<LedgerNow> ledgerNow() => _watch(2404, (o) {}, (i) => _readLedgerNow(i));
+Stream<LedgerNow> ledgerNow() => _watch(2548, (o) {}, (i) => _readLedgerNow(i));
 
 /// The phone can open the routes before either address book has started.
 /// A failed read keeps the last good list from that source for this account.
-Future<List<String>> networkContacts(String? names, List<NumberPeer>? numbers) => _turn(2414, (o) {
+Future<List<String>> networkContacts(String? names, List<NumberPeer>? numbers) => _turn(2558, (o) {
       o.maybe(names, (v) => o.text(v));
       o.maybe(numbers, (v) => o.list(v, (v) => _putNumberPeer(o, v)));
     }, (i) => i.list(() => i.text()));
 
 /// A saved node id without its local key marks a restore. None for a store that could not be read.
-Future<DeviceName> networkDevice(String? nodeKey) => _turn(2415, (o) => o.maybe(nodeKey, (v) => o.text(v)), (i) => _readDeviceName(i));
+Future<DeviceName> networkDevice(String? nodeKey) => _turn(2559, (o) => o.maybe(nodeKey, (v) => o.text(v)), (i) => _readDeviceName(i));
 
 /// Whether another part needs the relay while there are no peers.
-Future<bool> networkWant(String who, bool yes) => _turn(2416, (o) {
+Future<bool> networkWant(String who, bool yes) => _turn(2560, (o) {
       o.text(who);
       o.flag(yes);
     }, (i) => i.flag());
 
 /// Routes to run, in order, after the keys are available.
-Future<RoutePlan> networkPlan({required bool on, required bool hosting, required bool direct, required List<String> routes, required List<String> disabled, required List<String> peers, required List<String> watch}) => _turn(2417, (o) {
+Future<RoutePlan> networkPlan({required bool on, required bool hosting, required bool direct, required List<String> routes, required List<String> disabled, required List<String> peers, required List<String> watch}) => _turn(2561, (o) {
       o.flag(on);
       o.flag(hosting);
       o.flag(direct);
@@ -37322,65 +39311,74 @@ Future<RoutePlan> networkPlan({required bool on, required bool hosting, required
     }, (i) => _readRoutePlan(i));
 
 /// The file of recently used routes, outside backups.
-Future<void> routesRead(String text) => _turn(2418, (o) => o.text(text), (i) {});
+Future<void> routesRead(String text) => _turn(2562, (o) => o.text(text), (i) {});
 
-Future<void> routesWipe() => _turn(2419, (o) {}, (i) {});
+Future<void> routesWipe() => _turn(2563, (o) {}, (i) {});
 
 /// Makes a short-lived room for a pairing code. The link is shown only after joining.
-Future<void> pairRoomOpen(int number) => _turn(2420, (o) => o.u32(number), (i) {});
+Future<void> pairRoomOpen(int number) => _turn(2564, (o) => o.u32(number), (i) {});
 
-Future<void> pairRoomShow(int number, String url) => _turn(2421, (o) {
+Future<void> pairRoomShow(int number, String url) => _turn(2565, (o) {
       o.u32(number);
       o.text(url);
     }, (i) {});
 
-Future<void> pairRoomDone(int number) => _turn(2422, (o) => o.u32(number), (i) {});
+Future<void> pairRoomDone(int number) => _turn(2566, (o) => o.u32(number), (i) {});
 
-Future<void> pairRoomClose(int number) => _turn(2423, (o) => o.u32(number), (i) {});
+Future<void> pairRoomClose(int number) => _turn(2567, (o) => o.u32(number), (i) {});
 
 /// Follows the relays of circles while the map is visible.
-Future<void> circlePlacesFollow(bool on) => _turn(2424, (o) => o.flag(on), (i) {});
+Future<void> circlePlacesFollow(bool on) => _turn(2568, (o) => o.flag(on), (i) {});
 
-Future<void> circlePlacesRefresh() => _turn(2425, (o) {}, (i) {});
+Future<void> circlePlacesRefresh() => _turn(2569, (o) {}, (i) {});
 
-Stream<List<CirclePlace>> circlePlaces() => _watch(2426, (o) {}, (i) => i.list(() => _readCirclePlace(i)));
+Stream<List<CirclePlace>> circlePlaces() => _watch(2570, (o) {}, (i) => i.list(() => _readCirclePlace(i)));
+
+/// A phone's key store can be locked until the first unlock after a restart.
+/// A successful read or dropping the route cancels the outstanding retry.
+Future<void> networkLoaded(NetworkLoad which, bool ready) => _turn(2589, (o) {
+      o.u8(which.index);
+      o.flag(ready);
+    }, (i) {});
+
+Stream<List<NetworkLoad>> networkLoads() => _watch(2590, (o) {}, (i) => i.list(() => NetworkLoad.values[i.u8()]));
 
 /// Begins, from where the app was when it last ran.
-Future<void> fallbackBegin() => _turn(2428, (o) {}, (i) {});
+Future<void> fallbackBegin() => _turn(2592, (o) {}, (i) {});
 
 /// The person was asked whether someone may see this device's address (`circle_ask`). None: nobody could be asked.
-Future<void> fallbackSaid(bool? yes) => _turn(2429, (o) => o.maybe(yes, (v) => o.flag(v)), (i) {});
+Future<void> fallbackSaid(bool? yes) => _turn(2593, (o) => o.maybe(yes, (v) => o.flag(v)), (i) {});
 
-Stream<FallbackNow> fallback() => _watch(2430, (o) {}, (i) => _readFallbackNow(i));
+Stream<FallbackNow> fallback() => _watch(2594, (o) {}, (i) => _readFallbackNow(i));
 
 /// Begins with what was kept of where an account lives.
-Future<void> homesBegin({required String me, required Uint8List key, HomesPace? pace}) => _turn(2431, (o) {
+Future<void> homesBegin({required String me, required Uint8List key, HomesPace? pace}) => _turn(2595, (o) {
       o.text(me);
       o.bytes(key);
       o.maybe(pace, (v) => _putHomesPace(o, v));
     }, (i) {});
 
 /// The link to the relay the account uses; none where it lets go of it.
-Future<void> homesAt(int? link) => _turn(2432, (o) => o.maybe(link, (v) => o.u32(v)), (i) {});
+Future<void> homesAt(int? link) => _turn(2596, (o) => o.maybe(link, (v) => o.u32(v)), (i) {});
 
 /// Sees to it that there is a record that names the relay in use, and is new enough. `homes_done` says under `number`
 /// that it was seen to.
-Future<void> homesEnsure(int number) => _turn(2433, (o) => o.u32(number), (i) {});
+Future<void> homesEnsure(int number) => _turn(2597, (o) => o.u32(number), (i) {});
 
 /// The account is about to move to the relay with this address, dialled at `url` with this pass phrase. That relay is
 /// given the record first, then the one that is left, and then the friends whose relay that is. `homes_done` says
 /// under `number` that the move can be made.
-Future<void> homesMove({required int number, required String address, required String url, String? pass}) => _turn(2434, (o) {
+Future<void> homesMove({required int number, required String address, required String url, String? pass}) => _turn(2598, (o) {
       o.u32(number);
       o.text(address);
       o.text(url);
       o.maybe(pass, (v) => o.text(v));
     }, (i) {});
 
-Stream<HomesNow> homes() => _watch(2435, (o) {}, (i) => _readHomesNow(i));
+Stream<HomesNow> homes() => _watch(2599, (o) {}, (i) => _readHomesNow(i));
 
 /// Applies the person's choice, how they are shown, and whether the app is away.
-Future<void> lanStart({required bool wanted, required bool computer, required bool invisible, required bool away}) => _turn(2436, (o) {
+Future<void> lanStart({required bool wanted, required bool computer, required bool invisible, required bool away}) => _turn(2600, (o) {
       o.flag(wanted);
       o.flag(computer);
       o.flag(invisible);
@@ -37388,99 +39386,106 @@ Future<void> lanStart({required bool wanted, required bool computer, required bo
     }, (i) {});
 
 /// The device changed networks.
-Future<void> lanChanged() => _turn(2437, (o) {}, (i) {});
+Future<void> lanChanged() => _turn(2601, (o) {}, (i) {});
 
 /// The listener was closed by the system.
-Future<void> lanLost(int session) => _turn(2438, (o) => o.u32(session), (i) {});
+Future<void> lanLost(int session) => _turn(2602, (o) => o.u32(session), (i) {});
 
 /// The list of friends or the keys they use changed.
-Future<void> lanRefresh() => _turn(2439, (o) {}, (i) {});
+Future<void> lanRefresh() => _turn(2603, (o) {}, (i) {});
 
 /// A datagram and the source address the socket gave it.
-Future<void> lanHeard({required int session, required String address, required Uint8List bytes}) => _turn(2440, (o) {
+Future<void> lanHeard({required int session, required String address, required Uint8List bytes}) => _turn(2604, (o) {
       o.u32(session);
       o.text(address);
       o.bytes(bytes);
     }, (i) {});
 
 /// An incoming TCP connection. Zero means to close it without reading.
-Future<int> lanAccept(int session, String address) => _turn(2441, (o) {
+Future<int> lanAccept(int session, String address) => _turn(2605, (o) {
       o.u32(session);
       o.text(address);
     }, (i) => i.u32());
 
 /// A chunk of a connection's byte stream.
-Future<void> lanBytes({required int session, required int line, required Uint8List bytes}) => _turn(2442, (o) {
+Future<void> lanBytes({required int session, required int line, required Uint8List bytes}) => _turn(2606, (o) {
       o.u32(session);
       o.u32(line);
       o.bytes(bytes);
     }, (i) {});
 
-Future<void> lanClosed(int session, int line) => _turn(2443, (o) {
+Future<void> lanClosed(int session, int line) => _turn(2607, (o) {
       o.u32(session);
       o.u32(line);
     }, (i) {});
 
-Stream<LanNow> lanNow() => _watch(2444, (o) {}, (i) => _readLanNow(i));
+Stream<LanNow> lanNow() => _watch(2608, (o) {}, (i) => _readLanNow(i));
 
 /// Makes a link. It dials once it is started.
-Future<void> linkMake(LinkAbout about) => _turn(2446, (o) => _putLinkAbout(o, about), (i) {});
+Future<void> linkMake(LinkAbout about) => _turn(2610, (o) => _putLinkAbout(o, about), (i) {});
 
 /// Ends a link, and forgets it.
-Future<void> linkDrop(int link) => _turn(2447, (o) => o.u32(link), (i) {});
+Future<void> linkDrop(int link) => _turn(2611, (o) => o.u32(link), (i) {});
 
-Future<void> linkStart(int link) => _turn(2448, (o) => o.u32(link), (i) {});
+Future<void> linkStart(int link) => _turn(2612, (o) => o.u32(link), (i) {});
 
-Future<void> linkStop(int link) => _turn(2449, (o) => o.u32(link), (i) {});
+Future<void> linkStop(int link) => _turn(2613, (o) => o.u32(link), (i) {});
 
 /// The app is in use again, after `away` milliseconds. A dial that waits is made now, and a connection held for long
 /// is asked whether it is there.
-Future<void> linkNudge(int link, int away) => _turn(2450, (o) {
+Future<void> linkNudge(int link, int away) => _turn(2614, (o) {
       o.u32(link);
       o.i64(away);
     }, (i) {});
 
 /// Dials anew: the way out is another now.
-Future<void> linkDialAgain(int link) => _turn(2451, (o) => o.u32(link), (i) {});
+Future<void> linkDialAgain(int link) => _turn(2615, (o) => o.u32(link), (i) {});
 
 /// The pass phrase for its relay. A link that is down for want of one dials.
-Future<void> linkPass(int link, String phrase) => _turn(2452, (o) {
+Future<void> linkPass(int link, String phrase) => _turn(2616, (o) {
+      o.u32(link);
+      o.text(phrase);
+    }, (i) {});
+
+/// A new phrase from the user is tried at once. A phrase from the store
+/// goes through link_pass instead, so a dial in progress is left alone.
+Future<void> linkPassAgain(int link, String phrase) => _turn(2617, (o) {
       o.u32(link);
       o.text(phrase);
     }, (i) {});
 
 /// Whether the app is put away.
-Future<void> linkAway(int link, bool away) => _turn(2453, (o) {
+Future<void> linkAway(int link, bool away) => _turn(2618, (o) {
       o.u32(link);
       o.flag(away);
     }, (i) {});
 
-Future<void> linkMode(int link, LinkMode mode) => _turn(2454, (o) {
+Future<void> linkMode(int link, LinkMode mode) => _turn(2619, (o) {
       o.u32(link);
       o.u8(mode.index);
     }, (i) {});
 
 /// How the relay wakes this app when it is closed, as JSON.
-Future<void> linkPush(int link, String? push) => _turn(2455, (o) {
+Future<void> linkPush(int link, String? push) => _turn(2620, (o) {
       o.u32(link);
       o.maybe(push, (v) => o.text(v));
     }, (i) {});
 
 /// Asks to be told when these come and go, now and on every connection to come.
-Future<void> linkWatch(int link, List<String> ids) => _turn(2456, (o) {
+Future<void> linkWatch(int link, List<String> ids) => _turn(2621, (o) {
       o.u32(link);
       o.list(ids, (v) => o.text(v));
     }, (i) {});
 
 /// Says something to the relay's keeper of names, as JSON. False where the link is not up.
-Future<bool> linkTell(int link, String what) => _turn(2457, (o) {
+Future<bool> linkTell(int link, String what) => _turn(2622, (o) {
       o.u32(link);
       o.text(what);
     }, (i) => i.flag());
 
 /// Asks whether the connection is there, and with `rooms` the relay that keeps the rooms: `link_yes` answers under
 /// `number`, within so many milliseconds.
-Future<void> linkAsk({required int link, required int number, required int within, required bool rooms}) => _turn(2458, (o) {
+Future<void> linkAsk({required int link, required int number, required int within, required bool rooms}) => _turn(2623, (o) {
       o.u32(link);
       o.u32(number);
       o.i64(within);
@@ -37488,7 +39493,7 @@ Future<void> linkAsk({required int link, required int number, required int withi
     }, (i) {});
 
 /// Sends a packet to a name: `link_sent` says under `number` what became of it. A quiet one wakes no app that is closed.
-Future<void> linkSend({required int link, required int number, required String to, required Uint8List packet, required bool quiet}) => _turn(2459, (o) {
+Future<void> linkSend({required int link, required int number, required String to, required Uint8List packet, required bool quiet}) => _turn(2624, (o) {
       o.u32(link);
       o.u32(number);
       o.text(to);
@@ -37498,53 +39503,53 @@ Future<void> linkSend({required int link, required int number, required String t
 
 /// The connection with this number is there. For a relay in someone's app, `node` is the device it was found on, as
 /// the way there proved.
-Future<void> linkOpened({required int link, required int line, String? node}) => _turn(2460, (o) {
+Future<void> linkOpened({required int link, required int line, String? node}) => _turn(2625, (o) {
       o.u32(link);
       o.u32(line);
       o.maybe(node, (v) => o.text(v));
     }, (i) {});
 
 /// What came on it, in order. Much that came at once is best told at once.
-Future<void> linkHeard({required int link, required int line, required List<LinkHeard> all}) => _turn(2461, (o) {
+Future<void> linkHeard({required int link, required int line, required List<LinkHeard> all}) => _turn(2626, (o) {
       o.u32(link);
       o.u32(line);
       o.list(all, (v) => _putLinkHeard(o, v));
     }, (i) {});
 
 /// A connection ended, with the code the relay closed it with.
-Future<void> linkClosed({required int link, required int line, int? code}) => _turn(2462, (o) {
+Future<void> linkClosed({required int link, required int line, int? code}) => _turn(2627, (o) {
       o.u32(link);
       o.u32(line);
       o.maybe(code, (v) => o.u16(v));
     }, (i) {});
 
 /// A dial failed, and why in the words of the way there.
-Future<void> linkFailed({required int link, required int line, required String why}) => _turn(2463, (o) {
+Future<void> linkFailed({required int link, required int line, required String why}) => _turn(2628, (o) {
       o.u32(link);
       o.u32(line);
       o.text(why);
     }, (i) {});
 
 /// Joins a room, now and on every connection to come, until it is left.
-Future<void> linkJoin(int link, LinkJoin join) => _turn(2464, (o) {
+Future<void> linkJoin(int link, LinkJoin join) => _turn(2629, (o) {
       o.u32(link);
       _putLinkJoin(o, join);
     }, (i) {});
 
-Future<void> linkLeave(int link, String room) => _turn(2465, (o) {
+Future<void> linkLeave(int link, String room) => _turn(2630, (o) {
       o.u32(link);
       o.text(room);
     }, (i) {});
 
 /// The newer list of who may write in a room that is read only, as JSON.
-Future<void> linkAnchor({required int link, required String room, required String grants}) => _turn(2466, (o) {
+Future<void> linkAnchor({required int link, required String room, required String grants}) => _turn(2631, (o) {
       o.u32(link);
       o.text(room);
       o.text(grants);
     }, (i) {});
 
 /// Sends a packet to a room, or with `ToOne` to one who is there. False where it can't be sent now.
-Future<bool> linkRoomSend({required int link, required String room, required Uint8List packet, required RoomHow how, String? to}) => _turn(2467, (o) {
+Future<bool> linkRoomSend({required int link, required String room, required Uint8List packet, required RoomHow how, String? to}) => _turn(2632, (o) {
       o.u32(link);
       o.text(room);
       o.bytes(packet);
@@ -37553,7 +39558,7 @@ Future<bool> linkRoomSend({required int link, required String room, required Uin
     }, (i) => i.flag());
 
 /// Sends a packet for a room to keep. `link_yes` says under `number`, within so many milliseconds, whether it does.
-Future<void> linkRoomKeep({required int link, required int number, required String room, required Uint8List packet, required int within}) => _turn(2468, (o) {
+Future<void> linkRoomKeep({required int link, required int number, required String room, required Uint8List packet, required int within}) => _turn(2633, (o) {
       o.u32(link);
       o.u32(number);
       o.text(room);
@@ -37562,73 +39567,73 @@ Future<void> linkRoomKeep({required int link, required int number, required Stri
     }, (i) {});
 
 /// All that a room handed over up to `CaughtUp` with this number is written down.
-Future<void> linkRoomKept({required int link, required String room, required int tag}) => _turn(2469, (o) {
+Future<void> linkRoomKept({required int link, required String room, required int tag}) => _turn(2634, (o) {
       o.u32(link);
       o.text(room);
       o.u32(tag);
     }, (i) {});
 
 /// Has the next join of a room hand over all it keeps: what came before is here no more.
-Future<void> linkRoomAfresh(int link, String room) => _turn(2470, (o) {
+Future<void> linkRoomAfresh(int link, String room) => _turn(2635, (o) {
       o.u32(link);
       o.text(room);
     }, (i) {});
 
 /// Asks who is in a room without being in it, now and on every connection to come.
-Future<void> linkLook({required int link, required String room, required String token}) => _turn(2471, (o) {
+Future<void> linkLook({required int link, required String room, required String token}) => _turn(2636, (o) {
       o.u32(link);
       o.text(room);
       o.text(token);
     }, (i) {});
 
-Future<void> linkUnlook(int link, String room) => _turn(2472, (o) {
+Future<void> linkUnlook(int link, String room) => _turn(2637, (o) {
       o.u32(link);
       o.text(room);
     }, (i) {});
 
 /// Every link there is.
-Stream<List<LinkNow>> links() => _watch(2473, (o) {}, (i) => i.list(() => _readLinkNow(i)));
+Stream<List<LinkNow>> links() => _watch(2638, (o) {}, (i) => i.list(() => _readLinkNow(i)));
 
 /// Everyone a relay was asked about, or something was sent to.
-Stream<List<LinkPerson>> linkPeople() => _watch(2474, (o) {}, (i) => i.list(() => _readLinkPerson(i)));
+Stream<List<LinkPerson>> linkPeople() => _watch(2639, (o) {}, (i) => i.list(() => _readLinkPerson(i)));
 
 /// Begins or ends a link to the selected board.
-Future<void> loraStart(bool wanted) => _turn(2477, (o) => o.flag(wanted), (i) {});
+Future<void> loraStart(bool wanted) => _turn(2642, (o) => o.flag(wanted), (i) {});
 
-Future<void> loraLost(int session) => _turn(2478, (o) => o.u32(session), (i) {});
+Future<void> loraLost(int session) => _turn(2643, (o) => o.u32(session), (i) {});
 
 /// A chunk of serial or TCP bytes. Board log lines can come between frames.
-Future<void> loraHeard(int session, Uint8List bytes) => _turn(2479, (o) {
+Future<void> loraHeard(int session, Uint8List bytes) => _turn(2644, (o) {
       o.u32(session);
       o.bytes(bytes);
     }, (i) {});
 
-Stream<RadioNow> loraNow() => _watch(2480, (o) {}, (i) => _readRadioNow(i));
+Stream<RadioNow> loraNow() => _watch(2645, (o) {}, (i) => _readRadioNow(i));
 
 /// Begins with the moves that were kept.
-Future<void> movesBegin() => _turn(2481, (o) {}, (i) {});
+Future<void> movesBegin() => _turn(2646, (o) {}, (i) {});
 
 /// Moves were heard together, as JSON, from anywhere: each is known before anything is done about one. `old`: whose
 /// they are, where whoever passed them on said that. `checked`: when they were made has been looked at before, and
 /// may be ahead of the clock now.
-Future<List<MoveTook>> movesHeard({required List<String> said, String? old, required bool checked}) => _turn(2482, (o) {
+Future<List<MoveTook>> movesHeard({required List<String> said, String? old, required bool checked}) => _turn(2647, (o) {
       o.list(said, (v) => o.text(v));
       o.maybe(old, (v) => o.text(v));
       o.flag(checked);
     }, (i) => i.list(() => MoveTook.values[i.u8()]));
 
 /// The person says that `old` went to `to`, having compared a number with them. False where no such move was heard.
-Future<bool> moveChosen(String old, String to) => _turn(2483, (o) {
+Future<bool> moveChosen(String old, String to) => _turn(2648, (o) {
       o.text(old);
       o.text(to);
     }, (i) => i.flag());
 
 /// Everyone who moved.
-Stream<AllMoved> moved() => _watch(2484, (o) {}, (i) => _readAllMoved(i));
+Stream<AllMoved> moved() => _watch(2649, (o) {}, (i) => _readAllMoved(i));
 
 /// Goes into the room of the account whose devices share this key, over a link, as the device with this name; or with
 /// no link leaves the one there is. Its two routes are there after it.
-Future<void> ownBegin({int? link, required Uint8List key, required String device, OwnPace? pace}) => _turn(2485, (o) {
+Future<void> ownBegin({int? link, required Uint8List key, required String device, OwnPace? pace}) => _turn(2650, (o) {
       o.maybe(link, (v) => o.u32(v));
       o.bytes(key);
       o.text(device);
@@ -37636,127 +39641,139 @@ Future<void> ownBegin({int? link, required Uint8List key, required String device
     }, (i) {});
 
 /// Sends something to the account's other devices.
-Future<void> ownSend(OwnSend it) => _turn(2486, (o) => _putOwnSend(o, it), (i) {});
+Future<void> ownSend(OwnSend it) => _turn(2651, (o) => _putOwnSend(o, it), (i) {});
 
-Stream<OwnRoomNow> ownRoom() => _watch(2487, (o) {}, (i) => _readOwnRoomNow(i));
+Stream<OwnRoomNow> ownRoom() => _watch(2652, (o) {}, (i) => _readOwnRoomNow(i));
 
 /// Begins with the relays the person added. With `picks` the app looks for a nearer relay by itself from now on, as long
 /// as it may.
-Future<void> relaysBegin(bool picks) => _turn(2488, (o) => o.flag(picks), (i) {});
+Future<void> relaysBegin(bool picks) => _turn(2653, (o) => o.flag(picks), (i) {});
 
 /// Which of them someone is looking at.
-Future<void> relaysShown(Shown shown) => _turn(2489, (o) => o.u8(shown.index), (i) {});
+Future<void> relaysShown(Shown shown) => _turn(2654, (o) => o.u8(shown.index), (i) {});
 
 /// The app came into sight, or went.
-Future<void> relaysSight(bool inSight) => _turn(2490, (o) => o.flag(inSight), (i) {});
+Future<void> relaysSight(bool inSight) => _turn(2655, (o) => o.flag(inSight), (i) {});
 
 /// Asks the one in use now, where anyone sees how it stands: the way to it is another.
-Future<void> relaysAsk() => _turn(2491, (o) {}, (i) {});
+Future<void> relaysAsk() => _turn(2656, (o) {}, (i) {});
 
 /// Looks for a nearer relay now, as the app does by itself from time to time.
-Future<void> relaysLook() => _turn(2492, (o) {}, (i) {});
+Future<void> relaysLook() => _turn(2657, (o) {}, (i) {});
+
+/// Begin a group of concurrent probes. A late answer must never stand for a later round on the same relay.
+Future<int> relayRoundBegin(List<String> hubs, String current) => _turn(2658, (o) {
+      o.list(hubs, (v) => o.text(v));
+      o.text(current);
+    }, (i) => i.u32());
+
+/// One completed probe, or none when the transport stopped before reporting them all.
+Future<bool> relayRoundSaid(int number, RelayMeasured? answer) => _turn(2659, (o) {
+      o.u32(number);
+      o.maybe(answer, (v) => _putRelayMeasured(o, v));
+    }, (i) => i.flag());
 
 /// What came of measuring some of those that `relays_measure` named, each once.
-Future<void> relaysMeasured(List<RelayMeasured> all) => _turn(2493, (o) => o.list(all, (v) => _putRelayMeasured(o, v)), (i) {});
+Future<void> relaysMeasured(List<RelayMeasured> all) => _turn(2660, (o) => o.list(all, (v) => _putRelayMeasured(o, v)), (i) {});
 
 /// Adds a relay at the address the person typed, once one answers there: `relay_added` says under `number` what came
 /// of it.
-Future<void> relayAdd(int number, String typed) => _turn(2494, (o) {
+Future<void> relayAdd(int number, String typed) => _turn(2661, (o) {
       o.u32(number);
       o.text(typed);
     }, (i) {});
 
-Future<void> relayRemove(String address) => _turn(2495, (o) => o.text(address), (i) {});
+Future<void> relayRemove(String address) => _turn(2662, (o) => o.text(address), (i) {});
 
 /// Uplink's own relays, and those the person added.
-Stream<RelaysNow> relays() => _watch(2496, (o) {}, (i) => _readRelaysNow(i));
+Stream<RelaysNow> relays() => _watch(2663, (o) {}, (i) => _readRelaysNow(i));
 
 /// Asks whether a relay is at this address, over the link with this number: `relay_met` says it. It is given nothing of
 /// this account. `within`: how long it is given to be reached, and then to answer.
-Future<void> relayVisit({required int link, required String address, required int within}) => _turn(2497, (o) {
+Future<void> relayVisit({required int link, required String address, required int within}) => _turn(2664, (o) {
       o.u32(link);
       o.text(address);
       o.i64(within);
     }, (i) {});
 
 /// Records the way in use before Direct is allowed to start.
-Future<bool> waysOpen(TunnelWay way, bool vpn) => _turn(2511, (o) {
+Future<bool> waysOpen(TunnelWay way, bool vpn) => _turn(2678, (o) {
       o.u8(way.index);
       o.flag(vpn);
     }, (i) => i.flag());
 
-Future<void> waysChoose(TunnelWay way, String hop) => _turn(2512, (o) {
+Future<void> waysChoose(TunnelWay way, String hop) => _turn(2679, (o) {
       o.u8(way.index);
       o.text(hop);
     }, (i) {});
 
-Future<void> waysTwoHops(bool on) => _turn(2513, (o) => o.flag(on), (i) {});
+Future<void> waysTwoHops(bool on) => _turn(2680, (o) => o.flag(on), (i) {});
 
-Future<void> waysOnion(String host, String onion) => _turn(2514, (o) {
+Future<void> waysOnion(String host, String onion) => _turn(2681, (o) {
       o.text(host);
       o.text(onion);
     }, (i) {});
 
 /// The device's vault item under vpn, read again after any restart.
-Future<void> vpnBegin({required String authority, required bool offered, required String kept, required int interval}) => _turn(2527, (o) {
+Future<void> vpnBegin({required String authority, required bool offered, required String kept, required int interval}) => _turn(2694, (o) {
       o.text(authority);
       o.flag(offered);
       o.text(kept);
       o.i64(interval);
     }, (i) {});
 
-Future<void> vpnNodes(int number) => _turn(2528, (o) => o.u32(number), (i) {});
+Future<void> vpnNodes(int number) => _turn(2695, (o) => o.u32(number), (i) {});
 
-Future<void> vpnUsage(int number, bool poll) => _turn(2529, (o) {
+Future<void> vpnUsage(int number, bool poll) => _turn(2696, (o) {
       o.u32(number);
       o.flag(poll);
     }, (i) {});
 
-Future<void> vpnChoose(int number, String code) => _turn(2530, (o) {
+Future<void> vpnChoose(int number, String code) => _turn(2697, (o) {
       o.u32(number);
       o.text(code);
     }, (i) {});
 
-Future<void> vpnOn(int number) => _turn(2531, (o) => o.u32(number), (i) {});
+Future<void> vpnOn(int number) => _turn(2698, (o) => o.u32(number), (i) {});
 
 /// An answer from a wallet is for one attempt only.
-Future<void> vpnSigned(int ticket, VpnSigned reply) => _turn(2532, (o) {
+Future<void> vpnSigned(int ticket, VpnSigned reply) => _turn(2699, (o) {
       o.u32(ticket);
       _putVpnSigned(o, reply);
     }, (i) {});
 
-Future<void> vpnSpent(String id, VpnProblem? problem) => _turn(2533, (o) {
+Future<void> vpnSpent(String id, VpnProblem? problem) => _turn(2700, (o) {
       o.text(id);
       o.maybe(problem, (v) => _putVpnProblem(o, v));
     }, (i) {});
 
-Future<void> vpnOff(int number, VpnProblem? why) => _turn(2534, (o) {
+Future<void> vpnOff(int number, VpnProblem? why) => _turn(2701, (o) {
       o.u32(number);
       o.maybe(why, (v) => _putVpnProblem(o, v));
     }, (i) {});
 
 /// A resume never asks for a new lease.
-Future<void> vpnResume(int number, bool up) => _turn(2535, (o) {
+Future<void> vpnResume(int number, bool up) => _turn(2702, (o) {
       o.u32(number);
       o.flag(up);
     }, (i) {});
 
-Future<void> vpnStateChanged(VpnDeviceState state) => _turn(2536, (o) => o.u8(state.index), (i) {});
+Future<void> vpnStateChanged(VpnDeviceState state) => _turn(2703, (o) => o.u8(state.index), (i) {});
 
-Future<void> vpnDropped() => _turn(2537, (o) {}, (i) {});
+Future<void> vpnDropped() => _turn(2704, (o) {}, (i) {});
 
 /// The price is the one the person saw, even if the list changed meanwhile.
-Future<void> vpnBuy({required int number, required int gb, required int price, required bool chain}) => _turn(2538, (o) {
+Future<void> vpnBuy({required int number, required int gb, required int price, required bool chain}) => _turn(2705, (o) {
       o.u32(number);
       o.i64(gb);
       o.i64(price);
       o.flag(chain);
     }, (i) {});
 
-Stream<VpnNow> vpnNow() => _watch(2539, (o) {}, (i) => _readVpnNow(i));
+Stream<VpnNow> vpnNow() => _watch(2706, (o) {}, (i) => _readVpnNow(i));
 
 /// An answer from the device. Only the field corresponding to the task is read.
-Future<void> profileAnswer({required int ticket, bool? yes, String? said, ProfileReply? reply}) => _turn(2560, (o) {
+Future<void> profileAnswer({required int ticket, bool? yes, String? said, ProfileReply? reply}) => _turn(2727, (o) {
       o.u32(ticket);
       o.maybe(yes, (v) => o.flag(v));
       o.maybe(said, (v) => o.text(v));
@@ -37764,7 +39781,7 @@ Future<void> profileAnswer({required int ticket, bool? yes, String? said, Profil
     }, (i) {});
 
 /// Begins with what was kept. The public key is the one that signs a claim on a username.
-Future<void> profileBegin({required Uint8List key, required int device, required int devices, required bool paired}) => _turn(2561, (o) {
+Future<void> profileBegin({required Uint8List key, required int device, required int devices, required bool paired}) => _turn(2728, (o) {
       o.bytes(key);
       o.u32(device);
       o.u32(devices);
@@ -37772,116 +39789,116 @@ Future<void> profileBegin({required Uint8List key, required int device, required
     }, (i) {});
 
 /// Ends outstanding requests before this device changes accounts.
-Future<void> profileEnd() => _turn(2562, (o) {}, (i) {});
+Future<void> profileEnd() => _turn(2729, (o) {}, (i) {});
 
-Future<void> profileDevices(int device, int devices) => _turn(2563, (o) {
+Future<void> profileDevices(int device, int devices) => _turn(2730, (o) {
       o.u32(device);
       o.u32(devices);
     }, (i) {});
 
-Future<void> profileWake() => _turn(2564, (o) {}, (i) {});
+Future<void> profileWake() => _turn(2731, (o) {}, (i) {});
 
-Future<void> profilePresence(String mode) => _turn(2565, (o) => o.text(mode), (i) {});
+Future<void> profilePresence(String mode) => _turn(2732, (o) => o.text(mode), (i) {});
 
-Future<void> profileWords({String? name, String? bio, String? status, String? picture}) => _turn(2566, (o) {
+Future<void> profileWords({String? name, String? bio, String? status, String? picture}) => _turn(2733, (o) {
       o.maybe(name, (v) => o.text(v));
       o.maybe(bio, (v) => o.text(v));
       o.maybe(status, (v) => o.text(v));
       o.maybe(picture, (v) => o.text(v));
     }, (i) {});
 
-Future<void> profileShareLinks(bool on) => _turn(2567, (o) => o.flag(on), (i) {});
+Future<void> profileShareLinks(bool on) => _turn(2734, (o) => o.flag(on), (i) {});
 
-Future<void> profileSetLinks(String text) => _turn(2568, (o) => o.text(text), (i) {});
+Future<void> profileSetLinks(String text) => _turn(2735, (o) => o.text(text), (i) {});
 
-Future<void> profileSetWorn(String text) => _turn(2569, (o) => o.text(text), (i) {});
+Future<void> profileSetWorn(String text) => _turn(2736, (o) => o.text(text), (i) {});
 
-Future<void> profilePick({required String kind, required String id, required List<String> picked}) => _turn(2570, (o) {
+Future<void> profilePick({required String kind, required String id, required List<String> picked}) => _turn(2737, (o) {
       o.text(kind);
       o.text(id);
       o.list(picked, (v) => o.text(v));
     }, (i) {});
 
-Future<void> profilePicture({required String sharp, required String small, required String large}) => _turn(2571, (o) {
+Future<void> profilePicture({required String sharp, required String small, required String large}) => _turn(2738, (o) {
       o.text(sharp);
       o.text(small);
       o.text(large);
     }, (i) {});
 
-Future<void> profileForgetPast(String picture) => _turn(2572, (o) => o.text(picture), (i) {});
+Future<void> profileForgetPast(String picture) => _turn(2739, (o) => o.text(picture), (i) {});
 
-Future<void> profileBanner(String picture) => _turn(2573, (o) => o.text(picture), (i) {});
+Future<void> profileBanner(String picture) => _turn(2740, (o) => o.text(picture), (i) {});
 
-Future<void> profileSetNotes(String owner, String key) => _turn(2574, (o) {
+Future<void> profileSetNotes(String owner, String key) => _turn(2741, (o) {
       o.text(owner);
       o.text(key);
     }, (i) {});
 
-Future<void> profileNotesSeen(String owner) => _turn(2575, (o) => o.text(owner), (i) {});
+Future<void> profileNotesSeen(String owner) => _turn(2742, (o) => o.text(owner), (i) {});
 
 /// A sealed record the account opened. Only what has to go back is returned.
-Future<String?> profileRecord(String? record) => _turn(2576, (o) => o.maybe(record, (v) => o.text(v)), (i) => i.maybe(() => i.text()));
+Future<String?> profileRecord(String? record) => _turn(2743, (o) => o.maybe(record, (v) => o.text(v)), (i) => i.maybe(() => i.text()));
 
-Future<List<String>> profilePart(String part) => _turn(2577, (o) => o.text(part), (i) => i.list(() => i.text()));
+Future<List<String>> profilePart(String part) => _turn(2744, (o) => o.text(part), (i) => i.list(() => i.text()));
 
-Future<bool> profileTake({required String part, required int at, required String said}) => _turn(2578, (o) {
+Future<bool> profileTake({required String part, required int at, required String said}) => _turn(2745, (o) {
       o.text(part);
       o.i64(at);
       o.text(said);
     }, (i) => i.flag());
 
-Future<void> handleListed(bool on, bool shared) => _turn(2579, (o) {
+Future<void> handleListed(bool on, bool shared) => _turn(2746, (o) {
       o.flag(on);
       o.flag(shared);
     }, (i) {});
 
-Future<int> handleWatch(String network, List<String> handles) => _turn(2580, (o) {
+Future<int> handleWatch(String network, List<String> handles) => _turn(2747, (o) {
       o.text(network);
       o.list(handles, (v) => o.text(v));
     }, (i) => i.u32());
 
-Future<void> handleRemove(WatchedHandle who) => _turn(2581, (o) => _putWatchedHandle(o, who), (i) {});
+Future<void> handleRemove(WatchedHandle who) => _turn(2748, (o) => _putWatchedHandle(o, who), (i) {});
 
-Future<void> handleSeen() => _turn(2582, (o) {}, (i) {});
+Future<void> handleSeen() => _turn(2749, (o) {}, (i) {});
 
 /// A batch of faces drawn together. Any answers come back on the feed.
-Future<void> profileBadges(List<BadgeFace> faces) => _turn(2583, (o) => o.list(faces, (v) => _putBadgeFace(o, v)), (i) {});
+Future<void> profileBadges(List<BadgeFace> faces) => _turn(2750, (o) => o.list(faces, (v) => _putBadgeFace(o, v)), (i) {});
 
 /// A reading of the shop or the account's holdings from its own service.
-Future<void> profileHoldings(String said) => _turn(2584, (o) => o.text(said), (i) {});
+Future<void> profileHoldings(String said) => _turn(2751, (o) => o.text(said), (i) {});
 
-Stream<ProfileNow?> profileNow() => _watch(2585, (o) {}, (i) => i.maybe(() => _readProfileNow(i)));
+Stream<ProfileNow?> profileNow() => _watch(2752, (o) {}, (i) => i.maybe(() => _readProfileNow(i)));
 
-Stream<List<WornChoice>> profileChoices(String kind) => _watch(2586, (o) => o.text(kind), (i) => i.list(() => _readWornChoice(i)));
+Stream<List<WornChoice>> profileChoices(String kind) => _watch(2753, (o) => o.text(kind), (i) => i.list(() => _readWornChoice(i)));
 
-Stream<HandlesNow> handlesNow() => _watch(2587, (o) {}, (i) => _readHandlesNow(i));
+Stream<HandlesNow> handlesNow() => _watch(2754, (o) {}, (i) => _readHandlesNow(i));
 
 /// Subscribe once before profile_begin. Phone, browser and chain reads, and completed operations.
-Stream<List<ProfileTask>> profileTasks() => _watch(2588, (o) {}, (i) => i.list(() => _readProfileTask(i)));
+Stream<List<ProfileTask>> profileTasks() => _watch(2755, (o) {}, (i) => i.list(() => _readProfileTask(i)));
 
-Stream<ProfileHeld> profileHeld() => _watch(2589, (o) {}, (i) => _readProfileHeld(i));
+Stream<ProfileHeld> profileHeld() => _watch(2756, (o) {}, (i) => _readProfileHeld(i));
 
-Stream<ProfilePhotos> profilePhotos() => _watch(2590, (o) {}, (i) => _readProfilePhotos(i));
+Stream<ProfilePhotos> profilePhotos() => _watch(2757, (o) {}, (i) => _readProfilePhotos(i));
 
-Stream<HandleChanges> handleChanges() => _watch(2591, (o) {}, (i) => _readHandleChanges(i));
+Stream<HandleChanges> handleChanges() => _watch(2758, (o) {}, (i) => _readHandleChanges(i));
 
-Stream<List<FaceBadges>> faceBadges() => _watch(2592, (o) {}, (i) => i.list(() => _readFaceBadges(i)));
+Stream<List<FaceBadges>> faceBadges() => _watch(2759, (o) {}, (i) => i.list(() => _readFaceBadges(i)));
 
 /// The direct link on an installation which starts before the room of its own account.
-Future<void> profileHub(int? link) => _turn(2623, (o) => o.maybe(link, (v) => o.u32(v)), (i) {});
+Future<void> profileHub(int? link) => _turn(2790, (o) => o.maybe(link, (v) => o.u32(v)), (i) {});
 
-Future<void> profileChain() => _turn(2624, (o) {}, (i) {});
+Future<void> profileChain() => _turn(2791, (o) {}, (i) {});
 
-Future<void> profileGreeted(String url) => _turn(2625, (o) => o.text(url), (i) {});
+Future<void> profileGreeted(String url) => _turn(2792, (o) => o.text(url), (i) {});
 
-Future<void> handleBadges({required int number, required List<String> ids, required List<String> names}) => _turn(2626, (o) {
+Future<void> handleBadges({required int number, required List<String> ids, required List<String> names}) => _turn(2793, (o) {
       o.u32(number);
       o.list(ids, (v) => o.text(v));
       o.list(names, (v) => o.text(v));
     }, (i) {});
 
 /// Begins one operation. The result goes to profile_done with its number.
-Future<void> handleRequest({required int number, required String op, required String network, required String handle, required String code}) => _turn(2627, (o) {
+Future<void> handleRequest({required int number, required String op, required String network, required String handle, required String code}) => _turn(2794, (o) {
       o.u32(number);
       o.text(op);
       o.text(network);
@@ -37889,160 +39906,172 @@ Future<void> handleRequest({required int number, required String op, required St
       o.text(code);
     }, (i) {});
 
-Stream<NameVerdict?> profileVerdict(String name) => _watch(2628, (o) => o.text(name), (i) => i.maybe(() => _readNameVerdict(i)));
+Stream<NameVerdict?> profileVerdict(String name) => _watch(2795, (o) => o.text(name), (i) => i.maybe(() => _readNameVerdict(i)));
 
 /// Begins as the account `me`, with the list of friends as it was kept, and before anything else here is asked.
-Future<void> peopleBegin(AccountKey me, String list) => _turn(2630, (o) {
+Future<void> peopleBegin(AccountKey me, String list) => _turn(2797, (o) {
       _putAccountKey(o, me);
       o.text(list);
     }, (i) {});
 
 /// Has what waits be said, in a moment and then every few minutes: the app runs with this account from now on.
-Future<void> peopleStart() => _turn(2631, (o) {}, (i) {});
+Future<void> peopleStart() => _turn(2798, (o) {}, (i) {});
 
 /// Lets go of everyone, and of all that was to be done.
-Future<void> peopleEnd() => _turn(2632, (o) {}, (i) {});
+Future<void> peopleEnd() => _turn(2799, (o) {}, (i) {});
 
 /// What this account says of itself, whenever something of it changed.
-Future<void> peopleMine(MyProfile mine) => _turn(2633, (o) => _putMyProfile(o, mine), (i) {});
+Future<void> peopleMine(MyProfile mine) => _turn(2800, (o) => _putMyProfile(o, mine), (i) {});
 
 /// A part of the profile was changed by the person on this device, after [`people_mine`] was told so: `words`,
 /// `picture`, `banner` or `callsign`. The account's other devices are told.
-Future<void> peopleChangedMine(String part) => _turn(2634, (o) => o.text(part), (i) {});
+Future<void> peopleChangedMine(String part) => _turn(2801, (o) => o.text(part), (i) {});
 
 /// Finds out who has a username, which [`outside::friend_did`] answers with their account, or why it has none.
-Future<void> friendFind(int number, String username) => _turn(2635, (o) {
+Future<void> friendFind(int number, String username) => _turn(2802, (o) {
       o.u32(number);
       o.text(username);
     }, (i) {});
 
 /// Asks someone to be friends, or says yes where they asked already. A link says how the name of their account has
 /// to begin (`key`); `pay` is what was paid to ask, empty for nothing.
-Future<void> friendAdd({required int number, required String username, String? key, required String pay}) => _turn(2636, (o) {
+Future<void> friendAdd({required int number, required String username, String? key, required String pay}) => _turn(2803, (o) {
       o.u32(number);
       o.text(username);
       o.maybe(key, (v) => o.text(v));
       o.text(pay);
     }, (i) {});
 
-Future<void> friendAccept(int number, String id) => _turn(2637, (o) {
+Future<void> friendAccept(int number, String id) => _turn(2804, (o) {
       o.u32(number);
       o.text(id);
     }, (i) {});
 
-Future<void> friendDecline(int number, String id) => _turn(2638, (o) {
+Future<void> friendDecline(int number, String id) => _turn(2805, (o) {
       o.u32(number);
       o.text(id);
     }, (i) {});
 
 /// Lets go of a friend, who is told.
-Future<void> friendRemove(int number, String id) => _turn(2639, (o) {
+Future<void> friendRemove(int number, String id) => _turn(2806, (o) {
       o.u32(number);
       o.text(id);
     }, (i) {});
 
 /// Blocks an account. Its key and username are for one that is not in the list.
-Future<void> friendBlock({required int number, required String id, required String key, required String username}) => _turn(2640, (o) {
+Future<void> friendBlock({required int number, required String id, required String key, required String username}) => _turn(2807, (o) {
       o.u32(number);
       o.text(id);
       o.text(key);
       o.text(username);
     }, (i) {});
 
-Future<void> friendUnblock(String id) => _turn(2641, (o) => o.text(id), (i) {});
+Future<void> friendUnblock(String id) => _turn(2808, (o) => o.text(id), (i) {});
 
 /// Says which of the accounts that claim to be a friend is the friend. The others are blocked.
-Future<void> friendChoose(String id, String to) => _turn(2642, (o) {
+Future<void> friendChoose(String id, String to) => _turn(2809, (o) {
       o.text(id);
       o.text(to);
     }, (i) {});
 
 /// Vouches for a friend, or takes it back.
-Future<void> friendVouch({required int number, required String id, required bool on}) => _turn(2643, (o) {
+Future<void> friendVouch({required int number, required String id, required bool on}) => _turn(2810, (o) {
       o.u32(number);
       o.text(id);
       o.flag(on);
     }, (i) {});
 
 /// Whether friends are told who vouches for this account.
-Future<void> vouchesHide(bool hide) => _turn(2644, (o) => o.flag(hide), (i) {});
+Future<void> vouchesHide(bool hide) => _turn(2811, (o) => o.flag(hide), (i) {});
 
 /// Tells every friend the profile as it is now.
-Future<void> friendsTell() => _turn(2645, (o) {}, (i) {});
+Future<void> friendsTell() => _turn(2812, (o) {}, (i) {});
 
 /// Tells a friend in the clear that this account goes on under new keys, whose signed word is `statement`: nothing they
 /// seal can be opened there yet.
-Future<void> friendTellMove({required int number, required String id, required String statement}) => _turn(2646, (o) {
+Future<void> friendTellMove({required int number, required String id, required String statement}) => _turn(2813, (o) {
       o.u32(number);
       o.text(id);
       o.text(statement);
     }, (i) {});
 
+/// Announces the move to everyone eligible when this request starts. Already delivered ids survive retries.
+Future<void> friendTellMoves({required int number, required String statement, required List<String> done}) => _turn(2814, (o) {
+      o.u32(number);
+      o.text(statement);
+      o.list(done, (v) => o.text(v));
+    }, (i) {});
+
 /// Tells every friend what this person plays or listens to, as a JSON object; nothing, where it is empty.
-Future<void> friendsTellPlaying(String playing) => _turn(2647, (o) => o.text(playing), (i) {});
+Future<void> friendsTellPlaying(String playing) => _turn(2815, (o) => o.text(playing), (i) {});
 
 /// Joins a list of friends that another device or a copy of the account held, and `gone`, whom it let go of and
 /// when, to the one here. How many friends are new.
-Future<int> friendsJoin(String list, String gone) => _turn(2648, (o) {
+Future<int> friendsJoin(String list, String gone) => _turn(2816, (o) {
       o.text(list);
       o.text(gone);
     }, (i) => i.u32());
 
 /// Puts a question to friends: whether they know somebody for it.
-Future<void> introductionAsk({required int number, required String question, required List<String> friends}) => _turn(2649, (o) {
+Future<void> introductionAsk({required int number, required String question, required List<String> friends}) => _turn(2817, (o) {
       o.u32(number);
       o.text(question);
       o.list(friends, (v) => o.text(v));
     }, (i) {});
 
 /// Offers the friend `candidate` for the question of an introduction, with a word about them.
-Future<void> introductionOffer({required int number, required String id, required String candidate, required String note}) => _turn(2650, (o) {
+Future<void> introductionOffer({required int number, required String id, required String candidate, required String note}) => _turn(2818, (o) {
       o.u32(number);
       o.text(id);
       o.text(candidate);
       o.text(note);
     }, (i) {});
 
-Future<void> introductionAccept(int number, String id) => _turn(2651, (o) {
+Future<void> introductionAccept(int number, String id) => _turn(2819, (o) {
       o.u32(number);
       o.text(id);
     }, (i) {});
 
-Future<void> introductionClose(String id) => _turn(2652, (o) => o.text(id), (i) {});
+Future<void> introductionClose(String id) => _turn(2820, (o) => o.text(id), (i) {});
 
 /// Lets go of what is only this account's own: its introductions and what the watch on names found.
-Future<void> peopleForget() => _turn(2653, (o) {}, (i) {});
+Future<void> peopleForget() => _turn(2821, (o) {}, (i) {});
 
 /// Who vouches for someone; for this account, where `id` is empty.
-Stream<FriendVouches> friendVouches(String id) => _watch(2654, (o) => o.text(id), (i) => _readFriendVouches(i));
+Stream<FriendVouches> friendVouches(String id) => _watch(2822, (o) => o.text(id), (i) => _readFriendVouches(i));
 
 /// Whether friends are not told who vouches for this account.
-Stream<bool> vouchesHidden() => _watch(2655, (o) {}, (i) => i.flag());
+Stream<bool> vouchesHidden() => _watch(2823, (o) {}, (i) => i.flag());
 
-Stream<Introductions> introductions() => _watch(2656, (o) {}, (i) => _readIntroductions(i));
+Stream<Introductions> introductions() => _watch(2824, (o) {}, (i) => _readIntroductions(i));
 
 /// The friends who can be asked for an introduction, or introduced.
-Stream<List<String>> introducible() => _watch(2657, (o) {}, (i) => i.list(() => i.text()));
+Stream<List<String>> introducible() => _watch(2825, (o) {}, (i) => i.list(() => i.text()));
 
-Stream<NamesWatched> namesWatched() => _watch(2658, (o) {}, (i) => _readNamesWatched(i));
+Stream<NamesWatched> namesWatched() => _watch(2826, (o) {}, (i) => _readNamesWatched(i));
 
 /// When new devices of a friend's were heard from, the oldest first.
-Stream<List<NewDevices>> friendDevices(String id) => _watch(2659, (o) => o.text(id), (i) => i.list(() => _readNewDevices(i)));
+Stream<List<NewDevices>> friendDevices(String id) => _watch(2827, (o) => o.text(id), (i) => i.list(() => _readNewDevices(i)));
 
 /// Everyone in the list of friends, in the order they came to it.
-Stream<FriendList> friendList() => _watch(2660, (o) {}, (i) => _readFriendList(i));
+Stream<FriendList> friendList() => _watch(2828, (o) {}, (i) => _readFriendList(i));
 
-Stream<bool> friendOutdated(String id, int at) => _watch(2679, (o) {
+Stream<bool> friendOutdated(String id, int at) => _watch(2848, (o) {
       o.text(id);
       o.i64(at);
     }, (i) => i.flag());
 
 /// The phone still reads this exact JSON while the app is closed. Changes solely to
 /// reachability, claims or other temporary state do not rewrite the list.
-Stream<String> friendsKept() => _watch(2680, (o) {}, (i) => i.text());
+Stream<String> friendsKept() => _watch(2849, (o) {}, (i) => i.text());
+
+/// Start once the initial list has arrived. Stop when the paired view closes.
+Future<void> desktopFriendsPoll(bool open) => _turn(2862, (o) => o.flag(open), (i) {});
+
+Stream<bool> desktopFriendsDue() => _watch(2863, (o) {}, (i) => i.flag());
 
 /// Starts a page. A fresh session makes late answers for a closed screen harmless.
-Future<EntryPageStep> entryBegin({required int session, required EntryPage page, required bool referral, required bool password, required bool made}) => _turn(2723, (o) {
+Future<EntryPageStep> entryBegin({required int session, required EntryPage page, required bool referral, required bool password, required bool made}) => _turn(2906, (o) {
       o.u32(session);
       o.u8(page.index);
       o.flag(referral);
@@ -38051,59 +40080,59 @@ Future<EntryPageStep> entryBegin({required int session, required EntryPage page,
     }, (i) => _readEntryPageStep(i));
 
 /// The outcome for the page that asked. None for stale or out-of-order answers.
-Future<EntryPageStep?> entryAdvance({required int session, required int ticket, required EntryEvent event}) => _turn(2724, (o) {
+Future<EntryPageStep?> entryAdvance({required int session, required int ticket, required EntryEvent event}) => _turn(2907, (o) {
       o.u32(session);
       o.u32(ticket);
       o.u8(event.index);
     }, (i) => i.maybe(() => _readEntryPageStep(i)));
 
-Future<void> entryClosed(int session) => _turn(2725, (o) => o.u32(session), (i) {});
+Future<void> entryClosed(int session) => _turn(2908, (o) => o.u32(session), (i) {});
 
-Stream<EntryPageStep?> entryPage(int session) => _watch(2726, (o) => o.u32(session), (i) => i.maybe(() => _readEntryPageStep(i)));
+Stream<EntryPageStep?> entryPage(int session) => _watch(2909, (o) => o.u32(session), (i) => i.maybe(() => _readEntryPageStep(i)));
 
 /// As a new device without a scan, or as the phone that read it. A fresh session
 /// number is required whenever either side begins again.
-Future<bool> transferStart({required int session, required String relay, String? scan}) => _turn(2729, (o) {
+Future<bool> transferStart({required int session, required String relay, String? scan}) => _turn(2912, (o) {
       o.u32(session);
       o.text(relay);
       o.maybe(scan, (v) => o.text(v));
     }, (i) => i.flag());
 
 /// The short-lived picture shown on the device that asked to join.
-Future<String?> transferPicture(int session) => _turn(2730, (o) => o.u32(session), (i) => i.maybe(() => i.text()));
+Future<String?> transferPicture(int session) => _turn(2913, (o) => o.u32(session), (i) => i.maybe(() => i.text()));
 
 /// The socket finished joining the room. A late answer is ignored.
-Future<void> transferJoined(int session, bool joined) => _turn(2731, (o) {
+Future<void> transferJoined(int session, bool joined) => _turn(2914, (o) {
       o.u32(session);
       o.flag(joined);
     }, (i) {});
 
 /// A room packet from the socket.
-Future<void> transferPacket(int session, Uint8List packet) => _turn(2732, (o) {
+Future<void> transferPacket(int session, Uint8List packet) => _turn(2915, (o) {
       o.u32(session);
       o.bytes(packet);
     }, (i) {});
 
 /// The person compared the digits and passed this phone's lock.
-Future<bool> transferConfirm(int session, String words) => _turn(2733, (o) {
+Future<bool> transferConfirm(int session, String words) => _turn(2916, (o) {
       o.u32(session);
       o.text(words);
     }, (i) => i.flag());
 
 /// Gives the words to sign-in exactly once after a successful transfer.
-Future<String?> transferTake(int session) => _turn(2734, (o) => o.u32(session), (i) => i.maybe(() => i.text()));
+Future<String?> transferTake(int session) => _turn(2917, (o) => o.u32(session), (i) => i.maybe(() => i.text()));
 
 /// The page went away or the person said no.
-Future<void> transferClose(int session) => _turn(2735, (o) => o.u32(session), (i) {});
+Future<void> transferClose(int session) => _turn(2918, (o) => o.u32(session), (i) {});
 
 /// What this sign-in page shows, or none when another took its place.
-Stream<TransferView?> transferView(int session) => _watch(2736, (o) => o.u32(session), (i) => i.maybe(() => _readTransferView(i)));
+Stream<TransferView?> transferView(int session) => _watch(2919, (o) => o.u32(session), (i) => i.maybe(() => _readTransferView(i)));
 
 /// Listen before starting this session. Preserve packet order, including a last packet before leaving.
-Stream<List<TransferOrder>> transferOrders(int session) => _watch(2737, (o) => o.u32(session), (i) => i.list(() => _readTransferOrder(i)));
+Stream<List<TransferOrder>> transferOrders(int session) => _watch(2920, (o) => o.u32(session), (i) => i.list(() => _readTransferOrder(i)));
 
 /// Begins an exchange for a single feature.
-Future<void> dropBegin({required int wire, required String account, required String device, required bool location}) => _turn(2763, (o) {
+Future<void> dropBegin({required int wire, required String account, required String device, required bool location}) => _turn(2946, (o) {
       o.u32(wire);
       o.text(account);
       o.text(device);
@@ -38111,47 +40140,47 @@ Future<void> dropBegin({required int wire, required String account, required Str
     }, (i) {});
 
 /// Ends all its sessions, including any requests for the clipboard.
-Future<void> dropClose(int wire) => _turn(2764, (o) => o.u32(wire), (i) {});
+Future<void> dropClose(int wire) => _turn(2947, (o) => o.u32(wire), (i) {});
 
 /// Makes an offer, or asks for what is on the clipboard where there is no body.
-Future<DropReply?> dropOffer({required int wire, required String peer, String? body}) => _turn(2765, (o) {
+Future<DropReply?> dropOffer({required int wire, required String peer, String? body}) => _turn(2948, (o) {
       o.u32(wire);
       o.text(peer);
       o.maybe(body, (v) => o.text(v));
     }, (i) => i.maybe(() => _readDropReply(i)));
 
 /// A packet from a verified device on a sealed route.
-Future<DropReply?> dropReceive({required int wire, required String peer, required String packet}) => _turn(2766, (o) {
+Future<DropReply?> dropReceive({required int wire, required String peer, required String packet}) => _turn(2949, (o) {
       o.u32(wire);
       o.text(peer);
       o.text(packet);
     }, (i) => i.maybe(() => _readDropReply(i)));
 
 /// The result of a single clipboard request. The host checks the grant again before answering.
-Future<String?> dropClipboard({required int wire, required int number, String? words}) => _turn(2767, (o) {
+Future<String?> dropClipboard({required int wire, required int number, String? words}) => _turn(2950, (o) {
       o.u32(wire);
       o.u32(number);
       o.maybe(words, (v) => o.text(v));
     }, (i) => i.maybe(() => i.text()));
 
 /// The offers or incoming sessions that no longer have the person's permission.
-Future<void> dropCancel(int wire, List<String> slots) => _turn(2768, (o) {
+Future<void> dropCancel(int wire, List<String> slots) => _turn(2951, (o) {
       o.u32(wire);
       o.list(slots, (v) => o.text(v));
     }, (i) {});
 
 /// Reads only the pieces needed to decide if a player may open the file.
-Future<MediaRead> mediaRead({required int probe, required int offset, required Uint8List piece}) => _turn(2769, (o) {
+Future<MediaRead> mediaRead({required int probe, required int offset, required Uint8List piece}) => _turn(2952, (o) {
       o.u32(probe);
       o.i64(offset);
       o.bytes(piece);
     }, (i) => _readMediaRead(i));
 
 /// The file could not be read.
-Future<void> mediaStop(int probe) => _turn(2770, (o) => o.u32(probe), (i) {});
+Future<void> mediaStop(int probe) => _turn(2953, (o) => o.u32(probe), (i) {});
 
 /// Restore a long log in order before the first command for the space.
-Future<bool> filesRestore({required int space, required String seed, required int from, required List<String> entries}) => _turn(2794, (o) {
+Future<bool> filesRestore({required int space, required String seed, required int from, required List<String> entries}) => _turn(2977, (o) {
       o.u32(space);
       o.text(seed);
       o.u32(from);
@@ -38159,7 +40188,7 @@ Future<bool> filesRestore({required int space, required String seed, required in
     }, (i) => i.flag());
 
 /// Begins with the signed log this device has already shown.
-Future<bool> filesBegin({required int space, required FileRoom room, required String held, required int restored, FileStamp? stamp}) => _turn(2795, (o) {
+Future<bool> filesBegin({required int space, required FileRoom room, required String held, required int restored, FileStamp? stamp}) => _turn(2978, (o) {
       o.u32(space);
       _putFileRoom(o, room);
       o.text(held);
@@ -38168,30 +40197,30 @@ Future<bool> filesBegin({required int space, required FileRoom room, required St
     }, (i) => i.flag());
 
 /// Leaves this space. Late answers can no longer reach it.
-Future<void> filesEnd(int space) => _turn(2796, (o) => o.u32(space), (i) {});
+Future<void> filesEnd(int space) => _turn(2979, (o) => o.u32(space), (i) {});
 
 /// The room has a different roster now.
-Future<void> filesRoster({required int space, required String owner, String? roster}) => _turn(2797, (o) {
+Future<void> filesRoster({required int space, required String owner, String? roster}) => _turn(2980, (o) {
       o.u32(space);
       o.text(owner);
       o.maybe(roster, (v) => o.text(v));
     }, (i) {});
 
 /// Finds or creates the room before asking for space for an upload.
-Future<void> filesOpen({required int space, required int task, required bool again}) => _turn(2798, (o) {
+Future<void> filesOpen({required int space, required int task, required bool again}) => _turn(2981, (o) {
       o.u32(space);
       o.u32(task);
       o.flag(again);
     }, (i) {});
 
 /// Brings the list up to date.
-Future<void> filesRead(int space, int task) => _turn(2799, (o) {
+Future<void> filesRead(int space, int task) => _turn(2982, (o) {
       o.u32(space);
       o.u32(task);
     }, (i) {});
 
 /// Check the entire change before the first entry is written.
-Future<List<FileEdit>> filesPlan({required int space, required FileCommand command, required String target, String? value}) => _turn(2800, (o) {
+Future<List<FileEdit>> filesPlan({required int space, required FileCommand command, required String target, String? value}) => _turn(2983, (o) {
       o.u32(space);
       o.u8(command.index);
       o.text(target);
@@ -38199,32 +40228,32 @@ Future<List<FileEdit>> filesPlan({required int space, required FileCommand comma
     }, (i) => i.list(() => _readFileEdit(i)));
 
 /// Adds an entry, or just the newest roster.
-Future<bool> filesWrite({required int space, required int task, String? entry}) => _turn(2801, (o) {
+Future<bool> filesWrite({required int space, required int task, String? entry}) => _turn(2984, (o) {
       o.u32(space);
       o.u32(task);
       o.maybe(entry, (v) => o.text(v));
     }, (i) => i.flag());
 
 /// The host already has the log it supplied. Send only what changes.
-Stream<FileChanges> filesShown(int space) => _watch(2802, (o) => o.u32(space), (i) => _readFileChanges(i));
+Stream<FileChanges> filesShown(int space) => _watch(2985, (o) => o.u32(space), (i) => _readFileChanges(i));
 
 /// A live relay change reports signed rosters in channel order. The
 /// initial observation is passive. Only a newer version can be pushed.
-Future<FileRelayWork> filesRelayWork(int account, List<FileRosterSeen> rosters) => _turn(2823, (o) {
+Future<FileRelayWork> filesRelayWork(int account, List<FileRosterSeen> rosters) => _turn(3006, (o) {
       o.i64(account);
       o.list(rosters, (v) => _putFileRosterSeen(o, v));
     }, (i) => _readFileRelayWork(i));
 
-Future<void> filesDriveKept(int account) => _turn(2824, (o) => o.i64(account), (i) {});
+Future<void> filesDriveKept(int account) => _turn(3007, (o) => o.i64(account), (i) {});
 
 /// Which ids appear on a page, in order, from the book the core already holds.
-Future<FilesPage?> filesPage(int space, FilesLook look) => _turn(2850, (o) {
+Future<FilesPage?> filesPage(int space, FilesLook look) => _turn(3033, (o) {
       o.u32(space);
       _putFilesLook(o, look);
     }, (i) => i.maybe(() => _readFilesPage(i)));
 
 /// The actions for this file or folder, and the files a link to it would contain.
-Future<FilesMenu?> filesMenu({required int space, required String target, required bool isFolder, required FilesDevice device}) => _turn(2851, (o) {
+Future<FilesMenu?> filesMenu({required int space, required String target, required bool isFolder, required FilesDevice device}) => _turn(3034, (o) {
       o.u32(space);
       o.text(target);
       o.flag(isFolder);
@@ -38232,16 +40261,16 @@ Future<FilesMenu?> filesMenu({required int space, required String target, requir
     }, (i) => i.maybe(() => _readFilesMenu(i)));
 
 /// The transfers only the relay knows of, with their authors and removal rights.
-Future<List<FilesUnfinished>> filesUnfinished(int space, List<String> going) => _turn(2852, (o) {
+Future<List<FilesUnfinished>> filesUnfinished(int space, List<String> going) => _turn(3035, (o) {
       o.u32(space);
       o.list(going, (v) => o.text(v));
     }, (i) => i.list(() => _readFilesUnfinished(i)));
 
 /// A single pass may begin. As long as removals are held nothing is sent for removal.
-Future<FolderDecision?> filesSyncStart(int handle) => _turn(2853, (o) => o.u32(handle), (i) => i.maybe(() => _readFolderDecision(i)));
+Future<FolderDecision?> filesSyncStart(int handle) => _turn(3036, (o) => o.u32(handle), (i) => i.maybe(() => _readFolderDecision(i)));
 
 /// A completed scan or a stopped one. Pending choices apply to this pass alone.
-Future<void> filesSyncOver({required int handle, required List<String> here, required List<String> there, required bool stopped}) => _turn(2854, (o) {
+Future<void> filesSyncOver({required int handle, required List<String> here, required List<String> there, required bool stopped}) => _turn(3037, (o) {
       o.u32(handle);
       o.list(here, (v) => o.text(v));
       o.list(there, (v) => o.text(v));
@@ -38249,10 +40278,10 @@ Future<void> filesSyncOver({required int handle, required List<String> here, req
     }, (i) {});
 
 /// A folder changed on this device or elsewhere.
-Future<void> filesSyncChanged(int handle) => _turn(2855, (o) => o.u32(handle), (i) {});
+Future<void> filesSyncChanged(int handle) => _turn(3038, (o) => o.u32(handle), (i) {});
 
 /// A response to the exact list on screen. Old confirmations cannot release new removals.
-Future<bool> filesSyncDecide({required int handle, required List<String> here, required List<String> there, required bool remove}) => _turn(2856, (o) {
+Future<bool> filesSyncDecide({required int handle, required List<String> here, required List<String> there, required bool remove}) => _turn(3039, (o) {
       o.u32(handle);
       o.list(here, (v) => o.text(v));
       o.list(there, (v) => o.text(v));
@@ -38260,33 +40289,33 @@ Future<bool> filesSyncDecide({required int handle, required List<String> here, r
     }, (i) => i.flag());
 
 /// The chosen folder or account is no longer in use.
-Future<void> filesSyncLeave(int handle) => _turn(2857, (o) => o.u32(handle), (i) {});
+Future<void> filesSyncLeave(int handle) => _turn(3040, (o) => o.u32(handle), (i) {});
 
 /// A delivery still permitted after its last device check.
-Future<void> dropArrived({required String peer, required String body, required bool location}) => _turn(2858, (o) {
+Future<void> dropArrived({required String peer, required String body, required bool location}) => _turn(3041, (o) {
       o.text(peer);
       o.text(body);
       o.flag(location);
     }, (i) {});
 
 /// Forget expired and revoked deliveries. An empty set revokes them all.
-Future<void> dropClean({required List<String> peers, required List<String> pins, required bool locked}) => _turn(2859, (o) {
+Future<void> dropClean({required List<String> peers, required List<String> pins, required bool locked}) => _turn(3042, (o) {
       o.list(peers, (v) => o.text(v));
       o.list(pins, (v) => o.text(v));
       o.flag(locked);
     }, (i) {});
 
 /// Removes a single parcel from the in-memory inbox.
-Future<void> dropForget(bool location, DropItem item) => _turn(2860, (o) {
+Future<void> dropForget(bool location, DropItem item) => _turn(3043, (o) {
       o.flag(location);
       _putDropItem(o, item);
     }, (i) {});
 
 /// Allows one visible foreground clipboard request for two minutes, or disarms it.
-Future<int?> dropArm(bool visible) => _turn(2861, (o) => o.flag(visible), (i) => i.maybe(() => i.u32()));
+Future<int?> dropArm(bool visible) => _turn(3044, (o) => o.flag(visible), (i) => i.maybe(() => i.u32()));
 
 /// Call before and after the clipboard read. A stale answer never disarms a later grant.
-Future<bool> dropArmed({required int token, required bool visible, required bool resumed, required bool done}) => _turn(2862, (o) {
+Future<bool> dropArmed({required int token, required bool visible, required bool resumed, required bool done}) => _turn(3045, (o) {
       o.u32(token);
       o.flag(visible);
       o.flag(resumed);
@@ -38294,44 +40323,44 @@ Future<bool> dropArmed({required int token, required bool visible, required bool
     }, (i) => i.flag());
 
 /// The removals still awaiting a confirmation, and the time of the next pass.
-Stream<FolderReview?> filesSyncReview(int handle) => _watch(2863, (o) => o.u32(handle), (i) => i.maybe(() => _readFolderReview(i)));
+Stream<FolderReview?> filesSyncReview(int handle) => _watch(3046, (o) => o.u32(handle), (i) => i.maybe(() => _readFolderReview(i)));
 
 /// The newest 32 deliveries, for as long as access remains granted.
-Stream<List<DropItem>> dropInbox(bool location) => _watch(2864, (o) => o.flag(location), (i) => i.list(() => _readDropItem(i)));
+Stream<List<DropItem>> dropInbox(bool location) => _watch(3047, (o) => o.flag(location), (i) => i.list(() => _readDropItem(i)));
 
 /// Adds local files, including any recovered from the kept queue, before the first one starts.
-Future<void> uploadAdd({required int queue, required List<UploadInput> files, required int chunks}) => _turn(2879, (o) {
+Future<void> uploadAdd({required int queue, required List<UploadInput> files, required int chunks}) => _turn(3062, (o) {
       o.u32(queue);
       o.list(files, (v) => _putUploadInput(o, v));
       o.u32(chunks);
     }, (i) {});
 
 /// Stops this device's queue without removing its files.
-Future<void> uploadEnd(int queue) => _turn(2880, (o) => o.u32(queue), (i) {});
+Future<void> uploadEnd(int queue) => _turn(3063, (o) => o.u32(queue), (i) {});
 
 /// Cancels the file, including any pieces the host prepared for it.
-Future<void> uploadCancel(int queue, int handle) => _turn(2881, (o) {
+Future<void> uploadCancel(int queue, int handle) => _turn(3064, (o) {
       o.u32(queue);
       o.u32(handle);
     }, (i) {});
 
 /// Tries again at the person's request.
-Future<void> uploadRetry(int queue, int handle) => _turn(2882, (o) {
+Future<void> uploadRetry(int queue, int handle) => _turn(3065, (o) {
       o.u32(queue);
       o.u32(handle);
     }, (i) {});
 
 /// The relay is reachable again.
-Future<void> uploadBack(int queue) => _turn(2883, (o) => o.u32(queue), (i) {});
+Future<void> uploadBack(int queue) => _turn(3066, (o) => o.u32(queue), (i) {});
 
 /// The device has signed out.
-Future<void> uploadLeave(int queue, String seed) => _turn(2884, (o) {
+Future<void> uploadLeave(int queue, String seed) => _turn(3067, (o) {
       o.u32(queue);
       o.text(seed);
     }, (i) {});
 
 /// The file's size and stamp, if it is still there.
-Future<void> uploadLooked({required int queue, required int handle, int? size, int? modified}) => _turn(2885, (o) {
+Future<void> uploadLooked({required int queue, required int handle, int? size, int? modified}) => _turn(3068, (o) {
       o.u32(queue);
       o.u32(handle);
       o.maybe(size, (v) => o.i64(v));
@@ -38339,14 +40368,14 @@ Future<void> uploadLooked({required int queue, required int handle, int? size, i
     }, (i) {});
 
 /// Its checksum. A resumed transfer is checked before its next piece.
-Future<void> uploadHashed({required int queue, required int handle, String? sha}) => _turn(2886, (o) {
+Future<void> uploadHashed({required int queue, required int handle, String? sha}) => _turn(3069, (o) {
       o.u32(queue);
       o.u32(handle);
       o.maybe(sha, (v) => o.text(v));
     }, (i) {});
 
 /// Its small picture, where there is one.
-Future<void> uploadDrawn({required int queue, required int handle, Uint8List? png, required int width, required int height}) => _turn(2887, (o) {
+Future<void> uploadDrawn({required int queue, required int handle, Uint8List? png, required int width, required int height}) => _turn(3070, (o) {
       o.u32(queue);
       o.u32(handle);
       o.maybe(png, (v) => o.bytes(v));
@@ -38355,7 +40384,7 @@ Future<void> uploadDrawn({required int queue, required int handle, Uint8List? pn
     }, (i) {});
 
 /// What the sealed piece consists of. The bytes stay with the host until the request.
-Future<void> uploadSealed({required int queue, required int number, String? sha, required int length}) => _turn(2888, (o) {
+Future<void> uploadSealed({required int queue, required int number, String? sha, required int length}) => _turn(3071, (o) {
       o.u32(queue);
       o.i64(number);
       o.maybe(sha, (v) => o.text(v));
@@ -38363,21 +40392,21 @@ Future<void> uploadSealed({required int queue, required int number, String? sha,
     }, (i) {});
 
 /// An answer to a request, which can take longer than a minute on a slow connection.
-Future<void> uploadAnswered({required int queue, required int number, required FileAnswer answer}) => _turn(2889, (o) {
+Future<void> uploadAnswered({required int queue, required int number, required FileAnswer answer}) => _turn(3072, (o) {
       o.u32(queue);
       o.i64(number);
       _putFileAnswer(o, answer);
     }, (i) {});
 
 /// The write has finished. A file waits for its key to be on disk before anything goes out.
-Future<void> uploadKept({required int queue, required int number, required bool written}) => _turn(2890, (o) {
+Future<void> uploadKept({required int queue, required int number, required bool written}) => _turn(3073, (o) {
       o.u32(queue);
       o.i64(number);
       o.flag(written);
     }, (i) {});
 
 /// Continue at the last whole chunk already on the device.
-Future<bool> downloadBegin({required int handle, required String file, required int length, required int ways}) => _turn(2892, (o) {
+Future<bool> downloadBegin({required int handle, required String file, required int length, required int ways}) => _turn(3075, (o) {
       o.u32(handle);
       o.text(file);
       o.i64(length);
@@ -38385,17 +40414,17 @@ Future<bool> downloadBegin({required int handle, required String file, required 
     }, (i) => i.flag());
 
 /// Stop without publishing any bytes still on their way.
-Future<void> downloadEnd(int handle) => _turn(2893, (o) => o.u32(handle), (i) {});
+Future<void> downloadEnd(int handle) => _turn(3076, (o) => o.u32(handle), (i) {});
 
 /// How much of the requested range has arrived.
-Future<void> downloadReading({required int handle, required int number, required int got}) => _turn(2894, (o) {
+Future<void> downloadReading({required int handle, required int number, required int got}) => _turn(3077, (o) {
       o.u32(handle);
       o.i64(number);
       o.i64(got);
     }, (i) {});
 
 /// The host has opened a lot or reports why it couldn't.
-Future<void> downloadCame({required int handle, required int number, required int status, int? pause}) => _turn(2895, (o) {
+Future<void> downloadCame({required int handle, required int number, required int status, int? pause}) => _turn(3078, (o) {
       o.u32(handle);
       o.i64(number);
       o.i64(status);
@@ -38403,70 +40432,70 @@ Future<void> downloadCame({required int handle, required int number, required in
     }, (i) {});
 
 /// Finish one ordered write.
-Future<void> downloadWritten({required int handle, required int number, required bool done}) => _turn(2896, (o) {
+Future<void> downloadWritten({required int handle, required int number, required bool done}) => _turn(3079, (o) {
       o.u32(handle);
       o.i64(number);
       o.flag(done);
     }, (i) {});
 
 /// Check the contents before publishing.
-Future<void> downloadHashed(int handle, String? sha) => _turn(2897, (o) {
+Future<void> downloadHashed(int handle, String? sha) => _turn(3080, (o) {
       o.u32(handle);
       o.maybe(sha, (v) => o.text(v));
     }, (i) {});
 
 /// The checked file has its final name.
-Future<void> downloadPlaced(int handle, bool done) => _turn(2898, (o) {
+Future<void> downloadPlaced(int handle, bool done) => _turn(3081, (o) {
       o.u32(handle);
       o.flag(done);
     }, (i) {});
 
 /// Devices use one signer for all shared spaces. A personal drive
 /// signs separately and therefore has its own allowance.
-Future<int> folderPause({String? drive, required bool deleting, required int now}) => _turn(2916, (o) {
+Future<int> folderPause({String? drive, required bool deleting, required int now}) => _turn(3099, (o) {
       o.maybe(drive, (v) => o.text(v));
       o.flag(deleting);
       o.i64(now);
     }, (i) => i.i64());
 
-Future<FolderJob> folderBegin(int handle, FolderInput input) => _turn(2917, (o) {
+Future<FolderJob> folderBegin(int handle, FolderInput input) => _turn(3100, (o) {
       o.u32(handle);
       _putFolderInput(o, input);
     }, (i) => _readFolderJob(i));
 
-Future<FolderJob?> folderNext(int handle, FolderResult answer) => _turn(2918, (o) {
+Future<FolderJob?> folderNext(int handle, FolderResult answer) => _turn(3101, (o) {
       o.u32(handle);
       _putFolderResult(o, answer);
     }, (i) => i.maybe(() => _readFolderJob(i)));
 
 /// A failed journal is replaced by the complete state, before continuing.
-Future<RecordWrite?> folderWhole(int handle) => _turn(2919, (o) => o.u32(handle), (i) => i.maybe(() => _readRecordWrite(i)));
+Future<RecordWrite?> folderWhole(int handle) => _turn(3102, (o) => o.u32(handle), (i) => i.maybe(() => _readRecordWrite(i)));
 
-Future<void> folderEnd(int handle) => _turn(2920, (o) => o.u32(handle), (i) {});
+Future<void> folderEnd(int handle) => _turn(3103, (o) => o.u32(handle), (i) {});
 
 /// Begins from the folders of this device and the choices it kept.
-Future<void> packsBegin(PackStart start) => _turn(2939, (o) => _putPackStart(o, start), (i) {});
+Future<void> packsBegin(PackStart start) => _turn(3122, (o) => _putPackStart(o, start), (i) {});
 
 /// Checks a reviewed copy and returns the files to put in place, or the first reason to refuse.
-Future<PackWrite> packWant(PackWanted wanted, List<String> team) => _turn(2940, (o) {
+Future<PackWrite> packWant(PackWanted wanted, List<String> team) => _turn(3123, (o) {
       _putPackWanted(o, wanted);
       o.list(team, (v) => o.text(v));
     }, (i) => _readPackWrite(i));
 
 /// Whether every file was written. None when the pack is running.
-Future<String?> packWritten(bool written) => _turn(2941, (o) => o.flag(written), (i) => i.maybe(() => i.text()));
+Future<String?> packWritten(bool written) => _turn(3124, (o) => o.flag(written), (i) => i.maybe(() => i.text()));
 
 /// Removes one installed copy and clears its switches.
-Future<bool> packRemove(String id, bool forget) => _turn(2942, (o) {
+Future<bool> packRemove(String id, bool forget) => _turn(3125, (o) {
       o.text(id);
       o.flag(forget);
     }, (i) => i.flag());
 
 /// Developer mode was switched on or off.
-Future<void> packDevelop(bool on) => _turn(2943, (o) => o.flag(on), (i) {});
+Future<void> packDevelop(bool on) => _turn(3126, (o) => o.flag(on), (i) {});
 
 /// A new development copy and the permission lines shown here.
-Future<String?> packLoad({required Uint8List package, required String source, required bool on, List<String>? shown}) => _turn(2944, (o) {
+Future<String?> packLoad({required Uint8List package, required String source, required bool on, List<String>? shown}) => _turn(3127, (o) {
       o.bytes(package);
       o.text(source);
       o.flag(on);
@@ -38474,65 +40503,65 @@ Future<String?> packLoad({required Uint8List package, required String source, re
     }, (i) => i.maybe(() => i.text()));
 
 /// The person has agreed to this exact copy.
-Future<String?> packAgree(String id, String sha256) => _turn(2945, (o) {
+Future<String?> packAgree(String id, String sha256) => _turn(3128, (o) {
       o.text(id);
       o.text(sha256);
     }, (i) => i.maybe(() => i.text()));
 
 /// Removes a development copy, including its old switches.
-Future<bool> packDrop(String id) => _turn(2946, (o) => o.text(id), (i) => i.flag());
+Future<bool> packDrop(String id) => _turn(3129, (o) => o.text(id), (i) => i.flag());
 
 /// Pauses a slow pack, or lets it run again.
-Future<void> packPause(String id, bool paused) => _turn(2947, (o) {
+Future<void> packPause(String id, bool paused) => _turn(3130, (o) {
       o.text(id);
       o.flag(paused);
     }, (i) {});
 
 /// Takes the signed withdrawals and retirements. How many packs stopped running.
-Future<int> packsWithdraw(String list, List<String> team) => _turn(2948, (o) {
+Future<int> packsWithdraw(String list, List<String> team) => _turn(3131, (o) {
       o.text(list);
       o.list(team, (v) => o.text(v));
     }, (i) => i.u32());
 
 /// The plugin registry, with only new withdrawals after the first view.
-Stream<PacksShown> packsShown() => _watch(2949, (o) {}, (i) => _readPacksShown(i));
+Stream<PacksShown> packsShown() => _watch(3132, (o) {}, (i) => _readPacksShown(i));
 
 /// After startup, and again every six hours, ask the host to fetch the marketplace.
-Future<void> marketFollow(bool enabled) => _turn(2978, (o) => o.flag(enabled), (i) {});
+Future<void> marketFollow(bool enabled) => _turn(3161, (o) => o.flag(enabled), (i) {});
 
 /// Checks approvals, skipping only signatures this device has checked itself.
-Future<MarketPlan> marketLook({required String catalog, required List<String> verified, required List<String> team}) => _turn(2979, (o) {
+Future<MarketPlan> marketLook({required String catalog, required List<String> verified, required List<String> team}) => _turn(3162, (o) {
       o.text(catalog);
       o.list(verified, (v) => o.text(v));
       o.list(team, (v) => o.text(v));
     }, (i) => _readMarketPlan(i));
 
 /// Whether this package belongs on the shelf and in the cache.
-Future<bool> marketTake(String sha256, Uint8List? package) => _turn(2980, (o) {
+Future<bool> marketTake(String sha256, Uint8List? package) => _turn(3163, (o) {
       o.text(sha256);
       o.maybe(package, (v) => o.bytes(v));
     }, (i) => i.flag());
 
 /// Only listings whose package was checked. The app draws them from the same bytes.
-Future<List<MarketListing>> marketListings(String app) => _turn(2981, (o) => o.text(app), (i) => i.list(() => _readMarketListing(i)));
+Future<List<MarketListing>> marketListings(String app) => _turn(3164, (o) => o.text(app), (i) => i.list(() => _readMarketListing(i)));
 
-Future<Uint8List?> marketCached(String key, bool shot) => _turn(3005, (o) {
+Future<Uint8List?> marketCached(String key, bool shot) => _turn(3188, (o) {
       o.text(key);
       o.flag(shot);
     }, (i) => i.maybe(() => i.bytes()));
 
-Future<bool> marketHold({required String key, required bool shot, required Uint8List bytes}) => _turn(3006, (o) {
+Future<bool> marketHold({required String key, required bool shot, required Uint8List bytes}) => _turn(3189, (o) {
       o.text(key);
       o.flag(shot);
       o.bytes(bytes);
     }, (i) => i.flag());
 
-Future<int> marketFinished() => _turn(3007, (o) {}, (i) => i.u32());
+Future<int> marketFinished() => _turn(3190, (o) {}, (i) => i.u32());
 
-Future<String?> marketNext() => _turn(3008, (o) {}, (i) => i.maybe(() => i.text()));
+Future<String?> marketNext() => _turn(3191, (o) {}, (i) => i.maybe(() => i.text()));
 
 /// Start a new account and take over previously received answers.
-Future<void> recapOpen({required int session, required String owner, required bool desktop, required RecapConfig config, required String inbox}) => _turn(3054, (o) {
+Future<void> recapOpen({required int session, required String owner, required bool desktop, required RecapConfig config, required String inbox}) => _turn(3237, (o) {
       o.u32(session);
       o.text(owner);
       o.flag(desktop);
@@ -38540,52 +40569,52 @@ Future<void> recapOpen({required int session, required String owner, required bo
       o.text(inbox);
     }, (i) {});
 
-Future<void> recapClose(int session) => _turn(3055, (o) => o.u32(session), (i) {});
+Future<void> recapClose(int session) => _turn(3238, (o) => o.u32(session), (i) {});
 
-Future<void> recapChoose(int session, RecapConfig config) => _turn(3056, (o) {
+Future<void> recapChoose(int session, RecapConfig config) => _turn(3239, (o) {
       o.u32(session);
       _putRecapConfig(o, config);
     }, (i) {});
 
 /// A request stays live until its caller leaves or an answer arrives.
-Future<RecapAdmission?> recapWant(RecapTask request) => _turn(3057, (o) => _putRecapTask(o, request), (i) => i.maybe(() => _readRecapAdmission(i)));
+Future<RecapAdmission?> recapWant(RecapTask request) => _turn(3240, (o) => _putRecapTask(o, request), (i) => i.maybe(() => _readRecapAdmission(i)));
 
-Future<void> recapCancel(int session, int id) => _turn(3058, (o) {
+Future<void> recapCancel(int session, int id) => _turn(3241, (o) {
       o.u32(session);
       o.u32(id);
     }, (i) {});
 
-Future<void> recapAnswer({required int session, required int ticket, String? answer, int? delay}) => _turn(3059, (o) {
+Future<void> recapAnswer({required int session, required int ticket, String? answer, int? delay}) => _turn(3242, (o) {
       o.u32(session);
       o.i64(ticket);
       o.maybe(answer, (v) => o.text(v));
       o.maybe(delay, (v) => o.i64(v));
     }, (i) {});
 
-Future<void> recapSave({required int session, required String kind, required String name, required String answer}) => _turn(3060, (o) {
+Future<void> recapSave({required int session, required String kind, required String name, required String answer}) => _turn(3243, (o) {
       o.u32(session);
       o.text(kind);
       o.text(name);
       o.text(answer);
     }, (i) {});
 
-Future<void> recapHeard({required int session, required String from, String? body}) => _turn(3061, (o) {
+Future<void> recapHeard({required int session, required String from, String? body}) => _turn(3244, (o) {
       o.u32(session);
       o.text(from);
       o.maybe(body, (v) => o.text(v));
     }, (i) {});
 
-Future<void> recapFlush(int session) => _turn(3062, (o) => o.u32(session), (i) {});
+Future<void> recapFlush(int session) => _turn(3245, (o) => o.u32(session), (i) {});
 
 /// Answers on this device for the current account.
-Stream<RecapRows> recapRows() => _watch(3063, (o) {}, (i) => _readRecapRows(i));
+Stream<RecapRows> recapRows() => _watch(3246, (o) {}, (i) => _readRecapRows(i));
 
-Future<void> cloneBegin(int run, CloneRequest choice) => _turn(3179, (o) {
+Future<void> cloneBegin(int run, CloneRequest choice) => _turn(3362, (o) {
       o.u32(run);
       _putCloneRequest(o, choice);
     }, (i) {});
 
-Future<void> cloneResult({required int run, required int number, String? value, String? error, required int at}) => _turn(3180, (o) {
+Future<void> cloneResult({required int run, required int number, String? value, String? error, required int at}) => _turn(3363, (o) {
       o.u32(run);
       o.u32(number);
       o.maybe(value, (v) => o.text(v));
@@ -38593,28 +40622,28 @@ Future<void> cloneResult({required int run, required int number, String? value, 
       o.i64(at);
     }, (i) {});
 
-Future<void> cloneWait({required int run, required String channel, double? seconds}) => _turn(3181, (o) {
+Future<void> cloneWait({required int run, required String channel, double? seconds}) => _turn(3364, (o) {
       o.u32(run);
       o.text(channel);
       o.maybe(seconds, (v) => o.f64(v));
     }, (i) {});
 
-Future<void> cloneCancel(int run) => _turn(3182, (o) => o.u32(run), (i) {});
+Future<void> cloneCancel(int run) => _turn(3365, (o) => o.u32(run), (i) {});
 
-Future<void> cloneForget(int run) => _turn(3183, (o) => o.u32(run), (i) {});
+Future<void> cloneForget(int run) => _turn(3366, (o) => o.u32(run), (i) {});
 
-Stream<CloneProgress?> cloneProgress(int run) => _watch(3184, (o) => o.u32(run), (i) => i.maybe(() => _readCloneProgress(i)));
+Stream<CloneProgress?> cloneProgress(int run) => _watch(3367, (o) => o.u32(run), (i) => i.maybe(() => _readCloneProgress(i)));
 
 /// A dropped connection or short response may be tried again twice. All readers
 /// waiting on the same request share one budget. A seek can discard its budget.
-Future<int?> streamRetry({required int handle, required int number, required int status}) => _turn(3299, (o) {
+Future<int?> streamRetry({required int handle, required int number, required int status}) => _turn(3482, (o) {
       o.u32(handle);
       o.i64(number);
       o.i64(status);
     }, (i) => i.maybe(() => i.u32()));
 
 /// The host reads the index and the length of its data file under the same file lock.
-Future<StreamOpened?> streamBegin({required int handle, required int size, required int chunk, required int lot, required int ahead, required Uint8List index, required int data}) => _turn(3300, (o) {
+Future<StreamOpened?> streamBegin({required int handle, required int size, required int chunk, required int lot, required int ahead, required Uint8List index, required int data}) => _turn(3483, (o) {
       o.u32(handle);
       o.i64(size);
       o.i64(chunk);
@@ -38625,42 +40654,48 @@ Future<StreamOpened?> streamBegin({required int handle, required int size, requi
     }, (i) => i.maybe(() => _readStreamOpened(i)));
 
 /// An existing request gains a foreground reader before a seek can cancel it.
-Future<StreamRequest?> streamNeed({required int handle, required int first, required int through}) => _turn(3301, (o) {
+Future<StreamRequest?> streamNeed({required int handle, required int first, required int through}) => _turn(3484, (o) {
       o.u32(handle);
       o.i64(first);
       o.i64(through);
     }, (i) => i.maybe(() => _readStreamRequest(i)));
 
 /// The first read after a seek speculates less than sustained playback.
-Future<List<StreamFetch>> streamAhead({required int handle, required int from, int? probe}) => _turn(3302, (o) {
+Future<List<StreamFetch>> streamAhead({required int handle, required int from, int? probe}) => _turn(3485, (o) {
       o.u32(handle);
       o.i64(from);
       o.maybe(probe, (v) => o.i64(v));
     }, (i) => i.list(() => _readStreamFetch(i)));
 
-Future<List<int>> streamSeek({required int handle, required int target, required bool saving}) => _turn(3303, (o) {
+Future<List<int>> streamSeek({required int handle, required int target, required bool saving}) => _turn(3486, (o) {
       o.u32(handle);
       o.i64(target);
       o.flag(saving);
     }, (i) => i.i64s());
 
 /// The host serializes writes, writes the data before the index, then acknowledges both.
-Future<StreamWrite?> streamWrite(int handle, int number) => _turn(3304, (o) {
+Future<StreamWrite?> streamWrite(int handle, int number) => _turn(3487, (o) {
       o.u32(handle);
       o.i64(number);
     }, (i) => i.maybe(() => _readStreamWrite(i)));
 
-Future<StreamProgress?> streamStored(int handle, int slot) => _turn(3305, (o) {
+Future<StreamProgress?> streamStored(int handle, int slot) => _turn(3488, (o) {
       o.u32(handle);
       o.i32(slot);
     }, (i) => i.maybe(() => _readStreamProgress(i)));
 
-Future<void> streamFinished(int handle, int number) => _turn(3306, (o) {
+Future<void> streamFinished(int handle, int number) => _turn(3489, (o) {
       o.u32(handle);
       o.i64(number);
     }, (i) {});
 
-Future<void> streamEnd(int handle) => _turn(3307, (o) => o.u32(handle), (i) {});
+Future<void> streamEnd(int handle) => _turn(3490, (o) => o.u32(handle), (i) {});
+
+/// A v1 command or a socket, timer or file result. Replies, changes and work for this adapter only.
+Future<List<String>> officeTurn(int seat, String input) => _turn(3588, (o) {
+      o.u32(seat);
+      o.text(input);
+    }, (i) => i.list(() => i.text()));
 }
 
 /// What a core that is running asks of whoever runs it. What throws an [Exception] could not be done.
@@ -39053,6 +41088,9 @@ void nameNotice(NameChange change);
 /// What the person did came out so. `number` is the one it was begun with.
 void friendDid(int number, Did did);
 
+/// One more friend was told of a move. Without an id, these are the final counts for the attempt.
+void friendMoveProgress({required int number, String? id, required int told, required int of});
+
 /// Everyone encryption is on or meant to be on with, and the list of friends by username.
 Future<FriendRecords> friendRecords();
 
@@ -39149,6 +41187,11 @@ void packFetch(String id, String? version);
 
 /// How the networks stand here.
 Future<NetworksHere> networksHere();
+
+/// Whether this relay announces changes to the account's linked chats.
+Future<bool> linkAnnouncements();
+
+void readChatLinks();
 
 /// Tells the phone this computer follows of the sign-ins here, by the network, and gives those there.
 Future<String?> phoneAsk(String held);
@@ -39589,158 +41632,164 @@ Future<void> _ask(Host host, int question, In i, Out o) async {
     case 149:
       host.friendDid(i.u32(), _readDid(i));
     case 150:
-      _putFriendRecords(o, (await host.friendRecords()));
+      host.friendMoveProgress(number: i.u32(), id: i.maybe(() => i.text()), told: i.u32(), of: i.u32());
     case 151:
-      host.friendSet(i.text(), Stands.values[i.u8()]);
+      _putFriendRecords(o, (await host.friendRecords()));
     case 152:
-      o.flag((await host.friendOfferKeys(i.text())));
+      host.friendSet(i.text(), Stands.values[i.u8()]);
     case 153:
-      o.flag((await host.relayAnswers()));
+      o.flag((await host.friendOfferKeys(i.text())));
     case 154:
-      host.friendWake(i.text(), i.text());
+      o.flag((await host.relayAnswers()));
     case 155:
-      o.maybe((await host.deviceVouch(i.text(), i.text())), (v) => o.text(v));
+      host.friendWake(i.text(), i.text());
     case 156:
-      o.maybe((await host.devicesListed()), (v) => o.list(v, (v) => o.text(v)));
+      o.maybe((await host.deviceVouch(i.text(), i.text())), (v) => o.text(v));
     case 157:
-      host.historySent(i.text());
+      o.maybe((await host.devicesListed()), (v) => o.list(v, (v) => o.text(v)));
     case 158:
-      o.list((await host.spacesReadMarks()), (v) => _putSpaceRead(o, v));
+      host.historySent(i.text());
     case 159:
-      o.flag((await host.spaceRead(i.text(), i.i64())));
+      o.list((await host.spacesReadMarks()), (v) => _putSpaceRead(o, v));
     case 160:
-      o.i64((await host.phoneTextOut(address: i.text(), words: i.text(), at: i.i64(), id: i.text())));
+      o.flag((await host.spaceRead(i.text(), i.i64())));
     case 161:
-      host.phoneTextState(i.i64(), ChatState.values[i.u8()]);
+      o.i64((await host.phoneTextOut(address: i.text(), words: i.text(), at: i.i64(), id: i.text())));
     case 162:
-      host.phoneTextDrop(i.i64());
+      host.phoneTextState(i.i64(), ChatState.values[i.u8()]);
     case 163:
-      o.flag((await host.phoneTextIn(address: i.text(), words: i.text(), at: i.i64(), id: i.text(), tune: i.maybe(() => i.text()))));
+      host.phoneTextDrop(i.i64());
     case 164:
-      host.friendNotice(thread: i.i64(), words: i.text(), tune: i.maybe(() => i.text()));
+      o.flag((await host.phoneTextIn(address: i.text(), words: i.text(), at: i.i64(), id: i.text(), tune: i.maybe(() => i.text()))));
     case 165:
-      host.friendNoticeGone(i.i64());
+      host.friendNotice(thread: i.i64(), words: i.text(), tune: i.maybe(() => i.text()));
     case 166:
-      host.friendSound();
+      host.friendNoticeGone(i.i64());
     case 167:
-      host.friendTyping(address: i.text(), id: i.text(), on: i.flag(), here: i.maybe(() => i.flag()), at: i.i64());
+      host.friendSound();
     case 168:
-      host.friendsDid(ticket: i.u32(), went: i.flag(), said: i.maybe(() => i.text()));
+      host.friendTyping(address: i.text(), id: i.text(), on: i.flag(), here: i.maybe(() => i.flag()), at: i.i64());
     case 169:
-      _putAccountHere(o, (await host.accountHere()));
+      host.friendsDid(ticket: i.u32(), went: i.flag(), said: i.maybe(() => i.text()));
     case 170:
-      _putRelayWords(o, (await host.relayAsk(i.text(), i.i64())));
+      _putAccountHere(o, (await host.accountHere()));
     case 171:
-      host.listsKey(own: i.text(), before: i.text(), good: i.flag(), taken: i.flag());
+      _putRelayWords(o, (await host.relayAsk(i.text(), i.i64())));
     case 172:
-      host.keptLost(i.flag());
+      host.listsKey(own: i.text(), before: i.text(), good: i.flag(), taken: i.flag());
     case 173:
-      _putRecordHere(o, (await host.recordHere(i.u8(), i.flag())));
+      host.keptLost(i.flag());
     case 174:
-      _putRecordHere(o, (await host.recordPut(slot: i.u8(), carried: i.flag(), look: i.u32(), parts: i.list(() => _readRecordLines(i)))));
+      _putRecordHere(o, (await host.recordHere(i.u8(), i.flag())));
     case 175:
-      o.flag((await host.listsRecover(i.text())));
+      _putRecordHere(o, (await host.recordPut(slot: i.u8(), carried: i.flag(), look: i.u32(), parts: i.list(() => _readRecordLines(i)))));
     case 176:
-      _putOwnWordsAt(o, (await host.ownWordsAt()));
+      o.flag((await host.listsRecover(i.text())));
     case 177:
-      host.accountSaid(work: i.u32(), said: i.maybe(() => i.text()), not: i.maybe(() => KeptNot.values[i.u8()]));
+      _putOwnWordsAt(o, (await host.ownWordsAt()));
     case 178:
-      _putSwitchesHere(o, (await host.switchesHere()));
+      host.accountSaid(work: i.u32(), said: i.maybe(() => i.text()), not: i.maybe(() => KeptNot.values[i.u8()]));
     case 179:
-      host.pluginTurn(i.text(), i.flag());
+      _putSwitchesHere(o, (await host.switchesHere()));
     case 180:
-      host.packFetch(i.text(), i.maybe(() => i.text()));
+      host.pluginTurn(i.text(), i.flag());
     case 181:
-      _putNetworksHere(o, (await host.networksHere()));
+      host.packFetch(i.text(), i.maybe(() => i.text()));
     case 182:
-      o.maybe((await host.phoneAsk(i.text())), (v) => o.text(v));
+      _putNetworksHere(o, (await host.networksHere()));
     case 183:
-      host.networkStart(i.text());
+      o.flag((await host.linkAnnouncements()));
     case 184:
-      host.passcodeAsk(i.text());
+      host.readChatLinks();
     case 185:
-      host.networkSignIn(i.text(), i.text());
+      o.maybe((await host.phoneAsk(i.text())), (v) => o.text(v));
     case 186:
-      host.linkedSay(LinkedService.values[i.u8()], i.text());
+      host.networkStart(i.text());
     case 187:
-      host.linkedSaid(network: LinkedService.values[i.u8()], ev: i.text(), line: i.text());
+      host.passcodeAsk(i.text());
     case 188:
-      host.linkedUp(LinkedService.values[i.u8()], i.flag());
+      host.networkSignIn(i.text(), i.text());
     case 189:
-      host.linkedPinged(network: LinkedService.values[i.u8()], number: i.u32(), answer: i.maybe(() => _readLinkedAnswer(i)));
+      host.linkedSay(LinkedService.values[i.u8()], i.text());
     case 190:
-      host.linkedBlocks(network: LinkedService.values[i.u8()], who: i.text(), name: i.text(), on: i.flag());
+      host.linkedSaid(network: LinkedService.values[i.u8()], ev: i.text(), line: i.text());
     case 191:
-      host.linkedAnswered(network: LinkedService.values[i.u8()], number: i.i64(), said: i.maybe(() => i.text()), words: i.text());
+      host.linkedUp(LinkedService.values[i.u8()], i.flag());
     case 192:
-      host.linkedDid(LinkedService.values[i.u8()], _readLinkedEnd(i));
+      host.linkedPinged(network: LinkedService.values[i.u8()], number: i.u32(), answer: i.maybe(() => _readLinkedAnswer(i)));
     case 193:
-      o.list((await host.groupsKept()), (v) => _putGroupRecord(o, v));
+      host.linkedBlocks(network: LinkedService.values[i.u8()], who: i.text(), name: i.text(), on: i.flag());
     case 194:
-      _putGroupRecord(o, (await host.groupDraft(id: i.text(), name: i.text(), addresses: i.list(() => i.text()))));
+      host.linkedAnswered(network: LinkedService.values[i.u8()], number: i.i64(), said: i.maybe(() => i.text()), words: i.text());
     case 195:
-      _putGroupMember(o, (await host.groupMember(i.text())));
+      host.linkedDid(LinkedService.values[i.u8()], _readLinkedEnd(i));
     case 196:
-      _putGroupRecord(o, (await host.groupSave(_readGroupRecord(i))));
+      o.list((await host.groupsKept()), (v) => _putGroupRecord(o, v));
     case 197:
-      o.i64((await host.groupTextOut(group: i.text(), words: i.text(), id: i.text())));
+      _putGroupRecord(o, (await host.groupDraft(id: i.text(), name: i.text(), addresses: i.list(() => i.text()))));
     case 198:
-      host.groupTextState(i.i64(), ChatState.values[i.u8()]);
+      _putGroupMember(o, (await host.groupMember(i.text())));
     case 199:
-      host.groupTextIn(group: i.text(), from: i.text(), words: i.text(), at: i.i64());
+      _putGroupRecord(o, (await host.groupSave(_readGroupRecord(i))));
     case 200:
-      host.groupNote(i.text(), i.text());
+      o.i64((await host.groupTextOut(group: i.text(), words: i.text(), id: i.text())));
     case 201:
-      host.groupTyping(group: i.text(), id: i.text(), on: i.flag(), at: i.i64());
+      host.groupTextState(i.i64(), ChatState.values[i.u8()]);
     case 202:
-      _putWebSaid(o, (await host.chainAsk(server: i.text(), straight: i.flag(), body: i.text())));
+      host.groupTextIn(group: i.text(), from: i.text(), words: i.text(), at: i.i64());
     case 203:
-      _putMoneyRelay(o, (await host.moneyRelay()));
+      host.groupNote(i.text(), i.text());
     case 204:
-      o.text((await host.moneyDirectory(i.text(), i.text())));
+      host.groupTyping(group: i.text(), id: i.text(), on: i.flag(), at: i.i64());
     case 205:
-      host.moneySay(i.text());
+      _putWebSaid(o, (await host.chainAsk(server: i.text(), straight: i.flag(), body: i.text())));
     case 206:
-      _putWebSaid(o, (await host.webAsk(url: i.text(), headers: i.list(() => _readWebHeader(i)), body: i.maybe(() => i.text()))));
+      _putMoneyRelay(o, (await host.moneyRelay()));
     case 207:
-      o.bytes((await host.walletSign(i.text(), i.bytes())));
+      o.text((await host.moneyDirectory(i.text(), i.text())));
     case 208:
-      host.walletAgree(i.u32(), _readPaymentAsked(i));
+      host.moneySay(i.text());
     case 209:
-      host.moneyDid(number: i.u32(), no: i.maybe(() => MoneyNo.values[i.u8()]), said: i.text());
+      _putWebSaid(o, (await host.webAsk(url: i.text(), headers: i.list(() => _readWebHeader(i)), body: i.maybe(() => i.text()))));
     case 210:
-      host.walletDial(i.u32(), i.text());
+      o.bytes((await host.walletSign(i.text(), i.bytes())));
     case 211:
-      host.walletSay(i.u32(), i.text());
+      host.walletAgree(i.u32(), _readPaymentAsked(i));
     case 212:
-      host.walletHangUp(i.u32());
+      host.moneyDid(number: i.u32(), no: i.maybe(() => MoneyNo.values[i.u8()]), said: i.text());
     case 213:
-      o.flag((await host.walletWrite(i.text(), i.text())));
+      host.walletDial(i.u32(), i.text());
     case 214:
-      host.stardustDue();
+      host.walletSay(i.u32(), i.text());
     case 215:
-      host.stardustLinked(number: i.u32(), ready: i.i64(), moved: i.i64());
+      host.walletHangUp(i.u32());
     case 216:
-      host.passConfirmed(i.u32(), i.flag());
+      o.flag((await host.walletWrite(i.text(), i.text())));
     case 217:
-      host.passReceipt(i.u32(), i.maybe(() => i.text()));
+      host.stardustDue();
     case 218:
-      host.postPaid(i.u32(), i.flag());
+      host.stardustLinked(number: i.u32(), ready: i.i64(), moved: i.i64());
     case 219:
-      host.nameCompared(number: i.u32(), stands: NameStands.values[i.u8()], holder: i.maybe(() => _readNameHolder(i)));
+      host.passConfirmed(i.u32(), i.flag());
     case 220:
-      host.nameHoldingSaid(number: i.u32(), name: i.maybe(() => i.text()), nonce: i.i64());
+      host.passReceipt(i.u32(), i.maybe(() => i.text()));
     case 221:
-      host.nameProved(number: i.u32(), holder: i.maybe(() => _readNameHolder(i)), claim: i.maybe(() => i.text()));
+      host.postPaid(i.u32(), i.flag());
     case 222:
-      host.plannedDue(_readScheduledMessage(i));
+      host.nameCompared(number: i.u32(), stands: NameStands.values[i.u8()], holder: i.maybe(() => _readNameHolder(i)));
     case 223:
-      host.snoozeOver(chat: i.text(), id: i.maybe(() => i.text()), title: i.text(), words: i.text());
+      host.nameHoldingSaid(number: i.u32(), name: i.maybe(() => i.text()), nonce: i.i64());
     case 224:
-      o.flag((await host.searchFill(anew: i.flag(), deep: i.flag(), scope: i.maybe(() => i.text()), files: i.flag())));
+      host.nameProved(number: i.u32(), holder: i.maybe(() => _readNameHolder(i)), claim: i.maybe(() => i.text()));
     case 225:
-      o.list((await host.searchThread(i.text(), i.flag())), (v) => _putSearchMessage(o, v));
+      host.plannedDue(_readScheduledMessage(i));
     case 226:
+      host.snoozeOver(chat: i.text(), id: i.maybe(() => i.text()), title: i.text(), words: i.text());
+    case 227:
+      o.flag((await host.searchFill(anew: i.flag(), deep: i.flag(), scope: i.maybe(() => i.text()), files: i.flag())));
+    case 228:
+      o.list((await host.searchThread(i.text(), i.flag())), (v) => _putSearchMessage(o, v));
+    case 229:
       host.searchDue(i.u32());
   }
 }

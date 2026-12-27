@@ -24,6 +24,28 @@ use crate::time::DAY;
 use std::collections::{BTreeMap, HashSet, VecDeque};
 
 calls! {
+    now {
+        /// The member the native phone names in a draft or in reply to Add.
+        pub fn phone_group_member(text: &str, me: Option<&str>) -> Option<GroupMember> {
+            draft_member(&Json::read(text)?, me, &[])
+        }
+        /// The phone returns the group id with the draft. Preserve its spelling of
+        /// the name and its complete member list. The network reader has its own limits.
+        pub fn phone_group_draft(text: &str, me: Option<&str>) -> Option<GroupRecord> {
+            let j = Json::read(text)?;
+            let admins = j.get("admins")?.list()?.iter().filter_map(Json::str).collect::<Vec<_>>();
+            let members = j.get("members")?.list()?.iter().map(|m| draft_member(m, me, &admins)).collect::<Option<_>>()?;
+            Some(GroupRecord { id: j.get_text("id")?, name: j.get_text("name")?, v: j.get("v")?.whole()?, gone: false, members })
+        }
+        pub fn phone_group_save(group: GroupRecord) -> String {
+            let mut saved = json!({"id": group.id.as_str()}).into_map();
+            saved.0.extend(state(&group).into_map().0);
+            if group.gone {
+                saved.set("gone", true);
+            }
+            Json::Map(saved).to_string()
+        }
+    }
     turn {
         /// Begins with the groups the phone keeps, and what members are still owed. Before friends are begun nobody is one.
         pub fn groups_begin(core: &mut Core) {
@@ -201,6 +223,18 @@ fn state(group: &GroupRecord) -> Json {
     let member = |it: &GroupMember| json!({"i": it.id.as_str(), "k": it.key.as_str(), "a": it.address.as_str()});
     let admins: Vec<_> = group.members.iter().filter(|it| it.admin).map(|it| it.id.clone()).collect();
     json!({"name": group.name.as_str(), "v": group.v, "members": group.members.iter().map(member).collect::<Vec<_>>(), "admins": admins})
+}
+
+fn draft_member(j: &Json, me: Option<&str>, admins: &[&str]) -> Option<GroupMember> {
+    let id = j.get_text("i")?;
+    Some(GroupMember {
+        me: Some(id.as_str()) == me,
+        admin: admins.contains(&id.as_str()),
+        id,
+        key: j.get_text("k")?,
+        address: j.maybe_str("a")?.unwrap_or_default().into(),
+        name: String::new(),
+    })
 }
 
 fn read_state(it: &Json, id: &str, me: &str) -> Option<GroupRecord> {

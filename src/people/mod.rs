@@ -4,6 +4,7 @@
 //! The list is kept by whoever runs the core, because a phone reads it while the app is closed: [`friend_list`] gives it
 //! line by line, only who changed. What is heard of someone counts only as far as a seal or a signature goes.
 pub mod choices;
+pub mod desktop;
 mod devices;
 pub mod friend;
 pub mod homes;
@@ -45,6 +46,8 @@ const ARRIVE: &str = "people: at another relay";
 pub struct People {
     /// Whether what was kept has been read. Until then nothing is known, and nothing is kept over it.
     pub ready: bool,
+    /// A paired desktop owes a fresh request for the phone's list this turn.
+    desktop_due: bool,
     /// Whether they are nobody's: it is not known yet whose, or the account left this device. There are no introductions
     /// then, and no names are asked about.
     nobodys: bool,
@@ -80,6 +83,7 @@ impl People {
 }
 impl Engine for People {
     fn settle(&mut self) {
+        self.desktop_due = false;
         self.told();
     }
 }
@@ -116,6 +120,8 @@ wire! {
     /// Who changed in the list of friends. All of them are said once, `whole`, and then only those.
     pub struct FriendList {
         pub whole: bool,
+        /// A changed list that needs to reach the phone's key store.
+        pub save: bool,
         pub friends: Vec<FriendRow>,
         /// Who is to be taken out of it before those are put in.
         pub gone: Vec<String>,
@@ -307,6 +313,10 @@ calls! {
         pub fn friend_tell_move(core: &mut Core, number: u32, id: &str, statement: &str) {
             requests::tell_move(core, number, id, statement);
         }
+        /// Announces the move to everyone eligible when this request starts. Already delivered ids survive retries.
+        pub fn friend_tell_moves(core: &mut Core, number: u32, statement: &str, done: Vec<String>) {
+            requests::tell_moves(core, number, statement, done);
+        }
         /// Tells every friend what this person plays or listens to, as a JSON object; nothing, where it is empty.
         pub fn friends_tell_playing(core: &mut Core, playing: &str) {
             profile::say_playing(core, playing);
@@ -366,7 +376,9 @@ calls! {
         pub fn friend_list(core: &Core, first: bool) -> Option<FriendList> {
             let people = &core.people;
             let friends = Some(people).filter(|it| it.ready)?.rows(first);
-            (first || !friends.is_empty() || !people.left.is_empty()).then(|| FriendList { whole: first, friends, gone: people.left.clone() })
+            (first || !friends.is_empty() || !people.left.is_empty()).then(|| FriendList {
+                whole:first, save:!first && people.changed_for_disk(), friends, gone: people.left.clone(),
+            })
         }
     }
 }

@@ -1177,6 +1177,9 @@ fn a_pass_phrase_said_as_the_link_dials_makes_no_second_dial() {
     phone.told();
     phone.turn(|core| link_pass(core, 1, "another"));
     assert_eq!(phone.told(), [Told::Dial(1, 3, HUB.into())]);
+    // A user replacing a phrase triggers exactly one new attempt, even mid-dial.
+    phone.turn(|core| link_pass_again(core, 1, "changed"));
+    assert_eq!(phone.told().iter().filter(|it| matches!(it, Told::Dial(..))).count(), 1);
 }
 
 #[test]
@@ -1213,7 +1216,7 @@ fn a_link_that_is_let_go_leaves_nobody_waiting() {
 
 #[test]
 fn what_someone_was_reached_by_is_known_from_the_last_run() {
-    let (mut phone, ben) = ann();
+    let (mut phone, ben) = (Phone::new(1, 0x11, &[2, 3]), someone(2).1);
     let used = |who: &str, at| RouteUsed { who: who.into(), sent_by: "lan".into(), sent_at: at, came_by: String::new(), came_at: 0 };
     phone.it.feed(1, feed!(routes_used));
     phone.it.seen.clear();
@@ -1230,6 +1233,13 @@ fn what_someone_was_reached_by_is_known_from_the_last_run() {
     let news = shown::<RoutesUsed>(phone.it.seen.last().unwrap());
     assert!(!news.whole);
     assert_eq!(news.used.iter().map(|it| (&it.who, &*it.sent_by, it.sent_at)).collect::<Vec<_>>(), [(&ben, "hub", NOW)]);
+    let next = someone(3).1;
+    phone.send(2, &next, &words("m2", NOW), |_| {});
+    let after = shown::<RoutesUsed>(phone.it.seen.last().unwrap());
+    assert!(after.whole);
+    assert_eq!(after.used.len(), 200);
+    assert_eq!(after.used.last().unwrap().who, next);
+    assert!(!after.used.iter().any(|it| it.who == all.used[0].who));
     phone.turn(routes_used_forget);
     let none = shown::<RoutesUsed>(phone.it.seen.last().unwrap());
     assert!(none.whole && none.used.is_empty());

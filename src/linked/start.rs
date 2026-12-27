@@ -3,11 +3,22 @@ use super::{LinkedRefusal, LinkedService};
 use crate::{calls, names, wire};
 
 names! {
+    pub enum LinkedLoginIssue { Passcode, Empty, Missing }
     pub enum LinkedAdapter { Telegram, Bluesky, Mastodon, Signal, WhatsApp, Matrix, Teams, GoogleChat, Messenger, Instagram, Discord, Twitter, Slack }
     pub enum LinkedLaunch { Skip, Inspect, Start, KeepOff, KeepOn }
 }
 
 wire! {
+    pub struct LinkedLogin {
+        pub issue: Option<LinkedLoginIssue>,
+        pub missing: Vec<String>,
+        pub code: String,
+        pub keep_open: bool,
+    }
+    pub struct LinkedPageLogin {
+        pub token: Option<String>,
+        pub passcode: Option<String>,
+    }
     pub struct LinkedSignOut {
         pub key: String,
         pub value: String,
@@ -111,6 +122,31 @@ calls! {
                 threads: network.has_threads(), presence: network == Slack, features: words(features),
             })
         }
+        /// A workspace login has one entry per account in browser order. Other services
+        /// use the single session and, where applicable, the code supplied on this device.
+        pub fn linked_page_logins(network: Option<LinkedService>, values: Vec<String>, passcode: Option<String>) -> Vec<LinkedPageLogin> {
+            if network.is_some_and(|n| n.cookies().0.contains(&"token")) {
+                return values.into_iter().map(|token| LinkedPageLogin { token: Some(token), passcode: None }).collect();
+            }
+            vec![LinkedPageLogin { token: None, passcode }]
+        }
+
+        pub fn linked_login(network: Option<LinkedService>, names: Vec<String>, code: &str, ready: bool) -> LinkedLogin {
+            let code = crate::text::units::trim(code);
+            let empty = names.is_empty();
+            let missing = super::cookies::linked_missing(network, names);
+            let issue = if network == Some(LinkedService::Twitter) && !linked_code_valid(code) {
+                Some(LinkedLoginIssue::Passcode)
+            } else if missing.is_empty() {
+                None
+            } else if empty {
+                Some(LinkedLoginIssue::Empty)
+            } else {
+                Some(LinkedLoginIssue::Missing)
+            };
+            LinkedLogin { issue, missing, code: code.into(), keep_open: ready && network.is_some_and(|n| n.has_workspaces()) }
+        }
+
         pub fn linked_code_valid(code: &str) -> bool {
             crate::helpers::accounts::valid_code(code)
         }
@@ -137,6 +173,24 @@ calls! {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn page_logins_keep_the_other_workspaces_and_do_not_forward_the_page_code() {
+        let slack = Some(LinkedService::Slack);
+        assert!(linked_page_logins(slack, vec![], None).is_empty());
+        let chosen = linked_page_logins(slack, vec!["a".into(), "b".into()], Some("1234".into()));
+        assert_eq!(chosen.len(), 2);
+        assert_eq!(chosen[0].token.as_deref(), Some("a"));
+        assert_eq!(chosen[1].token.as_deref(), Some("b"));
+        assert!(chosen.iter().all(|it| it.passcode.is_none()));
+        assert!(linked_login(slack, vec![], "", true).keep_open);
+        let x = Some(LinkedService::Twitter);
+        assert_eq!(linked_login(x, vec![], "12a4", true).issue, Some(LinkedLoginIssue::Passcode));
+        let step = linked_login(x, vec![], " 1234 ", true);
+        assert_eq!(step.issue, Some(LinkedLoginIssue::Empty));
+        assert_eq!(step.code, "1234");
+        assert!(!step.keep_open);
+    }
+
     #[test]
     fn a_start_does_not_overwrite_a_choice_made_while_it_read_the_disk() {
         assert_eq!(linked_adapters()[0], LinkedAdapter::Telegram);

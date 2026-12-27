@@ -16,7 +16,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::mem::take;
 
 /// How long a helper that was just started has to say that it is up.
-const COMING_UP: i64 = 10 * SECOND;
+pub(super) const COMING_UP: i64 = 10 * SECOND;
 /// How long a computer that asked waits for what the account keeps. After that it is told of this phone's own.
 const ANSWER: i64 = 6 * SECOND;
 

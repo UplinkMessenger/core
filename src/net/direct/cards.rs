@@ -164,21 +164,29 @@ impl Device {
 #[derive(Default)]
 struct Told {
     card: String,
+    needs_address: bool,
     at: i64,
     asked: i64,
     asks: i64,
 }
 impl Told {
+    fn due(&self, tag: &str, has_address: bool) -> bool {
+        self.card != tag || self.needs_address && has_address
+    }
+
     fn read(j: &Json) -> Option<Self> {
         Some(Self {
             card: j.get_str("c").filter(|s| s.len() <= 32)?.into(),
+            needs_address: false,
             at: j.get("t")?.int()?,
             asked: j.get("q").and_then(Json::int).unwrap_or(0),
             asks: j.get("n").and_then(Json::int).unwrap_or(0),
         })
     }
     fn write(&self) -> Json {
-        json!({"c":self.card.as_str(),"t":self.at}).and("q", (self.asked > 0).then_some(self.asked)).and("n", (self.asks > 0).then_some(self.asks))
+        // An incomplete announcement is due again if the app restarts.
+        let tag = if self.needs_address { "" } else { self.card.as_str() };
+        json!({"c":tag,"t":self.at}).and("q", (self.asked > 0).then_some(self.asked)).and("n", (self.asks > 0).then_some(self.asks))
     }
 }
 
@@ -432,9 +440,29 @@ pub fn retell(core: &mut Core) {
 fn routes(core: &Core) -> Vec<String> {
     board::free(core).into_iter().filter(|id| id != ID).collect()
 }
+pub(super) fn here(d: &Direct) -> Option<Hint> {
+    if !d.up || !d.computer && d.away {
+        return None;
+    }
+    let hint = d.hint.as_ref()?.allowed(d, true);
+    (hint.helper.is_some() || !hint.addresses.is_empty()).then_some(hint)
+}
+
+fn waiting(core: &Core) -> bool {
+    let d = &core.net.direct;
+    d.computer && !d.failed && (!d.up || core.is_later(FIRST_HINT))
+}
+
 fn say(core: &mut Core, who: &str, what: &str, limited: bool) {
     let now = core.now;
     if !may_link(core, who) || (who != hex(&core.net.board.me()) && hub(core).is_some_and(|h| !h.person(who).is_some_and(|p| p.here))) {
+        return;
+    }
+    // A friend's card or request can arrive before the node answers. Include the reply in tell().
+    if what == "card" && waiting(core) {
+        if let Some(t) = core.net.direct.cards.told.get_mut(who) {
+            t.card.clear();
+        }
         return;
     }
     let only = routes(core);
@@ -445,13 +473,11 @@ fn say(core: &mut Core, who: &str, what: &str, limited: bool) {
     let Some(card) = d.cards.own.as_ref().filter(|c| c.until > now) else { return };
     let tag = card.tag();
     let mut body = json!({"t":what}).into_map();
+    let address = here(d);
+    let needs_address = what == "card" && d.computer && address.is_none();
     if what != "card?" {
         body.set("c", card.write());
-        if (d.computer || !d.away)
-            && d.up
-            && let Some(hint) = &d.hint
-        {
-            let mut hint = hint.allowed(d, true);
+        if let Some(mut hint) = address {
             hint.at = now;
             if let Some(h) = hint.write() {
                 body.set("w", h);
@@ -489,9 +515,14 @@ fn say(core: &mut Core, who: &str, what: &str, limited: bool) {
             t.asks = t.asks.saturating_add(1);
         } else {
             t.at = core.now;
+            t.needs_address = needs_address;
         }
         remember(core);
         ledger::met(core, &id);
+        // The address may have arrived while the relay was accepting a fallback card.
+        if needs_address && here(&core.net.direct).is_some() {
+            tell(core);
+        }
         if !ask && !core.is_later("direct: ask") {
             core.later("direct: ask", 31 * SECOND, tell);
         }
@@ -499,9 +530,13 @@ fn say(core: &mut Core, who: &str, what: &str, limited: bool) {
 }
 
 pub fn tell(core: &mut Core) {
-    if !core.net.direct.on() || core.net.direct.cards.own.is_none() || routes(core).is_empty() {
+    let d = &core.net.direct;
+    let Some(card) = d.cards.own.as_ref() else { return };
+    if !d.on() || waiting(core) || routes(core).is_empty() {
         return;
     }
+    let tag = card.tag();
+    let has_address = here(d).is_some();
     let now = core.now;
     let ids = core.net.board.keys.keys().map(|id| hex(id)).collect::<Vec<_>>();
     for who in ids {
@@ -513,7 +548,7 @@ pub fn tell(core: &mut Core) {
             continue;
         }
         let told = c.told.get(&who);
-        if told.is_none_or(|t| c.own.as_ref().is_some_and(|card| card.tag() != t.card)) {
+        if told.is_none_or(|t| t.due(&tag, has_address)) {
             say(core, &who, "card", true);
         } else if told.is_some_and(|t| {
             t.asks < 3 && t.asked <= now - 7 * DAY && (t.asked > 0 || devices(core, &who).next().is_none() && t.at <= now - 30 * SECOND)
@@ -626,6 +661,42 @@ pub fn hear(core: &mut Core, who: &str, e: &Envelope) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_computer_waits_for_a_usable_address_then_sends_even_if_startup_fails() {
+        let mut core = Core::default();
+        assert!(!waiting(&core));
+        core.net.direct.computer = true;
+        assert!(waiting(&core));
+        core.net.direct.failed = true;
+        assert!(!waiting(&core));
+        core.net.direct.failed = false;
+        core.net.direct.up = true;
+        core.net.direct.only = true;
+        core.net.direct.helpers.push("https://link.example".into());
+        core.later(FIRST_HINT, SECOND, tell);
+        let generation = core.net.direct.generation;
+        direct_here(&mut core, generation, r#"{"a":["192.168.1.1:4"]}"#);
+        assert!(waiting(&core));
+        let relay = r#"{"r":"https://link.example"}"#;
+        direct_here(&mut core, generation.wrapping_add(1), relay);
+        assert!(waiting(&core));
+        direct_here(&mut core, generation, relay);
+        assert!(!waiting(&core));
+        assert!(here(&core.net.direct).is_some());
+    }
+
+    #[test]
+    fn a_fallback_card_gets_one_update_when_a_route_becomes_available() {
+        let mut t = Told { card: "tag".into(), needs_address: true, ..Told::default() };
+        assert!(!t.due("tag", false));
+        assert!(t.due("tag", true));
+        assert!(Told::read(&t.write()).unwrap().due("tag", true));
+        t.needs_address = false;
+        assert!(!t.due("tag", true));
+        assert!(!Told::read(&t.write()).unwrap().due("tag", true));
+        assert!(t.due("new", true));
+    }
+
     #[test]
     fn addresses_and_helpers() {
         for s in ["127.0.0.2:1", "169.254.1.1:5", "[::ffff:127.0.0.1]:4", "[fe80::1]:63", "[ff01::1]:65535", "192.168.1.1:0", "192.168.1.1:65536"] {

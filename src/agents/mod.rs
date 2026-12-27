@@ -14,7 +14,8 @@ use crate::circles::Record;
 use crate::files::is_hex;
 use crate::json::Json;
 use crate::running::{Core, Engine, agent_forget, agent_tell};
-use crate::{calls, wire};
+use crate::text::units;
+use crate::{calls, names, wire};
 pub use book::Agents;
 use book::{Do, Line, Place, Reading};
 use papers::{Paper, Revocation, Wish, circle_handle, space_handle};
@@ -25,13 +26,45 @@ impl Engine for Agents {}
 const RECORDS: &str = "agents_records_v2";
 const REVOKED: &str = "agents_revoked_v2";
 
+names! {
+    pub enum AgentPostFault { ReplyUnknown, ThreadUnknown }
+}
+
 wire! {
+    pub struct AgentTarget {
+        pub space: String,
+        pub circle: String,
+    }
+    pub struct AgentSummary {
+        pub id: String,
+        pub revoked: bool,
+    }
+    pub struct AgentRecord {
+        pub id: String,
+        pub metadata: String,
+        pub paper: String,
+        pub created: i64,
+        pub revoked: bool,
+        pub revoked_at: Option<i64>,
+        pub used: Option<i64>,
+    }
+    pub struct AgentPost {
+        pub fault: Option<AgentPostFault>,
+        pub keep: Vec<String>,
+        pub quote: Option<String>,
+    }
+    pub struct AgentOriginal {
+        pub id: String,
+        pub text: String,
+        pub inside: bool,
+    }
+
     pub struct AgentIssue {
         pub paper:String,
         pub words:Vec<u8>,
     }
     pub struct AgentBook {
-        pub agents:Vec<String>,
+        pub agents:Vec<AgentRecord>,
         pub revoked:Vec<String>,
     }
     pub struct AgentLine {
@@ -53,6 +86,70 @@ fn paper(text: &str) -> Option<Paper> {
 
 calls! {
     now {
+        /// Last use changes only the agent screen. Adding, removing or revoking one changes Settings too.
+        pub fn agent_usage_only(text: &str, shown: Vec<AgentSummary>) -> bool {
+            let Some(Json::List(rows)) = Json::read(text) else { return false };
+            rows.len() == shown.len()
+                && rows.iter().zip(shown).all(|(row, old)| {
+                    row.get("del").and_then(|d| d.get_str("aid")) == Some(&old.id) && (row.get("rev") == Some(&Json::Bool(true))) == old.revoked
+                })
+        }
+        pub fn agent_active(revoked: bool, token: bool, ends: Option<i64>, now: i64) -> bool {
+            !revoked && token && !agent_expired(ends, now)
+        }
+        pub fn agent_expired(ends: Option<i64>, now: i64) -> bool {
+            ends.is_some_and(|end| now >= end)
+        }
+        /// Local records can predate signed notices. The notice and the local record have independent dates.
+        pub fn agent_revoked(local: bool, when: Option<i64>, heard: Option<i64>, at: Option<i64>) -> bool {
+            let since = |then: Option<i64>| at.is_none_or(|at| then.is_none_or(|then| at >= then));
+            (local && since(when)) || (heard.is_some() && since(heard))
+        }
+        pub fn agent_limit() -> u32 {
+            book::MOST_A_MINUTE as u32
+        }
+        pub fn agent_display(agent: &str, person: &str) -> String {
+            let (agent, person) = (units::trim(agent), units::trim(person));
+            let agent = if agent.is_empty() { "Agent" } else { agent };
+            if person.is_empty() { format!("{agent} (Agent)") } else { format!("{agent} (via {person})") }
+        }
+        pub fn agent_target(space: &str, circle: Option<&str>, allowed: Vec<AgentTarget>) -> Option<u32> {
+            let circle = circle.filter(|id| !id.is_empty());
+            if !agent_is_handle(space) || circle.is_some_and(|id| !agent_is_handle(id)) {
+                return None;
+            }
+            allowed.iter().position(|p| p.space == space && circle.is_none_or(|id| id == p.circle)).map(|i| i as u32)
+        }
+        pub fn agent_message(text: &str, cards: bool) -> Option<String> {
+            let text = units::trim(text);
+            (!text.is_empty() || cards).then(|| text.to_owned())
+        }
+        /// Resolve visibility before starting a post. Only the local room knows whether the root was public.
+        pub fn agent_post(
+            open: bool,
+            local: bool,
+            reply: Option<&str>,
+            thread: Option<&str>,
+            original: Option<AgentOriginal>,
+            root: Option<AgentOriginal>,
+        ) -> AgentPost {
+            let reply = reply.filter(|s| !s.is_empty());
+            let thread = thread.filter(|s| !s.is_empty());
+            let original = original.filter(|m| Some(m.id.as_str()) == reply);
+            let root = root.filter(|m| Some(m.id.as_str()) == thread);
+            let mut plan = AgentPost { fault: None, keep: vec![], quote: None };
+            if open && reply.is_some() && (!local || original.is_none()) {
+                plan.fault = Some(AgentPostFault::ReplyUnknown);
+            } else if open && thread.is_some() && (!local || root.is_none()) {
+                plan.fault = Some(AgentPostFault::ThreadUnknown);
+            } else {
+                if open {
+                    plan.keep = original.iter().chain(root.iter()).filter(|m| m.inside).map(|m| m.id.clone()).collect();
+                }
+                plan.quote = original.map(|m| units::start(&m.text, 140));
+            }
+            plan
+        }
         /// Make a scoped paper and the exact bytes for the person's signer.
         pub fn agent_issue(
             agent_key: &[u8],
@@ -214,7 +311,10 @@ calls! {
     watch {
         pub fn agent_book(core: &Core) -> AgentBook {
             AgentBook {
-                agents: core.agents.all().iter().map(|it| it.json().to_string()).collect(),
+                agents: core.agents.all().iter().map(|it| AgentRecord {
+                    id: it.paper.agent.clone(), metadata:it.json().to_string(), paper:it.paper.to_json().to_string(),
+                    created:it.made, revoked:it.revoked, revoked_at:it.revoked_at, used:it.used,
+                }).collect(),
                 revoked: core.agents.revoked().map(|it| it.to_json().to_string()).collect(),
             }
         }

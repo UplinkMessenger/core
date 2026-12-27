@@ -160,6 +160,7 @@ pub struct Account {
     pub(super) reads: Vec<(&'static str, Json, Waiting)>,
     /// Whose picture is wanted, and in which workspace, once less is on its way; and when someone's was asked for last.
     pub(super) faces: Vec<(String, Option<String>)>,
+    pub(super) last_typing: Option<i64>,
     pub(super) faces_asked: HashMap<String, i64>,
     pub(super) tickets: i64,
     pub(super) places: i64,
@@ -199,6 +200,7 @@ impl Account {
             reads: Vec::new(),
             faces: Vec::new(),
             faces_asked: HashMap::new(),
+            last_typing: None,
             tickets: 0,
             places: shelf.last_place(),
             files: HashMap::new(),
@@ -225,7 +227,7 @@ impl Account {
 
     // --- what is held
 
-    pub(super) fn team_of(&self, chat: &str) -> Option<String> {
+    pub(crate) fn team_of(&self, chat: &str) -> Option<String> {
         team_of(self.service, chat, &self.chats.get(chat).map(|it| it.word("team")).unwrap_or_default())
     }
     pub(super) fn workspace(&self, team: Option<&str>) -> Option<&LinkedWorkspace> {
@@ -241,7 +243,7 @@ impl Account {
     pub fn is_lost(&self, chat: &str) -> bool {
         self.left.contains(chat) || self.team_of(chat).is_some_and(|team| self.left.contains(&team))
     }
-    pub(super) fn is_off(&self, chat: &str) -> bool {
+    pub(crate) fn is_off(&self, chat: &str) -> bool {
         self.team_of(chat).is_some_and(|team| self.off.contains(&team))
     }
 
@@ -619,6 +621,10 @@ impl Account {
         let (phone, handle) = if handle.starts_with('+') { (handle, "") } else { ("", handle) };
         LinkedPerson { name, handle: handle.into(), phone: phone.into(), picture: face, ..LinkedPerson::of(who) }
     }
+    pub(crate) fn remember_name(&mut self, id: &str, name: &str) {
+        self.people.learn(id, name, "", "");
+    }
+
     pub fn is_contact(&self, who: &str) -> bool {
         self.contacts.contains(who) && self.me.as_deref() != Some(who)
     }

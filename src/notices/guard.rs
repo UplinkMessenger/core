@@ -102,7 +102,11 @@ calls! {
                 GuardStep::Release | GuardStep::Block => guard.decide(network, chat, step == GuardStep::Release),
             }
             let kept = guard.changed().pop().map(|(_, text)| text);
-            GuardChange { kept, pending: guard.pending(network), fetch, say, wake: guard.wake_at(network) }
+            // Only an unchanged review can stand for a second look at the same list. A write or
+            // a fetch changes what the next review will read, even if the network said nothing.
+            let changed = step == GuardStep::Review && (kept.is_some() || !fetch.is_empty());
+            let wake = if changed { Some(now) } else { guard.wake_at(network) };
+            GuardChange { kept, pending: guard.pending(network), fetch, say, wake }
         }
     }
 }

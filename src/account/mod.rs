@@ -6,6 +6,8 @@
 //! means is its owner's to say.
 #![allow(dead_code)] // until the app asks it
 pub mod access;
+pub mod install;
+pub mod shared_parts;
 mod afresh;
 #[cfg(test)]
 mod afresh_tests;

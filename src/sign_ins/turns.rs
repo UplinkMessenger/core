@@ -71,9 +71,38 @@ pub struct Elsewhere {
     sign_ins: Option<SignIns>,
     /// The computers that ask for this phone's sign-ins.
     asked: Vec<u32>,
+    links: LinkRefresh,
 }
 
 impl Engine for Elsewhere {}
+
+const LINK_CHECK: &str = "elsewhere: linked chats";
+
+fn check_links(core: &mut Core) {
+    core.later(LINK_CHECK, super::every(false), check_links);
+    crate::running::link_announcements(core, |core, told| {
+        if let Some(told) = told
+            && core.elsewhere.links.due(told)
+        {
+            crate::running::read_chat_links(core);
+        }
+    });
+}
+
+/// On an older relay every check is needed. A relay that announces changes needs only
+/// an occasional rescan. Older checks do not advance the count of announced ones.
+#[derive(Default)]
+struct LinkRefresh(u8);
+
+impl LinkRefresh {
+    fn due(&mut self, announced: bool) -> bool {
+        if !announced {
+            return true;
+        }
+        self.0 = (self.0 + 1) % (super::every(true) / super::every(false)) as u8;
+        self.0 == 0
+    }
+}
 
 const SWITCHES: &str = "elsewhere: switches";
 const SIGN_INS: &str = "elsewhere: sign-ins";
@@ -184,7 +213,24 @@ fn written(went: Result<(), KeptNot>) -> Result<(), No> {
 }
 
 calls! {
+    now {
+        pub fn sign_in_switch(value: &str, by: &str) -> NetworkOff {
+            match (value, by) {
+                ("off", "hand") => NetworkOff::ByHand,
+                ("off", _) => NetworkOff::Settled,
+                _ => NetworkOff::No,
+            }
+        }
+        /// The host can release its startup listener when the sign-in stops waiting.
+        pub fn network_listener_wait(unavailable: bool) -> Option<i64> {
+            unavailable.then_some(kept::COMING_UP)
+        }
+    }
     turn {
+        pub fn links_started(core: &mut Core) {
+            core.elsewhere.links = LinkRefresh::default();
+            core.later(LINK_CHECK, super::every(false), check_links);
+        }
         /// Which plugins are on is the same on every device of the account from now on, where the person has not switched that
         /// off.
         pub fn switches_begin(core: &mut Core) {
@@ -307,5 +353,24 @@ calls! {
             let lines = core.elsewhere.switches.as_ref().map(Switches::lines).unwrap_or_default();
             lines.iter().map(|(id, line)| PluginSaid { id: id.clone(), on: line.on, at: line.at }).collect()
         }
+    }
+}
+
+#[cfg(test)]
+mod link_tests {
+    use super::*;
+
+    #[test]
+    fn desktop_cadence_and_choices_match_curl_sync() {
+        let mut links = LinkRefresh::default();
+        let flags = [true, true, false, true, false, true, true, true, true, true, true, true, false, false, true];
+        let observed: String = flags.into_iter().map(|told| if links.due(told) { '1' } else { '0' }).collect();
+        assert_eq!(observed, "001010100001110");
+        let switches = ["on", "", "off"].map(|value| ["", "hand", "other"].map(|by| sign_in_switch(value, by)));
+        use NetworkOff::*;
+        assert_eq!(switches, [[No; 3], [No; 3], [Settled, ByHand, Settled]]);
+        assert_eq!(super::super::every(false), 120_000);
+        assert_eq!(network_listener_wait(true), Some(10_000));
+        assert_eq!(network_listener_wait(false), None);
     }
 }

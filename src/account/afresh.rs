@@ -25,7 +25,7 @@ pub const KIND: &str = "moved";
 
 /// How long after the start of the app a run goes on, and how often it is tried again.
 pub(super) const FIRST_TURN: i64 = 15_000;
-const AGAIN: i64 = 2 * MINUTE;
+pub(super) const AGAIN: i64 = 2 * MINUTE;
 /// How much is kept of what a relay said against it.
 const MOST_PROBLEM: usize = 200;
 
@@ -371,6 +371,48 @@ impl Afresh {
 
     // --- everyone is told
 
+    /// Only a move already accepted by the relay enters the delivery round. A saved name appears once
+    /// in the same position where it was first heard, as with the ordered sets in the released app.
+    pub(super) fn delivery(&self, id: &str) -> Option<super::access::RecoveryDelivery> {
+        use super::access::{Private, RecoveryAction::*, RecoveryDelivery};
+        if self.text("step") != "switched" || self.get("acct").is_none() {
+            return None;
+        }
+        let made = self.made().filter(|it| it.new == id)?;
+        let key = self.secret("oi")?;
+        if public_key(&key)?.as_slice() != made.old_key.as_slice() {
+            return None;
+        }
+        let done = |key| {
+            let mut seen = std::collections::BTreeSet::new();
+            let mut names = vec![];
+            for one in self.get(key)?.list()? {
+                let name = one.str()?;
+                if seen.insert(name) {
+                    names.push(name.to_owned());
+                }
+            }
+            Some(names)
+        };
+        let computers = self.is("computers");
+        let mut actions = vec![TellFriends, TellCircles];
+        if !computers {
+            actions.push(ForgetComputers);
+        }
+        actions.push(CopyDrive);
+        let drive = self.get("drive")?;
+        drive.map()?;
+        Some(RecoveryDelivery {
+            statement: made.into(),
+            identity: Private(hex(&key).into()),
+            actions,
+            friends: done("friends")?,
+            circles: done("circles")?,
+            computers,
+            drive: Private(drive.secret()),
+        })
+    }
+
     /// What a friend is told, as [`KIND`].
     pub fn to_friend(&self) -> Option<Json> {
         Some(say_to_friend(&self.made()?))
@@ -476,4 +518,30 @@ fn made(old: &[u8], new: &[u8], device: &str, now: i64) -> Option<Move> {
     it.old_signature = sign(old, &it.words_to_sign())?.try_into().ok()?;
     it.new_signature = sign(new, &it.words_to_countersign())?.try_into().ok()?;
     Some(it)
+}
+
+/// A screen can inspect a recovery without starting a turn, including after it finished.
+/// Parse the same data as open, without applying the account switch a second time.
+pub(super) fn status(text: &str) -> Option<super::install::RecoveryStatus> {
+    use super::install::RecoveryStatus;
+    let kept = Json::read(text).filter(|v| v.map().is_some()).map(Zeroizing::new);
+    let it = Afresh { kept, ..Afresh::default() };
+    let p = it.progress()?;
+    Some(RecoveryStatus {
+        previous: it.get("oa").and_then(Json::str).map(Into::into),
+        at: p.at,
+        done: p.is_done,
+        switched: p.has_switched,
+        relay: it.get("relay").and_then(Json::str).map(Into::into),
+        contested: matches!(p.relay, Some(Relay::Contested | Relay::Beaten)),
+        friends_told: p.friends.0 as i64,
+        friends_of: p.friends.1,
+        circles_told: p.circles.0 as i64,
+        circles_of: p.circles.1,
+        computers: p.computers,
+        files_copied: p.files.0,
+        files_of: p.files.1,
+        drive_done: p.are_files_done,
+        problem: p.problem,
+    })
 }

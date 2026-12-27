@@ -110,7 +110,7 @@ fn yes(m: &Json, key: &str) -> bool {
     m.get(key).and_then(Json::bool) == Some(true)
 }
 
-fn stamp(value: &Json) -> String {
+pub(crate) fn stamp(value: &Json) -> String {
     fn add(h: &mut u32, b: u8) {
         *h = (*h ^ b as u32).wrapping_mul(0x01000193)
     }

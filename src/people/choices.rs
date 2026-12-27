@@ -28,6 +28,10 @@ wire! {
         pub amount: i64,
         pub receipt: String,
     }
+    /// A card becoming live. It can take the place of an older subscription.
+    pub struct VouchWatch {
+        pub close: Option<String>,
+    }
     pub struct IntroductionLimits {
         pub lifetime: i64,
         pub question: u32,
@@ -205,6 +209,14 @@ calls! {
         pub fn friend_can_vouch(paired: bool, signs: bool, state: &str) -> bool {
             !paired && signs && state == YES
         }
+        /// Subscriptions in the order opened. Looking at a live card again leaves it in place.
+        pub fn friend_vouch_watch(id: &str, watching: Vec<&str>) -> Option<VouchWatch> {
+            const MOST: usize = 8;
+            if watching.contains(&id) {
+                return None;
+            }
+            Some(VouchWatch { close: (watching.len() >= MOST).then(|| watching[0].to_owned()) })
+        }
         pub fn introduction_limits() -> IntroductionLimits {
             IntroductionLimits {
                 lifetime: introductions::LASTS,
@@ -374,7 +386,7 @@ calls! {
         /// reachability, claims or other temporary state do not rewrite the list.
         pub fn friends_kept(core: &Core, first: bool) -> Option<String> {
             let people = &core.people;
-            if !people.ready || !(first || !people.left.is_empty() || people.all.iter().any(|it| it.changed_for_disk())) {
+            if !people.ready || !(first || people.changed_for_disk()) {
                 return None;
             }
             let rows = people.all.iter().map(|it| {
@@ -477,5 +489,22 @@ mod tests {
         assert!(introduction_waits(IntroRole::Guest, true, false, false));
         assert!(!introduction_waits(IntroRole::Guest, true, true, false));
         assert!(!introduction_waits(IntroRole::Asker, true, false, true));
+    }
+
+    #[test]
+    fn a_card_is_watched_in_the_order_opened_including_the_accounts_own_card() {
+        let data = Json::read(include_str!("../../vectors/friend_actions_v1.json")).unwrap();
+        let mut active = Vec::new();
+        for entry in data.get("watch").unwrap().list().unwrap() {
+            let [id, after] = entry.list().unwrap() else { panic!() };
+            let id = id.str().unwrap();
+            if let Some(action) = friend_vouch_watch(id, active.clone()) {
+                if let Some(close) = action.close {
+                    assert_eq!(active.remove(0), close);
+                }
+                active.push(id);
+            }
+            assert_eq!(active, after.list().unwrap().iter().map(|s| s.str().unwrap()).collect::<Vec<_>>());
+        }
     }
 }

@@ -79,6 +79,9 @@ fn can_take(core: &Core, part: Part, it: &Came) -> bool {
         Part::Direct => super::direct::ready(core, &it.from),
         Part::Ledger => true,
         Part::Friends => friends::can_hear(core, &hex(&it.from), &it.envelope.kind),
+        // The list may already be open while its owner's key is locked. Leave signed vouches unacknowledged until
+        // they can be checked against this account's key and merged with its stored vouches.
+        Part::People if matches!(it.envelope.kind.as_str(), "vouch" | "vouch-mine") => core.people.is_of(&hex(&core.net.board.me())),
         Part::People => core.people.ready,
         Part::Circles => core.people.ready && core.circles.is_somebodys(),
         Part::Rail | Part::Host => true,

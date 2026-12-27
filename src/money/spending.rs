@@ -62,6 +62,10 @@ wire! {
         /// None where it isn't theirs, isn't for this account, or isn't held any more.
         pub paid: Option<FirstMessage>,
     }
+    pub struct FirstMessageCheck {
+        pub paid: Option<FirstMessage>,
+        pub ask: bool,
+    }
     pub struct StardustNow {
         /// The wallet of this device is the account's, so that Stardust can be spent here; or the account has another.
         pub linked_here: bool,
@@ -78,6 +82,14 @@ wire! {
 
 calls! {
     now {
+        /// A negative answer from the relay also counts as an answer. Only a new payment warrants another look.
+        pub fn first_message_check(store: bool, state: &str, asker: &str, payment: &str, known: Vec<AskerPaid>) -> FirstMessageCheck {
+            if store || state != "invited" || payment.is_empty() {
+                return FirstMessageCheck { paid: None, ask: false };
+            }
+            let found = known.into_iter().find(|it| it.asker == asker && it.id == payment);
+            FirstMessageCheck { ask: found.is_none(), paid: found.and_then(|it| it.paid) }
+        }
         /// What the relay says of an account's Stardust on the chain; none where it counts that itself.
         pub fn stardust_on_chain(said: &str) -> Option<OnChain> {
             OnChain::read(&Json::read(said)?)
@@ -170,6 +182,11 @@ calls! {
         }
         /// Looks whether what someone who asks says that they paid is held for this account.
         pub fn first_message_look(core: &mut Core, number: u32, asker: &str, payment: &str) {
+            enter(core);
+            let pending = core.money.spending.wants.values().any(|(_, w)| matches!(w, Wants::Paid(_, id) if id == payment));
+            if pending {
+                return to_app(number)(core, Ok(String::new()));
+            }
             read(core, number, Wants::Paid(asker.into(), payment.into()), Request::first_message("look", payment));
         }
         /// A chat shows these tips, and it isn't known yet whether they were paid.
@@ -390,5 +407,24 @@ impl Spending {
             }
         }
         Ok(String::new())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn only_look_up_an_unanswered_invitation_once_per_payment() {
+        let known = || vec![AskerPaid { asker: "jo".into(), id: "one".into(), paid: None }];
+        for (store, state, who, id, ask) in [
+            (true, "invited", "jo", "two", false),
+            (false, "yes", "jo", "two", false),
+            (false, "invited", "jo", "", false),
+            (false, "invited", "jo", "one", false),
+            (false, "invited", "jo", "two", true),
+            (false, "invited", "sam", "one", true),
+        ] {
+            assert_eq!(first_message_check(store, state, who, id, known()), FirstMessageCheck { ask, paid: None });
+        }
     }
 }

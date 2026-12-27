@@ -45,6 +45,12 @@ pub const PASSWORD: &str = "account_pwkey";
 pub const MINE: &str = "account_mine";
 pub const WAS: &str = "was_key";
 
+/// The same restricted secret for a new browser session and an upgraded browser store.
+pub(super) fn browser_key(keys: &Keys) -> Do {
+    Do::Keep(MINE, hex(&Zeroizing::new(mine_key(keys.seed()))).into())
+}
+
+
 /// What whoever runs this is to do.
 pub enum Do {
     /// Ask the relay this, and give its answer to `heard`: none where it said nothing in time.
@@ -486,7 +492,7 @@ impl Joining {
             out.push(Do::Keep(WORDS, self.words.text().to_owned().into()));
             out.extend(self.password.as_ref().map(|key| Do::Keep(PASSWORD, key.text())));
         } else {
-            out.push(Do::Keep(MINE, hex(&Zeroizing::new(mine_key(self.keys.seed()))).into()));
+            out.push(browser_key(&self.keys));
         }
         let was = self.here.was.take().filter(|was| self.way == Way::SignedIn && self.here.keeps_words && *was != identity);
         out.extend(was.map(|was| Do::Keep(WAS, hex(&was).into())));

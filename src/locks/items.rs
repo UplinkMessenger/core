@@ -11,7 +11,7 @@ use zeroize::{Zeroize, Zeroizing};
 /// The most items in a collection, which is also the most that are ever handed to a friend at once.
 const MOST_TOGETHER: usize = 12;
 /// How long a share may hold, in milliseconds; 0 until it is taken back.
-const LASTS: [i64; 3] = [10 * MINUTE, DAY, 0];
+pub(super) const LASTS: [i64; 3] = [10 * MINUTE, DAY, 0];
 
 /// What an item may be.
 const KINDS: [&str; 4] = ["login", "pin", "wifi", "note"];

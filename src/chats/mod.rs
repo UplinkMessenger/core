@@ -741,6 +741,38 @@ fn same_moment(a: i64, b: i64, out: bool, is_written: impl FnOnce(i64) -> bool) 
     apart <= NEAR || (!out && apart <= NEAR_IN && is_written(a.max(b) - 1))
 }
 
+/// During a handover only the names of already matched rows can change. Index nearby messages once for a run
+/// of rows from the same side, instead of reading and copying the entire time range for each of those rows.
+#[derive(Default)]
+struct Nearby {
+    center: Option<i64>,
+    by_body: HashMap<String, Vec<Candidate>>,
+}
+
+struct Candidate {
+    id: i64,
+    at: i64,
+    place: i64,
+    named: bool,
+}
+
+impl Nearby {
+    fn with_words(&mut self, shelf: &mut Desk, thread: i64, row: &Row) -> &[Candidate] {
+        let span = if row.out { NEAR } else { NEAR_IN };
+        if self.center.is_none_or(|center| (row.at - center).abs() > span) {
+            self.center = Some(row.at);
+            self.by_body.clear();
+            for Placed { place, row, .. } in shelf.written(thread, row.out, row.at - 2 * span, row.at + 2 * span, usize::MAX) {
+                if row.notice.is_none() {
+                    let it = Candidate { id: row.id, at: row.at, place, named: row.mid.is_some() };
+                    self.by_body.entry(row.body).or_default().push(it);
+                }
+            }
+        }
+        self.by_body.get(&row.body).map_or(&[], Vec::as_slice)
+    }
+}
+
 /// Whether `cut`, a message cut short, is as much of `body` as fitted: that is the whole of it, or cut somewhere else.
 fn cut_from(cut: &str, body: &str) -> bool {
     let (a, b) = (cut.strip_suffix(CUT).unwrap_or(cut), body.strip_suffix(CUT).unwrap_or(body));
@@ -1033,6 +1065,7 @@ impl Chats {
         // What each name stands for by now, whether or not that row keeps it.
         let mut names = HashSet::new();
         let mut taken = HashSet::new();
+        let mut nearby = [Nearby::default(), Nearby::default()];
         let mut fresh = Vec::new();
         for mut row in rows.into_iter().filter(|row| !row.body.is_empty()) {
             let mid = row.mid.clone();
@@ -1046,10 +1079,14 @@ impl Chats {
                 }
             }
             let is_cut = row.body.ends_with(CUT);
-            let same = |had: &Row| !taken.contains(&had.id) && had.body == row.body && (mid.is_none() || had.mid.is_none());
-            if let Some(mut near) = self.alike(thread, row.at, row.out, same, |time| times.contains(&time)) {
-                taken.insert(near.row.id);
+            let candidates = nearby[usize::from(row.out)].with_words(&mut self.shelf, thread, &row);
+            let same = candidates.iter().filter(|had| !taken.contains(&had.id) && (mid.is_none() || !had.named)).filter(|had| {
+                same_moment(had.at, row.at, row.out, |time| times.contains(&time) || self.is_written(thread, time))
+            });
+            if let Some(had) = same.min_by_key(|had| ((had.at - row.at).abs(), had.place)) {
+                taken.insert(had.id);
                 if mid.is_some() && !is_cut {
+                    let mut near = self.shelf.row(had.id).expect("a row found in this handover");
                     near.row.mid.clone_from(&mid);
                     self.shelf.put(&near);
                 }

@@ -11,6 +11,9 @@ use crate::running::Core;
 
 calls! {
     now {
+        pub fn signal_can_find(query: &str) -> bool {
+            <super::signal::Signal as super::phone::Phone>::sought(query).is_some()
+        }
         /// The sign-in that a helper keeps in the file `name` of its folder, for the person's other devices, as the account's
         /// record of them has it. `key` opens the file. None where there is none to give.
         pub fn helper_sign_in(network: LinkedService, file: &[u8], name: &str, key: Option<&[u8]>) -> Option<String> {
@@ -122,6 +125,14 @@ calls! {
             let args = Json::read(args).map(Json::into_map).unwrap_or_default();
             asks(core, network, number, |it, now| match it {
                 Spoken::Cookies(it) => it.ask_for(now, op, args).map(Some),
+                _ => Err(LinkedRefusal::Unknown),
+            });
+        }
+
+        /// The names the service knows for the people on one reaction.
+        pub fn linked_reactors(core: &mut Core, network: LinkedService, number: i64, chat: &str, message: &str, key: &str, users: Vec<String>) {
+            asks(core, network, number, |it, now| match it {
+                Spoken::Cookies(it) => it.reactors(now, chat, message, key, users).map(Some),
                 _ => Err(LinkedRefusal::Unknown),
             });
         }

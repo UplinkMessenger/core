@@ -9,9 +9,14 @@ use crate::json::Json;
 use crate::money::tx::hexed;
 use crate::relays::request::{Base, headers, words_to_sign};
 use crate::running::{Core, chain_ask, money_relay, sign, wallet_sign, web_ask};
-use crate::wire;
+use crate::{calls, wire};
 
 wire! {
+    pub struct MoneyRead {
+        pub most: u32,
+        pub ms: u32,
+    }
+
     /// What a server on the web answered.
     pub struct WebSaid {
         pub status: u32,
@@ -29,6 +34,20 @@ wire! {
         /// Empty with no account.
         pub id: String,
         pub key: Vec<u8>,
+    }
+}
+
+calls! {
+    now {
+        /// A direct lookup can include a whole block. A payment must use the relay.
+        pub fn chain_read_limit(straight: bool) -> MoneyRead {
+            MoneyRead { most: if straight { 512 * 1024 } else { 256 * 1024 }, ms: 10_000 }
+        }
+        /// A transfer and its receipt only need a small answer.
+        pub fn stardust_read(path: &str) -> MoneyRead {
+            let small = ["/souls/send", "/souls/receipt"].iter().any(|suffix| path.ends_with(suffix));
+            MoneyRead { most: if small { 16 * 1024 } else { 64 * 1024 }, ms: 20_000 }
+        }
     }
 }
 
@@ -119,4 +138,18 @@ pub(super) fn showcase(core: &mut Core, badge: &str, then: impl FnOnce(&mut Core
 
 pub(super) fn buy(core: &mut Core, item: &str, then: impl FnOnce(&mut Core, Option<String>) + Send + 'static) {
     crate::running::money_directory(core, &crate::json!({"dir": "shop-buy", "item": item}).to_string(), "shop-buy", then);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_existing_relay_and_chain_read_limit_limits() {
+        let paths = ["/stardust/souls", "/souls/send", "/p/souls/receipt", "/other/receipt", "/souls/send/", "/souls/send-me"];
+        assert_eq!(paths.map(|path| stardust_read(path).most), [65536, 16384, 16384, 65536, 65536, 65536]);
+        assert_eq!(stardust_read("/souls/send").ms, 20000);
+        assert_eq!([false, true].map(|direct| chain_read_limit(direct).most), [262144, 524288]);
+        assert_eq!(chain_read_limit(true).ms, 10000);
+    }
 }

@@ -100,7 +100,7 @@ impl Account {
             self.may_write(chat, words.target.as_deref())?;
         }
         let is_plain = words.mentions.is_empty() && !words.broadcast && !words.notify;
-        let may_broadcast = self.service.has_threads() && words.target.is_some() && self.channel_of(chat).is_some();
+        let may_broadcast = super::workspace_rules::linked_can_broadcast(self.service.has_threads(), words.target.as_deref(), self.channel_of(chat).is_some());
         let may_thread = words.thread.is_none() || self.service == LinkedService::Matrix;
         if (!is_plain && !self.knows_mentions) || (words.broadcast && !may_broadcast) || !may_thread {
             return Err(LinkedRefusal::Unknown);

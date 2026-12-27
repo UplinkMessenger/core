@@ -163,7 +163,7 @@ pub fn chat_number(chat: &str) -> i64 {
 }
 
 /// `String.hashCode` in Dart. The numbers made of it are kept, so it must come out the same.
-fn dart_hash(text: &str) -> u32 {
+pub(crate) fn dart_hash(text: &str) -> u32 {
     let mut hash = text.encode_utf16().fold(0u32, |hash, unit| {
         let hash = hash.wrapping_add(unit.into());
         let hash = hash.wrapping_add(hash << 10);

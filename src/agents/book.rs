@@ -17,7 +17,7 @@ use std::collections::HashMap;
 use zeroize::Zeroizing;
 
 /// How many messages one agent sends in a minute at the most: two that answer each other would never end.
-const MOST_A_MINUTE: usize = 30;
+pub(super) const MOST_A_MINUTE: usize = 30;
 /// The most of others' revocations that are kept, and that a newcomer is told.
 const MOST_REVOKED: usize = 4096;
 const MOST_TOLD: usize = 100;
@@ -82,7 +82,7 @@ impl Agent {
 
     /// Whether it may still speak: it wasn't revoked, its token is here, and its paper hasn't run out.
     pub fn is_active(&self, now: i64) -> bool {
-        !self.revoked && !self.token.is_empty() && !self.paper.is_over(now)
+        super::agent_active(self.revoked, !self.token.is_empty(), self.paper.ends, now)
     }
     /// What a program shows to speak for it, for the person to copy.
     #[cfg(test)]
@@ -273,10 +273,9 @@ impl Agents {
 
     /// Whether an agent may no longer write for a person: at all, or already at some time.
     pub fn is_revoked(&self, agent: &str, person: &str, at: Option<i64>) -> bool {
-        let since = |then: Option<i64>| at.is_none_or(|at| then.is_none_or(|then| at >= then));
         let here = self.get(agent).filter(|it| it.paper.person == person && it.revoked);
         let heard = self.revoked.iter().find(|it| it.agent == agent && it.person == person);
-        here.is_some_and(|it| since(it.revoked_at)) || heard.is_some_and(|it| since(Some(it.at)))
+        super::agent_revoked(here.is_some(), here.and_then(|it| it.revoked_at), heard.map(|it| it.at), at)
     }
 
     /// Whether an agent's message stands where it was said. One that is just being said comes with the time it is `now`, and

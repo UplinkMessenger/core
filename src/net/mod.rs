@@ -3,6 +3,7 @@
 //!
 //! Whoever runs the core has the sockets, the account's key, and the routes that are no relay's. It tells what happened
 //! there, and is asked to say, to sign or to carry something.
+pub mod adapter;
 pub mod board;
 pub mod direct;
 pub mod fallback;
@@ -275,6 +276,7 @@ impl Engine for Net {
         self.own.settle();
         self.using.settle();
         self.fallback.settle();
+        self.start.loads.clear();
         self.devices.1 = false;
     }
 }

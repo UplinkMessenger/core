@@ -16,16 +16,16 @@ pub const SEEN: &str = "acct_strangers";
 pub const LINKED: &str = "linked_hubs";
 
 /// How long one is heard from before it is warned of.
-const SETTLE: i64 = 6 * HOUR;
+pub(super) const SETTLE: i64 = 6 * HOUR;
 /// How long a name is remembered that is heard from no more.
-const FORGET: i64 = 30 * DAY;
+pub(super) const FORGET: i64 = 30 * DAY;
 /// The most names kept, and computers.
-const MOST: usize = 32;
+pub(super) const MOST: usize = 32;
 const MOST_LINKED: usize = 4;
 /// How often it is looked for, for the first time after the start, and how often the account's list is asked for at most.
-const LOOK: i64 = 30 * MINUTE;
-const FIRST: i64 = 2 * MINUTE;
-const ASK: i64 = HOUR;
+pub(super) const LOOK: i64 = 30 * MINUTE;
+pub(super) const FIRST: i64 = 2 * MINUTE;
+pub(super) const ASK: i64 = HOUR;
 
 /// The account's other devices, by the names they send under, with when each made its newest key.
 pub type Heard = [(String, i64)];
@@ -180,5 +180,26 @@ impl Strangers {
     /// Nothing can be looked at now.
     pub fn skip(&mut self, now: i64) {
         self.next = now + LOOK;
+    }
+}
+
+impl Strangers {
+    pub(super) fn known_links(&self) -> Vec<String> {
+        self.linked.iter().map(|(name, _)| name.clone()).collect()
+    }
+    pub(super) fn details(&self, names: &[String]) -> Vec<super::roster::SiblingWarning> {
+        names
+            .iter()
+            .filter_map(|name| self.seen.iter().find(|it| it.hub == *name))
+            .map(|it| super::roster::SiblingWarning {
+                hub: it.hub.clone(),
+                first: it.first,
+                last: it.last,
+                first_made: it.first_made,
+                made: it.made,
+                warned_at: it.warned,
+                mine: it.is_mine,
+            })
+            .collect()
     }
 }

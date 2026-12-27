@@ -21,6 +21,7 @@ wire! {
     pub struct ThingsTurned {
         /// Whether another account was here before.
         pub other: bool,
+        pub changed_owner: bool,
         pub to: Vec<ToKeep>,
     }
 }
@@ -55,7 +56,8 @@ calls! {
         pub fn own_things_turn(kept: Vec<ToKeep>, pieces: Vec<&str>, address: &str, was: Option<&str>, me: &str) -> ThingsTurned {
             let kept: BTreeMap<_, _> = kept.into_iter().map(|one| (one.name, one.value)).collect();
             let (other, to) = things::turn_to(|name| kept.get(name).cloned().unwrap_or_default(), &pieces, address, was, me);
-            ThingsTurned { other, to: to_keep(to) }
+            let owner=was.or_else(||kept.get(things::OF).map(String::as_str)).unwrap_or_default();
+            ThingsTurned { other, changed_owner: other && !owner.is_empty(), to: to_keep(to) }
         }
         /// The account at `from` is at `to` now, the same person's: what is to be kept of whose the things here are, and of the
         /// records its devices share.

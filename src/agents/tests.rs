@@ -579,3 +579,30 @@ fn the_book_reopens_without_tokens_and_a_revoked_agent_stays_out() {
     device.open_again();
     assert!(device.turn(agents_begin).is_empty());
 }
+
+#[test]
+fn an_open_space_needs_the_original_and_the_thread_in_the_local_view() {
+    let msg = || Some(super::AgentOriginal { id: "reply".into(), text: "a".repeat(200), inside: true });
+    let post = |local, thread| super::agent_post(true, local, Some("reply"), thread, msg(), None);
+    assert_eq!(post(false, None).fault, Some(super::AgentPostFault::ReplyUnknown));
+    assert_eq!(post(true, Some("root")).fault, Some(super::AgentPostFault::ThreadUnknown));
+    let got = post(true, None);
+    assert_eq!(got.keep, ["reply"]);
+    assert_eq!(got.quote, Some("a".repeat(140)));
+    assert!(super::agent_message("  ", false).is_none());
+    assert_eq!(super::agent_message("  ", true).as_deref(), Some(""));
+}
+
+#[test]
+fn historical_revocations_use_the_first_available_notice() {
+    assert!(!super::agent_revoked(true, Some(8), Some(5), Some(4)));
+    assert!(super::agent_revoked(true, Some(8), Some(5), Some(5)));
+    assert!(super::agent_revoked(true, None, None, Some(4)));
+    assert!(!super::agent_active(false, true, Some(10), 10));
+    assert_eq!(super::agent_display(" agent ", " Pat "), "agent (via Pat)");
+}
+
+#[test]
+fn a_delegation_expires_at_its_deadline() {
+    assert_eq!([None, Some(1), Some(2), Some(3)].map(|end| super::agent_expired(end, 2)), [false, true, true, false]);
+}

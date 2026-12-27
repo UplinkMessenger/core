@@ -8,12 +8,15 @@ use crate::crypto::key_fits;
 use crate::files::hex;
 use crate::json::Json;
 use crate::running::Core;
+use crate::signed::MoveIs;
 use crate::time::{MINUTE, day};
 use crate::wire::{Book, In, Out, Put, Shape, Shaped, Take};
 use crate::{calls, names, wire};
 use zeroize::Zeroizing;
 
 names! {
+    pub enum RecoveryAction { TellFriends, TellCircles, ForgetComputers, CopyDrive }
+    pub enum RecoverySave { Keep, Clear, Done }
     pub enum EntryAct {
         Ask, Stretch, Wait, Choose, Secret, Become, Take, Turn, Opened, Done, WipeInbox,
         SwitchKeys, Moved, Tell, Unanswered, Refused, Nobody, NeedsCode, NeedsApproval, MustWait,
@@ -23,7 +26,7 @@ names! {
 
 /// Text that goes back to the device and is never printed.
 #[derive(Clone, PartialEq, Default)]
-pub struct Private(Zeroizing<String>);
+pub struct Private(pub(super) Zeroizing<String>);
 
 impl std::fmt::Debug for Private {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -68,6 +71,16 @@ wire! {
         pub address: String,
         pub device: String,
         pub id: String,
+    }
+    /// The host sees only the data needed for the remaining effects, never the recovery record as a map.
+    pub struct RecoveryDelivery {
+        pub statement: MoveIs,
+        pub identity: Private,
+        pub actions: Vec<RecoveryAction>,
+        pub friends: Vec<String>,
+        pub circles: Vec<String>,
+        pub computers: bool,
+        pub drive: Private,
     }
     pub struct RecoveryTold {
         pub names: Vec<String>,
@@ -208,10 +221,33 @@ fn over(core: &mut Core, work: u32, mut it: Afresh, here: RecoveryHere) -> Vec<E
 
 calls! {
     now {
+        /// Check again when a key store write finishes. Signing out in the meantime must erase its result.
+        pub fn recovery_save(since: u32, left: u32, empty: bool, written: bool) -> RecoverySave {
+            if written && (empty || since == left) {
+                RecoverySave::Done
+            } else if since != left || empty {
+                RecoverySave::Clear
+            } else {
+                RecoverySave::Keep
+            }
+        }
+
         /// Twelve new words to confirm, and the address they make.
         pub fn account_draft() -> AccountWords {
             let words = Words::new();
             AccountWords { words: Private(words.text().to_owned().into()), address: words.keys().address().to_owned() }
+        }
+        /// A page upgraded from a build that stored recovery words. Save the one replacement key first.
+        pub fn account_browser_upgrade(kept: Option<&str>, password_key: bool) -> Vec<EntryStep> {
+            use super::entry::{PASSWORD, WORDS, browser_key};
+            let mut steps = vec![];
+            if let Some(words) = kept.and_then(super::install::stored_words) {
+                steps.push(EntryStep::step(browser_key(&words.keys()), 0));
+            } else if !password_key {
+                return steps;
+            }
+            steps.extend([WORDS, PASSWORD].map(|name| EntryStep::step(Do::Keep(name, Zeroizing::default()), 0)));
+            steps
         }
         pub fn account_address(words: &str) -> Option<String> {
             Some(Words::read(words)?.keys().address().to_owned())
@@ -240,6 +276,9 @@ calls! {
             let key = Stretch::read(&Json::read(copy)?)?.work(password);
             let backup = Backup::open_with_password(copy, &key, address)?;
             Some(EntryStep::opened(Opened { backup, sealed: None, password: Some(key) }))
+        }
+        pub fn account_relay_copy(words: &str, address: &str, reply: &str) -> Option<Private> {
+            account_kept_copy(words, address, Json::read(reply)?.get_str("blob")?)
         }
         pub fn account_kept_copy(words: &str, address: &str, copy: &str) -> Option<Private> {
             let keys = Words::read(words)?.keys();
@@ -339,6 +378,16 @@ calls! {
             it.switch(with, device.here(), &here.device, core.now);
             over(core, work, it, here)
         }
+        /// A turn that cannot reach friends and circles yet waits for the next run of the account.
+        pub fn recovery_delivery(core: &mut Core, work: u32, ready: bool) -> Option<RecoveryDelivery> {
+            let Entry::Over(it, here) = core.account.entries.get(&work)? else { return None };
+            let plan = if ready { it.delivery(&here.id) } else { None };
+            if plan.is_none() {
+                core.account.entries.remove(&work);
+            }
+            plan
+        }
+
         pub fn recovery_told(core: &mut Core, work: u32, friends: RecoveryTold, circles: RecoveryTold, computers: bool, files: &str, copied: bool) -> Vec<EntryStep> {
             let Some(Entry::Over(mut it, here)) = core.account.entries.remove(&work) else { return EntryStep::only(EntryAct::Unreadable) };
             let counts = |t: RecoveryTold| (t.names, t.told, t.total);
@@ -355,6 +404,111 @@ mod tests {
 
     fn device() -> EntryDevice {
         EntryDevice { by: "phone".into(), platform: "ios".into(), name: "Phone".into(), hub: String::new(), computer: false }
+    }
+
+    // Captured from Recovery._read, _save and _tell with controlled platform effects before the switch.
+    fn recovery_recording() -> Json {
+        Json::read(include_str!("../../vectors/recovery_host_v1.json")).unwrap()
+    }
+
+    #[test]
+    fn secure_recovery_reads_and_interrupted_writes_match_the_dart_host() {
+        use crate::account::testing::{list, text};
+        let rows = recovery_recording();
+        for row in list(rows.get("reads").unwrap()) {
+            let [kept, accepted, previous] = list(row) else { panic!() };
+            let status = afresh::status(kept.str().unwrap_or_default());
+            assert_eq!(Some(status.is_some()), accepted.bool());
+            assert_eq!(status.and_then(|it| it.previous).as_deref(), previous.str());
+        }
+        for row in list(rows.get("writes").unwrap()) {
+            let [requested, interrupted, writes, after] = list(row) else { panic!() };
+            let mut left = u32::from(text(interrupted) == "before");
+            let mut value = text(requested);
+            let mut sent = vec![];
+            loop {
+                match recovery_save(0, left, value.is_empty(), !sent.is_empty()) {
+                    RecoverySave::Keep => {}
+                    RecoverySave::Clear => value = "",
+                    RecoverySave::Done => break,
+                }
+                sent.push(value);
+                assert!(sent.len() <= 2);
+                if text(interrupted) == "during" {
+                    left += 1;
+                }
+            }
+            assert_eq!(Json::from(sent), *writes);
+            assert_eq!(Json::read(value).unwrap_or(Json::Null), *after);
+        }
+    }
+
+    #[test]
+    fn recovery_round_replays_exactly_what_the_host_was_asked_to_do() {
+        use crate::account::testing::{list, read};
+        use crate::json;
+        let afresh = read(include_str!("../../vectors/account_afresh_v1.json"));
+        let made = read(list(afresh.get("runs").unwrap())[0].get_str("made").unwrap());
+        for row in list(recovery_recording().get("tells").unwrap()) {
+            let [ready, extra, expected] = list(row) else { panic!() };
+            let mut kept = made.clone().into_map();
+            kept.set("step", "switched");
+            kept.set("acct", "ok");
+            for (name, value) in extra.members() {
+                kept.set(name, value.clone());
+            }
+            let here = RecoveryHere {
+                address: made.get_str("na").unwrap().into(),
+                device: "device".into(),
+                id: made.get("mv").unwrap().get_str("n").unwrap().into(),
+            };
+            let it = Afresh::open(&Json::from(kept).to_string(), here.now(), 0);
+            let mut core = Core::default();
+            core.account.entries.insert(2, Entry::Over(it, here));
+            let mut events = vec![Json::from("ready")];
+            if let Some(plan) = recovery_delivery(&mut core, 2, ready.bool().unwrap()) {
+                assert_eq!(Some(plan.statement.to.as_str()), made.get("mv").unwrap().get_str("n"));
+                assert!(plan.identity.0.as_str() == made.get_str("oi").unwrap());
+                let (mut friends, mut circles, mut computers) = (plan.friends, plan.circles, plan.computers);
+                let mut drive = read(&plan.drive.0).into_map();
+                for action in plan.actions {
+                    match action {
+                        RecoveryAction::TellFriends => {
+                            events.push(json!(["friends", friends.clone()]));
+                            friends.push("Maya".into());
+                        }
+                        RecoveryAction::TellCircles => {
+                            events.push(json!(["circles", circles.clone()]));
+                            if !circles.iter().any(|s| s == "c") {
+                                circles.push("c".into());
+                            }
+                        }
+                        RecoveryAction::ForgetComputers => {
+                            events.push(Json::from("computers"));
+                            computers = true;
+                        }
+                        RecoveryAction::CopyDrive => {
+                            events.push(json!(["drive", Json::from(drive.clone()).to_string()]));
+                            drive.set("copied", 3i64);
+                        }
+                    }
+                }
+                let files = Json::from(drive).to_string();
+                let (a, b) = (friends.len() as i64, circles.len() as i64);
+                events.push(json!(["report", friends.clone(), a, 4i64, circles.clone(), b, 3i64, computers, files.as_str(), true]));
+                let friends = RecoveryTold { names: friends, told: a, total: 4 };
+                let circles = RecoveryTold { names: circles, told: b, total: 3 };
+                let steps = recovery_told(&mut core, 2, friends, circles, computers, &files, true);
+                assert_eq!(steps[0].act, EntryAct::Secret);
+                let saved = read(&steps[0].value.0);
+                assert_eq!(saved.get("drive"), Some(&read(&files)));
+                assert_eq!(saved.get("friendsOf").and_then(Json::int), Some(4));
+            } else {
+                events.push(Json::from("cancel"));
+            }
+            assert!(!core.account.entries.contains_key(&2));
+            assert_eq!(Json::from(events), *expected);
+        }
     }
 
     #[test]

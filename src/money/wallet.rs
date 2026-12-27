@@ -198,6 +198,31 @@ wire! {
 
 calls! {
     now {
+        pub fn wallet_project(project: &str) -> bool {
+            connect::valid_project(project)
+        }
+        pub fn wallet_request_id() -> String {
+            crate::files::hex(&crate::crypto::random::<8>())
+        }
+        pub fn wallet_note_limit() -> u32 {
+            super::cards::NOTE as u32
+        }
+        pub fn wallet_same_address(one: &str, other: &str) -> bool {
+            super::chain::same_address(one, other)
+        }
+        /// Pairing URIs used Uri.encodeComponent, including %20 for spaces and the five reserved marks below.
+        pub fn wallet_pair_link(universal: &str, uri: &str) -> String {
+            use std::fmt::Write;
+            let mut link = format!("{universal}/wc?uri=");
+            for c in uri.bytes() {
+                if c.is_ascii_alphanumeric() || b"-_.!~*'()".contains(&c) {
+                    link.push(c as char);
+                } else {
+                    write!(link, "%{c:02X}").expect("room");
+                }
+            }
+            link
+        }
         pub fn money_chains() -> Vec<ChainSeen> {
             let seen = |it: &Chain| ChainSeen { id: it.id, name: it.name.into(), explorer: it.explorer.into() };
             [&MONAD, &TESTNET].map(seen).into()

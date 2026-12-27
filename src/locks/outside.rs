@@ -16,6 +16,21 @@ wire! {
 
 calls! {
     now {
+        pub fn vault_lifetimes() -> Vec<i64> {
+            items::LASTS.to_vec()
+        }
+        pub fn vault_host(reviewed: bool, approved: bool, paused: bool, feature: bool) -> bool {
+            reviewed && approved && !paused && feature
+        }
+        pub fn vault_owner(id: Option<&str>, friends: Option<&str>) -> Option<String> {
+            id.filter(|id| items::is_id(id) && friends == Some(*id)).map(String::from)
+        }
+        /// A comparison belongs to the key, the account and the friend currently at this address.
+        pub fn vault_verified(id: &str, buddy: &str, state: &str, address: Option<&str>, key: &str, kept: &str) -> bool {
+            state == "yes" && buddy == id && address == Some(id)
+                && crate::signed::account_key(key).and_then(|k| crate::crypto::name_of(&k)).as_deref() == Some(id)
+                && crate::signed::safety_was_compared(kept, id, key)
+        }
         pub fn vault_id() -> String {
             items::new_id()
         }

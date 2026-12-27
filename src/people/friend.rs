@@ -20,7 +20,7 @@ pub const THEIRS: &str = "ok";
 pub const OTHERS: &str = "other";
 pub const NOBODYS: &str = "nobody";
 
-const PICTURE_MOST: usize = 48_000;
+pub(super) const PICTURE_MOST: usize = 48_000;
 const BANNER_MOST: usize = 12_000;
 /// How many accounts someone was before that are kept with them.
 pub const WAS_MOST: usize = 8;

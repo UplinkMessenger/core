@@ -41,6 +41,7 @@ mod net;
 mod notes;
 mod notices;
 mod open_chat;
+mod office;
 mod open_text;
 mod packets;
 mod packs;
@@ -231,6 +232,9 @@ static PARTS: &[&[&[calls::Call]]] = &[
     friends::CALLS,
     helpers::CALLS,
     helpers::store::CALLS,
+    linked::directory::CALLS,
+    linked::workspace_rules::CALLS,
+    linked::merged::CALLS,
     linked::lists::CALLS,
     linked::shared::CALLS,
     linked::start::CALLS,
@@ -255,6 +259,8 @@ static PARTS: &[&[&[calls::Call]]] = &[
     circles::keys::updates::CALLS,
     account::CALLS,
     account::access::CALLS,
+    account::install::CALLS,
+    account::shared_parts::CALLS,
     account::roster::CALLS,
     account::my_files::CALLS,
     account::invites::CALLS,
@@ -278,6 +284,7 @@ static PARTS: &[&[&[calls::Call]]] = &[
     locks::outside::CALLS,
     agents::CALLS,
     money::holders::CALLS,
+    money::outside::CALLS,
     money::gifts::CALLS,
     money::shop::CALLS,
     money::pages::CALLS,
@@ -291,6 +298,7 @@ static PARTS: &[&[&[calls::Call]]] = &[
     net::node::CALLS,
     net::ledger::CALLS,
     net::start::CALLS,
+    net::adapter::CALLS,
     net::fallback::CALLS,
     net::homes::CALLS,
     net::lan::CALLS,
@@ -310,6 +318,7 @@ static PARTS: &[&[&[calls::Call]]] = &[
     me::outside::CALLS,
     people::CALLS,
     people::choices::CALLS,
+    people::desktop::CALLS,
     signed::CALLS,
     account::screens::CALLS,
     account::transfer::CALLS,
@@ -363,4 +372,5 @@ static PARTS: &[&[&[calls::Call]]] = &[
     packs::sync::CALLS,
     packs::carry::CALLS,
     packs::embeds::CALLS,
+    office::CALLS,
 ];

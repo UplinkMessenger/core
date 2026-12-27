@@ -851,6 +851,17 @@ mod tests {
         assert_eq!(i, 10);
     }
     #[test]
+    fn a_kept_ledger_problem_is_read_as_before() {
+        let data = Json::read(include_str!("../../vectors/relay_handover_v1.json")).unwrap();
+        for row in data.get("ledger").unwrap().list().unwrap() {
+            let [before, after] = row.list().unwrap() else { panic!() };
+            let record = Record::read(&json!({"w": vec![before.clone()]})).write();
+            let written = record.get("w").unwrap().list().unwrap();
+            assert_eq!(written.first().unwrap_or(&Json::Null), after);
+        }
+    }
+
+    #[test]
     fn amounts_and_clock_limits() {
         let mut c = Core::default();
         c.now = 10 * DAY;

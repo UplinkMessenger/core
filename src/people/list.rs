@@ -127,12 +127,16 @@ impl Gone {
         }
     }
 
-    fn write(&self) -> String {
+    pub(super) fn write(&self) -> String {
         write_numbers(self.0.iter().map(|(id, at)| (id, at))).to_string()
     }
 }
 
 impl People {
+    pub(super) fn changed_for_disk(&self) -> bool {
+        !self.left.is_empty() || self.all.iter().any(Held::changed_for_disk)
+    }
+
     pub fn held(&self, id: &str) -> Option<&Held> {
         self.all.iter().find(|it| it.friend.id == id)
     }

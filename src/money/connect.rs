@@ -52,6 +52,10 @@ const DELETE: i64 = 1112;
 const DELETED: i64 = 1113;
 const PINGED: i64 = 1115;
 
+pub(super) fn valid_project(project: &str) -> bool {
+    is_hex(project, 32)
+}
+
 // The seals.
 
 pub fn topic_of(key: &[u8; 32]) -> String {
@@ -394,7 +398,7 @@ impl Connect {
         }
     }
     pub fn is_set_up(&self) -> bool {
-        is_hex(&self.setup.project, 32)
+        valid_project(&self.setup.project)
     }
     pub fn seed(&self) -> &[u8; 32] {
         &self.seed

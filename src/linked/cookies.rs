@@ -1,6 +1,6 @@
 //! A browser's sign-in as a person pastes it: a request copied from the browser's developer tools ("Copy as cURL", for a
 //! Unix shell or for Windows), a `Cookie:` header, JSON with names and values, or the pairs alone.
-use super::said;
+use super::{LinkedService, said};
 use crate::json::Json;
 use crate::text::{is_gap, units};
 use crate::{calls, wire};
@@ -14,6 +14,25 @@ wire! {
 
 calls! {
     now {
+        /// The service decides which pairs it takes and whether to look for a separate token.
+        pub fn linked_cookies(network: Option<LinkedService>, pasted: &str) -> Vec<Cookie> {
+            let (required, optional) = network.map(|n| n.cookies()).unwrap_or_default();
+            let mut all = cookies(pasted, &[required, optional].concat());
+            if required.contains(&"token")
+                && !all.iter().any(|c| c.name == "token")
+                && let Some(value) = token(pasted)
+            {
+                all.push(Cookie { name: "token".into(), value });
+            }
+            all
+        }
+        pub fn linked_missing(network: Option<LinkedService>, names: Vec<String>) -> Vec<String> {
+            if let Some(network) = network {
+                let names = names.into_iter().map(|name| (name, String::new())).collect::<Vec<_>>();
+                return crate::helpers::accounts::missing(network, &names).into_iter().map(String::from).collect();
+            }
+            ["li_at", "JSESSIONID"].into_iter().filter(|name| !names.iter().any(|n| n == name)).map(String::from).collect()
+        }
         /// The cookies in what was pasted. Only those `wanted`; all of them where none is named.
         pub fn cookies_in(pasted: &str, wanted: Vec<&str>) -> Vec<Cookie> {
             cookies(pasted, &wanted)

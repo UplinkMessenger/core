@@ -268,6 +268,7 @@ calls! {
 
 #[derive(Default)]
 pub struct Start {
+    pub(super) loads: Vec<super::adapter::NetworkLoad>,
     names: Option<BTreeSet<String>>,
     numbers: Option<BTreeSet<String>>,
     wants: BTreeSet<String>,
@@ -441,7 +442,12 @@ fn leave(core: &mut Core) {
     }
 }
 pub fn reset(core: &mut Core) {
-    leave(core);
+    // A page can have asked for a room while the board was starting. Let it
+    // stop waiting, or withdraw a link issued by the previous account.
+    if let Some(number) = core.net.start.pair.as_ref().map(|room| room.number) {
+        leave(core);
+        running::pair_result(core, number, None);
+    }
     core.none_later("routes:");
     let round = core.net.start.round.wrapping_add(1);
     core.net.start = Start { round, ..Start::default() };
@@ -504,6 +510,37 @@ fn places(core: &mut Core) {
 mod tests {
     use super::*;
     use crate::running::tests::Device;
+    #[test]
+    fn a_room_without_a_network_ends_on_the_deadline_or_board_reset() {
+        use crate::running::QUESTIONS;
+        use crate::wire::{In, Take};
+        for restarting in [false, true] {
+            let mut d = Device::new([]);
+            let results = |d: &Device| {
+                d.asked
+                    .iter()
+                    .filter(|q| QUESTIONS[q.question as usize].name == "pair_result")
+                    .map(|q| {
+                        let input = &mut In::new(&q.given);
+                        (u32::take(input).unwrap(), <Option<String> as Take>::take(input).unwrap())
+                    })
+                    .collect::<Vec<_>>()
+            };
+            d.turn(|c| pair_room_open(c, 42));
+            d.wait(SECOND, |_| {});
+            assert!(results(&d).is_empty());
+            if restarting {
+                d.turn(reset);
+            } else {
+                d.wait(9 * SECOND - 1, |_| {});
+                assert!(results(&d).is_empty());
+                d.wait(1, |_| {});
+            }
+            d.wait(10 * SECOND, |_| {});
+            assert_eq!(results(&d), vec![(42, None)]);
+            assert!(d.core.net.start.pair.is_none());
+        }
+    }
     #[test]
     fn a_restore_and_a_store_that_cannot_be_read() {
         let old = "bc".repeat(16);

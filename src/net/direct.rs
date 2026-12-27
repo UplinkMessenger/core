@@ -29,6 +29,7 @@ const WAKE: &str = "direct: wake";
 const IDLE: &str = "direct: idle";
 const RELAY_GONE: &str = "direct: relay";
 const RETRY: &str = "direct: retry";
+const FIRST_HINT: &str = "direct: first address";
 
 names! {
     pub enum DirectStatus { Off, Connecting, Down, Up }
@@ -209,7 +210,13 @@ calls! {
         /// This node has a new address.
         pub fn direct_here(core: &mut Core, generation: u32, hint: &str) {
             if core.net.direct.generation == generation {
-                core.net.direct.hint = Json::read(hint).and_then(|j| Hint::read(&j, core.now));
+                let d = &mut core.net.direct;
+                let had_address = cards::here(d).is_some();
+                d.hint = Json::read(hint).and_then(|j| Hint::read(&j, core.now));
+                if d.computer && !had_address && cards::here(d).is_some() {
+                    core.not_later(FIRST_HINT);
+                    cards::tell(core);
+                }
             }
         }
         /// A packet stream opened from another device.
@@ -539,7 +546,12 @@ fn reason(core: &mut Core) {
         let d = &mut core.net.direct;
         d.starting = false;
         d.up = true;
-        for (who, node) in std::mem::take(&mut d.seeks) {
+        let seeks = std::mem::take(&mut d.seeks);
+        // Give a computer a second after startup to learn where it can be reached.
+        if d.computer && cards::here(d).is_none() {
+            core.later(FIRST_HINT, SECOND, cards::tell);
+        }
+        for (who, node) in seeks {
             dial(core, &who, &node);
         }
         drive(core);
@@ -557,14 +569,15 @@ fn idle(core: &mut Core) {
 fn failed(core: &mut Core) {
     stop(core);
     core.net.direct.failed = true;
-    update(core);
+    // A failed node can still exchange cards over the relay. Restart a cancelled signature if needed.
+    cards::refresh(core);
     core.later(RETRY, 30 * SECOND, |core| {
         core.net.direct.failed = false;
         update(core);
     });
 }
 fn stop(core: &mut Core) {
-    for timer in [IDLE, RETRY, WAKE, "direct: starting", RELAY_GONE] {
+    for timer in [IDLE, RETRY, WAKE, "direct: starting", FIRST_HINT, RELAY_GONE] {
         core.not_later(timer);
     }
     for line in std::mem::take(&mut core.net.direct.lines).into_keys() {

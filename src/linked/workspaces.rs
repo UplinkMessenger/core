@@ -391,16 +391,30 @@ impl Account {
 
     /// The server of a channel that threads can be made in now.
     fn thread_server(&self, parent: &str) -> Result<&LinkedWorkspace, LinkedRefusal> {
-        let it = self.workspace_of(parent).filter(|_| self.service == LinkedService::Discord && self.is_ready());
-        let it = it.filter(|it| guild_channel(parent).is_some_and(|(server, _)| server == it.id) && Some(&it.me) == self.me.as_ref());
-        let is_in = !self.is_lost(parent) && self.channel_of(parent).is_none_or(|it| it.member);
-        it.filter(|it| self.is_on(it) && is_in && self.knows_threads).ok_or(LinkedRefusal::ChatGone)
+        let it = self.workspace_of(parent).filter(|_| self.service == LinkedService::Discord);
+        it.filter(|it| {
+            super::workspace_rules::linked_thread_access(
+                self.knows_threads, self.is_ready(), guild_channel(parent).is_some_and(|(server, _)| server == it.id),
+                self.is_lost(parent), self.channel_of(parent).map(|c| c.member), &it.me, self.me.as_deref().unwrap_or_default(),
+                it.connected, self.is_synced(&it.id), self.is_hidden(&it.id),
+            )
+        }).ok_or(LinkedRefusal::ChatGone)
     }
 
     pub fn can_start_thread(&self, chat: &str, private: bool) -> bool {
-        let it = self.channel_of(chat).filter(|it| it.member && it.can_send && !it.thread && !it.archived);
-        self.service == LinkedService::Discord
-            && it.is_some_and(|it| if private { it.can_start_private_thread && !it.announce } else { it.can_start_thread })
+        self.channel_of(chat).is_some_and(|c| {
+            super::workspace_rules::linked_can_start(
+                Some(self.service),
+                c.member,
+                c.can_send,
+                c.thread,
+                c.archived,
+                c.can_start_thread,
+                c.can_start_private_thread,
+                c.announce,
+                private,
+            )
+        })
     }
 
     /// Starts a thread in a channel, or on a `message` of it.

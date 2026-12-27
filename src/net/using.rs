@@ -79,7 +79,8 @@ calls! {
         /// as it may.
         pub fn relays_begin(core: &mut Core, picks: bool) {
             let using = core.net.homes.link().and_then(|link| core.net.links.link(link)).map(|it| it.url.clone());
-            core.net.using = Using { relays: Relays::new(core.now, core.kept(ADDED), picks), ..Using::default() };
+            let sequence = core.net.using.sequence;
+            core.net.using = Using { relays: Relays::new(core.now, core.kept(ADDED), picks), sequence, ..Using::default() };
             is(core, using.as_deref());
             work(core, None);
         }
@@ -105,15 +106,30 @@ calls! {
         pub fn relays_look(core: &mut Core) {
             look(core);
         }
+        /// Begin a group of concurrent probes. A late answer must never stand for a later round on the same relay.
+        pub fn relay_round_begin(core: &mut Core, hubs: Vec<String>, current: &str) -> u32 {
+            let now = core.now;
+            let using = &mut core.net.using;
+            using.sequence = using.sequence.wrapping_add(1);
+            let number = using.sequence;
+            let current = official(current).map_or_else(|| current.to_owned(), |relay| relay.hub());
+            using.rounds.push(Round::new(number, now, hubs, current));
+            number
+        }
+        /// One completed probe, or none when the transport stopped before reporting them all.
+        pub fn relay_round_said(core: &mut Core, number: u32, answer: Option<RelayMeasured>) -> bool {
+            let now = core.now;
+            let using = &mut core.net.using;
+            let Some(round) = using.rounds.iter_mut().find(|it| it.number == number) else { return false };
+            let took = round.answer(now, answer);
+            using.publish(now);
+            work(core, None);
+            took
+        }
         /// What came of measuring some of those that `relays_measure` named, each once.
         pub fn relays_measured(core: &mut Core, all: Vec<RelayMeasured>) {
             for it in all {
-                let how = match it.how {
-                    RelayMeasure::Took => Measured::Took(it.ms, it.mesh),
-                    RelayMeasure::Silent => Measured::Silent,
-                    RelayMeasure::Unknown => Measured::Unknown,
-                };
-                core.net.using.relays.measured(it.hub, &how);
+                core.net.using.relays.measured(it.hub, &measured(it.how, it.ms, it.mesh));
             }
             work(core, None);
         }
@@ -146,8 +162,63 @@ calls! {
 /// What the relays the person added are kept under.
 pub const ADDED: &str = "net_relays";
 
+fn measured(how: RelayMeasure, ms: i64, mesh: &str) -> Measured<'_> {
+    match how {
+        RelayMeasure::Took => Measured::Took(ms, mesh),
+        RelayMeasure::Silent => Measured::Silent,
+        RelayMeasure::Unknown => Measured::Unknown,
+    }
+}
+
+/// Each group has a separate deadline. A reply from the active relay updates its indicator immediately.
+struct Round {
+    number: u32,
+    current: String,
+    open: Vec<String>,
+    pending: Vec<(String, RelayMeasure, i64, String)>,
+    deadline: i64,
+    gather: Option<i64>,
+}
+
+impl Round {
+    fn new(number: u32, now: i64, open: Vec<String>, current: String) -> Self {
+        Self { number, current, open, pending: Vec::new(), deadline: now + 12_000, gather: None }
+    }
+
+    fn wake(&self) -> i64 {
+        self.gather.map_or(self.deadline, |at| at.min(self.deadline))
+    }
+
+    fn answer(&mut self, now: i64, answer: Option<RelayMeasured>) -> bool {
+        let Some(one) = answer else {
+            self.deadline = now;
+            return false;
+        };
+        let Some(i) = self.open.iter().position(|it| it == one.hub && now < self.deadline) else { return false };
+        self.pending.push((self.open.remove(i), one.how, one.ms, one.mesh.to_owned()));
+        self.gather.get_or_insert(now + 80);
+        if one.hub == self.current || self.open.is_empty() {
+            self.gather = Some(now);
+        }
+        true
+    }
+
+    fn ready(&mut self, now: i64) -> Vec<(String, RelayMeasure, i64, String)> {
+        if self.wake() > now {
+            return Vec::new();
+        }
+        if self.deadline <= now {
+            self.pending.extend(self.open.drain(..).map(|hub| (hub, RelayMeasure::Unknown, 0, String::new())));
+        }
+        self.gather = None;
+        std::mem::take(&mut self.pending)
+    }
+}
+
 pub struct Using {
     pub relays: Relays,
+    sequence: u32,
+    rounds: Vec<Round>,
     /// Who waits for a relay to be added, by its address.
     adding: HashMap<String, Vec<u32>>,
     changed: HashSet<String>,
@@ -157,13 +228,22 @@ pub struct Using {
 impl Default for Using {
     fn default() -> Self {
         let (adding, changed) = Default::default();
-        Self { relays: Relays::new(0, "", false), adding, changed, listed: false }
+        Self { relays: Relays::new(0, "", false), sequence: 0, rounds: Vec::new(), adding, changed, listed: false }
     }
 }
 
 impl Using {
     pub fn wake(&self) -> Option<i64> {
-        self.relays.wake()
+        self.relays.wake().into_iter().chain(self.rounds.iter().map(Round::wake)).min()
+    }
+
+    fn publish(&mut self, now: i64) {
+        for round in &mut self.rounds {
+            for (hub, how, ms, mesh) in round.ready(now) {
+                self.relays.measured(&hub, &measured(how, ms, &mesh));
+            }
+        }
+        self.rounds.retain(|it| !it.open.is_empty());
     }
 
     pub fn look(&mut self) {
@@ -258,6 +338,7 @@ pub fn is(core: &mut Core, url: Option<&str>) {
 
 pub fn woke(core: &mut Core) {
     let now = core.now;
+    core.net.using.publish(now);
     core.net.using.relays.woke(now);
     work(core, None);
 }
@@ -271,4 +352,62 @@ pub fn up(core: &Core) -> Option<Vec<String>> {
 
 pub fn is_official(url: &str) -> bool {
     official(url).is_some()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{json, json::Json};
+
+    #[test]
+    fn relay_answers_arrive_in_the_same_batches_until_the_deadline() {
+        let recorded = Json::read(include_str!("../../vectors/net_timers_v1.json")).unwrap();
+        for test in recorded.get("measure").unwrap().list().unwrap() {
+            let [times, expected] = test.list().unwrap() else { panic!() };
+            let names = ["a", "b", "c", "d", "e", "f"];
+            let mut round = Round::new(1, 0, names.map(String::from).to_vec(), "a".into());
+            let mut arrivals = names.into_iter().zip(times.list().unwrap()).map(|(name, at)| (at.int().unwrap(), name)).collect::<Vec<_>>();
+            arrivals.sort_unstable();
+            let mut batches = vec![];
+            let mut publish = |round: &mut Round, at| {
+                let mut answers = Vec::new();
+                for (hub, how, ms, _) in round.ready(at) {
+                    let kind = match how {
+                        RelayMeasure::Silent => "silent",
+                        RelayMeasure::Took => "took",
+                        RelayMeasure::Unknown => "unknown",
+                    };
+                    answers.push(json!([hub, kind, ms]));
+                }
+                if !answers.is_empty() {
+                    batches.push(json!([at, answers]));
+                }
+            };
+            for (at, hub) in arrivals {
+                while !round.open.is_empty() && round.wake() <= at {
+                    let due = round.wake();
+                    publish(&mut round, due);
+                }
+                let (how, ms) = if hub == "c" { (RelayMeasure::Silent, 0) } else { (RelayMeasure::Took, at) };
+                let one = RelayMeasured { hub, how, ms, mesh: "" };
+                assert_eq!(round.answer(at, Some(one)), at < 12_000);
+                publish(&mut round, at);
+            }
+            assert_eq!(Json::from(batches), *expected);
+        }
+    }
+
+    #[test]
+    fn a_late_probe_does_not_answer_for_the_next_round() {
+        let mut d = crate::running::tests::Device::new([]);
+        let start = |c: &mut Core| relay_round_begin(c, vec!["a".into()], "a");
+        let first = d.turn(start);
+        d.now += 12_000;
+        let second = d.turn(start);
+        let send = |c: &mut Core, n| relay_round_said(c, n, Some(RelayMeasured { hub: "a", how: RelayMeasure::Took, ms: 2, mesh: "" }));
+        assert!(!d.turn(|c| send(c, first)));
+        assert!(d.turn(|c| send(c, second)));
+        assert!(!d.turn(|c| send(c, second)));
+        assert!(d.core.net.using.rounds.is_empty());
+    }
 }

@@ -440,6 +440,8 @@ questions! {
     pub fn name_notice(change: NameChange);
     /// What the person did came out so. `number` is the one it was begun with.
     pub fn friend_did(number: u32, did: Did);
+    /// One more friend was told of a move. Without an id, these are the final counts for the attempt.
+    pub fn friend_move_progress(number: u32, id: Option<&str>, told: u32, of: u32);
 
     /// Everyone encryption is on or meant to be on with, and the list of friends by username.
     pub fn friend_records() -> FriendRecords;
@@ -510,6 +512,9 @@ questions! {
     pub fn pack_fetch(id: &str, version: Option<&str>);
     /// How the networks stand here.
     pub fn networks_here() -> NetworksHere;
+    /// Whether this relay announces changes to the account's linked chats.
+    pub fn link_announcements() -> bool;
+    pub fn read_chat_links();
     /// Tells the phone this computer follows of the sign-ins here, by the network, and gives those there.
     pub fn phone_ask(held: &str) -> Option<String>;
     /// Switches a network on, fetches what it runs on where it isn't here and starts it; `network_started` says when.
@@ -753,6 +758,7 @@ engines! {
     pair: crate::pair::Pair,
     /// Accounts at other apps.
     linked: Linked,
+    office: crate::office::Offices,
     helper_files: crate::helpers::store::Store,
     /// The chats that are open in front of the person.
     open_chats: OpenChats,

@@ -1,6 +1,6 @@
 //! Asking someone to be friends, and what a person answers: until the other has said yes, a request is said again and
 //! again. One that came in counts only once the directory says that the username is theirs.
-use super::friend::{ASKED, BLOCKED, Friend, INVITED, NOBODYS, OTHERS, Said, THEIRS, YES, mark, payment};
+use super::friend::{ASKED, BLOCKED, CONTESTED, Friend, INVITED, NOBODYS, OTHERS, Said, THEIRS, YES, mark, payment};
 use super::list::{Place, block, fold_moves, let_go, put, route};
 use super::outside::{FriendNews, Way, Went, WhoIs, friend_did, friend_news, friends_here, say, who_is};
 use super::{Did, No, homes, name_watch, profile};
@@ -10,10 +10,11 @@ use crate::json::{Json, Map};
 use crate::money::spending::answered_asker;
 use crate::net::{self, moves};
 use crate::relays::address::{is_relay_host, may_ask};
-use crate::running::Core;
+use crate::running::{Core, friend_move_progress};
 use crate::signed::{HomeRecord, is_username, split_username, tidy_username};
 use crate::text::base64;
 use crate::time::{DAY, HOUR};
+use std::collections::{HashMap, HashSet};
 
 /// How long an unanswered request is said again.
 const ASKED_FOR: i64 = 14 * DAY;
@@ -424,7 +425,65 @@ pub fn tell_move(core: &mut Core, number: u32, id: &str, statement: &str) {
     let done = move |core: &mut Core, did| friend_did(core, number, did);
     let Some(word) = Json::read(statement) else { return done(core, Did::no(No::Trouble)) };
     let told = Did::of(id);
-    say(core, id, "moved", json!({"m": word}), Way::Clear, move |core, went| done(core, if went.sent { told } else { Did::no(No::Trouble) }));
+    send_move(core, id, word, move |core, went| done(core, if went.sent { told } else { Did::no(No::Trouble) }));
+}
+
+fn send_move(core: &mut Core, id: &str, statement: Json, then: impl FnOnce(&mut Core, Went) + Send + 'static) {
+    say(core, id, "moved", json!({"m": statement}), Way::Clear, then);
+}
+
+/// A snapshot of recipients. A repeated id is only tried again if its earlier send failed.
+/// The count is by entries in this snapshot, even if a restored list contains a duplicate.
+struct MoveRecipients {
+    left: std::vec::IntoIter<String>,
+    due: HashMap<String, u32>,
+    told: u32,
+    of: u32,
+}
+
+impl MoveRecipients {
+    fn new(mut friends: Vec<String>, contested: impl Iterator<Item = String>, done: Vec<String>) -> Self {
+        friends.extend(contested);
+        let done: HashSet<_> = done.into_iter().collect();
+        let of = friends.len() as u32;
+        friends.retain(|id| !done.contains(id));
+        let told = of - friends.len() as u32;
+        let mut due = HashMap::new();
+        for id in &friends {
+            *due.entry(id.clone()).or_default() += 1;
+        }
+        Self { left: friends.into_iter(), due, told, of }
+    }
+
+    fn next(&mut self) -> Option<String> {
+        self.left.find(|id| self.due.contains_key(id))
+    }
+
+    fn sent(&mut self, id: &str) {
+        self.told += self.due.remove(id).unwrap_or_default();
+    }
+
+    fn deliver(mut self, core: &mut Core, number: u32, owner: String, statement: Json) {
+        let next = self.next().filter(|_| core.people.is_of(&owner));
+        let Some(id) = next else { return friend_move_progress(core, number, None, self.told, self.of) };
+        send_move(core, &id.clone(), statement.clone(), move |core, went| {
+            if went.sent {
+                self.sent(&id);
+                friend_move_progress(core, number, Some(&id), self.told, self.of);
+            }
+            // A disconnected route can fail synchronously for every recipient.
+            core.soon(move |core| self.deliver(core, number, owner, statement));
+        });
+    }
+}
+
+pub fn tell_moves(core: &mut Core, number: u32, statement: &str, done: Vec<String>) {
+    let people = &core.people;
+    let contested = people.all.iter().filter(|it| it.friend.is(CONTESTED)).map(|it| it.friend.id.clone());
+    let batch = MoveRecipients::new(people.friend_ids(), contested, done);
+    let Some(statement) = Json::read(statement) else { return friend_move_progress(core, number, None, batch.told, batch.of) };
+    let owner = people.me.id.clone();
+    batch.deliver(core, number, owner, statement);
 }
 
 /// Somebody asks to be friends, in the clear: they may be nobody known.
@@ -510,4 +569,31 @@ fn make_room(core: &mut Core) -> bool {
     }
     let oldest = open.iter().filter(|it| it.check != THEIRS).min_by_key(|it| it.at).map(|it| it.id.clone());
     oldest.map(|id| core.people.take_out(&id)).is_some()
+}
+
+#[cfg(test)]
+#[test]
+fn a_move_keeps_the_original_recipients_order_and_partial_progress() {
+    let data = Json::read(include_str!("../../vectors/friend_actions_v1.json")).unwrap();
+    let strings = |row: &Json| row.list().unwrap().iter().map(|id| id.str().unwrap().to_owned()).collect::<Vec<_>>();
+    for row in data.get("moves").unwrap().list().unwrap() {
+        let [friends, contested, done, answers, sent, kept, told, of, previous] = row.list().unwrap() else { panic!() };
+        let mut already = strings(done);
+        let mut batch = MoveRecipients::new(strings(friends), strings(contested).into_iter(), already.clone());
+        let mut attempted = vec![];
+        for (i, answer) in answers.list().unwrap().iter().enumerate() {
+            let id = batch.next().unwrap();
+            assert_eq!(already, strings(&previous.list().unwrap()[i]));
+            if answer.bool().unwrap() {
+                batch.sent(&id);
+                already.push(id.clone());
+            }
+            attempted.push(id);
+        }
+        assert!(batch.next().is_none());
+        assert_eq!(attempted, strings(sent));
+        assert_eq!(already, strings(kept));
+        assert_eq!(i64::from(batch.told), told.int().unwrap());
+        assert_eq!(i64::from(batch.of), of.int().unwrap());
+    }
 }

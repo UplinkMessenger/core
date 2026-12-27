@@ -8,6 +8,8 @@ pub struct Accounts {
     /// Which sign-in with a code is the latest. The helper gives it back with what it says of one, so that the end of one is
     /// not taken for the next one's.
     round: i64,
+    reactions: std::collections::HashMap<i64, Reactors>,
+    icons: std::collections::HashMap<String, (i64, Json)>,
     /// The trouble there is came of a code, and is said where that was shown alone.
     is_of_code: bool,
     /// The person is in this app.
@@ -191,7 +193,24 @@ impl Helper<Accounts> {
     pub fn ask_for(&mut self, now: i64, op: &str, args: Map) -> Result<i64, LinkedRefusal> {
         self.may_ask(now)?;
         let ticket = self.account.ticket();
-        self.ask(op, args.into(), move |it, answer| it.network.answers.push((ticket, answer.map_err(|why| why.refusal().1))));
+        let icons = (op == "emoji").then(|| word(args.get("team")));
+        if let Some((at, list)) = icons.as_ref().and_then(|team| self.network.icons.get(team))
+            && (0..10 * MINUTE).contains(&now.saturating_sub(*at))
+        {
+            self.network.answers.push((ticket, Ok(list.clone())));
+            return Ok(ticket);
+        }
+        let limit = if op == "people" && self.account.service == LinkedService::Slack && args.get("team").is_some() {
+            6 * SECOND
+        } else {
+            Accounts::limit(op)
+        };
+        self.ask_within(limit, op, args.into(), move |it, answer| {
+            if let (Some(team), Ok(rows)) = (icons, &answer) {
+                it.network.icons.insert(team, (it.now, rows.clone()));
+            }
+            it.network.answers.push((ticket, answer.map_err(|why| why.refusal().1)));
+        });
         self.settle();
         Ok(ticket)
     }
@@ -205,5 +224,100 @@ impl Helper<Accounts> {
         if self.account.is_ready() && self.account.service == LinkedService::Slack {
             self.ask("active", json!({"on": self.network.is_here}), |_, _| {});
         }
+    }
+}
+
+/// The names on one reaction, in service order. Looking up names does not create contacts.
+#[derive(Default)]
+struct Reactors {
+    chat: String,
+    me: Option<String>,
+    users: Vec<LinkedPerson>,
+    remaining: usize,
+}
+
+impl Helper<Accounts> {
+    pub(super) fn reactors(&mut self, now: i64, chat: &str, message: &str, key: &str, users: Vec<String>) -> Result<i64, LinkedRefusal> {
+        self.now = now;
+        let ticket = self.account.ticket();
+        let me = self.account.me_in(chat).map(String::from);
+        let mut batch = Reactors { chat: chat.into(), me, ..Reactors::default() };
+        for id in users {
+            if !batch.users.iter().any(|p| p.id == id) {
+                batch.users.push(self.account.someone(&id));
+            }
+        }
+        let team = self.account.team_of(chat);
+        let active = self.account.is_ready() && !self.account.is_off(chat);
+        let discord = self.account.service == LinkedService::Discord;
+        let missing: Vec<_> =
+            batch.users.iter().filter(|p| Some(&p.id) != batch.me.as_ref() && p.name.is_empty()).take(12).map(|p| p.id.clone()).collect();
+        batch.remaining = if !active {
+            0
+        } else if discord {
+            1
+        } else {
+            missing.len()
+        };
+        if batch.remaining == 0 {
+            self.finish_names(ticket, batch);
+            return Ok(ticket);
+        }
+        self.network.reactions.insert(ticket, batch);
+        if discord {
+            self.ask("reactors", json!({"to":chat,"target":message,"emoji":key}), move |it, answer| {
+                if let Some(mut batch) = it.network.reactions.remove(&ticket) {
+                    if let Ok(Json::List(rows)) = answer {
+                        for row in rows {
+                            if let (Some(id), Some(name)) = (row.get_str("id"), row.get_str("name")) {
+                                if let Some(p) = batch.users.iter_mut().find(|p| p.id == id) {
+                                    p.name = name.into();
+                                } else {
+                                    batch.users.push(LinkedPerson { name: name.into(), ..LinkedPerson::of(id) });
+                                }
+                            }
+                        }
+                    }
+                    it.finish_names(ticket, batch);
+                }
+            });
+        } else {
+            for id in missing {
+                let mut args = json!({"who":id.clone()}).into_map();
+                put(&mut args, "team", team.as_deref());
+                self.ask("who", args.into(), move |it, answer| {
+                    let Some(batch) = it.network.reactions.get_mut(&ticket) else { return };
+                    if !it.account.is_off(&batch.chat)
+                        && let Ok(p) = answer
+                        && p.get_str("id") == Some(&id)
+                        && let Some(name) = p.get_str("name")
+                        && let Some(person) = batch.users.iter_mut().find(|p| p.id == id)
+                    {
+                        person.name = name.into();
+                        it.account.remember_name(&id, name);
+                    }
+                    batch.remaining -= 1;
+                    if batch.remaining == 0
+                        && let Some(batch) = it.network.reactions.remove(&ticket)
+                    {
+                        it.finish_names(ticket, batch);
+                    }
+                });
+            }
+        }
+        self.settle();
+        Ok(ticket)
+    }
+
+    fn finish_names(&mut self, ticket: i64, mut batch: Reactors) {
+        let mut end = LinkedEnd::of(ticket);
+        if !self.account.is_off(&batch.chat) && self.account.me_in(&batch.chat) == batch.me.as_deref() {
+            // The account's own row goes first. The host supplies the translated word.
+            if let Some(i) = batch.users.iter().position(|p| Some(&p.id) == batch.me.as_ref()) {
+                end.people.push(batch.users.remove(i));
+            }
+            end.people.extend(batch.users.into_iter().filter(|p| !p.name.is_empty()));
+        }
+        self.account.ended.push(end);
     }
 }

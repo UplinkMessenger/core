@@ -434,7 +434,23 @@ fn wait(ends: u32) -> i64 {
     if ends > 10 { 10 * MINUTE } else { (SECOND << ends.saturating_sub(1).min(6)).min(MINUTE) }
 }
 
+crate::names! {
+    pub enum HelperTransition { Asked, Done, Up, Ended }
+}
+
 crate::wire! {
+    /// Continuation for a host that owns a helper process and its timer.
+    pub struct HelperProgress {
+        pub run: u32,
+        pub ends: u32,
+        pub up: Option<i64>,
+        pub troubled: bool,
+        pub wait_ms: Option<i64>,
+    }
+    pub struct HelperTiming {
+        pub input_ms: i64,
+        pub exit_ms: i64,
+    }
     pub struct HelperRetry {
         pub ends: u32,
         pub troubled: bool,
@@ -444,6 +460,30 @@ crate::wire! {
 
 crate::calls! {
     now {
+        /// Give the process time to finish writing its session before ending it.
+        pub fn helper_timing() -> HelperTiming {
+            HelperTiming { input_ms: 500, exit_ms: 4 * SECOND }
+        }
+        /// An automatic restart waits for the former process to exit. A manual start or stop can supersede it meanwhile.
+        pub fn helper_wanted(current: u32, run: u32, choice: &str) -> bool {
+            current == run && choice != "off"
+        }
+        pub fn helper_watch(previous: Option<HelperProgress>, event: HelperTransition, now: i64, choice: &str) -> HelperProgress {
+            let mut helper = Helper::default();
+            if let Some(old) = previous {
+                (helper.run, helper.ends, helper.up) = (old.run, old.ends, old.up);
+            }
+            match event {
+                HelperTransition::Asked => helper.asked(),
+                HelperTransition::Done => helper.let_go(),
+                HelperTransition::Up => helper.up(now),
+                HelperTransition::Ended => helper.ended(choice != "off", now),
+            }
+            HelperProgress {
+                run: helper.run, ends: helper.ends, up: helper.up, troubled: helper.troubled(),
+                wait_ms: helper.wake().map(|at| at - now),
+            }
+        }
         /// How long before the next start of a helper that keeps ending.
         pub fn helper_wait(ends: u32) -> i64 {
             wait(ends)
@@ -455,4 +495,20 @@ crate::calls! {
             HelperRetry { ends: helper.ends, troubled: helper.troubled(), wait_ms: helper.wake() }
         }
     }
+}
+
+#[test]
+fn recorded_helper_lifecycle() {
+    let cases: serde_json::Value = serde_json::from_str(include_str!("../../vectors/account_helper_v1.json")).unwrap();
+    let mut current = None;
+    for row in cases["runs"].as_array().unwrap() {
+        let event = HelperTransition::named(row[0].as_str().unwrap()).unwrap();
+        let next = helper_watch(current, event, row[1].as_i64().unwrap(), row[2].as_str().unwrap());
+        let observed = serde_json::json!([next.run, next.ends, next.up, next.troubled, next.wait_ms]);
+        assert_eq!(observed.as_array().unwrap().as_slice(), &row.as_array().unwrap()[3..]);
+        current = Some(next);
+    }
+    assert!(helper_wanted(3, 3, ""));
+    assert!(!helper_wanted(3, 2, "on"));
+    assert!(!helper_wanted(3, 3, "off"));
 }

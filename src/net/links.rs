@@ -186,6 +186,11 @@ calls! {
                 _ => it.pass = Some(phrase.into()),
             });
         }
+        /// A new phrase from the user is tried at once. A phrase from the store
+        /// goes through link_pass instead, so a dial in progress is left alone.
+        pub fn link_pass_again(core: &mut Core, link: u32, phrase: &str) {
+            with(core, link, |it, _| it.pass_is(phrase));
+        }
         /// Whether the app is put away.
         pub fn link_away(core: &mut Core, link: u32, away: bool) {
             with(core, link, |it, _| it.away_is(away));

@@ -169,6 +169,23 @@ fn what_comes_before_its_part_can_take_it_waits_and_is_not_answered_until_then()
 }
 
 #[test]
+fn a_vouch_waits_for_the_key_even_when_the_friend_list_has_started() {
+    use crate::people::{friend_vouch, friend_vouches};
+
+    let mut world = two();
+    world.phones[0].has_people(1, &[2]);
+    world.phones[1].turn(|core| people_begin(core, AccountKey::default(), "[]"));
+    let (ann, ben) = (account(1).id, account(2).id);
+    world.phones[0].turn(|core| friend_vouch(core, 1, &ben, true));
+    world.go();
+    assert!(friend_vouches(&world.phones[1].it.core, "").by.is_empty());
+    assert!(world.phones[1].it.core.net.board.waits.has_of(&digits(&ann).unwrap()));
+    world.phones[1].has_people(2, &[1]);
+    world.go();
+    assert_eq!(friend_vouches(&world.phones[1].it.core, "").by, [ann]);
+}
+
+#[test]
 fn no_more_waits_than_there_is_room_for() {
     let (mut ann, mut ben) = (Phone::new(1, 0x11, &[2]), Phone::new(2, 0x22, &[1]));
     let him = ben.me.clone();

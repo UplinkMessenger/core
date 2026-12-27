@@ -20,7 +20,7 @@ const PAYMENT_MARK: &str = "Wallet payment: ";
 const REQUEST_MARK: &str = "Wallet request: ";
 
 /// The longest a note on a payment is.
-const NOTE: usize = 80;
+pub(super) const NOTE: usize = 80;
 /// The chains one address card may name, and the greatest number one of them has.
 const CHAINS: usize = 16;
 const CHAIN_MOST: i64 = 999_999_999;

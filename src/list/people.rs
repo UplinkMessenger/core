@@ -227,7 +227,6 @@ pub fn target<'a>(chosen: Option<(&str, i64)>, chats: &[&'a Row]) -> Option<&'a 
 
 /// How a message to a linked chat goes out.
 #[derive(Debug, PartialEq)]
-#[cfg(test)]
 pub enum Way<'a> {
     /// To this chat of another app, which is named first.
     App(&'a str, &'a str),
@@ -241,7 +240,6 @@ pub enum Way<'a> {
 }
 
 /// None for what is no address. `friend`: whether that is whom it is with.
-#[cfg(test)]
 pub fn way(address: &str, friend: bool) -> Option<Way<'_>> {
     let (app, chat) = address.split_once(':')?;
     Some(match app {

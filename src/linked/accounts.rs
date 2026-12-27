@@ -4,17 +4,47 @@
 use super::account::{Account, News};
 use super::shelf::{self, Memory, Shelf};
 use super::shown::*;
+use super::snapshot::{SnapshotPage, SnapshotPlan, SnapshotQuery};
 use super::word;
+use super::workspace_rules::WorkspaceNotice;
 use crate::blocks::{Block, take_own};
 use crate::calls::Refusal;
 use crate::helpers::telegram::{LinkedClient, LinkedSeen};
 use crate::helpers::{LinkedSigning, LinkedStage, LinkedTrouble, Spoken};
-use crate::json::{Json, Map};
+use crate::json::Json;
 use crate::running::{Core, Engine, linked_answered, linked_blocks, linked_did, linked_pinged, linked_said, linked_say, linked_up};
 use crate::{calls, names, wire};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
 wire! {
+    pub struct LinkedTransfer {
+        pub file: LinkedFile,
+        pub words: LinkedWords,
+        pub copy: bool,
+        pub last: bool,
+    }
+    pub struct LinkedDownload {
+        pub found: bool,
+        pub discard: bool,
+        pub partial: bool,
+    }
+
+    /// Invalidate old permissions before showing the list, then drop the subscriptions that no longer belong.
+    pub struct LinkedAccess {
+        pub changes: u32,
+        pub teams: Vec<String>,
+        pub gaps: Vec<String>,
+        pub chats: Vec<String>,
+    }
+    /// The scope of one redraw. While the initial list arrives, redraws are grouped.
+    pub struct LinkedRefresh {
+        pub after: Option<u32>,
+        pub only: Option<String>,
+        pub all: bool,
+        pub typing_only: Vec<String>,
+        pub access: LinkedAccess,
+    }
+
     /// A chat, with what else its screens ask of it.
     pub struct LinkedRow {
         pub chat: LinkedChat,
@@ -83,6 +113,7 @@ wire! {
 
     /// What changed of an account. The first time it is all there is.
     pub struct LinkedNews {
+        pub refresh: LinkedRefresh,
         pub whole: bool,
         pub standing: LinkedStanding,
         /// Its handle with an `@`, or else a name.
@@ -134,6 +165,61 @@ names! {
 
 calls! {
     now {
+        /// The helper is notified once, on the first file. The caption belongs to the last.
+        pub fn linked_transfers(
+            network: LinkedService,
+            dir: &str,
+            separator: &str,
+            paths: Vec<String>,
+            caption: LinkedWords,
+            voice: bool,
+            now: i64,
+        ) -> Vec<LinkedTransfer> {
+            let count = paths.len();
+            let copy = network != LinkedService::Telegram;
+            paths
+                .into_iter()
+                .enumerate()
+                .map(|(i, path)| {
+                    let last = i + 1 == count;
+                    let name = path.rsplit(separator).next().unwrap_or_default().to_owned();
+                    let kept = if copy { format!("{dir}/files/sent-{now}-{i}{}", super::message::ending(&name)) } else { path.clone() };
+                    let file = LinkedFile { path, kept, name, voice };
+                    let mut words = caption.clone();
+                    if !last {
+                        words.text.clear();
+                    }
+                    if words.text.is_empty() {
+                        words.mentions.clear();
+                    }
+                    words.notify &= i == 0;
+                    LinkedTransfer { file, words, copy, last }
+                })
+                .collect()
+        }
+        /// Only Signal can leave a partial download under the final name.
+        pub fn linked_download(network: LinkedService, size: i64, present: Option<i64>) -> LinkedDownload {
+            let partial = network == LinkedService::Signal;
+            let found = present.is_some_and(|n| !partial || n >= size);
+            LinkedDownload { found, discard: present.is_some() && !found, partial }
+        }
+        pub fn linked_snapshot_query(plan: SnapshotPlan) -> SnapshotQuery {
+            plan.query()
+        }
+        pub fn linked_snapshot_allowed(
+            ready: bool,
+            lost: bool,
+            synced: bool,
+            connected: bool,
+            member: Option<bool>,
+            archived: bool,
+            deleted: bool,
+            hidden: bool,
+            blocked: bool,
+            held: bool,
+        ) -> bool {
+            ready && !lost && synced && connected && member != Some(false) && !archived && !deleted && !hidden && !blocked && !held
+        }
         /// The workspace a chat is of by its id alone.
         pub fn linked_workspace_of(network: LinkedService, chat: &str) -> Option<String> {
             super::chat::team_of(network, chat, "")
@@ -205,6 +291,13 @@ calls! {
             })
             .unwrap_or_default()
         }
+        /// The same line, with the changes a workspace plugin subscribed to, evaluated in this turn.
+        pub fn linked_followed(core: &mut Core, network: LinkedService, line: &str) -> Vec<WorkspaceNotice> {
+            with(core, network, |it| {
+                it.helper.came(it.now, line);
+                super::workspace_rules::notices(it.account(), it.now, line, it.helper.has_news())
+            }).unwrap_or_default()
+        }
         /// The helper ended. Nothing it was asked will be answered.
         pub fn linked_lost(core: &mut Core, network: LinkedService) {
             with(core, network, |it| it.helper.ended(it.now));
@@ -239,14 +332,9 @@ calls! {
             let mut all = core.linked.of(network).map(|it| it.account().messages(chat)).unwrap_or_default();
             all.split_off(all.len().saturating_sub(newest as usize))
         }
-        /// Messages and chats as a helper gives them, a JSON list, made ready to be shown and kept nowhere.
-        pub fn linked_draw(core: &mut Core, network: LinkedService, chat: &str, messages: &str) -> Vec<LinkedMessage> {
-            let all = maps(messages);
-            on(core, network, |it, _| all.iter().map(|m| it.found(chat, m).message).collect()).unwrap_or_default()
-        }
-        pub fn linked_draw_chats(core: &mut Core, network: LinkedService, chats: &str) -> Vec<LinkedChat> {
-            let all = maps(chats);
-            on(core, network, |it, now| all.iter().map(|m| it.drawn_row(now, m)).collect()).unwrap_or_default()
+        /// Read one quiet history page without changing the sidebar or any read mark.
+        pub fn linked_snapshot(core: &mut Core, network: LinkedService, plan: SnapshotPlan, line: &str, deleted: Vec<String>) -> Option<SnapshotPage> {
+            on(core, network, |it, now| plan.read(it, now, network, line, deleted)).flatten()
         }
 
         /// The workspaces the person switched off, and those they took off the rail.
@@ -283,7 +371,13 @@ calls! {
         }
         /// The person writes in a chat.
         pub fn linked_typing(core: &mut Core, network: LinkedService, chat: &str) {
-            on(core, network, |it, _| it.writing(chat));
+            on(core, network, |it, now| {
+                if matches!(network, LinkedService::Slack | LinkedService::Discord | LinkedService::Instagram | LinkedService::Messenger | LinkedService::Twitter) {
+                    if it.last_typing.is_some_and(|last| now.saturating_sub(last) < 3000) { return; }
+                    it.last_typing = Some(now);
+                }
+                it.writing(chat);
+            });
         }
         /// Has a chat's messages brought where few are held, or those before the oldest of them.
         pub fn linked_load(core: &mut Core, network: LinkedService, number: i64, chat: &str, older: bool) {
@@ -462,6 +556,9 @@ struct Running {
     mute_ends: Option<i64>,
 
     rows: BTreeMap<String, LinkedRow>,
+    faces: HashSet<String>,
+    workspaces: Vec<LinkedWorkspace>,
+    lost: HashSet<String>,
     /// The chats whose messages the app holds, with those.
     held: BTreeMap<String, Vec<LinkedMessage>>,
     /// How the account stood as the app was told last, and what changed in this turn. The first time that is all there is.
@@ -585,15 +682,24 @@ fn due(core: &mut Core) {
     }
 }
 
-fn maps(list: &str) -> Vec<Map> {
-    Json::read(list).and_then(|it| Some(it.list()?.iter().filter_map(Json::map).cloned().collect())).unwrap_or_default()
-}
-
 impl Running {
     fn on(helper: Spoken, old: Option<&str>) -> Self {
         let (numbers, rows, held) = Default::default();
-        let mut it =
-            Self { helper, now: 0, old: old.map(Into::into), is_unwritten: false, numbers, mute_ends: None, rows, held, stood: None, news: None };
+        let mut it = Self {
+            helper,
+            now: 0,
+            old: old.map(Into::into),
+            is_unwritten: false,
+            numbers,
+            mute_ends: None,
+            rows,
+            held,
+            faces: Default::default(),
+            workspaces: Vec::new(),
+            lost: HashSet::new(),
+            stood: None,
+            news: None,
+        };
         it.account_mut().news.list = true;
         it
     }
@@ -707,6 +813,7 @@ impl Running {
         let it = self.account();
         LinkedNews {
             whole: false,
+            refresh: LinkedRefresh { after: None, only: None, all: true, typing_only: vec![], access: LinkedAccess::empty() },
             standing: it.standing,
             name: it.name.clone(),
             trouble: it.trouble.clone(),
@@ -756,6 +863,20 @@ impl Running {
         let stood = self.stood.replace(stands.clone());
         let is_first = said.whole || stood.is_none();
         let mut news = stands;
+        if said.list || is_first {
+            let account = self.account();
+            if !is_first {
+                let access = &mut news.refresh.access;
+                access.teams_changed(&self.workspaces, &account.workspaces);
+                for id in account.left.difference(&self.lost).filter(|id| self.rows.contains_key(*id)) {
+                    access.changes += 1;
+                    access.chats.push(id.clone());
+                }
+            }
+            let (workspaces, lost) = (account.workspaces.clone(), account.left.clone());
+            self.workspaces = workspaces;
+            self.lost = lost;
+        }
         // A name may stand in any chat.
         let all = said.list || !people.is_empty();
         let mut rows: Vec<String> = if all {
@@ -777,6 +898,14 @@ impl Running {
                         self.held.entry(id.clone()).or_default();
                         said.chats.insert(id.clone());
                     }
+                    if self.rows.get(&id).is_some_and(|old| old.reads_as(&row)) {
+                        news.refresh.typing_only.push(id.clone());
+                    }
+                    if self.rows.get(&id).and_then(|r| r.channel.as_ref()).is_some_and(|c| c.member)
+                        && row.channel.as_ref().is_some_and(|c| !c.member)
+                    {
+                        news.refresh.access.chats.push(id.clone());
+                    }
                     self.rows.insert(id, row.clone());
                     news.rows.push(row);
                 }
@@ -784,6 +913,7 @@ impl Running {
                 None => {
                     if self.rows.remove(&id).is_some() {
                         self.held.remove(&id);
+                        news.refresh.access.chats.push(id.clone());
                         news.gone.push(id);
                     }
                 }
@@ -820,7 +950,95 @@ impl Running {
         }
         news.people = people.iter().filter_map(|who| self.face(who)).collect();
         // What was said again changes nothing, and is told to nobody.
-        self.news = if is_first { Some(self.all()) } else { Some(news).filter(|it| stood.as_ref() != Some(it)) };
+        if is_first {
+            let all = self.all();
+            self.faces = all.people.iter().map(|p| p.id.clone()).collect();
+            self.news = Some(all);
+        } else if stood.as_ref() != Some(&news) {
+            news.redraw(stood.as_ref(), &self.faces);
+            self.faces.extend(news.people.iter().map(|p| p.id.clone()));
+            self.news = Some(news);
+        }
+    }
+}
+
+impl LinkedAccess {
+    fn empty() -> Self {
+        Self { changes: 0, teams: vec![], gaps: vec![], chats: vec![] }
+    }
+
+    fn teams_changed(&mut self, before: &[LinkedWorkspace], after: &[LinkedWorkspace]) {
+        let now: BTreeMap<_, _> = after.iter().map(|w| (&w.id, w)).collect();
+        for old in before {
+            match now.get(&old.id) {
+                Some(it) if it.me == old.me => {
+                    if !old.connected || it.connected {
+                        continue;
+                    }
+                    self.gaps.push(old.id.clone());
+                }
+                _ => self.teams.push(old.id.clone()),
+            }
+            self.changes += 1;
+        }
+    }
+}
+
+impl LinkedRow {
+    /// The typing strip is drawn separately from the conversation.
+    fn reads_as(&self, other: &Self) -> bool {
+        self.chat == other.chat
+            && self.channel == other.channel
+            && self.workspace == other.workspace
+            && self.kind == other.kind
+            && self.who == other.who
+            && self.personal == other.personal
+            && self.writes == other.writes
+            && self.older == other.older
+            && self.waits == other.waits
+            && self.page == other.page
+            && self.origin == other.origin
+            && self.deleted.len() == other.deleted.len()
+            && self.news.as_ref().map(|m| &m.id) == other.news.as_ref().map(|m| &m.id)
+    }
+}
+
+impl LinkedNews {
+    fn redraw(&mut self, old: Option<&Self>, faces: &std::collections::HashSet<String>) {
+        let same = old.is_some_and(|old| {
+            old.why == self.why
+                && old.trouble == self.trouble
+                && old.standing == self.standing
+                && old.name == self.name
+                && old.signing == self.signing
+                && old.stage == self.stage
+                && old.me == self.me
+                && old.own == self.own
+                && old.knows_mentions == self.knows_mentions
+                && old.knows_threads == self.knows_threads
+        });
+        if same && self.stage.lists {
+            self.refresh.after = Some(40);
+            self.refresh.all = false;
+            return;
+        }
+        // A first name arrives with a first message. A changed name or a picture can be visible anywhere.
+        if !same
+            || self.workspaces.is_some()
+            || self.listings.is_some()
+            || self.people.iter().any(|p| p.contact || !p.picture.is_empty() || faces.contains(&p.id))
+        {
+            return;
+        }
+        let mut changed = self.rows.iter().map(|r| &r.chat.id).chain(&self.gone).chain(self.lines.iter().map(|l| &l.chat));
+        if let Some(id) = changed.next() {
+            if changed.all(|other| other == id) {
+                self.refresh.only = Some(id.clone());
+                self.refresh.all = false;
+            }
+        } else {
+            self.refresh.all = self.presence.is_empty() && self.seen.is_empty();
+        }
     }
 }
 
@@ -865,4 +1083,56 @@ fn open(core: &mut Core, network: LinkedService) -> Result<Box<dyn Shelf>, Refus
     }
     let own = take_own(&mut core.blocks, |name| shelf::is_of(name, network.id()));
     Ok(Box::new(Memory::from(network.id(), &own).ok_or_else(|| Refusal("what was kept can't be read".into()))?))
+}
+
+#[cfg(test)]
+mod transfer_tests {
+    use super::*;
+
+    #[test]
+    fn a_gap_keeps_the_sources_but_a_different_login_must_forget_them() {
+        let team = |id: &str, me: &str, connected| LinkedWorkspace {
+            id: id.into(),
+            name: id.into(),
+            domain: String::new(),
+            url: String::new(),
+            icon: None,
+            me: me.into(),
+            my_name: String::new(),
+            connected,
+            muted: false,
+            muted_until: None,
+        };
+        let before = [team("one", "a", true), team("two", "b", true), team("three", "c", true), team("four", "d", false)];
+        let after = [team("one", "a", false), team("two", "c", true), team("four", "d", true)];
+        let mut access = LinkedAccess::empty();
+        access.teams_changed(&before, &after);
+        assert_eq!(access.changes, 3);
+        assert_eq!(access.gaps, ["one"]);
+        assert_eq!(access.teams, ["two", "three"]);
+    }
+
+    #[test]
+    fn the_first_notifies_and_the_last_carries_the_caption() {
+        let words = LinkedWords { text: "look".into(), target: Some("t".into()), thread: None, mentions: vec![], notify: true, broadcast: false };
+        let files = linked_transfers(LinkedService::Discord, "dir", "/", vec!["/a/a.jpg".into(), "/b/b.png".into()], words.clone(), false, 10);
+        assert_eq!(files[0].file.kept, "dir/files/sent-10-0.jpg");
+        assert!(files[0].copy && files[0].words.notify && files[0].words.text.is_empty());
+        assert!(!files[1].words.notify && files[1].last);
+        assert_eq!(files[1].words.text, "look");
+        assert!(files.iter().all(|it| it.words.target.as_deref() == Some("t")));
+        let one = linked_transfers(LinkedService::Telegram, "dir", "\\", vec!["C:\\a.jpg".into()], words.clone(), false, 10);
+        assert_eq!(one[0].words, words);
+        assert_eq!(one[0].file.name, "a.jpg");
+        assert!(!one[0].copy);
+        assert_eq!(one[0].file.kept, one[0].file.path);
+    }
+
+    #[test]
+    fn signal_replaces_a_short_copy_but_uses_complete_downloads() {
+        assert!(linked_download(LinkedService::Signal, 2, Some(1)).discard);
+        assert!(linked_download(LinkedService::Signal, 2, Some(2)).found);
+        assert!(linked_download(LinkedService::Discord, 2, Some(1)).found);
+        assert!(!linked_download(LinkedService::Signal, 0, None).found);
+    }
 }

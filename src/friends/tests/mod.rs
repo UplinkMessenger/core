@@ -18,6 +18,21 @@ mod messages;
 mod opening;
 mod replayed;
 
+#[test]
+fn the_phone_and_its_paired_computer_recognise_the_same_devices_as_before() {
+    let cases = Json::read(include_str!("../../../vectors/friends_devices_v1.json")).unwrap();
+    for row in cases.list().unwrap() {
+        let [mine, paired, keyed, device, hub, linked, reply, here, asked, want] = row.list().unwrap() else { panic!() };
+        let (device, hub) = (device.str().unwrap(), hub.str().unwrap());
+        assert_eq!(own_device_present(mine.str().is_some(), keyed.bool().unwrap()), here.bool().unwrap());
+        let account = own_device_account(device, hub, mine.str(), paired.str());
+        assert_eq!(Json::from(account.iter().cloned().collect::<Vec<_>>()), *asked);
+        let name = account.and(reply.str()).filter(|it| *it != "error");
+        let linked = if linked.bool().unwrap() { vec![hub] } else { vec![] };
+        assert_eq!(own_device_vouched(device, hub, name, linked).as_deref(), want.str());
+    }
+}
+
 /// A day like any other, by a clock that is right.
 const T0: i64 = 1_800_000_000_000;
 

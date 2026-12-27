@@ -29,6 +29,11 @@ use outside::{Routes, Stands, envelope, is_true, to_friend_now};
 use std::collections::BTreeMap;
 
 wire! {
+    pub struct FriendRoute {
+        pub up: bool,
+        pub metered: bool,
+        pub linked: Option<bool>,
+    }
     pub struct FriendNow {
         /// As the record has it, a number or `@username`.
         pub address: String,
@@ -48,6 +53,38 @@ wire! {
 }
 
 calls! {
+    now {
+        /// A paired computer can be a device before signing in itself.
+        pub fn own_device_present(signed_in: bool, holds_key: bool) -> bool {
+            signed_in || holds_key
+        }
+        /// A device and its relay name must both be known before asking the roster.
+        pub fn own_device_account(device: &str, hub: &str, signed_in: Option<&str>, paired: Option<&str>) -> Option<String> {
+            if device.is_empty() || hub.is_empty() { return None; }
+            signed_in.or(paired).filter(|it| !it.is_empty()).map(str::to_owned)
+        }
+        /// A roster name takes precedence. On failure a previously paired hub name
+        /// is the only other proof, and it has no display name on the roster.
+        pub fn own_device_vouched(device: &str, hub: &str, listed: Option<&str>, linked: Vec<&str>) -> Option<String> {
+            if device.is_empty() || hub.is_empty() { return None; }
+            listed.map(str::to_owned).or_else(|| linked.contains(&hub).then(String::new))
+        }
+        pub fn friend_address_key(address: &str) -> String {
+            standing::digits(address)
+        }
+        pub fn friend_offer(available: bool, friend: &str, on: bool, offerable: bool) -> bool {
+            available && friend.is_empty() && (on || offerable)
+        }
+        pub fn friends_online(on: bool, routes: Vec<FriendRoute>) -> bool {
+            on && routes.iter().any(|it| it.up && !it.metered && it.linked.unwrap_or(true))
+        }
+        pub fn friends_probe(first: Option<&str>) -> bool {
+            first.is_some_and(|s| s.contains("\"hello\""))
+        }
+        pub fn friends_look_needed(offered: bool, enabled: bool) -> bool {
+            !offered && enabled
+        }
+    }
     turn {
         /// Begins with what was kept: the texts, copies and read marks that nobody said they have, and the askings of the
         /// account's other devices that are open. What is of the conversations waits until those are open. `phone`: this device

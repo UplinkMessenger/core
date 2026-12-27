@@ -384,6 +384,24 @@ fn one_moment_keeps_its_order() {
 }
 
 #[test]
+fn a_handover_reuses_nearby_rows_without_crossing_directions_or_matching_a_row_twice() {
+    seat().turn(|core| {
+        let rows = |n| Value::Array((0..300).map(|i| json!([format!("row {n} {i}"), n * 1000 + i, true, null])).collect());
+        for n in 0..20 {
+            assert_eq!(hand(core, "@maya", &rows(n)), 300);
+        }
+        for n in (0..20).rev() {
+            assert_eq!(hand(core, "@maya", &rows(n)), 0);
+        }
+        // One may take the old row's name, another is a repeat and the third was written by Maya.
+        let some = json!([["row 1 1", 1001, true, "one"], ["row 1 1", 1002, true, "two"], ["row 1 1", 1001, false, "three"]]);
+        assert_eq!(hand(core, "@maya", &some), 2);
+        assert_eq!(hand(core, "@maya", &some), 0);
+        assert_eq!(held(core, "@maya").as_array().unwrap().len(), 6002);
+    });
+}
+
+#[test]
 fn a_row_with_no_name_takes_that_of_the_nearest_copy() {
     seat().turn(|core| {
         hand(core, "@maya", &json!([["lol", 1000, false, null], ["lol", 3000, false, null], ["lol", 4000, true, null]]));
