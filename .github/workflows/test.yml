@@ -9,7 +9,8 @@ permissions:
   contents: read
 concurrency:
   group: test-${{ github.ref }}
-  cancel-in-progress: true
+  # A run on main goes on to its end, however soon the next push comes: README.md's picture is drawn from it.
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 jobs:
   test:
     name: ${{ matrix.os }}
