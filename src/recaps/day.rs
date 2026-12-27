@@ -2,6 +2,7 @@
 //! leaves its chat unread, and nothing is fetched for one.
 use super::asked::{self, Kind};
 use super::names_in;
+use crate::{calls, wire};
 use crate::json::Json;
 use crate::text::units;
 use crate::time::{DAY, MINUTE};
@@ -358,4 +359,46 @@ pub fn hide(kept: &str, chat: &str, hide: bool) -> String {
         all.remove(chat)
     };
     Json::List(all.into_iter().map(Json::from).collect()).to_string()
+}
+
+wire! {
+    /// Only what the device needs to set the next timer. Transcripts stay in the current page.
+    pub struct RecapClock {
+        pub first: i64,
+        pub last: i64,
+        pub wake: Option<i64>,
+        pub changed: Vec<String>,
+        pub due: Vec<String>,
+    }
+}
+
+calls! {
+    now {
+        /// Restore a pending burst and include each new source, or take the chats whose turn it is.
+        pub fn recap_clock(previous: Option<RecapClock>, changed: Vec<String>, now: i64) -> RecapClock {
+            let mut day=Day::default();
+            if let Some(it)=previous.filter(|it|it.wake.is_some()) {
+                day.touched.extend(it.changed);
+                day.run=Some((it.first,it.last));
+            }
+            for source in changed { day.touch(&source,now); }
+            let due=day.due(now);
+            let (first,last)=day.run.unwrap_or_default();
+            RecapClock{first,last,wake:day.wake(),changed:day.touched.into_iter().collect(),due}
+        }
+        /// Refresh all sources that the provider reported, including ones that have gone quiet.
+        pub fn recap_day(rows: Vec<super::launcher::RecapCard>, sources: Vec<String>, now: i64) -> Vec<String> {
+            let mut day=Day::default();
+            let mut groups:BTreeMap<String,Vec<Card>>=BTreeMap::new();
+            for source in sources { groups.entry(source).or_default(); }
+            for row in rows {
+                let mut card=Card::from(row);
+                let source=card.chat.source.clone();
+                std::mem::swap(&mut card.opens,&mut card.chat.source);
+                groups.entry(source).or_default().push(card);
+            }
+            for (source,cards) in groups { day.put(&source,cards,now); }
+            day.cards().into_iter().map(|it|it.chat.source).collect()
+        }
+    }
 }

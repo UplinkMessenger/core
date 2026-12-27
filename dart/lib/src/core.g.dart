@@ -2,7 +2,7 @@
 // ignore_for_file: type=lint
 part of '../uplink_core.dart';
 
-const _contract = 0xd211ee3a;
+const _contract = 0x2dc14f5a;
 
 /// An account, and its key in base64.
 typedef AccountKey = ({
@@ -2871,6 +2871,219 @@ typedef Reason = ({
 });
 Reason _readReason(In i) => (kind: Kind.values[i.u8()], severity: i.u8(), shown: i.text());
 
+typedef RecapBatch = ({
+  int first,
+  int last,
+  /// How much of a message to show where it spans several requests, in UTF-16.
+  int letters,
+  String text,
+  bool worth,
+});
+RecapBatch _readRecapBatch(In i) => (first: i.u32(), last: i.u32(), letters: i.u32(), text: i.text(), worth: i.flag());
+
+typedef RecapCall = ({
+  String id,
+  String name,
+  int at,
+  int seconds,
+  int? mark,
+  List<RecapSpeech> lines,
+});
+void _putRecapCall(Out o, RecapCall v) {
+  o.text(v.id);
+  o.text(v.name);
+  o.i64(v.at);
+  o.i64(v.seconds);
+  o.maybe(v.mark, (v) => o.i64(v));
+  o.list(v.lines, (v) => _putRecapSpeech(o, v));
+}
+
+typedef RecapCard = ({
+  String source,
+  String network,
+  String kind,
+  String title,
+  String place,
+  bool known,
+  bool pinned,
+  String? photo,
+  int at,
+  String snippet,
+  int unread,
+  bool mentioned,
+  int count,
+  List<RecapEvent> lines,
+  String opens,
+  String? summary,
+});
+void _putRecapCard(Out o, RecapCard v) {
+  o.text(v.source);
+  o.text(v.network);
+  o.text(v.kind);
+  o.text(v.title);
+  o.text(v.place);
+  o.flag(v.known);
+  o.flag(v.pinned);
+  o.maybe(v.photo, (v) => o.text(v));
+  o.i64(v.at);
+  o.text(v.snippet);
+  o.u32(v.unread);
+  o.flag(v.mentioned);
+  o.u32(v.count);
+  o.list(v.lines, (v) => _putRecapEvent(o, v));
+  o.text(v.opens);
+  o.maybe(v.summary, (v) => o.text(v));
+}
+
+typedef RecapChanged = ({
+  String topic,
+  String version,
+  String firstChat,
+  String firstId,
+  String lastChat,
+  String lastId,
+});
+void _putRecapChanged(Out o, RecapChanged v) {
+  o.text(v.topic);
+  o.text(v.version);
+  o.text(v.firstChat);
+  o.text(v.firstId);
+  o.text(v.lastChat);
+  o.text(v.lastId);
+}
+
+typedef RecapChunk = ({
+  int section,
+  String text,
+  bool worth,
+});
+RecapChunk _readRecapChunk(In i) => (section: i.u32(), text: i.text(), worth: i.flag());
+
+/// Only what the device needs to set the next timer. Transcripts stay in the current page.
+typedef RecapClock = ({
+  int first,
+  int last,
+  int? wake,
+  List<String> changed,
+  List<String> due,
+});
+RecapClock _readRecapClock(In i) => (first: i.i64(), last: i.i64(), wake: i.maybe(() => i.i64()), changed: i.list(() => i.text()), due: i.list(() => i.text()));
+void _putRecapClock(Out o, RecapClock v) {
+  o.i64(v.first);
+  o.i64(v.last);
+  o.maybe(v.wake, (v) => o.i64(v));
+  o.list(v.changed, (v) => o.text(v));
+  o.list(v.due, (v) => o.text(v));
+}
+
+typedef RecapConfig = ({
+  bool summaries,
+  bool maps,
+  bool shared,
+  bool rests,
+  String code,
+  String language,
+  String model,
+  bool front,
+});
+void _putRecapConfig(Out o, RecapConfig v) {
+  o.flag(v.summaries);
+  o.flag(v.maps);
+  o.flag(v.shared);
+  o.flag(v.rests);
+  o.text(v.code);
+  o.text(v.language);
+  o.text(v.model);
+  o.flag(v.front);
+}
+
+typedef RecapDraft = ({
+  String source,
+  String? space,
+  String text,
+  String? chat,
+  String? id,
+});
+void _putRecapDraft(Out o, RecapDraft v) {
+  o.text(v.source);
+  o.maybe(v.space, (v) => o.text(v));
+  o.text(v.text);
+  o.maybe(v.chat, (v) => o.text(v));
+  o.maybe(v.id, (v) => o.text(v));
+}
+
+typedef RecapEvent = ({
+  String? id,
+  int at,
+  bool mine,
+  String who,
+  String text,
+  bool bare,
+  bool tagged,
+  String? reply,
+  String? thread,
+  List<RecapFile> files,
+  String? room,
+  String space,
+});
+void _putRecapEvent(Out o, RecapEvent v) {
+  o.maybe(v.id, (v) => o.text(v));
+  o.i64(v.at);
+  o.flag(v.mine);
+  o.text(v.who);
+  o.text(v.text);
+  o.flag(v.bare);
+  o.flag(v.tagged);
+  o.maybe(v.reply, (v) => o.text(v));
+  o.maybe(v.thread, (v) => o.text(v));
+  o.list(v.files, (v) => _putRecapFile(o, v));
+  o.maybe(v.room, (v) => o.text(v));
+  o.text(v.space);
+}
+
+typedef RecapExcerpt = ({
+  int? first,
+  int? last,
+  int? reply,
+});
+RecapExcerpt _readRecapExcerpt(In i) => (first: i.maybe(() => i.u32()), last: i.maybe(() => i.u32()), reply: i.maybe(() => i.u32()));
+
+typedef RecapFile = ({
+  String kind,
+  String name,
+  bool drawn,
+});
+void _putRecapFile(Out o, RecapFile v) {
+  o.text(v.kind);
+  o.text(v.name);
+  o.flag(v.drawn);
+}
+
+typedef RecapJob = ({
+  int session,
+  int ticket,
+  String name,
+  String kind,
+  String text,
+  String? instructions,
+  String language,
+  bool pressed,
+});
+RecapJob _readRecapJob(In i) => (session: i.u32(), ticket: i.i64(), name: i.text(), kind: i.text(), text: i.text(), instructions: i.maybe(() => i.text()), language: i.text(), pressed: i.flag());
+
+typedef RecapLater = ({
+  String id,
+  String who,
+  String text,
+  int at,
+});
+void _putRecapLater(Out o, RecapLater v) {
+  o.text(v.id);
+  o.text(v.who);
+  o.text(v.text);
+  o.i64(v.at);
+}
+
 /// A message to put in a summary's words, and how many bytes there are for it after the name it is said under.
 typedef RecapLine = ({
   String text,
@@ -2881,6 +3094,47 @@ void _putRecapLine(Out o, RecapLine v) {
   o.u32(v.room);
 }
 
+typedef RecapMark = ({
+  String id,
+  int at,
+  int day,
+  String who,
+  String name,
+  bool mine,
+  String text,
+  bool event,
+  bool hidden,
+});
+void _putRecapMark(Out o, RecapMark v) {
+  o.text(v.id);
+  o.i64(v.at);
+  o.i32(v.day);
+  o.text(v.who);
+  o.text(v.name);
+  o.flag(v.mine);
+  o.text(v.text);
+  o.flag(v.event);
+  o.flag(v.hidden);
+}
+
+typedef RecapNetwork = ({
+  String id,
+  String name,
+});
+void _putRecapNetwork(Out o, RecapNetwork v) {
+  o.text(v.id);
+  o.text(v.name);
+}
+
+typedef RecapPerson = ({
+  String address,
+  String name,
+});
+void _putRecapPerson(Out o, RecapPerson v) {
+  o.text(v.address);
+  o.text(v.name);
+}
+
 /// A piece of one message: as many of its letters (UTF-16's, as Dart counts them), and how they read there, with
 /// one space for every gap and none at its ends.
 typedef RecapPiece = ({
@@ -2888,6 +3142,127 @@ typedef RecapPiece = ({
   String text,
 });
 RecapPiece _readRecapPiece(In i) => (letters: i.u32(), text: i.text());
+
+typedef RecapRange = ({
+  int first,
+  int end,
+  int count,
+  int group,
+});
+RecapRange _readRecapRange(In i) => (first: i.u32(), end: i.u32(), count: i.u32(), group: i.u32());
+void _putRecapRange(Out o, RecapRange v) {
+  o.u32(v.first);
+  o.u32(v.end);
+  o.u32(v.count);
+  o.u32(v.group);
+}
+
+typedef RecapReminder = ({
+  String chat,
+  String message,
+  int at,
+});
+void _putRecapReminder(Out o, RecapReminder v) {
+  o.text(v.chat);
+  o.text(v.message);
+  o.i64(v.at);
+}
+
+typedef RecapRoom = ({
+  String id,
+  String name,
+  List<String> people,
+});
+void _putRecapRoom(Out o, RecapRoom v) {
+  o.text(v.id);
+  o.text(v.name);
+  o.list(v.people, (v) => o.text(v));
+}
+
+typedef RecapRow = ({
+  String name,
+  String kind,
+  String? answer,
+  bool received,
+});
+RecapRow _readRecapRow(In i) => (name: i.text(), kind: i.text(), answer: i.maybe(() => i.text()), received: i.flag());
+
+typedef RecapRows = ({
+  int session,
+  bool reset,
+  List<RecapRow> rows,
+  String? working,
+  int queued,
+});
+RecapRows _readRecapRows(In i) => (session: i.u32(), reset: i.flag(), rows: i.list(() => _readRecapRow(i)), working: i.maybe(() => i.text()), queued: i.u32());
+
+typedef RecapSection = ({
+  String text,
+  bool worth,
+});
+RecapSection _readRecapSection(In i) => (text: i.text(), worth: i.flag());
+
+typedef RecapSheet = ({
+  String data,
+  String actions,
+});
+RecapSheet _readRecapSheet(In i) => (data: i.text(), actions: i.text());
+
+typedef RecapSource = ({
+  String who,
+  bool mine,
+  String text,
+});
+void _putRecapSource(Out o, RecapSource v) {
+  o.text(v.who);
+  o.flag(v.mine);
+  o.text(v.text);
+}
+
+typedef RecapSpace = ({
+  String room,
+  String name,
+  int unread,
+  String source,
+  String place,
+});
+void _putRecapSpace(Out o, RecapSpace v) {
+  o.text(v.room);
+  o.text(v.name);
+  o.u32(v.unread);
+  o.text(v.source);
+  o.text(v.place);
+}
+
+typedef RecapSpeech = ({
+  int start,
+  int end,
+  String who,
+  String text,
+});
+void _putRecapSpeech(Out o, RecapSpeech v) {
+  o.i64(v.start);
+  o.i64(v.end);
+  o.text(v.who);
+  o.text(v.text);
+}
+
+typedef RecapTask = ({
+  int session,
+  int id,
+  String kind,
+  String text,
+  String why,
+  bool refresh,
+});
+void _putRecapTask(Out o, RecapTask v) {
+  o.u32(v.session);
+  o.u32(v.id);
+  o.text(v.kind);
+  o.text(v.text);
+  o.text(v.why);
+  o.flag(v.refresh);
+}
 
 enum RecordStep { record, journal, more }
 
@@ -6080,6 +6455,181 @@ Future<MarketFailure?> marketAnswer({required MarketOp op, required int status, 
       o.flag(review);
     }, (i) => i.maybe(() => _readMarketFailure(i)));
 
+/// The instructions for the model chosen on this device.
+String? recapPrompt({required String kind, required String text, required String code, required String language}) => _door.call(765, (o) {
+      o.text(kind);
+      o.text(text);
+      o.text(code);
+      o.text(language);
+    }, (i) => i.maybe(() => i.text()));
+
+String recapShortPrompt(String code, String language) => _door.call(766, (o) {
+      o.text(code);
+      o.text(language);
+    }, (i) => i.text());
+
+String recapName({required String kind, required String text, required String code}) => _door.call(767, (o) {
+      o.text(kind);
+      o.text(text);
+      o.text(code);
+    }, (i) => i.text());
+
+bool recapAllowed(String text, bool recap) => _door.call(768, (o) {
+      o.text(text);
+      o.flag(recap);
+    }, (i) => i.flag());
+
+String? recapClean(String answer) => _door.call(769, (o) => o.text(answer), (i) => i.maybe(() => i.text()));
+
+String? recapChecked(String answer, String transcript) => _door.call(770, (o) {
+      o.text(answer);
+      o.text(transcript);
+    }, (i) => i.maybe(() => i.text()));
+
+String? recapLabel(String answer) => _door.call(771, (o) => o.text(answer), (i) => i.maybe(() => i.text()));
+
+/// An unread conversation, newest messages first, with addresses for the speakers.
+String? recapUnread(List<RecapSource> lines, List<RecapPerson> people) => _door.call(772, (o) {
+      o.list(lines, (v) => _putRecapSource(o, v));
+      o.list(people, (v) => _putRecapPerson(o, v));
+    }, (i) => i.maybe(() => i.text()));
+
+String recapTranscript(List<RecapSource> lines) => _door.call(773, (o) => o.list(lines, (v) => _putRecapSource(o, v)), (i) => i.text());
+
+/// The recent sections of the open chat in order, with hidden and empty messages already omitted.
+List<RecapSection> recapSections(List<List<RecapSource>> groups) => _door.call(774, (o) => o.list(groups, (v) => o.list(v, (v) => _putRecapSource(o, v))), (i) => i.list(() => _readRecapSection(i)));
+
+/// The whole week is split in one pass. The device recognizes its translated attachment labels.
+List<RecapBatch> recapWeek(List<RecapSource> lines, List<bool> files) => _door.call(775, (o) {
+      o.list(lines, (v) => _putRecapSource(o, v));
+      o.list(files, (v) => o.flag(v));
+    }, (i) => i.list(() => _readRecapBatch(i)));
+
+/// The pause between requests for a model.
+int recapRest(int work, bool unseen) => _door.call(776, (o) {
+      o.i64(work);
+      o.flag(unseen);
+    }, (i) => i.i64());
+
+/// Local time is supplied by the device, including an offset change within the coming week.
+int? recapPlan({required String text, required int sent, required int offset, int? change, required int next}) => _door.call(787, (o) {
+      o.text(text);
+      o.i64(sent);
+      o.i64(offset);
+      o.maybe(change, (v) => o.i64(v));
+      o.i64(next);
+    }, (i) => i.maybe(() => i.i64()));
+
+bool recapOpenChat({required bool muted, required bool blocked, required bool archived, required bool snoozed, required bool deleted, required bool hidden, required bool held, required bool scam, required bool service, required bool away}) => _door.call(788, (o) {
+      o.flag(muted);
+      o.flag(blocked);
+      o.flag(archived);
+      o.flag(snoozed);
+      o.flag(deleted);
+      o.flag(hidden);
+      o.flag(held);
+      o.flag(scam);
+      o.flag(service);
+      o.flag(away);
+    }, (i) => i.flag());
+
+String recapHide({required String raw, required String chat, required bool hide}) => _door.call(789, (o) {
+      o.text(raw);
+      o.text(chat);
+      o.flag(hide);
+    }, (i) => i.text());
+
+String recapTopicKey(String id, String? address) => _door.call(790, (o) {
+      o.text(id);
+      o.maybe(address, (v) => o.text(v));
+    }, (i) => i.text());
+
+bool recapTopicAllowed(String words) => _door.call(791, (o) => o.text(words), (i) => i.flag());
+
+/// The caller resolves the references again from local messages only, immediately before the edit.
+String? recapEditTopics({required String raw, required String action, required String name, required String refs, required String visible, required bool flag, required String earlier, required String later}) => _door.call(792, (o) {
+      o.text(raw);
+      o.text(action);
+      o.text(name);
+      o.text(refs);
+      o.text(visible);
+      o.flag(flag);
+      o.text(earlier);
+      o.text(later);
+    }, (i) => i.maybe(() => i.text()));
+
+/// Oldest first, with the end index exclusive.
+List<RecapRange> recapRanges({required List<RecapMark> marks, required bool turns, required List<String> bookmarks, required List<List<String>> folds}) => _door.call(793, (o) {
+      o.list(marks, (v) => _putRecapMark(o, v));
+      o.flag(turns);
+      o.list(bookmarks, (v) => o.text(v));
+      o.list(folds, (v) => o.list(v, (v) => o.text(v)));
+    }, (i) => i.list(() => _readRecapRange(i)));
+
+RecapExcerpt recapExcerpt(List<RecapMark> marks) => _door.call(794, (o) => o.list(marks, (v) => _putRecapMark(o, v)), (i) => _readRecapExcerpt(i));
+
+List<RecapChunk> recapChunks(List<RecapMark> marks, List<RecapRange> ranges) => _door.call(795, (o) {
+      o.list(marks, (v) => _putRecapMark(o, v));
+      o.list(ranges, (v) => _putRecapRange(o, v));
+    }, (i) => i.list(() => _readRecapChunk(i)));
+
+List<String> recapWords(String text) => _door.call(796, (o) => o.text(text), (i) => i.list(() => i.text()));
+
+List<List<String>> recapFolds(String raw) => _door.call(797, (o) => o.text(raw), (i) => i.list(() => i.list(() => i.text())));
+
+String recapFolded(List<List<String>> groups) => _door.call(798, (o) => o.list(groups, (v) => o.list(v, (v) => o.text(v))), (i) => i.text());
+
+bool recapTakes(String layout, String kind) => _door.call(799, (o) {
+      o.text(layout);
+      o.text(kind);
+    }, (i) => i.flag());
+
+/// Apply a single edit to the original layout of a gesture.
+String? recapLayout({required String layout, required String action, required String key, required int x, required int y, required int minimum, required String options}) => _door.call(800, (o) {
+      o.text(layout);
+      o.text(action);
+      o.text(key);
+      o.i64(x);
+      o.i64(y);
+      o.i64(minimum);
+      o.text(options);
+    }, (i) => i.maybe(() => i.text()));
+
+/// Addresses of rows stay with the app, separate from the sheet of public display data.
+RecapSheet recapSheet({String? owner, required int now, required int offset, required String layout, required List<String> kinds, required List<RecapCard> cards, required List<RecapCard> quiet, required List<RecapDraft> drafts, required List<RecapRoom> rooms, required List<RecapSpace> spaces, required List<RecapLater> later, required List<RecapReminder> reminders, required List<RecapChanged> changes, required List<RecapCall> calls, required List<RecapNetwork> networks, required String scheduled, required String thread}) => _door.call(801, (o) {
+      o.maybe(owner, (v) => o.text(v));
+      o.i64(now);
+      o.i64(offset);
+      o.text(layout);
+      o.list(kinds, (v) => o.text(v));
+      o.list(cards, (v) => _putRecapCard(o, v));
+      o.list(quiet, (v) => _putRecapCard(o, v));
+      o.list(drafts, (v) => _putRecapDraft(o, v));
+      o.list(rooms, (v) => _putRecapRoom(o, v));
+      o.list(spaces, (v) => _putRecapSpace(o, v));
+      o.list(later, (v) => _putRecapLater(o, v));
+      o.list(reminders, (v) => _putRecapReminder(o, v));
+      o.list(changes, (v) => _putRecapChanged(o, v));
+      o.list(calls, (v) => _putRecapCall(o, v));
+      o.list(networks, (v) => _putRecapNetwork(o, v));
+      o.text(scheduled);
+      o.text(thread);
+    }, (i) => _readRecapSheet(i));
+
+/// Restore a pending burst and include each new source, or take the chats whose turn it is.
+RecapClock recapClock({RecapClock? previous, required List<String> changed, required int now}) => _door.call(802, (o) {
+      o.maybe(previous, (v) => _putRecapClock(o, v));
+      o.list(changed, (v) => o.text(v));
+      o.i64(now);
+    }, (i) => _readRecapClock(i));
+
+/// Refresh all sources that the provider reported, including ones that have gone quiet.
+List<String> recapDay({required List<RecapCard> rows, required List<String> sources, required int now}) => _door.call(803, (o) {
+      o.list(rows, (v) => _putRecapCard(o, v));
+      o.list(sources, (v) => o.text(v));
+      o.i64(now);
+    }, (i) => i.list(() => i.text()));
+
 /// What can be asked of a core that is running. Each is a turn of its own, in the order they are asked.
 extension Turns on Core {
 /// Begins, with nothing in it yet.
@@ -8659,10 +9209,68 @@ Future<bool> marketTake(String sha256, Uint8List? package) => _turn(763, (o) {
 
 /// Only listings whose package was checked. The app draws them from the same bytes.
 Future<List<MarketListing>> marketListings(String app) => _turn(764, (o) => o.text(app), (i) => i.list(() => _readMarketListing(i)));
+
+/// Start a new account and take over previously received answers.
+Future<void> recapOpen({required int session, required String owner, required bool desktop, required RecapConfig config, required String inbox}) => _turn(777, (o) {
+      o.u32(session);
+      o.text(owner);
+      o.flag(desktop);
+      _putRecapConfig(o, config);
+      o.text(inbox);
+    }, (i) {});
+
+Future<void> recapClose(int session) => _turn(778, (o) => o.u32(session), (i) {});
+
+Future<void> recapChoose(int session, RecapConfig config) => _turn(779, (o) {
+      o.u32(session);
+      _putRecapConfig(o, config);
+    }, (i) {});
+
+/// A request stays live until its caller leaves or an answer arrives.
+Future<void> recapWant(RecapTask request) => _turn(780, (o) => _putRecapTask(o, request), (i) {});
+
+Future<void> recapCancel(int session, int id) => _turn(781, (o) {
+      o.u32(session);
+      o.u32(id);
+    }, (i) {});
+
+Future<void> recapAnswer({required int session, required int ticket, String? answer, int? delay}) => _turn(782, (o) {
+      o.u32(session);
+      o.i64(ticket);
+      o.maybe(answer, (v) => o.text(v));
+      o.maybe(delay, (v) => o.i64(v));
+    }, (i) {});
+
+Future<void> recapSave({required int session, required String kind, required String name, required String answer}) => _turn(783, (o) {
+      o.u32(session);
+      o.text(kind);
+      o.text(name);
+      o.text(answer);
+    }, (i) {});
+
+Future<void> recapHeard({required int session, required String from, String? body}) => _turn(784, (o) {
+      o.u32(session);
+      o.text(from);
+      o.maybe(body, (v) => o.text(v));
+    }, (i) {});
+
+Future<void> recapFlush(int session) => _turn(785, (o) => o.u32(session), (i) {});
+
+/// Answers on this device for the current account.
+Stream<RecapRows> recapRows() => _watch(786, (o) {}, (i) => _readRecapRows(i));
 }
 
 /// What a core that is running asks of whoever runs it. What throws an [Exception] could not be done.
 abstract interface class Host {
+/// Run a local summary model and return the result by ticket.
+void recapModel(RecapJob job);
+
+void recapStop(int session, int ticket);
+
+void recapResult({required int session, required int id, String? answer});
+
+Future<bool> recapSend(int session, String body);
+
 /// A task for a local model. None ends the pending request.
 void assistantLocal(int number, String? body);
 
@@ -9082,302 +9690,310 @@ void snoozeOver({required String chat, String? id, required String title, requir
 Future<void> _ask(Host host, int question, In i, Out o) async {
   switch (question) {
     case 0:
-      host.assistantLocal(i.u32(), i.maybe(() => i.text()));
+      host.recapModel(_readRecapJob(i));
     case 1:
-      host.assistantJob(Assistant.values[i.u8()], _readTaskJob(i));
+      host.recapStop(i.u32(), i.i64());
     case 2:
-      o.flag((await host.assistantSend(who: Assistant.values[i.u8()], kind: i.text(), body: i.text(), way: TaskWay.values[i.u8()])));
+      host.recapResult(session: i.u32(), id: i.u32(), answer: i.maybe(() => i.text()));
     case 3:
-      _putFileAnswer(o, (await host.fileRequest(i.u32(), _readFileRequest(i))));
+      o.flag((await host.recapSend(i.u32(), i.text())));
     case 4:
-      o.bytes((await host.fileSign(i.u32(), i.bytes())));
+      host.assistantLocal(i.u32(), i.maybe(() => i.text()));
     case 5:
-      host.fileDone(space: i.u32(), task: i.u32(), failure: i.maybe(() => _readFileFailure(i)));
+      host.assistantJob(Assistant.values[i.u8()], _readTaskJob(i));
     case 6:
-      host.fileTell(i.u32(), i.i64());
+      o.flag((await host.assistantSend(who: Assistant.values[i.u8()], kind: i.text(), body: i.text(), way: TaskWay.values[i.u8()])));
     case 7:
-      host.fileLocked(i.u32());
+      _putFileAnswer(o, (await host.fileRequest(i.u32(), _readFileRequest(i))));
     case 8:
-      host.downloadDo(i.u32(), _readDownloadJob(i));
+      o.bytes((await host.fileSign(i.u32(), i.bytes())));
     case 9:
-      host.uploadShow(queue: i.u32(), changed: i.list(() => _readUploadView(i)), gone: i.u32s());
+      host.fileDone(space: i.u32(), task: i.u32(), failure: i.maybe(() => _readFileFailure(i)));
     case 10:
-      host.uploadLook(i.u32(), i.u32());
+      host.fileTell(i.u32(), i.i64());
     case 11:
-      host.uploadHash(queue: i.u32(), handle: i.u32(), check: i.flag());
+      host.fileLocked(i.u32());
     case 12:
-      host.uploadDraw(i.u32(), i.u32());
+      host.downloadDo(i.u32(), _readDownloadJob(i));
     case 13:
-      host.uploadKeep(queue: i.u32(), number: i.i64(), text: i.text());
+      host.uploadShow(queue: i.u32(), changed: i.list(() => _readUploadView(i)), gone: i.u32s());
     case 14:
-      host.uploadSeal(i.u32(), _readUploadPiece(i));
+      host.uploadLook(i.u32(), i.u32());
     case 15:
-      host.uploadSend(queue: i.u32(), space: i.u32(), number: i.i64(), request: _readFileRequest(i), piece: i.maybe(() => i.i64()));
+      host.uploadHash(queue: i.u32(), handle: i.u32(), check: i.flag());
     case 16:
-      host.uploadForget(i.u32(), i.i64());
+      host.uploadDraw(i.u32(), i.u32());
     case 17:
-      host.uploadRelease(i.u32(), i.text());
+      host.uploadKeep(queue: i.u32(), number: i.i64(), text: i.text());
     case 18:
-      host.uploadUp(queue: i.u32(), handle: i.u32(), file: i.text(), author: i.text(), at: i.i64());
+      host.uploadSeal(i.u32(), _readUploadPiece(i));
     case 19:
-      host.dropFinished(wire: i.u32(), id: i.text(), taken: i.flag());
+      host.uploadSend(queue: i.u32(), space: i.u32(), number: i.i64(), request: _readFileRequest(i), piece: i.maybe(() => i.i64()));
     case 20:
-      host.callMedia(i.u32(), MediaStep.values[i.u8()]);
+      host.uploadForget(i.u32(), i.i64());
     case 21:
-      host.remoteSend(i.text(), i.flag());
+      host.uploadRelease(i.u32(), i.text());
     case 22:
-      host.remoteChange(RemoteCommand.values[i.u8()], i.i64());
+      host.uploadUp(queue: i.u32(), handle: i.u32(), file: i.text(), author: i.text(), at: i.i64());
     case 23:
-      host.ringLeave(i.text());
+      host.dropFinished(wire: i.u32(), id: i.text(), taken: i.flag());
     case 24:
-      host.ringSend(i.maybe(() => i.text()), i.text());
+      host.callMedia(i.u32(), MediaStep.values[i.u8()]);
     case 25:
-      host.ringPlay(i.flag(), i.flag());
+      host.remoteSend(i.text(), i.flag());
     case 26:
-      host.ringNote(friend: i.text(), line: CallLine.values[i.u8()], video: i.flag());
+      host.remoteChange(RemoteCommand.values[i.u8()], i.i64());
     case 27:
-      host.ringTake(_readCallChannel(i));
+      host.ringLeave(i.text());
     case 28:
-      host.callSound(i.u32(), CallSound.values[i.u8()]);
+      host.ringSend(i.maybe(() => i.text()), i.text());
     case 29:
-      host.callOver(i.u32(), CallEnded.values[i.u8()]);
+      host.ringPlay(i.flag(), i.flag());
     case 30:
-      host.callPeer(call: i.u32(), line: i.u32(), step: PeerStep.values[i.u8()], words: i.text());
+      host.ringNote(friend: i.text(), line: CallLine.values[i.u8()], video: i.flag());
     case 31:
-      host.callSend(call: i.u32(), to: i.maybe(() => i.text()), sealed: i.bytes());
+      host.ringTake(_readCallChannel(i));
     case 32:
-      host.callHeard(call: i.u32(), from: i.text(), packet: i.text());
+      host.callSound(i.u32(), CallSound.values[i.u8()]);
     case 33:
-      o.bytes((await host.whisperSign(i.u32(), i.bytes())));
+      host.callOver(i.u32(), CallEnded.values[i.u8()]);
     case 34:
-      o.flag((await host.whisperGate(i.u32(), WhisperGate.values[i.u8()])));
+      host.callPeer(call: i.u32(), line: i.u32(), step: PeerStep.values[i.u8()], words: i.text());
     case 35:
-      o.flag((await host.whisperPlayer(i.u32(), i.flag())));
+      host.callSend(call: i.u32(), to: i.maybe(() => i.text()), sealed: i.bytes());
     case 36:
-      o.bytes((await host.whisperRead(i.u32())));
+      host.callHeard(call: i.u32(), from: i.text(), packet: i.text());
     case 37:
-      o.flag((await host.whisperPlay(call: i.u32(), from: i.text(), pcm: i.bytes())));
+      o.bytes((await host.whisperSign(i.u32(), i.bytes())));
     case 38:
-      host.packWrite(i.text(), i.bytes());
+      o.flag((await host.whisperGate(i.u32(), WhisperGate.values[i.u8()])));
     case 39:
-      host.packDelete(i.text());
+      o.flag((await host.whisperPlayer(i.u32(), i.flag())));
     case 40:
-      host.packKeep(i.text(), i.text());
+      o.bytes((await host.whisperRead(i.u32())));
     case 41:
-      host.packClear(i.text(), i.flag());
+      o.flag((await host.whisperPlay(call: i.u32(), from: i.text(), pcm: i.bytes())));
     case 42:
-      host.packSwitch(i.text(), i.flag());
+      host.packWrite(i.text(), i.bytes());
     case 43:
-      host.packTell(i.text(), i.text());
+      host.packDelete(i.text());
     case 44:
-      host.packSort();
+      host.packKeep(i.text(), i.text());
     case 45:
-      host.marketDue();
+      host.packClear(i.text(), i.flag());
     case 46:
-      o.flag((await host.sendMine(kind: i.text(), body: i.text(), keep: i.flag())));
+      host.packSwitch(i.text(), i.flag());
     case 47:
-      o.bytes((await host.roomSign(room: i.u32(), by: i.text(), words: i.bytes())));
+      host.packTell(i.text(), i.text());
     case 48:
-      o.u8((await host.roomSend(room: i.u32(), packet: i.text(), key: RoomKey.values[i.u8()], to: i.maybe(() => i.text()), way: RoomWay.values[i.u8()])).index);
+      host.packSort();
     case 49:
-      o.list((await host.roomJoin(i.u32(), i.flag())), (v) => o.text(v));
+      host.marketDue();
     case 50:
-      host.roomLeave(i.u32());
+      o.flag((await host.sendMine(kind: i.text(), body: i.text(), keep: i.flag())));
     case 51:
-      o.list((await host.roomAdmits(room: i.u32(), messages: i.list(() => _readRoomMessage(i)), past: i.flag())), (v) => o.flag(v));
+      o.bytes((await host.roomSign(room: i.u32(), by: i.text(), words: i.bytes())));
     case 52:
-      host.roomPass(room: i.u32(), from: i.text(), packet: i.text());
+      o.u8((await host.roomSend(room: i.u32(), packet: i.text(), key: RoomKey.values[i.u8()], to: i.maybe(() => i.text()), way: RoomWay.values[i.u8()])).index);
     case 53:
-      host.roomKept(room: i.u32(), mark: i.i64(), all: i.flag());
+      o.list((await host.roomJoin(i.u32(), i.flag())), (v) => o.text(v));
     case 54:
-      host.roomDone(room: i.u32(), task: i.u32(), went: i.flag());
+      host.roomLeave(i.u32());
     case 55:
-      o.bytes((await host.sign(i.text(), i.bytes())));
+      o.list((await host.roomAdmits(room: i.u32(), messages: i.list(() => _readRoomMessage(i)), past: i.flag())), (v) => o.flag(v));
     case 56:
-      host.keepCircleKeys(i.text());
+      host.roomPass(room: i.u32(), from: i.text(), packet: i.text());
     case 57:
-      host.circleRoomOpen(seed: i.text(), room: i.text(), token: i.text());
+      host.roomKept(room: i.u32(), mark: i.i64(), all: i.flag());
     case 58:
-      host.circleRoomClose(i.text());
+      host.roomDone(room: i.u32(), task: i.u32(), went: i.flag());
     case 59:
-      host.circleRoomSend(seed: i.text(), sealed: i.bytes(), keep: i.flag());
+      o.bytes((await host.sign(i.text(), i.bytes())));
     case 60:
-      host.circleRoomAgain(i.text());
+      host.keepCircleKeys(i.text());
     case 61:
-      host.circleKey(i.text());
+      host.circleRoomOpen(seed: i.text(), room: i.text(), token: i.text());
     case 62:
-      host.tellPair(i.text());
+      host.circleRoomClose(i.text());
     case 63:
-      o.text((await host.askInviteWord(i.text())));
+      host.circleRoomSend(seed: i.text(), sealed: i.bytes(), keep: i.flag());
     case 64:
-      host.readAccess(i.text(), i.list(() => i.text()));
+      host.circleRoomAgain(i.text());
     case 65:
-      host.circleJoined(seed: i.text(), id: i.text(), name: i.text());
+      host.circleKey(i.text());
     case 66:
-      host.circlePutOut(i.text());
+      host.tellPair(i.text());
     case 67:
-      host.circleDone(work: i.u32(), did: CircleDid.values[i.u8()], said: i.text());
+      o.text((await host.askInviteWord(i.text())));
     case 68:
-      host.linkDial(link: i.u32(), line: i.u32(), url: i.text());
+      host.readAccess(i.text(), i.list(() => i.text()));
     case 69:
-      host.linkSay(link: i.u32(), line: i.u32(), words: i.text());
+      host.circleJoined(seed: i.text(), id: i.text(), name: i.text());
     case 70:
-      host.linkSayBytes(link: i.u32(), line: i.u32(), bytes: i.bytes());
+      host.circlePutOut(i.text());
     case 71:
-      host.linkClose(i.u32(), i.u32());
+      host.circleDone(work: i.u32(), did: CircleDid.values[i.u8()], said: i.text());
     case 72:
-      o.i64((await host.linkGiven(i.text(), i.i64())));
+      host.linkDial(link: i.u32(), line: i.u32(), url: i.text());
     case 73:
-      o.bytes((await host.linkSign(i.u32(), i.bytes())));
+      host.linkSay(link: i.u32(), line: i.u32(), words: i.text());
     case 74:
-      host.linkPacket(link: i.u32(), from: i.text(), device: i.maybe(() => i.text()), packet: i.bytes());
+      host.linkSayBytes(link: i.u32(), line: i.u32(), bytes: i.bytes());
     case 75:
-      host.linkSent(i.u32(), _readLinkSent(i));
+      host.linkClose(i.u32(), i.u32());
     case 76:
-      host.linkYes(i.u32(), i.flag());
+      o.i64((await host.linkGiven(i.text(), i.i64())));
     case 77:
-      host.linkNames(i.u32(), i.text());
+      o.bytes((await host.linkSign(i.u32(), i.bytes())));
     case 78:
-      host.linkRoomNews(link: i.u32(), room: i.text(), news: _readRoomNews(i));
+      host.linkPacket(link: i.u32(), from: i.text(), device: i.maybe(() => i.text()), packet: i.bytes());
     case 79:
-      host.linkRoomPacket(link: i.u32(), room: i.text(), from: i.text(), reaction: i.flag(), packet: i.bytes());
+      host.linkSent(i.u32(), _readLinkSent(i));
     case 80:
-      host.linkLooked(link: i.u32(), room: i.text(), members: i.list(() => i.text()));
+      host.linkYes(i.u32(), i.flag());
     case 81:
-      host.relaysMeasure(i.list(() => i.text()));
+      host.linkNames(i.u32(), i.text());
     case 82:
-      host.relayAdded(number: i.u32(), no: i.maybe(() => RelayNotAdded.values[i.u8()]), why: i.maybe(() => RelayWhy.values[i.u8()]), said: i.maybe(() => i.text()));
+      host.linkRoomNews(link: i.u32(), room: i.text(), news: _readRoomNews(i));
     case 83:
-      _putMayMove(o, (await host.mayMove()));
+      host.linkRoomPacket(link: i.u32(), room: i.text(), from: i.text(), reaction: i.flag(), packet: i.bytes());
     case 84:
-      o.flag((await host.relayUse(hub: i.text(), why: RelayUse.values[i.u8()], circle: i.text())));
+      host.linkLooked(link: i.u32(), room: i.text(), members: i.list(() => i.text()));
     case 85:
-      _putCirclesReach(o, (await host.circleRelays()));
+      host.relaysMeasure(i.list(() => i.text()));
     case 86:
-      host.circleAsk(i.text());
+      host.relayAdded(number: i.u32(), no: i.maybe(() => RelayNotAdded.values[i.u8()]), why: i.maybe(() => RelayWhy.values[i.u8()]), said: i.maybe(() => i.text()));
     case 87:
-      host.circleHop(i.maybe(() => _readCircleHop(i)));
+      _putMayMove(o, (await host.mayMove()));
     case 88:
-      host.relayMet(i.u32(), _readRelayMet(i));
+      o.flag((await host.relayUse(hub: i.text(), why: RelayUse.values[i.u8()], circle: i.text())));
     case 89:
-      host.homesDone(i.u32());
+      _putCirclesReach(o, (await host.circleRelays()));
     case 90:
-      host.whoisSaid(i.u32(), _readWhois(i));
+      host.circleAsk(i.text());
     case 91:
-      o.flag((await host.ownKept()));
+      host.circleHop(i.maybe(() => _readCircleHop(i)));
     case 92:
-      o.list((await host.routeReaches(i.text())), (v) => _putRouteTo(o, v));
+      host.relayMet(i.u32(), _readRelayMet(i));
     case 93:
-      _putRouteTook(o, (await host.routeSend(route: i.text(), to: i.text(), packet: i.bytes(), by: RouteBy.values[i.u8()], line: i.u32())));
+      host.homesDone(i.u32());
     case 94:
-      o.flag((await host.keepSecret(i.text(), i.text())));
+      host.whoisSaid(i.u32(), _readWhois(i));
     case 95:
-      host.netSent(i.u32(), _readNetWent(i));
+      o.flag((await host.ownKept()));
     case 96:
-      host.netHanded(to: i.text(), id: i.text(), kind: i.text(), route: i.text(), held: i.flag());
+      o.list((await host.routeReaches(i.text())), (v) => _putRouteTo(o, v));
     case 97:
-      host.netAnswered(i.text(), i.text());
+      _putRouteTook(o, (await host.routeSend(route: i.text(), to: i.text(), packet: i.bytes(), by: RouteBy.values[i.u8()], line: i.u32())));
     case 98:
-      host.netCame(_readNetCame(i));
+      o.flag((await host.keepSecret(i.text(), i.text())));
     case 99:
-      host.netGreeting(_readNetCame(i));
+      host.netSent(i.u32(), _readNetWent(i));
     case 100:
-      host.netUnopened(i.text(), i.text());
+      host.netHanded(to: i.text(), id: i.text(), kind: i.text(), route: i.text(), held: i.flag());
     case 101:
-      host.netDevice(who: i.text(), device: i.text(), replaces: i.maybe(() => i.text()), unnamedOld: i.flag());
+      host.netAnswered(i.text(), i.text());
     case 102:
-      host.netOldDevice(i.text());
+      host.netCame(_readNetCame(i));
     case 103:
-      _putWent(o, (await host.say(to: i.text(), kind: i.text(), body: i.text(), way: Way.values[i.u8()])));
+      host.netGreeting(_readNetCame(i));
     case 104:
-      _putWhoIs(o, (await host.whoIs(name: i.text(), host: i.text(), dial: i.flag())));
+      host.netUnopened(i.text(), i.text());
     case 105:
-      o.text((await host.heldName()));
+      host.netDevice(who: i.text(), device: i.text(), replaces: i.maybe(() => i.text()), unnamedOld: i.flag());
     case 106:
-      o.flag((await host.mayIntroduce()));
+      host.netOldDevice(i.text());
     case 107:
-      o.list((await host.friendsHere(i.list(() => i.text()))), (v) => o.text(v));
+      _putWent(o, (await host.say(to: i.text(), kind: i.text(), body: i.text(), way: Way.values[i.u8()])));
     case 108:
-      o.flag((await host.handingOver()));
+      _putWhoIs(o, (await host.whoIs(name: i.text(), host: i.text(), dial: i.flag())));
     case 109:
-      o.list((await host.myPart(i.text())), (v) => o.text(v));
+      o.text((await host.heldName()));
     case 110:
-      host.takeMyPart(part: i.text(), at: i.i64(), said: i.text());
+      o.flag((await host.mayIntroduce()));
     case 111:
-      host.myWordsDue();
+      o.list((await host.friendsHere(i.list(() => i.text()))), (v) => o.text(v));
     case 112:
-      host.friendNews(id: i.text(), news: FriendNews.values[i.u8()], what: i.text());
+      o.flag((await host.handingOver()));
     case 113:
-      host.nameNotice(_readNameChange(i));
+      o.list((await host.myPart(i.text())), (v) => o.text(v));
     case 114:
-      host.friendDid(i.u32(), _readDid(i));
+      host.takeMyPart(part: i.text(), at: i.i64(), said: i.text());
     case 115:
-      host.friendsHearAgain();
+      host.myWordsDue();
     case 116:
-      _putFriendRecords(o, (await host.friendRecords()));
+      host.friendNews(id: i.text(), news: FriendNews.values[i.u8()], what: i.text());
     case 117:
-      host.friendSet(i.text(), Stands.values[i.u8()]);
+      host.nameNotice(_readNameChange(i));
     case 118:
-      o.flag((await host.friendOfferKeys(i.text())));
+      host.friendDid(i.u32(), _readDid(i));
     case 119:
-      o.flag((await host.relayAnswers()));
+      host.friendsHearAgain();
     case 120:
-      _putNetSent(o, (await host.netSend(to: i.text(), envelope: i.bytes(), metered: i.flag())));
+      _putFriendRecords(o, (await host.friendRecords()));
     case 121:
-      host.netSendNow(i.text(), i.bytes());
+      host.friendSet(i.text(), Stands.values[i.u8()]);
     case 122:
-      _putNetSent(o, (await host.netSendOwn(envelope: i.bytes(), hub: i.flag(), room: i.maybe(() => i.text()), relay: i.flag())));
+      o.flag((await host.friendOfferKeys(i.text())));
     case 123:
-      host.friendWake(i.text(), i.text());
+      o.flag((await host.relayAnswers()));
     case 124:
-      o.maybe((await host.deviceVouch(i.text(), i.text())), (v) => o.text(v));
+      _putNetSent(o, (await host.netSend(to: i.text(), envelope: i.bytes(), metered: i.flag())));
     case 125:
-      o.maybe((await host.devicesListed()), (v) => o.list(v, (v) => o.text(v)));
+      host.netSendNow(i.text(), i.bytes());
     case 126:
-      host.historySent(i.text());
+      _putNetSent(o, (await host.netSendOwn(envelope: i.bytes(), hub: i.flag(), room: i.maybe(() => i.text()), relay: i.flag())));
     case 127:
-      o.list((await host.spacesReadMarks()), (v) => _putSpaceRead(o, v));
+      host.friendWake(i.text(), i.text());
     case 128:
-      o.flag((await host.spaceRead(i.text(), i.i64())));
+      o.maybe((await host.deviceVouch(i.text(), i.text())), (v) => o.text(v));
     case 129:
-      o.i64((await host.phoneTextOut(address: i.text(), words: i.text(), at: i.i64(), id: i.text())));
+      o.maybe((await host.devicesListed()), (v) => o.list(v, (v) => o.text(v)));
     case 130:
-      host.phoneTextState(i.i64(), ChatState.values[i.u8()]);
+      host.historySent(i.text());
     case 131:
-      host.phoneTextDrop(i.i64());
+      o.list((await host.spacesReadMarks()), (v) => _putSpaceRead(o, v));
     case 132:
-      o.flag((await host.phoneTextIn(address: i.text(), words: i.text(), at: i.i64(), id: i.text(), tune: i.maybe(() => i.text()))));
+      o.flag((await host.spaceRead(i.text(), i.i64())));
     case 133:
-      host.friendNotice(thread: i.i64(), words: i.text(), tune: i.maybe(() => i.text()));
+      o.i64((await host.phoneTextOut(address: i.text(), words: i.text(), at: i.i64(), id: i.text())));
     case 134:
-      host.friendNoticeGone(i.i64());
+      host.phoneTextState(i.i64(), ChatState.values[i.u8()]);
     case 135:
-      host.friendSound();
+      host.phoneTextDrop(i.i64());
     case 136:
-      host.friendTyping(address: i.text(), id: i.text(), on: i.flag(), here: i.maybe(() => i.flag()), at: i.i64());
+      o.flag((await host.phoneTextIn(address: i.text(), words: i.text(), at: i.i64(), id: i.text(), tune: i.maybe(() => i.text()))));
     case 137:
-      host.friendsDid(ticket: i.u32(), went: i.flag(), said: i.maybe(() => i.text()));
+      host.friendNotice(thread: i.i64(), words: i.text(), tune: i.maybe(() => i.text()));
     case 138:
-      o.list((await host.groupsKept()), (v) => _putGroupRecord(o, v));
+      host.friendNoticeGone(i.i64());
     case 139:
-      _putGroupRecord(o, (await host.groupDraft(id: i.text(), name: i.text(), addresses: i.list(() => i.text()))));
+      host.friendSound();
     case 140:
-      _putGroupMember(o, (await host.groupMember(i.text())));
+      host.friendTyping(address: i.text(), id: i.text(), on: i.flag(), here: i.maybe(() => i.flag()), at: i.i64());
     case 141:
-      _putGroupRecord(o, (await host.groupSave(_readGroupRecord(i))));
+      host.friendsDid(ticket: i.u32(), went: i.flag(), said: i.maybe(() => i.text()));
     case 142:
-      o.i64((await host.groupTextOut(group: i.text(), words: i.text(), id: i.text())));
+      o.list((await host.groupsKept()), (v) => _putGroupRecord(o, v));
     case 143:
-      host.groupTextState(i.i64(), ChatState.values[i.u8()]);
+      _putGroupRecord(o, (await host.groupDraft(id: i.text(), name: i.text(), addresses: i.list(() => i.text()))));
     case 144:
-      host.groupTextIn(group: i.text(), from: i.text(), words: i.text(), at: i.i64());
+      _putGroupMember(o, (await host.groupMember(i.text())));
     case 145:
-      host.groupNote(i.text(), i.text());
+      _putGroupRecord(o, (await host.groupSave(_readGroupRecord(i))));
     case 146:
-      host.groupTyping(group: i.text(), id: i.text(), on: i.flag(), at: i.i64());
+      o.i64((await host.groupTextOut(group: i.text(), words: i.text(), id: i.text())));
     case 147:
-      host.plannedDue(_readScheduledMessage(i));
+      host.groupTextState(i.i64(), ChatState.values[i.u8()]);
     case 148:
+      host.groupTextIn(group: i.text(), from: i.text(), words: i.text(), at: i.i64());
+    case 149:
+      host.groupNote(i.text(), i.text());
+    case 150:
+      host.groupTyping(group: i.text(), id: i.text(), on: i.flag(), at: i.i64());
+    case 151:
+      host.plannedDue(_readScheduledMessage(i));
+    case 152:
       host.snoozeOver(chat: i.text(), id: i.maybe(() => i.text()), title: i.text(), words: i.text());
   }
 }

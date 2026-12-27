@@ -117,7 +117,7 @@ pub struct Kept {
     ready: bool,
     /// On a phone nothing is asked while the app is put away, but what the person pressed for.
     front: bool,
-    said: HashMap<String, Sentence>,
+    pub(super) said: HashMap<String, Sentence>,
     /// What is wanted, in the order it is asked in within each reason.
     wants: Vec<Want>,
     asking: Option<Asking>,
@@ -378,6 +378,20 @@ impl Kept {
     }
 
     /// Has an answer of this computer's shared, if it was not lately.
+    pub(super) fn save(&mut self, name:&str, kind:Kind, text:&str, now:i64) {
+        if !is_hex(name,64) || kind==Kind::Message || text.trim().is_empty() || units::length(text)>LONGEST || !allowed(&self.choices,kind,Why::Ahead) {return;}
+        if self.said.get(name).is_none_or(|it|it.text!=text || it.model!=self.model && !it.came) {
+            self.put(name,Sentence{kind,text:text.into(),model:self.model.clone(),at:now,came:false,sent:None});
+        }
+        self.share(name,now);
+        self.go_on(now);
+    }
+
+    pub(super) fn flush(&mut self,now:i64){
+        if !self.unshared.is_empty(){self.share_at=Some(now);}
+        self.send(now);
+    }
+
     fn share(&mut self, name: &str, now: i64) {
         let Some(it) = self.said.get(name).filter(|it| !it.came && it.kind != Kind::Message) else { return };
         let good = !it.text.is_empty() && units::length(&it.text) <= SHARED && !it.sent.is_some_and(|sent| fresh(sent, now));
@@ -479,7 +493,7 @@ fn fresh(at: i64, now: i64) -> bool {
 }
 
 /// How long a model rests after so much work: half of it, and twice as long for what nobody waits for.
-fn rest(work: i64, unseen: bool) -> i64 {
+pub(super) fn rest(work: i64, unseen: bool) -> i64 {
     match work {
         ..32 => 0,
         _ if unseen => (work * 2).clamp(1_000, 20_000),

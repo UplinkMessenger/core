@@ -70,7 +70,7 @@ pub struct Options {
 const FIELDS: [&str; 10] = ["title", "hours", "tone", "density", "sources", "networks", "people", "keywords", "exclude", "media"];
 
 impl Options {
-    fn read(it: &Json) -> Self {
+    pub(super) fn read(it: &Json) -> Self {
         let text = |key: &str| units::trim(it.get_str(key).unwrap_or_default()).to_owned();
         // The first of each is what there is without a choice.
         let one = |key: &str, of: &[&str]| it.get_str(key).filter(|one| of.contains(one)).unwrap_or_default().to_owned();

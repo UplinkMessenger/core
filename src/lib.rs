@@ -113,4 +113,9 @@ static PARTS: &[&[&[calls::Call]]] = &[
     packs::turns::CALLS,
     packs::messages::CALLS,
     packs::shop::CALLS,
+    recaps::requests::CALLS,
+    recaps::engine::CALLS,
+    recaps::pages::CALLS,
+    recaps::launcher::CALLS,
+    recaps::day::CALLS,
 ];

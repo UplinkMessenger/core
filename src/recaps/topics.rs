@@ -106,7 +106,7 @@ impl Ref {
         Self { provider, scope, chat, message, at, revision, id, version }
     }
 
-    fn read(it: &Json) -> Option<Self> {
+    pub(super) fn read(it: &Json) -> Option<Self> {
         let [provider, scope, chat, message, at, revision] = it.list()? else { return None };
         Some(Self::new(owned(provider)?, owned(scope)?, owned(chat)?, owned(message)?, at.int()?, owned(revision)?))
     }

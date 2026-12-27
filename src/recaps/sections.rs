@@ -141,14 +141,21 @@ pub fn chunks(marks: &[Mark], sections: &[Section]) -> Vec<Chunk> {
     let recent = recent.map_or(0, |last| last + 1);
     let chunk = |(i, section): (usize, &Section)| {
         let read = |mark: &&Mark| !mark.event && !mark.hidden && !units::trim(mark.text).is_empty();
-        let said: Vec<&Mark> = marks[section.from..section.to].iter().filter(read).collect();
-        let room = MESSAGE.min(ROOM / said.len().max(1));
-        let lines = said.iter().map(|mark| line(mark.mine, short_name(mark.name), &shortened(units::trim(mark.text), room)));
-        let text = lines.collect::<Vec<_>>().join("\n");
-        let worth = said.len() >= FEWEST as usize || said.len() >= 2 && units::length(&text) >= 300;
-        (!said.is_empty()).then_some(Chunk { section: recent + i, text, worth })
+        let said: Vec<_> = marks[section.from..section.to].iter().filter(read).map(|m| (m.mine, m.name, m.text)).collect();
+        prompt(recent + i, &said)
     };
     sections[recent..].iter().enumerate().filter_map(chunk).collect()
+}
+
+pub(super) fn prompt(section: usize, said: &[(bool, &str, &str)]) -> Option<Chunk> {
+    if said.is_empty() {
+        return None;
+    }
+    let room = MESSAGE.min(ROOM / said.len());
+    let lines = said.iter().map(|&(mine, name, text)| line(mine, short_name(name), &shortened(units::trim(text), room)));
+    let text = lines.collect::<Vec<_>>().join("\n");
+    let worth = said.len() >= FEWEST as usize || said.len() >= 2 && units::length(&text) >= 300;
+    Some(Chunk { section, text, worth })
 }
 
 fn short_name(name: &str) -> &str {
@@ -351,7 +358,7 @@ fn two_sentences(text: &str) -> &str {
 }
 
 /// An answer as it is shown: without what it was introduced or decorated with, and cut at a word.
-fn brief(said: &str) -> Option<String> {
+pub(super) fn brief(said: &str) -> Option<String> {
     let said = &said[INTRODUCED.first(said).map_or(0, |found| found.end)..];
     let said = tidy(said.trim_matches(|c: char| matches!(c, '“' | '”' | '"' | '*' | '_') || c.is_whitespace()));
     let mut short = said.as_str();

@@ -160,6 +160,11 @@ pub struct Question {
 }
 
 questions! {
+    /// Run a local summary model and return the result by ticket.
+    pub fn recap_model(job: crate::recaps::engine::RecapJob);
+    pub fn recap_stop(session: u32, ticket: i64);
+    pub fn recap_result(session: u32, id: u32, answer: Option<&str>);
+    pub fn recap_send(session: u32, body: &str) -> bool;
     /// A task for a local model. None ends the pending request.
     pub fn assistant_local(number: u32, body: Option<&str>);
     /// Work for a task on this computer. A command's answer carries its number, even where it took minutes.
@@ -503,6 +508,7 @@ engines! {
     files: crate::shared_files::engine::SharedFiles,
     /// Reviewed plugins and those in development.
     packs: crate::packs::turns::Packs,
+    recaps: crate::recaps::engine::Recaps,
     /// The order of the rail.
     rail: rail::Order,
     /// Conversations with friends.
