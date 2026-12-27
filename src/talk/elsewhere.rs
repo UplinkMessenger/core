@@ -21,8 +21,9 @@ const LOUDEST: i64 = 200;
 
 names! {
     /// What a device in a call can be asked to do.
-    pub enum Command { Mute, Deafen, Volume, Leave }
+    pub enum RemoteCommand { Mute, Deafen, Volume, Leave }
 }
+pub use RemoteCommand as Command;
 
 /// How a call stands.
 #[derive(Clone, Debug, PartialEq)]
@@ -79,6 +80,10 @@ impl Elsewhere {
     /// `name`: what this device is called on the others.
     pub fn new(device: &str, name: &str, now: i64) -> Self {
         Self { device: device.into(), name: name.into(), asks: ASKS.map(|after| now + after).into(), ..Self::default() }
+    }
+
+    pub(super) fn no_probes(&mut self) {
+        self.asks.clear();
     }
 
     pub fn todo(&mut self) -> Vec<Do> {

@@ -35,10 +35,11 @@ const PCM: usize = 12 * BLOCK;
 
 names! {
     /// Who the microphone is open to, in the order the native gate counts them.
-    pub enum Gate { Room, Closed, Aside }
+    pub enum WhisperGate { Room, Closed, Aside }
     /// What a packet is, in the order of their numbers.
     pub enum Kind { Request, Ready, Audio, Ack, End, Reject }
 }
+pub use WhisperGate as Gate;
 
 /// What the whispers' own sound is to do, in order. How each ended goes to `did` with its number.
 #[derive(Clone, Debug, PartialEq)]
@@ -184,6 +185,7 @@ impl Whispers {
         self.numbers
     }
     /// The number of the press that is on.
+    #[cfg(test)]
     pub fn pressed(&self) -> Option<u32> {
         self.out.as_ref().map(|it| it.number)
     }

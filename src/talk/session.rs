@@ -39,16 +39,22 @@ const CAPTION: usize = 600;
 /// How many of the recordings someone answered are read.
 const ANSWERS: usize = 1_000;
 /// How long the microphone is still said to be starting. What it hears is not looked at while the app is out of sight.
-const MICROPHONE: i64 = 8_000;
+pub(super) const MICROPHONE: i64 = 8_000;
 
 names! {
-    pub enum Sound { Connected, Moved, Disconnected, UserJoined, Mute, Unmute, Deafen, Undeafen, StreamStarted, StreamEnded }
+    pub enum CallSound { Connected, Moved, Disconnected, UserJoined, Mute, Unmute, Deafen, Undeafen, StreamStarted, StreamEnded }
     /// How a connection stands: still finding its way or having lost it, through, or with no way there.
-    pub enum Way { Finding, Through, Failed }
+    pub enum CallLink { Finding, Through, Failed }
     /// Why the call is over with nobody here having left it: the relay did not answer, it put this account out, or another
     /// of this account's devices took the call over.
-    pub enum Why { Unanswered, PutOut, Moved }
+    pub enum CallEnded { Unanswered, PutOut, Moved }
 }
+pub use CallEnded as Why;
+pub use CallRecording as Recording;
+pub use CallSays as Says;
+pub use CallSound as Sound;
+
+pub use CallLink as Way;
 
 /// How far coming into the call has got.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -119,50 +125,77 @@ pub enum Do {
     Changed,
 }
 
-/// A recording someone makes of the call.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Recording {
-    pub id: String,
-    /// It takes cameras and shared screens too.
-    pub video: bool,
-    /// Who will be able to hear it, where it goes further than the device it is made on.
-    pub destination: Option<String>,
+crate::wire! {
+    /// A recording someone makes of the call.
+    pub struct CallRecording {
+        pub id: String,
+        /// It takes cameras and shared screens too.
+        pub video: bool,
+        /// Who will be able to hear it, where it goes further than the device it is made on.
+        pub destination: Option<String>,
+    }
 }
 
-/// What someone in a call says of themselves, this device among them.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct Says {
-    pub name: String,
-    pub username: Option<String>,
-    /// Came in from a browser, by a link.
-    pub guest: bool,
-    pub muted: bool,
-    /// A picture is sent: the camera's, or the screen where that is shared.
-    pub video: bool,
-    pub screen: bool,
-    /// What the computer plays goes with the screen.
-    pub screen_sound: bool,
-    /// Wants to speak, listening on a stage.
-    pub hand: bool,
-    /// Wants what is said in writing.
-    pub captions: bool,
-    /// Shows that a call is recorded, and asks.
-    pub asks: bool,
-    pub recording: Option<Recording>,
-    /// The recordings their voice may be in and may not, those their picture may be in, and those that may go where they
-    /// were said to go.
-    pub agreed: Vec<String>,
-    pub declined: Vec<String>,
-    pub pictured: Vec<String>,
-    pub shared: Vec<String>,
+crate::wire! {
+    /// What someone in a call says of themselves, this device among them.
+    pub struct CallSays {
+        pub name: String,
+        pub username: Option<String>,
+        /// Came in from a browser, by a link.
+        pub guest: bool,
+        pub muted: bool,
+        /// A picture is sent: the camera's, or the screen where that is shared.
+        pub video: bool,
+        pub screen: bool,
+        /// What the computer plays goes with the screen.
+        pub screen_sound: bool,
+        /// Wants to speak, listening on a stage.
+        pub hand: bool,
+        /// Wants what is said in writing.
+        pub captions: bool,
+        /// Shows that a call is recorded, and asks.
+        pub asks: bool,
+        pub recording: Option<Recording>,
+        /// The recordings their voice may be in and may not, those their picture may be in, and those that may go where they
+        /// were said to go.
+        pub agreed: Vec<String>,
+        pub declined: Vec<String>,
+        pub pictured: Vec<String>,
+        pub shared: Vec<String>,
+    }
+}
+
+#[allow(clippy::derivable_impls)] // not by wire!
+impl Default for Says {
+    fn default() -> Self {
+        Self {
+            name: String::new(),
+            username: None,
+            guest: false,
+            muted: false,
+            video: false,
+            screen: false,
+            screen_sound: false,
+            hand: false,
+            captions: false,
+            asks: false,
+            recording: None,
+            agreed: Vec::new(),
+            declined: Vec::new(),
+            pictured: Vec::new(),
+            shared: Vec::new(),
+        }
+    }
 }
 
 impl Says {
     /// Whether their voice may be in a recording: only once they said so.
+    #[cfg(test)]
     pub fn is_heard_in(&self, recording: &str) -> bool {
         has(&self.agreed, recording) && !has(&self.declined, recording)
     }
     /// Whether their picture may, for which they were asked as well.
+    #[cfg(test)]
     pub fn is_seen_in(&self, recording: &str) -> bool {
         has(&self.pictured, recording) && self.is_heard_in(recording)
     }
@@ -303,6 +336,7 @@ struct Crossed {
 
 #[derive(Default)]
 pub struct Session {
+    pub(super) times: Option<super::CallTimes>,
     pub(super) me: String,
     pub(super) key: Vec<u8>,
     pub(super) room: String,
@@ -366,6 +400,9 @@ impl Session {
         crossed.chain(stage).chain(self.whispers.wake()).min()
     }
 
+    pub(super) fn checks(&self, now: i64) -> bool {
+        self.stage == Stage::In && self.look <= now
+    }
     pub fn tick(&mut self, now: i64) {
         self.now = now;
         if matches!(self.stage, Stage::Relay(until) if until <= now) {
@@ -377,7 +414,7 @@ impl Session {
             }
         }
         if self.stage == Stage::In && self.look <= now {
-            self.look = now + LOOK;
+            self.look = now + self.times.as_ref().map_or(LOOK, |it| it.every.max(1));
             self.mend();
         }
         self.tick_whispers();
@@ -409,7 +446,7 @@ impl Session {
         if !matches!(self.stage, Stage::Relay(_)) {
             return self.out.push(Do::Exit);
         }
-        (self.stage, self.since, self.look) = (Stage::In, now, now + LOOK);
+        (self.stage, self.since, self.look) = (Stage::In, now, now + self.times.as_ref().map_or(LOOK, |it| it.every.max(1)));
         self.play(if self.arriving { Sound::Moved } else { Sound::Connected });
         self.make_card();
         // Another of this account's devices that is in the call leaves it, and the others let go of their connections to it.
@@ -444,10 +481,11 @@ impl Session {
         self.interrupt(now);
         let was = std::mem::replace(&mut self.stage, Stage::Left);
         self.leave_whispers();
-        if was == Stage::In {
-            if !quiet {
-                self.play_end();
-            }
+        if was == Stage::In && !quiet {
+            self.play_end();
+        }
+        // The relay also holds a room while it waits for an answer to the join.
+        if matches!(was, Stage::Relay(_) | Stage::In) {
             self.out.push(Do::Exit);
         }
         for at in 0..self.people.len() {
@@ -733,30 +771,21 @@ impl Session {
         self.out.push(Do::Changed);
     }
 
-    /// What the screen says it waits for. `heard`: the microphone hears something.
+    #[cfg(test)]
     pub fn waits(&self, heard: bool, now: i64) -> Option<Wait<'_>> {
-        let since = match self.stage {
-            Stage::Before => return Some(Wait::Space),
-            Stage::Microphone => return Some(Wait::Microphone),
-            Stage::Relay(_) => return Some(Wait::Relay),
-            Stage::Left => return None,
-            Stage::In if self.lost => return Some(Wait::Back),
-            Stage::In => self.since,
-        };
-        let lines = || self.people.iter().filter_map(|it| Some((it.id.as_str(), it.line.as_ref()?)));
-        let finding = || lines().filter(|(_, line)| line.way == Way::Finding);
-        let who: Vec<&str> = finding().map(|(id, _)| id).collect();
-        if !who.is_empty() && !lines().any(|(_, line)| line.way == Way::Through) {
-            return Some(Wait::People { who, lost: finding().all(|(_, line)| line.lost) });
-        }
-        (!heard && now - since < MICROPHONE).then_some(Wait::Microphone)
+        let links = self.people.iter().filter_map(|it| Some((it.id.as_str(), it.line.as_ref()?.way, it.line.as_ref()?.lost)));
+        waiting(self.stage, self.lost, !heard && now - self.since < MICROPHONE, links)
     }
 
     // Everyone's connections.
 
     /// Whether someone is heard to be silent for certain. Where the relay or a key is wanted they may have unmuted unheard.
+    #[cfg(test)]
     pub fn is_silent(&self, id: &str) -> bool {
-        !self.lost && !self.key_wanted && self.at(id).is_some_and(|at| self.people[at].says.muted)
+        self.at(id).is_some_and(|at| self.silent(&self.people[at]))
+    }
+    pub(super) fn silent(&self, person: &Person) -> bool {
+        !self.lost && !self.key_wanted && person.says.muted
     }
     pub(super) fn at(&self, id: &str) -> Option<usize> {
         self.people.iter().position(|it| it.id == id)
@@ -887,8 +916,9 @@ impl Session {
                 (it.unwell, it.tries, it.retried, it.awaiting) = (None, 0, false, None);
                 continue;
             }
-            let turn = (if self.me < it.id { LOWER } else { HIGHER }) << it.tries.min(3);
-            let patience = if it.way() == Some(Way::Finding) { FINDING + turn } else { turn };
+            let (lower, higher, finding) = self.times.as_ref().map_or((LOWER, HIGHER, FINDING), |it| (it.first, it.second, it.finding));
+            let turn = (if self.me < it.id { lower } else { higher }) << it.tries.min(3);
+            let patience = if it.way() == Some(Way::Finding) { finding + turn } else { turn };
             if self.now - *it.unwell.get_or_insert(self.now) < patience {
                 continue;
             }
@@ -972,7 +1002,7 @@ impl Session {
         // One that mends is answered at once, unless this device's mends too.
         let crosses = it.line.is_some() && it.awaiting.is_some_and(|mine| mine || !mends);
         if crosses && self.me > it.id {
-            let until = it.crossed.as_ref().map_or(self.now + CROSSED, |it| it.until);
+            let until = it.crossed.as_ref().map_or(self.now + self.times.as_ref().map_or(CROSSED, |it| it.first / 2), |it| it.until);
             it.crossed = Some(Crossed { offer: offer.clone(), ways: Vec::new(), until });
             return;
         }
@@ -1059,4 +1089,29 @@ impl Session {
             self.play(Sound::Disconnected);
         }
     }
+}
+
+/// What the screen says it waits for. The host sees the links before the next check.
+pub(super) fn waiting<'a>(stage: Stage, lost: bool, starting: bool, links: impl Iterator<Item = (&'a str, Way, bool)>) -> Option<Wait<'a>> {
+    match stage {
+        Stage::Before => return Some(Wait::Space),
+        Stage::Microphone => return Some(Wait::Microphone),
+        Stage::Relay(_) => return Some(Wait::Relay),
+        Stage::Left => return None,
+        Stage::In if lost => return Some(Wait::Back),
+        Stage::In => {}
+    }
+    let mut who = vec![];
+    let mut retry = true;
+    for (id, way, lost) in links {
+        match way {
+            Way::Through => return starting.then_some(Wait::Microphone),
+            Way::Finding => {
+                who.push(id);
+                retry &= lost;
+            }
+            Way::Failed => {}
+        }
+    }
+    if who.is_empty() { starting.then_some(Wait::Microphone) } else { Some(Wait::People { who, lost: retry }) }
 }

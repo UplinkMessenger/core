@@ -15,24 +15,26 @@ use crate::text::base64;
 /// What a call between two friends has in place of a group. It is nobody's space, and stands in no list.
 const FRIENDS: &str = "call";
 
-/// A space, a group's call or a friend's, as whoever comes into it has to know it.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Channel {
-    /// 32 bytes in hex.
-    pub seed: String,
-    pub name: String,
-    pub group: Option<String>,
-    /// It was made on this device.
-    pub mine: bool,
-    /// The public key of whoever made it, who decides on its roles. Empty where that is not known.
-    pub owner: String,
-    pub kind: Kind,
-    /// The circle it is one of, and whether other circles share it.
-    pub circle: Option<String>,
-    pub blend: bool,
-    /// The owner whose signed list of admins the relay lets into the call.
-    pub admins_only_by: Option<String>,
+crate::wire! {
+    /// A space, a group's call or a friend's, as whoever comes into it has to know it.
+    pub struct CallChannel {
+        /// 32 bytes in hex.
+        pub seed: String,
+        pub name: String,
+        pub group: Option<String>,
+        /// It was made on this device.
+        pub mine: bool,
+        /// The public key of whoever made it, who decides on its roles. Empty where that is not known.
+        pub owner: String,
+        pub kind: Kind,
+        /// The circle it is one of, and whether other circles share it.
+        pub circle: Option<String>,
+        pub blend: bool,
+        /// The owner whose signed list of admins the relay lets into the call.
+        pub admins_only_by: Option<String>,
+    }
 }
+pub use CallChannel as Channel;
 
 /// What came in a call's room.
 #[derive(Debug, PartialEq)]
@@ -60,6 +62,7 @@ impl Channel {
         let (group, owner) = (group.map(Into::into), String::new());
         Self { seed, name: name.into(), group, mine: false, owner, kind: Kind::Voice, circle: None, blend: false, admins_only_by: None }
     }
+    #[cfg(test)]
     pub fn is_friends(&self) -> bool {
         self.group.as_deref() == Some(FRIENDS)
     }
@@ -95,17 +98,20 @@ impl Channel {
 
     /// `clear` sealed for the call: under the blend's or the circle's newest key where it has one, or whoever was put out
     /// could set up a call there and hear what is offered. None while that key is wanted.
-    pub fn seal(&self, circles: &CircleKeys, blends: &BlendKeys, clear: &[u8]) -> Option<Vec<u8>> {
+    pub fn seal<'a>(&self, circles: impl Into<Option<&'a CircleKeys>>, blends: &BlendKeys, clear: &[u8]) -> Option<Vec<u8>> {
         match &self.circle {
             _ if self.blend => blends.seal(&self.seed, &self.key(), Purpose::Call, clear),
-            Some(circle) => circles.seal(circle, &self.key(), Purpose::Call, clear),
+            Some(circle) => circles.into()?.seal(circle, &self.key(), Purpose::Call, clear),
             None => Some(seal(&self.key(), BOUND, clear)),
         }
     }
-    pub fn open(&self, circles: &CircleKeys, blends: &BlendKeys, bytes: &[u8], now: i64) -> Opened {
+    pub fn open<'a>(&self, circles: impl Into<Option<&'a CircleKeys>>, blends: &BlendKeys, bytes: &[u8], now: i64) -> Opened {
         let it = match &self.circle {
             _ if self.blend => blends.open(&self.seed, &self.key(), Purpose::Call, bytes, now),
-            Some(circle) => circles.open(circle, &self.key(), Purpose::Call, bytes, now),
+            Some(circle) => match circles.into() {
+                Some(keys) => keys.open(circle, &self.key(), Purpose::Call, bytes, now),
+                None => return Opened::KeyWanted,
+            },
             None => return unseal(&self.key(), BOUND, bytes).map_or(Opened::Nothing, Opened::Said),
         };
         match it.clear {

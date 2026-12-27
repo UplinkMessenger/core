@@ -16,11 +16,15 @@ const HALF_DAY: i64 = 12 * 60 * 60 * 1000;
 
 names! {
     /// Why a song was not added.
-    pub enum NoAdd { NotASong, Full, TheirShare }
+    pub enum SongRefusal { NotASong, Full, TheirShare }
     /// What is wrong where the music comes from.
-    pub enum Trouble { Closed, Denied, Silent, Failed, Song, Sound, Unstarted, System, Absent }
+    pub enum SongTrouble { Closed, Denied, Silent, Failed, Song, Sound, Unstarted, System, Absent }
 }
+pub use SongEntry as Queued;
+pub use SongInfo as Song;
+pub use SongRefusal as NoAdd;
 
+pub type Trouble = SongTrouble;
 impl Trouble {
     const WORDS: [&str; 9] = ["closed", "denied", "silent", "failed", "song", "sound", "unstarted", "system", "absent"];
 
@@ -32,10 +36,10 @@ impl Trouble {
     }
 }
 
-fn is_track(text: &str) -> bool {
+pub(super) fn is_track(text: &str) -> bool {
     text.len() == 22 && text.bytes().all(|c| c.is_ascii_alphanumeric())
 }
-fn is_cover(text: &str) -> bool {
+pub(super) fn is_cover(text: &str) -> bool {
     text.len() == 40 && text.bytes().all(|c| matches!(c, b'0'..=b'9' | b'a'..=b'f'))
 }
 
@@ -84,16 +88,23 @@ fn is_tongue(part: &str) -> bool {
     part.strip_prefix("intl-").is_some_and(|rest| rest.split_once('-').map_or(two(rest), |(tongue, land)| two(tongue) && two(land)))
 }
 
-/// A song, and what Spotify says of it as far as that is known.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct Song {
-    /// Empty for one that was chosen by hand on a computer whose Spotify names none.
-    pub track: String,
-    pub title: String,
-    pub artist: String,
-    /// The number of its picture.
-    pub cover: String,
-    pub length: i64,
+crate::wire! {
+    /// A song, and what Spotify says of it as far as that is known.
+    pub struct SongInfo {
+        /// Empty for one that was chosen by hand on a computer whose Spotify names none.
+        pub track: String,
+        pub title: String,
+        pub artist: String,
+        /// The number of its picture.
+        pub cover: String,
+        pub length: i64,
+    }
+}
+#[allow(clippy::derivable_impls)] // not by wire!
+impl Default for Song {
+    fn default() -> Self {
+        Self { track: String::new(), title: String::new(), artist: String::new(), cover: String::new(), length: 0 }
+    }
 }
 
 impl Song {
@@ -132,12 +143,13 @@ impl Song {
     }
 }
 
-/// A song in the queue: its own number there, never used twice, and who added it.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Queued {
-    pub id: i64,
-    pub song: Song,
-    pub by: String,
+crate::wire! {
+    /// A song in the queue: its own number there, never used twice, and who added it.
+    pub struct SongEntry {
+        pub id: i64,
+        pub song: Song,
+        pub by: String,
+    }
 }
 
 /// The songs that wait, which only the device that plays them holds.
@@ -185,16 +197,24 @@ pub fn room_for(songs: &[Queued], by: &str) -> Result<(), NoAdd> {
     if theirs < SONGS_EACH { Ok(()) } else { Err(NoAdd::TheirShare) }
 }
 
-/// What plays and what waits, as it is told to the call: all of it, every time.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct State {
-    pub now: Option<Queued>,
-    /// Where it was, and whether it played, `at` this moment of this device's clock.
-    pub position: i64,
-    pub playing: bool,
-    pub at: i64,
-    pub next: Vec<Queued>,
-    pub trouble: Option<Trouble>,
+crate::wire! {
+    /// What plays and what waits, as it is told to the call: all of it, every time.
+    pub struct SongState {
+        pub now: Option<Queued>,
+        /// Where it was, and whether it played, `at` this moment of this device's clock.
+        pub position: i64,
+        pub playing: bool,
+        pub at: i64,
+        pub next: Vec<Queued>,
+        pub trouble: Option<Trouble>,
+    }
+}
+pub type State = SongState;
+#[allow(clippy::derivable_impls)] // not by wire!
+impl Default for SongState {
+    fn default() -> Self {
+        Self { now: None, position: 0, playing: false, at: 0, next: Vec::new(), trouble: None }
+    }
 }
 
 impl State {
@@ -259,19 +279,21 @@ impl State {
     }
 }
 
-/// What Spotify on this computer says it is doing.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct Heard {
-    playing: bool,
-    stopped: bool,
-    /// What is loaded, as Spotify names it. Windows' says no name, only a title, an artist and mostly a length.
-    uri: String,
-    title: String,
-    artist: String,
-    cover: String,
-    length: i64,
-    position: i64,
+crate::wire! {
+    /// What Spotify on this computer says it is doing.
+    pub struct SongHeard {
+        pub playing: bool,
+        pub stopped: bool,
+        /// What is loaded, as Spotify names it. Windows' says no name, only a title, an artist and mostly a length.
+        pub uri: String,
+        pub title: String,
+        pub artist: String,
+        pub cover: String,
+        pub length: i64,
+        pub position: i64,
+    }
 }
+pub type Heard = SongHeard;
 
 impl Heard {
     pub fn read(j: &Json) -> Self {
@@ -290,11 +312,11 @@ impl Heard {
         }
     }
 
-    fn track(&self) -> Option<&str> {
+    pub(super) fn track(&self) -> Option<&str> {
         self.uri.strip_prefix("spotify:track:").filter(|it| is_track(it))
     }
     /// An advertisement between songs, which is waited out.
-    fn ad(&self) -> bool {
+    pub(super) fn ad(&self) -> bool {
         let titled = self.title == "Advertisement" || (!self.title.is_empty() && self.artist == "Spotify");
         if self.uri.is_empty() { titled || (self.title == "Spotify" && self.artist.is_empty()) } else { self.uri.starts_with("spotify:ad:") }
     }
@@ -419,7 +441,7 @@ impl Deck {
         match j.get("w")?.str()? {
             "add" => return self.add(Song::read(j.get("x")?, false)?, from, now).ok()?.1,
             "rm" => _ = self.remove(number("e")?, from),
-            "mv" => _ = self.queue.put(number("e")?, number("i")?),
+            "mv" => _ = self.put(number("e")?, number("i")?),
             "skip" => return self.skip(now),
             "pause" => return self.pause(),
             "play" => return self.resume(now),

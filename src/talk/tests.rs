@@ -375,3 +375,18 @@ fn nothing_that_is_read_breaks_the_readers() {
         best_opus(&words, 128, true);
     }
 }
+
+#[test]
+fn songs_can_be_matched_by_the_title_a_computer_gives_them() {
+    for (a, b, same) in [
+        ("Never Gonna Give You Up", "never gonna give you up (2022 Remaster)", true),
+        ("Señorita", "Señorita", true),
+        ("One - Live", "One", true),
+        ("One", "Two", false),
+        ("!!!", "!!!", true),
+        ("!!!", "???", false),
+        ("漢字", "漢字", true),
+    ] {
+        assert_eq!(super::music::same_title(a, b), same);
+    }
+}

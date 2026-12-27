@@ -593,7 +593,7 @@ fn a_call_that_is_left_while_it_is_come_into_is_not_come_into() {
     let mut it = start();
     it.started(1);
     it.leave(false, 2);
-    it.todo();
+    assert!(it.todo().contains(&Do::Exit));
     // The relay let it in all the same.
     it.entered(&["ann".into()], 3);
     assert_eq!(it.todo(), [Do::Exit]);
@@ -601,8 +601,12 @@ fn a_call_that_is_left_while_it_is_come_into_is_not_come_into() {
     let mut it = start();
     it.started(1_000);
     assert_eq!(it.wake(), Some(16_000));
+    it.todo();
     it.tick(16_000);
-    assert_eq!(it.todo().last(), Some(&Do::Over(Why::Unanswered)));
+    let out = it.todo();
+    assert_eq!(out.last(), Some(&Do::Over(Why::Unanswered)));
+    assert_eq!(out.iter().filter(|step| **step == Do::Exit).count(), 1);
+    assert!(!out.iter().any(|step| matches!(step, Do::Play(_))));
 }
 
 #[test]
