@@ -26,6 +26,11 @@ impl Chat {
         for (kind, id) in self.rows() {
             self.keep(kind, &id);
         }
+        // On failure stop before recording the import or handing back a marked copy.
+        // The original text is still available when the account next opens.
+        if let Err(error) = self.shelf.flush() {
+            crate::calls::Refusal::from(error).stop();
+        }
         self.shelf.put(NOTE, READ, "");
         true
     }

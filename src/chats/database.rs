@@ -187,6 +187,8 @@ impl Shelf for Database {
     }
     fn keep_old_form(&mut self, text: Vec<u8>) -> io::Result<()> {
         let Some(path) = &self.old_form else { return Ok(()) };
+        // Never publish our mark over the previous copy while newer rows are only in the WAL.
+        self.it.flush()?;
         // Written beside its place and then put there, so that there is always a whole one.
         let new = beside(path, ".new");
         // One that was left there may be a second name of the record's.

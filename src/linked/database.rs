@@ -94,6 +94,9 @@ impl Shelf for Shelved {
         }
     }
 
+    fn flushed(&self) -> bool {
+        self.0.flush().is_ok()
+    }
     fn commit(&mut self) -> Vec<Block> {
         self.0.commit();
         Vec::new()

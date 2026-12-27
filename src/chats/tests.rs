@@ -1569,3 +1569,20 @@ fn a_large_copy_is_revisited_without_another_visibility_change() {
     seat.device.wait(3_600_000, |_| {});
     assert_eq!(seat.old()["threads"][0]["rows"][1]["b"], "last");
 }
+
+#[test]
+fn durable_copy_an_import_must_checkpoint_before_saying_it_is_ours() {
+    let folder = Folder::new("flush-before-replacement");
+    let (file, old) = (folder.file("chats"), folder.file("old"));
+    let text = left(2);
+    std::fs::write(&old, &text).unwrap();
+    let mut device = Device::new([]);
+    // Enough for the input check, too little to bring the log into the main file.
+    ROOM.set(Some(2 * text.len() as u64));
+    let opening = device.turn(|core| chats_begin(core, Some(&file), Some(&old), 0, None, None, false));
+    ROOM.set(None);
+    assert_eq!(std::fs::read(&old).unwrap(), text);
+    assert!(opening.unwrap().needs.is_some());
+    assert!(device.turn(|core| begin(core, Some(&file), Some(&old))).unwrap());
+    device.turn(|core| assert_eq!(chat_rows(core, 3, 0).len(), 2));
+}

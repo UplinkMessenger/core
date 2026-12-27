@@ -42,7 +42,7 @@ impl File {
     fn has_room_for_log(&self) -> bool {
         let Some(path) = self.it.path().map(Path::new) else { return true };
         let log = std::fs::metadata(beside(path, "-wal")).map_or(0, |it| it.len());
-        room_beside(path).is_none_or(|room| room > log)
+        log == 0 || room_beside(path).is_none_or(|room| room > log)
     }
 }
 
@@ -120,6 +120,22 @@ impl Database {
         if std::mem::take(&mut file.empties) && file.has_room_for_log() {
             // Where it can't be done now, the next time does as well.
             let _ = file.it.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()));
+        }
+    }
+
+    /// Before retiring an import source, require the commit in the main file. NORMAL can leave a
+    /// commit only in the WAL. A busy checkpoint returns a row even when it could not finish.
+    pub fn flush(&self) -> std::io::Result<()> {
+        self.commit();
+        let file = self.file();
+        if !file.has_room_for_log() {
+            return Err(std::io::ErrorKind::StorageFull.into());
+        }
+        match file.it.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| row.get::<_, i64>(0)) {
+            Ok(0) => Ok(()),
+            Ok(_) => Err(std::io::ErrorKind::WouldBlock.into()),
+            Err(e) if e.sqlite_error_code() == Some(ErrorCode::DiskFull) => Err(std::io::ErrorKind::StorageFull.into()),
+            Err(e) => Err(std::io::Error::other(refusal(&e).0)),
         }
     }
 
@@ -202,10 +218,18 @@ fn put_aside(path: &Path, now: i64) -> std::io::Result<()> {
 /// Writes a file beside its place and then puts it there, so that there is always a whole one.
 pub fn put_file(path: &Path, what: &[u8]) -> std::io::Result<()> {
     let new = beside(path, ".new");
-    let mut file = std::fs::File::create(&new)?;
-    file.write_all(what)?;
-    file.sync_all()?;
-    std::fs::rename(new, path)
+    // A previous attempt may have ended halfway. Never truncate a file through a leftover link.
+    let _ = std::fs::remove_file(&new);
+    let mut file = std::fs::File::create_new(&new)?;
+    let write = || {
+        file.write_all(what)?;
+        file.sync_all()?;
+        drop(file);
+        std::fs::rename(&new, path)
+    };
+    write().inspect_err(|_| {
+        let _ = std::fs::remove_file(&new);
+    })
 }
 
 /// The file whose name is that one's with `suffix` after it.
@@ -239,6 +263,22 @@ pub mod tests {
             assert_eq!(it.one("PRAGMA user_version", [], |row| row.get(0)), Some(TABLES.len() as i64));
         }
         std::fs::remove_file(&path).unwrap();
+    }
+
+    #[test]
+    fn durable_copy_a_failed_replacement_releases_its_temporary_file() {
+        let path = std::env::temp_dir().join(format!("uplink-destination-{:x}", u128::from_le_bytes(crate::crypto::random())));
+        std::fs::create_dir(&path).unwrap();
+        // A directory accepts a sibling temporary file but cannot be replaced by it.
+        let failed = put_file(&path, b"partial export");
+        let temporary = beside(&path, ".new");
+        let left = temporary.exists();
+        if left {
+            std::fs::remove_file(temporary).unwrap();
+        }
+        std::fs::remove_dir(&path).unwrap();
+        assert!(failed.is_err());
+        assert!(!left);
     }
 
     #[test]

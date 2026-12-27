@@ -102,6 +102,7 @@ impl Account {
             self.erased = true;
         }
         self.is_of(&me);
+        self.confirm_owner(&me);
         let (handle, name) = (trimmed(m.get("handle")), trimmed(m.get("name")));
         self.name = if handle.is_empty() { Some(name).filter(|it| !it.is_empty()) } else { Some(format!("@{handle}")) };
         self.knows_mentions = flag(m.get("conversation_v2"));

@@ -13,25 +13,49 @@ fn choice(room: &str, part: &str) -> String {
     if part.starts_with(':') { format!("hangout_{room}{part}_v") } else { format!("hangout_{room}_{part}") }
 }
 
+/// Each 0.16.6 append began with a newline and an {"on":...} header. A stopped write
+/// can therefore end at EOF or immediately before another lot, even halfway through UTF-8.
+/// Syntax errors, malformed bytes and unframed debris must still block replacement.
+fn interrupted(line: &[u8], next: Option<&[u8]>, framed: bool, in_lot: bool) -> bool {
+    const HEADER: &[u8] = br#"{"on":"#;
+    if next.is_some_and(|it| !it.starts_with(HEADER)) {
+        return false;
+    }
+    if framed && (HEADER.starts_with(line) || line.strip_prefix(HEADER).is_some_and(|n| n.iter().all(u8::is_ascii_digit))) {
+        return true;
+    }
+    let starts = |record: &[u8]| line.starts_with(record) || record.starts_with(line);
+    if !in_lot || !(starts(br#"{"id":""#) || starts(br#"{"gone":["#)) {
+        return false;
+    }
+    let prefix = match str::from_utf8(line) {
+        Ok(_) => line,
+        Err(e) if e.error_len().is_none() => &line[..e.valid_up_to()],
+        Err(_) => return false,
+    };
+    serde_json::from_slice::<serde_json::Value>(prefix).is_err_and(|e| e.is_eof())
+}
+
 /// The messages of a room's file, with what its `tail` says of them since. The tail is lots of lines, each lot after a
 /// line that says how long the file was that it goes with: a version that knows no tail writes the file alone. None
 /// where the file is no list.
 fn messages_in(file: &[u8], tail: &[u8]) -> Option<(Vec<Message>, bool)> {
     let Some(Json::List(rows)) = Json::read(str::from_utf8(file).ok()?) else { return None };
     let (mut said, mut is_ours) = (HashMap::new(), true);
-    let text = String::from_utf8_lossy(tail);
-    let mut complete = matches!(text, std::borrow::Cow::Borrowed(_));
-    for line in text.split(['\n', '\r']) {
-        if line.trim().is_empty() {
+    let (mut complete, mut in_lot) = (true, false);
+    let mut lines = tail.split(|b| matches!(*b, b'\n' | b'\r')).filter(|line| !line.is_empty()).peekable();
+    while let Some(bytes) = lines.next() {
+        let text = String::from_utf8_lossy(bytes);
+        if text.trim().is_empty() {
             continue;
         }
-        let Some(line @ Json::Map(_)) = Json::read(line) else {
-            // A final append may be interrupted. Keep all complete messages
-            // visible, but do not retire the original tail.
-            complete = false;
+        let Some(line @ Json::Map(_)) = Json::read(&text) else {
+            complete &= interrupted(bytes, lines.peek().copied(), tail.starts_with(b"\n"), in_lot);
             continue;
         };
+        complete &= matches!(text, std::borrow::Cow::Borrowed(_));
         if let Some(length) = line.get("on").and_then(Json::int) {
+            in_lot = true;
             is_ours = length == file.len() as i64;
             if !is_ours {
                 said.clear();
@@ -182,8 +206,8 @@ impl Shelves {
 
     fn take_rows(&mut self, room: &str, file: &[u8], tail: &[u8], disk: bool) -> (bool, Vec<Message>) {
         let Some((rows, complete)) = messages_in(file, tail) else { return (false, vec![]) };
-        // A partial tail can still contribute rows to a transfer in memory,
-        // but never authorizes replacing the two files on disk.
+        // An unrecognized or damaged tail still contributes its complete rows
+        // to a transfer in memory, but cannot authorize replacement on disk.
         if !complete {
             return (!disk, rows);
         }
@@ -385,6 +409,59 @@ mod file_tests {
         assert!(kept.give_old("one").iter().any(|(_, text)| text.contains("news")));
         kept.forget();
         assert!(!kept.files_checked("one"));
+    }
+
+    #[test]
+    fn legacy_space_appends_recover_at_the_next_lot_and_at_eof() {
+        let base = br#"[{"id":"first","at":1,"x":"one","f":"aa"}]"#;
+        let lot = format!("\n{{\"on\":{}}}\n", base.len());
+        let second = br#"{"id":"second","at":2,"x":"two","f":"aa"}"#;
+        let third = br#"{"id":"third","at":3,"x":"three","f":"aa"}"#;
+        let start = [lot.as_bytes(), second, b"\n"].concat();
+        for part in [b"{\"id\":\"cut".as_slice(), b"{\"id\":\"cut\",\"x\":\"\xf0\x9f", b"{\"gone\":[\"fi"] {
+            for later in [false, true] {
+                let mut tail = [start.as_slice(), part].concat();
+                if later {
+                    tail.extend(lot.as_bytes());
+                    tail.extend(third);
+                    tail.extend(b"\n{\"gone\":[\"first\"]}\n");
+                }
+                let mut kept = shelves();
+                kept.take_files("one", true, Some(base), Some(&tail), &[], 4);
+                let newer = messages_in(br#"[{"id":"new","at":4,"x":"four","f":"aa"}]"#, b"").unwrap().0;
+                kept.add("one", newer, 5);
+                let old = kept.give_old("one");
+                let (_, json) = old.iter().find(|(name, _)| name == &choice("one", "m")).expect("write a usable snapshot");
+                let (rows, complete) = messages_in(json.as_bytes(), b"").unwrap();
+                assert!(complete);
+                let ids: Vec<_> = rows.iter().map(|row| row.id.as_str()).collect();
+                assert_eq!(ids, if later { ["second", "third", "new"] } else { ["first", "second", "new"] });
+                assert!(kept.give_old("one").is_empty());
+            }
+        }
+    }
+
+    #[test]
+    fn legacy_space_appends_can_stop_during_a_lot_header() {
+        let header = b"\n{\"on\":2}";
+        for end in 1..header.len() {
+            let mut kept = shelves();
+            let tail = [&header[..end], b"\n{\"on\":2}\n{\"id\":\"later\",\"at\":3,\"f\":\"aa\"}\n"].concat();
+            kept.take_files("one", true, Some(b"[]"), Some(&tail), &[], 4);
+            assert!(kept.give_old("one").iter().any(|(_, text)| text.contains("later")));
+        }
+    }
+
+    #[test]
+    fn legacy_space_appends_never_authorize_replacing_unrelated_damage() {
+        for bad in [b"not json".as_slice(), b"{\"id\":bad", b"{\"id\":\"\xff", b"[]", b"{\"unknown\":", b"{\"on\":\"cut", b"{\"id\":\"cut\n{}"] {
+            let mut kept = shelves();
+            let tail = [b"\n{\"on\":2}\n".as_slice(), bad, b"\n{\"on\":2}\n{\"id\":\"later\",\"at\":3,\"f\":\"aa\"}\n"].concat();
+            kept.take_files("one", true, Some(b"[]"), Some(&tail), &[], 4);
+            assert_eq!(kept.page("one", None, 10)[0].id, "later");
+            assert!(!checked(&mut kept, "one"));
+            assert!(kept.give_old("one").is_empty());
+        }
     }
 
     #[test]

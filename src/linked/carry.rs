@@ -19,6 +19,10 @@ pub(super) const READ: &str = "old form read";
 pub(super) const THROUGH: &str = "exported through";
 /// Follows the linked account between databases, changing on sign-out. It contains no account details.
 const HISTORY: &str = "history";
+/// An incomplete replacement for a damaged file cannot tell us which rows were deleted.
+const RECOVERY: &str = "recovery";
+/// Kept only in the local shelf, never in the compatibility file.
+const WAITING: &str = "waiting for owner";
 /// How it begins where nobody has written over it since the core did.
 const OURS: &str = "{\"core\":1,";
 
@@ -69,10 +73,23 @@ impl Account {
         matches!(self.service, LinkedService::Signal | LinkedService::WhatsApp)
     }
 
+    pub(super) fn put_aside(&mut self) {
+        if self.keeps_history() {
+            self.shelf.set_note(READ, Some(""));
+            if self.chats.is_empty() && self.shelf.note(HISTORY).is_none() {
+                self.shelf.set_note(RECOVERY, Some(""));
+            }
+        }
+    }
+
     pub(super) fn mark_history(&mut self) {
         // A legacy writer cannot pass on a mark. A temporary store reading its non-empty file
         // knows nothing about a change of login, so must not invent one.
-        if self.keeps_history() && self.shelf.note(HISTORY).is_none() && (!self.has_something() || self.shelf.note(READ).is_none()) {
+        if self.keeps_history()
+            && self.shelf.note(HISTORY).is_none()
+            && self.shelf.note(RECOVERY).is_none()
+            && (!self.has_something() || self.shelf.note(READ).is_none())
+        {
             self.shelf.set_note(HISTORY, Some(&new_mark()));
         }
     }
@@ -108,27 +125,84 @@ impl Account {
 
     /// Only rows included in a previous export can have been deleted in the other app. The first
     /// core exports recorded only the clock. Before any export there is nothing to discard.
-    fn keep_pending(&mut self) -> Vec<Pending> {
+    fn keep_pending(&mut self, recovery: bool) -> Vec<Pending> {
         let note = |key| self.shelf.note(key).and_then(|it| it.parse::<i64>().ok());
         let (through, exported) = (note(THROUGH), note(super::accounts::EXPORTED));
         let mut pending = Vec::new();
         for (chat, had) in std::mem::take(&mut self.chats) {
             let mut rows = had.messages.unwrap_or_else(|| self.shelf.messages(&chat));
-            rows.retain(|it| match through {
+            rows.retain(|it| recovery || match through {
                 Some(place) => it.place > place,
                 None => exported.is_none_or(|when| it.at > when),
             });
             self.shelf.remove(&chat);
-            if !rows.is_empty() {
+            if recovery || !rows.is_empty() {
                 pending.push(Pending { chat, body: had.is, rows });
             }
         }
         pending
     }
 
+    /// The old writer did not name the owner. Keep only the rows it could not have deleted
+    /// out of view until the helper confirms whose they are, even across another restart.
+    fn wait_for_owner(&mut self, me: String, pending: Vec<Pending>, repair: bool) {
+        let chats = pending.into_iter().map(|it| {
+            let rows = it.rows.into_iter().map(|row| json!([row.id, row.at, row.is])).collect::<Vec<_>>();
+            json!([it.chat, it.body, rows])
+        }).collect::<Vec<_>>();
+        let people = std::mem::take(&mut self.people.all).into_iter().map(|(id, who)| json!([id, who.name, who.handle, who.face])).collect::<Vec<_>>();
+        let contacts = std::mem::take(&mut self.contacts).into_iter().collect::<Vec<_>>();
+        let saved = json!({"me":me, "chats":chats, "repair":repair, "people":people, "contacts":contacts});
+        self.forget();
+        self.shelf.set_note(WAITING, Some(&saved.to_string()));
+    }
+
+    pub(super) fn confirm_owner(&mut self, me: &str) {
+        if me.is_empty() || !self.keeps_history() {
+            return;
+        }
+        let Some(saved) = self.shelf.note(WAITING).and_then(|it| Json::read(&it)) else { return };
+        self.shelf.set_note(WAITING, None);
+        if saved.get_str("me") != Some(me) {
+            // The file belongs to a new login. Keep its rows, but not the previous owner's.
+            self.shelf.set_note(RECOVERY, None);
+            self.shelf.set_note(HISTORY, Some(&new_mark()));
+            self.erased = true;
+            return;
+        }
+        if flag(saved.get("repair")) {
+            self.shelf.set_note(RECOVERY, None);
+        }
+        for who in saved.get("contacts").and_then(Json::list).unwrap_or_default().iter().filter_map(Json::str) {
+            self.has_new_contacts |= self.contacts.insert(who.into());
+        }
+        for person in saved.get("people").and_then(Json::list).unwrap_or_default() {
+            if let Some([id, name, handle, face]) = person.list()
+                && let Some(id) = id.str()
+                && !self.people.all.contains_key(id)
+            {
+                self.people.learn(id, &word(Some(name)), &word(Some(handle)), &word(Some(face)));
+            }
+        }
+        let mut pending = Vec::new();
+        for one in saved.get("chats").and_then(Json::list).unwrap_or_default() {
+            let Some([chat, body, messages]) = one.list() else { continue };
+            let mut rows = Vec::new();
+            for message in messages.list().unwrap_or_default() {
+                let Some([id, at, fields]) = message.list() else { continue };
+                self.places += 1;
+                rows.push(Message::kept(word(Some(id)), at.int().unwrap_or_default(), self.places, fields.clone().into_map()));
+            }
+            pending.push(Pending { chat: word(Some(chat)), body: body.clone().into_map(), rows });
+        }
+        self.restore_pending(pending);
+        self.news.whole = true;
+    }
+
     /// A row present on both sides is taken once from the file, with its edits and transfers.
     fn restore_pending(&mut self, pending: Vec<Pending>) {
         for Pending { chat, body, mut rows } in pending {
+            let _ = self.opened(&chat);
             let current = self.chats.entry(chat.clone()).or_insert_with(|| Chat { is: body.clone(), ..Chat::fresh() });
             let known: HashSet<_> = current.all().iter().map(|it| it.id.as_str()).collect();
             rows.retain(|it| !known.contains(it.id.as_str()));
@@ -150,10 +224,10 @@ impl Account {
     }
 
     fn take_old(&mut self, text: &str, all: &Json) -> bool {
-        if text.starts_with(OURS) {
+        if text.starts_with(OURS) && self.shelf.note(READ).is_some() {
             let matches = match self.shelf.database_id() {
                 Some(id) => all.get("db").and_then(Json::str) == Some(id.as_str()),
-                None => all.get("db").is_none() && self.shelf.note(READ).is_some(),
+                None => all.get("db").is_none(),
             };
             if matches {
                 return false;
@@ -170,14 +244,22 @@ impl Account {
         let cleared = empty("chats") && empty("messages");
         // An empty file is how the former app signed out. A different history also covers a sign-out
         // followed by a new sign-in before this database is opened again.
-        let pending = if self.keeps_history() && !cleared && !changed {
-            self.keep_pending()
+        let recovery = self.keeps_history() && history.is_none() && all.get(RECOVERY) == Some(&Json::Bool(true));
+        let repair = recovery && !self.chats.is_empty() && self.shelf.note(RECOVERY).is_none();
+        let mut pending = if self.keeps_history() && (!cleared || recovery) && !changed {
+            self.keep_pending(recovery)
         } else {
             self.forget();
             Vec::new()
         };
-        if self.keeps_history() && history.is_some() {
-            self.shelf.set_note(HISTORY, history);
+        if self.keeps_history() {
+            let incomplete = recovery && (!repair || self.me.is_some());
+            if history.is_some() {
+                self.shelf.set_note(HISTORY, history);
+            } else if let Some(owner) = self.me.clone() {
+                self.wait_for_owner(owner, std::mem::take(&mut pending), repair);
+            }
+            self.shelf.set_note(RECOVERY, incomplete.then_some(""));
         }
         self.shelf.set_note(READ, Some(""));
         let pairs = |key: &str| all.get(key).and_then(Json::map).map(|it| it.0.as_slice()).unwrap_or_default();
@@ -267,6 +349,7 @@ impl Account {
             put(&mut all, "db", self.shelf.database_id());
         }
         put(&mut all, HISTORY, self.shelf.note(HISTORY));
+        put(&mut all, RECOVERY, self.shelf.note(RECOVERY).map(|_| true));
         all.set("chats", Map(chats));
         put(&mut all, "localSources", self.shelf.note("sources").and_then(|it| Json::read(&it)));
         if !self.workspaces.is_empty() {

@@ -18,6 +18,43 @@ use shown::{RoomPerson, RoomRoles, RoomSaid};
 const ROOM: &str = "0123456789abcdef0123456789abcdef";
 const START: i64 = 1_790_000_000_000;
 
+#[cfg(not(target_family = "wasm"))]
+#[test]
+fn legacy_space_exports_wait_for_the_imported_rows_to_reach_the_database_file() {
+    use crate::calls::{Answer, Outcome};
+    use crate::database::{beside, tests::ROOM as AVAILABLE};
+    use std::fs;
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+    let dir = std::env::temp_dir().join(format!("uplink-space-export-{}-{now}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    let path = dir.join("spaces.db");
+    let mut core = Core::default();
+    rooms_begin(&mut core, Some(path.to_str().unwrap())).unwrap();
+    let row = br#"{"id":"one","at":1,"x":"local message","f":"aa"}"#;
+    room_take_files(&mut core, ROOM, true, Some(b"[]"), Some(row), vec![]);
+    core.database.as_ref().unwrap().commit();
+    assert!(fs::metadata(beside(&path, "-wal")).unwrap().len() > 0);
+
+    // Simulate a disk with no room for the checkpoint, then let it recover.
+    AVAILABLE.set(Some(0));
+    let denied = room_give_old(&mut core, ROOM).write(&mut Out::default());
+    AVAILABLE.set(None);
+    let mut out = Out::default();
+    let retried = room_give_old(&mut core, ROOM).write(&mut out);
+
+    // Copy just the main file while the writer is alive. Closing SQLite would
+    // checkpoint it and turn a missed flush into an apparent success.
+    let copy = dir.join("main-only.db");
+    fs::copy(&path, &copy).unwrap();
+    let rows = rusqlite::Connection::open(&copy).unwrap().query_row("SELECT count(*) FROM space_messages", [], |r| r.get::<_, i64>(0));
+    drop(core);
+    fs::remove_dir_all(dir).unwrap();
+    assert_eq!(denied, Outcome::Refused);
+    assert_eq!(retried, Outcome::Done);
+    assert!(out.0.windows(b"local message".len()).any(|s| s == b"local message"));
+    assert_eq!(rows.unwrap(), 1);
+}
+
 /// What the relay hands over.
 #[derive(Clone, Debug)]
 struct Sent {
@@ -2093,7 +2130,7 @@ fn a_room_goes_on_from_what_an_earlier_version_kept() {
     let (_, said) = world.last("msg");
     assert_eq!((said.get("x").unwrap().str(), said.get("sl").is_some()), (Some("not gone yet"), true));
     world.say(1, "to be found by an older version");
-    let given = world.people[0].device.turn(|core| room_give_old(core, ROOM));
+    let given = world.people[0].device.turn(|core| room_give_old(core, ROOM)).unwrap();
     let file = given.iter().find(|it| it.name == format!("hangout_{ROOM}_m")).unwrap();
     assert!(file.value.contains("third") && file.value.contains("to be found by an older version"));
     // A file that can't be read is as good as none.

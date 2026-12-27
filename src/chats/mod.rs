@@ -730,8 +730,10 @@ fn begin(
     let first = chats.shelf.note(if database { IMPORTED } else { EXPORTED }).is_none();
     if chats.catch_up(first, read == Some(true), now)? {
         // Kept before the old form is written over, so that what an older version left is always in one of the two.
-        chats.shelf.empty_log();
-        keep(core);
+        #[cfg(not(target_family = "wasm"))]
+        if let Some(db) = &core.database {
+            db.flush()?;
+        }
         #[cfg(test)]
         tests::checkpoint("import-committed");
         chats.leave_for_older(read == Some(true), now)?;
@@ -1405,10 +1407,12 @@ impl Chats {
     /// Keeps them as they were kept before the core had them, for an older version, and leaves no log file behind.
     fn keep_old_form(&mut self, now: i64) -> std::io::Result<()> {
         let text = self.in_old_form(self.next + APART);
-        self.shelf.empty_log();
         self.behind = true;
         let size = text.len() as i64;
-        if let Err(error) = self.shelf.keep_old_form(text) {
+        let written = self.shelf.keep_old_form(text);
+        // The pre-write checkpoint commits earlier requests. Drain the later export notes too.
+        self.shelf.empty_log();
+        if let Err(error) = written {
             self.shelf.copy.failed(now);
             return Err(error);
         }

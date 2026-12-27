@@ -19,6 +19,10 @@ pub trait Shelf: Send {
     fn remove(&mut self, kind: Kind, id: &str);
     /// What was done since the last time is kept, all of it or none.
     fn commit(&mut self) -> Vec<Block>;
+    /// A device database must have its rows on disk before a compatibility copy is marked.
+    fn flush(&self) -> std::io::Result<()> {
+        Ok(())
+    }
 }
 
 /// A chat in memory. Each turn's changes are handed over as blocks, one for each row.

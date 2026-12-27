@@ -41,6 +41,10 @@ pub trait Shelf: Send {
     fn forget(&mut self);
     /// What was done since the last time is kept, all of it or none.
     fn commit(&mut self) -> Vec<Block>;
+    /// Only a persistent shelf can retire an import source.
+    fn flushed(&self) -> bool {
+        false
+    }
 }
 
 /// That of an account whose network's own library keeps all there is.

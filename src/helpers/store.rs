@@ -211,6 +211,23 @@ use crate::running::{Core, Engine};
 
 impl Engine for Store {}
 
+/// A timestamp written by this app or its earlier standalone writer.
+fn history_time(stamp: &str) -> bool {
+    let digits = stamp.strip_prefix('-').unwrap_or(stamp);
+    !digits.is_empty() && digits.bytes().all(|c| c.is_ascii_digit())
+}
+
+pub(crate) fn history_aside(name: &str) -> bool {
+    name.strip_prefix("chats.json.unreadable-").is_some_and(history_time)
+}
+
+/// Keep the current copy. Its empty record tells another database about the sign-out.
+pub(crate) fn history_copy(name: &str) -> bool {
+    history_aside(name)
+        || matches!(name, "chats.json.new" | "chats.json.tmp")
+        || name.strip_prefix("chats.json.").and_then(|s| s.strip_suffix(".tmp")).is_some_and(history_time)
+}
+
 wire! {
     pub struct PinnedHelper {
         pub name: String,
@@ -251,6 +268,10 @@ calls! {
             device::keys(network, stored, locked, made)
         }
         pub fn helper_key_line(key: &[u8]) -> String { device::line(key) }
+        /// The device supplies only regular files directly inside this network's folder.
+        pub fn helper_history_copies(names: Vec<String>) -> Vec<String> {
+            names.into_iter().filter(|name| history_copy(name)).collect()
+        }
         pub fn helper_cleanup(session: bool, head: Option<&[u8]>, body: Option<&str>, files: Option<bool>) -> HelperCleanup {
             device::cleanup(session, head, body, files)
         }

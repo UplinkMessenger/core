@@ -407,7 +407,7 @@ calls! {
         /// It is done once one was told; refused where none is there to be, which the next one is.
         pub fn linked_sign_out(core: &mut Core, network: LinkedService, number: i64) {
             asks(core, network, number, |it, now| Ok(Some(it.sign_out(now))));
-            with(core, network, |it| it.keep_old(it.now));
+            with(core, network, |it| it.clear_history());
         }
         /// Asks the helper whether its service still answers. [`linked_pinged`] has what it says, under `number`.
         pub fn linked_ping(core: &mut Core, network: LinkedService, number: u32, by_hand: bool) {
@@ -669,6 +669,9 @@ struct Running {
     now: i64,
     /// Where the form before is.
     old: Option<String>,
+    /// A read error blocks routine exports, but the person may still sign out.
+    unreadable: Option<String>,
+    signing_out: bool,
     /// Whether something changed since that form was written, where it is all there is.
     is_unwritten: bool,
     copy: CopyPlan,
@@ -818,6 +821,8 @@ impl Running {
             helper,
             now: 0,
             old: old.map(Into::into),
+            unreadable: None,
+            signing_out: false,
             is_unwritten: false,
             copy: CopyPlan::default(),
             numbers,
@@ -853,48 +858,105 @@ impl Running {
         let Some(path) = self.old.as_deref() else { return };
         let bytes = match std::fs::read(path) {
             Ok(bytes) => bytes,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                // A stop may have separated putting the file aside from its first replacement.
+                if self.account().chats.is_empty()
+                    && matches!(self.service(), LinkedService::Signal | LinkedService::WhatsApp)
+                    && let Some(dir) = std::path::Path::new(path).parent()
+                    && let Ok(entries) = std::fs::read_dir(dir)
+                    && entries.flatten().any(|it| crate::helpers::store::history_aside(&it.file_name().to_string_lossy()))
+                {
+                    self.account_mut().put_aside();
+                }
+                return self.missing();
+            }
             Err(_) => {
                 // The file may still hold the only copy. Do not export over it, even if it becomes writable later.
-                self.old = None;
+                self.unreadable = self.old.take();
                 return;
             }
         };
         let text = std::str::from_utf8(&bytes).ok();
         match text.and_then(|text| self.helper.read_old(now, text)) {
-            Some(true) if self.account().shelf.lasts() => {
-                // A stop after the new mark is written must not leave it pointing at the rows from before this import.
-                if self.service() != LinkedService::Matrix {
-                    self.account_mut().commit();
-                }
-                self.keep_old(now);
-            }
+            Some(true) if self.account().shelf.lasts() => self.keep_old(now),
             Some(_) => {}
             None => {
                 let aside = format!("{path}.unreadable-{now}");
                 if !matches!(std::path::Path::new(&aside).try_exists(), Ok(false)) || std::fs::rename(path, aside).is_err() {
-                    self.old = None;
+                    self.unreadable = self.old.take();
+                } else {
+                    self.account_mut().put_aside();
+                    self.missing();
                 }
             }
         }
     }
-    /// Keeps it in that form. Where that can't be written it is tried again the next time.
+    /// A known size describes the previous file. Without that file even a large,
+    /// unchanged database needs a fresh copy on the next export.
+    fn missing(&mut self) {
+        if self.account().shelf.lasts() && self.account().has_something() && self.service() != LinkedService::Matrix {
+            self.copy = CopyPlan::opened(None, None);
+            self.account_mut().shelf.set_note(SIZE, Some("-1"));
+        }
+    }
+
+    /// A change in a run with a blocked copy must still reach the next open.
     fn edited(&mut self) {
-        if self.old.is_some() && !self.copy.dirty {
+        if !self.copy.dirty && (self.old.is_some() || self.account().shelf.lasts()) {
             self.copy.dirty = true;
             self.account_mut().shelf.set_note(SIZE, Some("-1"));
         }
     }
 
+    fn clear_history(&mut self) {
+        if self.old.is_none() {
+            self.old = self.unreadable.take();
+        }
+        let Some(path) = self.old.as_deref() else { return };
+        // A sign-out can also run without a device-side helper. Reclaim any
+        // partial writes before putting the empty account in place.
+        let path = std::path::Path::new(path);
+        if path.file_name().and_then(|name| name.to_str()) == Some("chats.json")
+            && let Some(dir) = path.parent()
+            && let Ok(entries) = std::fs::read_dir(dir)
+        {
+            for entry in entries.flatten() {
+                if entry.file_name().to_str().is_some_and(crate::helpers::store::history_copy)
+                    && entry.file_type().is_ok_and(|kind| kind.is_file())
+                {
+                    let _ = std::fs::remove_file(entry.path());
+                }
+            }
+        }
+        self.signing_out = true;
+        self.keep_old(self.now);
+    }
+
     fn keep_old(&mut self, now: i64) {
         let Some(path) = self.old.clone() else { return };
         let lasts = self.account().shelf.lasts();
-        let mut size = 0;
-        let is_kept = if self.service() == LinkedService::Matrix {
-            // The file is no longer needed once both the room rows and their transaction are durable.
-            if lasts {
-                self.account_mut().commit();
+        let matrix = self.service() == LinkedService::Matrix;
+        let text = (!matrix).then(|| {
+            self.account_mut().mark_history();
+            self.account().old_form(lasts)
+        });
+        if lasts {
+            // Persist the account rows and their own import note before publishing the database id.
+            // A failed checkpoint must leave the previous writer's copy available for another try.
+            let clearing = self.signing_out && !self.account().has_something();
+            if !matrix && !clearing {
+                self.account_mut().shelf.set_note(super::carry::READ, Some(""));
             }
+            self.account_mut().commit();
+            if !self.account().shelf.flushed() && !clearing {
+                self.copy.failed(now);
+                return;
+            }
+        }
+        let size = text.as_ref().map_or(0, |text| text.len() as i64);
+        let is_kept = if let Some(text) = text {
+            put_file(&path, &text)
+        } else {
             if lasts || !self.account().has_something() {
                 match std::fs::remove_file(path) {
                     Ok(()) => true,
@@ -903,16 +965,15 @@ impl Running {
             } else {
                 true
             }
-        } else {
-            self.account_mut().mark_history();
-            let text = self.account().old_form(lasts);
-            size = text.len() as i64;
-            put_file(&path, &text)
         };
         if !is_kept {
+            if self.signing_out {
+                self.account_mut().erased = true;
+            }
             self.copy.failed(now);
         } else {
             self.copy.written(now, size);
+            self.signing_out = false;
             self.account_mut().shelf.set_note(SIZE, Some(&size.to_string()));
             self.is_unwritten = false;
             let account = self.account_mut();

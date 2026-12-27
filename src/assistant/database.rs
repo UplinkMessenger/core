@@ -22,6 +22,10 @@ impl Shelf for Shelved {
         self.0.change("DELETE FROM assistant_rows WHERE chat = ?1 AND kind = ?2 AND id = ?3", [self.1.as_str(), kind, id]);
     }
 
+    fn flush(&self) -> std::io::Result<()> {
+        self.0.flush()
+    }
+
     fn commit(&mut self) -> Vec<Block> {
         self.0.commit();
         Vec::new()

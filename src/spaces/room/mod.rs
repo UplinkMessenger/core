@@ -155,9 +155,16 @@ calls! {
         }
         /// What an earlier version would not find of a space as it is now, as choices of the app. The one that is named
         /// `hangout_<space>_m` is the file with its messages, written whole before the one beside it is deleted.
-        pub fn room_give_old(core: &mut Core, space: &str) -> Vec<Kept> {
+        pub fn room_give_old(core: &mut Core, space: &str) -> Result<Vec<Kept>, Refusal> {
+            // Handing over the snapshot lets the host retire the old tail. Flush
+            // its rows before give_old advances any export marks, so a refused
+            // checkpoint leaves the same work available for a later attempt.
+            #[cfg(not(target_family = "wasm"))]
+            if let Some(database) = &core.database {
+                database.flush()?;
+            }
             let given = core.rooms.shelves.as_mut().map_or_else(Vec::new, |it| it.give_old(space));
-            given.into_iter().map(|(name, value)| Kept { name, value }).collect()
+            Ok(given.into_iter().map(|(name, value)| Kept { name, value }).collect())
         }
         /// The newest messages kept of a space, whether it has a room now or not. The oldest first.
         pub fn room_messages(core: &mut Core, space: &str, most: u32) -> Vec<RoomMessage> {

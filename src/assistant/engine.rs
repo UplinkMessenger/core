@@ -118,6 +118,22 @@ pub(super) struct Room {
 }
 
 impl Room {
+    /// A failed put-away keeps its timer. A failed timer gets another turn.
+    fn copy(&mut self, now: i64, force: bool) -> Option<String> {
+        let at = self.keep_at?;
+        if !force && at > now {
+            return None;
+        }
+        if self.chat.shelf.flush().is_err() {
+            if at <= now {
+                self.keep_at = Some(now.saturating_add(30_000));
+            }
+            return None;
+        }
+        self.keep_at = None;
+        Some(self.chat.old_form())
+    }
+
     fn read_to(&mut self, at: i64) -> bool {
         if at <= self.read {
             return false;
@@ -232,12 +248,7 @@ pub(super) fn finish(core: &mut Core, who: Assistant) {
             it.keep_at.get_or_insert(now.saturating_add(30_000));
         }
     }
-    let old = if it.keep_at.is_some_and(|at| at <= now) {
-        it.keep_at = None;
-        Some(it.chat.old_form())
-    } else {
-        None
-    };
+    let old = it.copy(now, false);
     let next = it.chat.wake(now).into_iter().chain(it.keep_at).chain(wake_at).chain(it.local.next()).min();
     let generation = it.generation;
     let sends = std::mem::take(&mut it.chat.sends);
@@ -500,11 +511,9 @@ calls! {
         }
         /// Keeps the version the previous release can read before the app is put away.
         pub fn assistants_keep(core: &mut Core) {
+            let now = core.now;
             for &who in Assistant::ALL {
-                if let Some(it) = room(core, who)
-                    && it.keep_at.take().is_some()
-                {
-                    let old = it.chat.old_form();
+                if let Some(old) = room(core, who).and_then(|it| it.copy(now, true)) {
                     core.keep(who.key(), old);
                 }
             }
@@ -595,6 +604,47 @@ mod tests {
         it.turn(chats_end);
         std::fs::remove_file(&path).unwrap();
         it.turn(open);
+        it.turn(chats_end);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    #[cfg(not(target_family = "wasm"))]
+    fn assistant_copy_waits_for_disk_on_import_and_on_later_exports() {
+        use crate::calls::Refusal;
+        use crate::chats::{chats_begin, chats_end};
+        use crate::database::tests::ROOM;
+
+        let old = r#"{"m":[{"i":"a","at":1,"t":"before"}],"s":[],"a":[]}"#;
+        let path = std::env::temp_dir().join(format!("uplink-assistant-{:x}.db", u128::from_le_bytes(crate::crypto::random())));
+        let mut it = Device::new([("claude_dm", old)]);
+        let open = |core: &mut Core| chats_begin(core, path.to_str(), None, 0, None, None, false).unwrap();
+        let begin = |core: &mut Core| assistant_begin(core, CLAUDE, "one");
+        it.turn(open);
+        ROOM.set(Some(0));
+        let result = Refusal::of(|| Ok(it.turn(begin)));
+        ROOM.set(None);
+        assert!(result.is_err());
+        assert_eq!(it.kept("claude_dm"), old);
+        let file = it.core.database.as_ref().unwrap();
+        assert_eq!(file.one("SELECT count(*) FROM assistant_rows WHERE kind='n'", [], |row| row.get::<_, i64>(0)), Some(0));
+        it.turn(chats_end);
+        it.turn(open);
+        it.turn(begin);
+        let first = it.kept("claude_dm").to_owned();
+        assert!(first.starts_with(r#"{"core":1,"#) && first.contains("before"));
+
+        // Only a received row. No model, runner or transport is attached.
+        it.turn(|core| assistant_heard(core, CLAUDE, r#"{"m":{"i":"b","at":2,"t":"later"}}"#));
+        ROOM.set(Some(0));
+        it.turn(assistants_keep);
+        it.wait(30_000, |_| {});
+        ROOM.set(None);
+        assert_eq!(it.kept("claude_dm"), first);
+        assert!(shown(&it.core, CLAUDE).unwrap().keep_at.is_some());
+        it.wait(30_000, |_| {});
+        assert!(it.kept("claude_dm").contains("later"));
+        assert!(shown(&it.core, CLAUDE).unwrap().keep_at.is_none());
         it.turn(chats_end);
         std::fs::remove_file(path).unwrap();
     }
