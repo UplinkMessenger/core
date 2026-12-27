@@ -2,7 +2,7 @@
 // ignore_for_file: type=lint
 part of '../uplink_core.dart';
 
-const _contract = 0x71bf08ee;
+const _contract = 0x63c24ae4;
 
 enum AccessPrice { free, once, period }
 
@@ -38302,12 +38302,13 @@ typedef WorkGitDetails = ({
   String title,
   String place,
   String note,
+  WorkGitStatus? status,
   String? tone,
   List<String> facts,
   String? owner,
   String? date,
 });
-WorkGitDetails _readWorkGitDetails(In i) => (title: i.text(), place: i.text(), note: i.text(), tone: i.maybe(() => i.text()), facts: i.list(() => i.text()), owner: i.maybe(() => i.text()), date: i.maybe(() => i.text()));
+WorkGitDetails _readWorkGitDetails(In i) => (title: i.text(), place: i.text(), note: i.text(), status: i.maybe(() => WorkGitStatus.values[i.u8()]), tone: i.maybe(() => i.text()), facts: i.list(() => i.text()), owner: i.maybe(() => i.text()), date: i.maybe(() => i.text()));
 
 typedef WorkGitGrant = ({
   String path,
@@ -38361,6 +38362,8 @@ typedef WorkGitRead = ({
   bool item,
 });
 WorkGitRead _readWorkGitRead(In i) => (status: i.i64(), renew: i.flag(), keep: i.flag(), item: i.flag());
+
+enum WorkGitStatus { open, merged, closed, draft, archived }
 
 typedef WorkGitVault = ({
   List<WorkGitAccount> accounts,

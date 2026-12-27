@@ -1,6 +1,10 @@
 //! Shared choices for linked accounts and combining previews from the GitHub and circle Notion readers.
 use super::{Link, api, github::WorkGitPreview, notion, notion::WorkNotionFact};
-use crate::{calls, json, json::Json, text::units, wire};
+use crate::{calls, json, json::Json, names, text::units, wire};
+
+names! {
+    pub enum WorkGitStatus { Open, Merged, Closed, Draft, Archived }
+}
 
 wire! {
     pub struct WorkSetupLink {
@@ -8,7 +12,8 @@ wire! {
     }
     pub struct WorkGitDetails {
         pub title: String, pub place: String, pub note: String,
-        pub tone: Option<String>, pub facts: Vec<String>, pub owner: Option<String>, pub date: Option<String>,
+        pub status: Option<WorkGitStatus>, pub tone: Option<String>,
+        pub facts: Vec<String>, pub owner: Option<String>, pub date: Option<String>,
     }
     pub struct WorkSharedPage {
         pub stage: Option<u32>, pub owner: Option<String>, pub tones: Vec<Option<String>>,
@@ -73,17 +78,20 @@ fn git_details(repo: &str, kind: &str, reference: &str, preview: WorkGitPreview)
         }
         note.push_str(lines);
     }
-    let tone = match preview.state.as_str() {
-        "Open" => Some("going"),
-        "Merged" => Some("good"),
-        "Closed" | "Draft" | "Archived" => Some("quiet"),
+    let state = match preview.state.as_str() {
+        "Open" => Some((WorkGitStatus::Open, "going")),
+        "Merged" => Some((WorkGitStatus::Merged, "good")),
+        "Closed" => Some((WorkGitStatus::Closed, "quiet")),
+        "Draft" => Some((WorkGitStatus::Draft, "quiet")),
+        "Archived" => Some((WorkGitStatus::Archived, "quiet")),
         _ => None,
     };
     WorkGitDetails {
         title: if repository { repo.into() } else { preview.title },
         place: if repository { preview.visibility } else { repo.into() },
         note,
-        tone: tone.map(Into::into),
+        status: state.map(|(id, _)| id),
+        tone: state.map(|(_, tone)| tone.into()),
         facts,
         owner: author.map(|s| s[1..].into()),
         date: updated.map(|s| s["Updated ".len()..].into()),
@@ -148,6 +156,25 @@ calls! {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn github_status_keeps_the_original_label_and_tone() {
+        // Recorded from work_github.dart at cd3efbe1, before Work moved to the core.
+        let rows: Vec<(String, Option<String>, Option<String>)> =
+            serde_json::from_str(include_str!("../../vectors/work_github_states_v1.json")).unwrap();
+        for (state, label, tone) in rows {
+            let preview = WorkGitPreview {
+                title: "topic".into(),
+                summary: String::new(),
+                visibility: "Public".into(),
+                state,
+                facts: vec![],
+            };
+            let card = work_git_details("team/repo", "pull", "17", preview);
+            assert_eq!(card.status.map(|s| format!("{s:?}")), label);
+            assert_eq!(card.tone, tone);
+        }
+    }
 
     #[test]
     fn app_before_the_work_migration() {
