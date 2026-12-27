@@ -32,6 +32,9 @@ mod json;
 mod linked;
 mod list;
 mod locks;
+mod look;
+#[path = "settings/shortcuts.rs"]
+mod shortcuts;
 mod money;
 mod net;
 mod notes;
@@ -81,6 +84,14 @@ static PARTS: &[&[&[calls::Call]]] = &[
     pictures::STICKER,
     pictures::ASSISTANT,
     recording::CALLS,
+    look::CALLS,
+    look::desktop::CALLS,
+    look::log::CALLS,
+    look::profile::CALLS,
+    look::usage::CALLS,
+    look::activity::CALLS,
+    look::css::CALLS,
+    shortcuts::CALLS,
     files::CALLS,
     crypto::P256,
     packets::SEALED,

@@ -1,0 +1,125 @@
+//! The profiler collects frame timings in the host. Summarise them here at the end of a recording.
+use crate::json::Json;
+use crate::text::units;
+use crate::{calls, wire};
+wire! {
+    pub struct ProfileBeat {pub lag:i64,pub stall:bool,pub sample:bool}
+    pub struct ProfileInterval {
+        pub now:i64,pub accounted:i64,pub active:bool,pub cpu:Option<i64>,pub before:Option<i64>,pub during:Option<i64>,
+    }
+    pub struct ProfileSummary {pub elapsed:i64,pub during:Option<i64>}
+    pub struct ProfileWork {pub ms:i64,pub load:bool,pub observed:bool,pub switched:bool,pub trial:bool}
+}
+fn field(row: &Json, i: usize) -> i64 {
+    row.list().and_then(|r| r.get(i)).and_then(Json::int).unwrap_or_default()
+}
+fn score(row: &Json) -> i64 {
+    field(row, 4).saturating_add(field(row, 5).saturating_mul(100)).saturating_add(field(row, 2))
+}
+fn encode(fields: &Json) -> String {
+    let mut out = String::from("{\n");
+    for (i, (name, value)) in fields.members().iter().enumerate() {
+        if i != 0 {
+            out.push_str(",\n")
+        }
+        out.push_str(&Json::Text(name.to_owned()).to_string());
+        out.push_str(": ");
+        out.push_str(&value.to_string());
+    }
+    out.push_str("\n}");
+    out
+}
+fn area(screen: &str) -> &str {
+    match screen.split('/').next().unwrap_or_default() {
+        s @ ("settings" | "conversation" | "circle" | "inbox" | "call" | "plugins" | "tldr" | "home" | "shop" | "profile" | "files") => s,
+        _ => "other",
+    }
+}
+
+calls! {
+    now {
+        /// Elapsed times are milliseconds, process times are microseconds.
+        pub fn profile_cpu(after:Option<i64>,before:Option<i64>,ms:i64)->Option<i64>{
+            let delta=after?.checked_sub(before?)?;
+            (ms>0&&delta>=0).then(||(delta as f64/(10.0*ms as f64)).round() as i64)
+        }
+        /// Keep the area, never the path a person opened.
+        pub fn profile_area(screen:&str)->String{area(screen).into()}
+        /// A shorter final interval is still counted.
+        pub fn profile_beat(now:i64,beat:i64,sample:i64,last:bool)->ProfileBeat{
+            let lag=now.saturating_sub(beat).saturating_sub(100).max(0);
+            let ms=now.saturating_sub(sample);
+            ProfileBeat{lag,stall:lag>=50,sample:ms>0&&(last||ms>=1000)}
+        }
+        /// Split app CPU at summary boundaries. A missing counter invalidates a partial total.
+        pub fn profile_summary(interval:ProfileInterval)->ProfileSummary {
+            let i=interval;
+            if !i.active{return ProfileSummary{elapsed:0,during:i.during}}
+            let during=i.cpu.zip(i.before).filter(|(now,was)|now>=was).and_then(|(now,was)|i.during?.checked_add(now.checked_sub(was)?));
+            ProfileSummary{elapsed:i.now.saturating_sub(i.accounted).max(0),during}
+        }
+        /// Failed loads do not change which engine is in use.
+        pub fn profile_work(task:&str,start:i64,end:i64,empty:bool,model:Option<&str>,prior:Option<&str>)->ProfileWork{
+            let load=task=="load"&&model.is_some();
+            let observed=model.is_some()&&(task=="generate"||load&&!empty);
+            ProfileWork{ms:end.saturating_sub(start).max(0),load,observed,switched:observed&&prior.is_some()&&prior!=model,trial:task=="trial"}
+        }
+        /// Nearest-rank percentiles and maximum, in milliseconds to one decimal place.
+        pub fn profile_distribution(mut_times:Vec<i64>)->Vec<f64> {
+            let mut times=mut_times;
+            if times.is_empty(){return vec![]}
+            times.sort_unstable();
+            [50usize,95,99,100].into_iter().map(|p|(times[(p*times.len()).div_ceil(100)-1] as f64/100.0).round()/10.0).collect()
+        }
+        /// Assign slow frames to the first interval ending at or after their finish.
+        pub fn profile_slow(frames:Vec<i64>,ends:Vec<i64>)->Vec<u32>{
+            let mut sorted=frames;
+            sorted.sort_unstable();
+            let mut i=0;
+            ends.into_iter().map(|end|{
+                let before=i;
+                while i<sorted.len()&&sorted[i]<=end{i+=1}
+                (i-before) as u32
+            }).collect()
+        }
+        /// Keep the most informative samples within a ticket's limit, then put them back in time order.
+        pub fn profile_report(fields:&str,samples:&str,limit:u32)->Option<String>{
+            let mut fields=Json::read(fields)?;
+            fields.map()?;
+            let rows=Json::read(samples)?;
+            let mut rows=rows.list()?.to_vec();
+            let key="samples_endMs_area_cpuPct_rssMiB_lagMs_slowFrames_summaryMs";
+            fields=fields.and("sampleCount",Some(rows.len() as i64)).and(key,Some(Json::List(vec![])));
+            let mut room=(limit as usize).saturating_sub(units::length(&encode(&fields)));
+            rows.sort_by_key(|row|std::cmp::Reverse(score(row)));
+            let mut selected=vec![];
+            for row in rows{
+                let cost=units::length(&row.to_string())+1;
+                if cost>room{break}
+                room-=cost;
+                selected.push(row);
+            }
+            selected.sort_by_key(|r|field(r,0));
+            Some(encode(&fields.and(key,Some(Json::List(selected)))))
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn sample_boundaries() {
+        assert_eq!(profile_slow(vec![201, 200, 100, 98], vec![100, 200]), [2, 1]);
+        assert_eq!(profile_distribution(vec![3100, 1000, 2400]), [2.4, 3.1, 3.1, 3.1]);
+        assert_eq!(profile_cpu(Some(4000), Some(3000), 100), Some(1));
+        assert_eq!(profile_cpu(Some(2000), Some(3000), 100), None);
+        assert_eq!(profile_area("custom/room"), "other");
+        assert!(!profile_work("load", 0, 10, true, Some("a"), Some("b")).switched);
+        let rows = r#"[[1,"home",0,0,0,0,0],[2,"home",1,0,0,1,0]]"#;
+        let full = profile_report("{}", rows, 2000).unwrap();
+        let short = profile_report("{}", rows, full.len() as u32 - 1).unwrap();
+        assert!(short.contains("[2,"));
+        assert!(!short.contains("[1,"));
+    }
+}
