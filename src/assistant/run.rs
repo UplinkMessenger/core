@@ -16,7 +16,7 @@ use crate::text::units;
 use std::collections::VecDeque;
 
 /// The most questions of one turn of a task, whatever they cost.
-const ROUNDS: u32 = 250;
+pub(super) const ROUNDS: u32 = 250;
 /// How often in a row a service may not be reached before the task is given up.
 const TRIES: u32 = 8;
 

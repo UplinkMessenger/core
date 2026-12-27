@@ -104,6 +104,11 @@ calls! {
             let answered = waiting.answered.last().filter(|_| was.answered != waiting.answered).map(|one| one.request.clone());
             EntryUpdate { waiting, changed, answered }
         }
+        /// Only a lost answer leaves the question pending for another try.
+        /// Both an accepted answer and a rejection by the relay settle it.
+        pub fn entry_answer_result(was: EntryWaiting, request: &str, unanswered: bool, now: i64) -> Option<EntryWaiting> {
+            (!unanswered).then(|| entry_waiting(was, None, None, Some(request), now))
+        }
         pub fn entry_decision(waiting: EntryWaiting, request: &str) -> EntryDecision {
             let mut it = SignIns { asking: vec![], answered: waiting.answered.into_iter().map(|a| (a.request, a.yes)).collect() };
             let answer = it.answer_to(request);

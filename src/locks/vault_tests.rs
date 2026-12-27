@@ -510,9 +510,14 @@ fn it_speaks_with_those_it_may_alone() {
     assert!(!me.act(Act::Share { target, friend, lasts: 0, collection: false, once: false }, NOW).0);
     // A packet that did not go is not waited for.
     assert!(me.vault().look(MAYA, &grant.id, NOW));
-    me.vault().unsent(BEN);
+    let sent = me.vault().todo();
+    let [Do::Send { body, .. }] = &sent[..] else { panic!() };
+    let request = outgoing_request(body).unwrap();
+    me.vault().unsent(BEN, request);
     assert!(!me.vault().is_shut());
-    me.vault().unsent(MAYA);
+    me.vault().unsent(MAYA, "earlier");
+    assert!(!me.vault().is_shut());
+    me.vault().unsent(MAYA, request);
     assert!(me.vault().is_shut());
 }
 

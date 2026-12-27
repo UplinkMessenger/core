@@ -349,7 +349,7 @@ calls! {
             let talk = Talk::new(&setup, &input.model, &input.effort, input.system, list(&input.tools));
             let turns = std::str::from_utf8(&input.turns).map(list).unwrap_or_default();
             let mut run = Run::new(turns, talk, setup.clone(), &input.folder, input.can_send);
-            run.rounds = input.rounds.min(250);
+            run.rounds = input.rounds.min(super::run::ROUNDS);
             run.tries = input.tries.min(8);
             let mut device = Device::new(Desk::new("", setup));
             device.separate = Some(run);

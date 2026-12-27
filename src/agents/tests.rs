@@ -713,3 +713,42 @@ fn room_waits_match_the_host_clock() {
         assert_eq!(super::agent_join_delay(reached.bool().unwrap(), remaining), answer.int(), "{case}");
     }
 }
+
+#[test]
+fn released_room_choices_and_cursor_positions() {
+    use super::{AgentCursor, AgentLine, agent_mode_wire, agent_read, agent_room_refresh, agent_stop_order, agent_styles, agent_writers};
+    use crate::circles::SpaceWriters;
+    use crate::{json, json::Json};
+
+    // Dart v0.16.6 readSpace with repeated identifiers, an excluded author and two threads.
+    let page = |most, after, exclude_self, ahead, thread| {
+        let all = [("a", "me", 1, None), ("a", "other", 2, Some("t")), ("b", "other", 3, Some("t")), ("b", "other", 4, None)];
+        let messages = all
+            .into_iter()
+            .map(|(id, by, at, root)| AgentLine { id: id.to_owned(), by: by.to_owned(), at, thread: root.map(String::from) })
+            .collect();
+        let cursor = AgentCursor { most, after, after_id: None, ahead, thread, exclude_self, agent: "me" };
+        agent_read(messages, cursor).into_iter().map(i64::from).collect::<Vec<_>>()
+    };
+    let pages = vec![
+        page(1, None, false, false, None),
+        page(1, Some(0), true, false, None),
+        page(1, Some(0), true, true, None),
+        page(2, None, false, false, Some("t")),
+    ];
+    let modes = SpaceWriters::ALL
+        .iter()
+        .map(|mode| {
+            let wire = agent_mode_wire(*mode);
+            let writers = agent_writers(Some(&wire));
+            assert_eq!(writers.writers, *mode);
+            json!([wire, writers.agents, writers.humans])
+        })
+        .collect::<Vec<_>>();
+    let styles = agent_styles();
+    assert!(styles.hues.iter().all(|hue| crate::circles::HUES.contains(&hue.as_str())));
+    let order = agent_stop_order(vec!["a".into(), "b".into()], vec!["b".into(), "c".into()]);
+    let refresh = [(false, false), (false, true), (true, false), (true, true)].map(|(a, b)| agent_room_refresh(a, b)).to_vec();
+    let actual = json!({"modes": modes, "hues": styles.hues, "kinds": styles.kinds, "order": order, "refresh": refresh, "pages": pages});
+    assert_eq!(actual, Json::read(include_str!("../../vectors/agents_adapter_v1.json")).unwrap());
+}

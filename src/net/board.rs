@@ -18,6 +18,7 @@ use crate::running::{Core, keep_secret, net_logged, route_reaches, route_send};
 use crate::time::MINUTE;
 use crate::{calls, friends, names, wire};
 use std::collections::HashMap;
+use super::adapter::NetworkNotice;
 
 wire! {
     /// A way to other devices.
@@ -86,6 +87,7 @@ wire! {
     /// An envelope that came, and the way it did.
     pub struct NetCame {
         pub from: String,
+        pub notice: Option<NetworkNotice>,
         pub route: String,
         /// Which of the sender's devices it is from, where the relay says.
         pub device: Option<String>,

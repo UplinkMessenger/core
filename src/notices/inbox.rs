@@ -1,20 +1,26 @@
 //! Notifications, held messages, and thread positions on a linked network.
 use crate::linked::alerts::{Alert, Screen};
 use crate::linked::check::{CheckStand, Errand, Look, Said};
-use crate::list::people::Links;
 use crate::linked::lists;
 use crate::linked::threads::{InThread, Threads};
 use crate::linked::{LinkedAlert, LinkedChat, LinkedMessage, Scam, scam_of};
+use crate::list::people::Links;
 use crate::running::Core;
 use crate::strangers::ScamSign;
 use crate::{calls, wire};
 use std::collections::{HashMap, HashSet};
 
 wire! {
+    pub struct InboxWatch {
+        pub since: Option<i64>,
+        pub compare: bool,
+        pub keep_alive: bool,
+    }
     pub struct NoticeReading<'a> {
         pub id: &'a str,
         pub unread: i64,
         pub previous: Option<i64>,
+        pub muted: bool,
     }
     pub struct NoticeDelta {
         pub index: u32,
@@ -50,6 +56,7 @@ wire! {
         pub visible: bool,
     }
     pub struct AlertUpdate {
+        pub remember: Option<String>,
         pub clear: Option<String>,
         pub tell: Option<LinkedAlert>,
     }
@@ -136,11 +143,17 @@ impl InThread for ThreadItem<'_> {
 
 calls! {
     now {
+        /// Keep a baseline only while the same network is ready. An initial
+        /// reading (also after signing back in) never produces notifications.
+        pub fn inbox_watch(ready: bool, since: Option<i64>, now: i64, previous: Vec<&str>, alive: Vec<&str>) -> InboxWatch {
+            InboxWatch { since: ready.then_some(since.unwrap_or(now)), compare: ready && since.is_some(), keep_alive: previous != alive }
+        }
         /// Allocate notification keys and ask for helper-specific events only for changed rows.
         pub fn inbox_deltas(network: &str, rows: Vec<NoticeReading>) -> Vec<NoticeDelta> {
             rows.iter().enumerate().filter_map(|(i, row)| {
                 let was = row.previous.unwrap_or_default();
-                (was != row.unread).then(|| NoticeDelta {
+                let clear = row.unread == 0 && was > 0;
+                (clear || (row.unread > was && !row.muted)).then(|| NoticeDelta {
                     index: i as u32, key: format!("{network}:{}", row.id), was, event: row.unread > was,
                 })
             }).collect()
@@ -149,7 +162,7 @@ calls! {
         /// A changed count from a synchronous list. The host keeps the previous count and the last target.
         pub fn inbox_change(alert: IncomingAlert) -> AlertUpdate {
             let IncomingAlert { network, chat, was, since, event, quiet, prior, screen } = alert;
-            let mut update = AlertUpdate { clear: None, tell: None };
+            let mut update = AlertUpdate { remember: None, clear: None, tell: None };
             let key = format!("{network}:{}", chat.id);
             if chat.unread == 0 && was > 0 {
                 update.clear = Some(prior.unwrap_or(key));
@@ -176,6 +189,7 @@ calls! {
             }
             if prior.as_ref() == Some(&target) { return update; }
             update.clear = prior;
+            update.remember = event.as_ref().map(|_| target.clone());
             update.tell = Some(LinkedAlert {
                 key: target, network: network.into(), title: chat.title, group: chat.group, count: chat.unread,
                 said: event.map_or(chat.said, |it| it.text.into()), kind: chat.kind,
@@ -186,7 +200,15 @@ calls! {
         pub fn thread_positions(messages: Vec<ThreadItem>) -> ThreadPositions {
             let mut index = Threads::of(&messages);
             let places = |rows: Vec<usize>|rows.into_iter().map(|it|it as u32).collect();
-            let threads = index.lines(&messages).into_iter().map(|line|{
+            // InboxThreads.roots visits the first reply of each thread in input
+            // order, followed by summary-only roots in timeline order.
+            let mut first = HashMap::new();
+            for (position, message) in messages.iter().enumerate() {
+                if let Some(root) = message.root() { first.entry(root).or_insert(position); }
+            }
+            let mut lines = index.lines(&messages);
+            lines.sort_by_key(|line| first.get(messages[line.root].id).copied().unwrap_or(usize::MAX));
+            let threads = lines.into_iter().map(|line|{
                 let replies=index.replies.remove(messages[line.root].id).unwrap_or_default();
                 ThreadSummary { root:line.root as u32,replies:places(replies),count:line.count,last:line.last.map(|n|n as u32),at:line.at,who:line.who }
             }).collect();
@@ -195,6 +217,8 @@ calls! {
         pub fn inbox_list_key(network: &str, what: &str) -> String { lists::linked_list_key(network, what) }
         pub fn inbox_listed(kept: &str) -> Vec<String> { lists::listed(kept).into_iter().map(Into::into).collect() }
         pub fn inbox_list_with(kept: &str, id: &str, present: bool) -> String { lists::list_with(kept,id,present) }
+        /// Bound the host's cache of localized reasons between list repaints.
+        pub fn inbox_scam_cache_limit() -> u32 { 4000 }
         pub fn inbox_scam(network: &str, chat: LinkedChat) -> Option<ScamReason> {
             let mut reason = ScamReason {marked:None,pretends:false,signs:vec![]};
             match scam_of(network,&chat)? {
@@ -296,8 +320,26 @@ mod delta_tests {
     use super::*;
 
     #[test]
+    fn do_not_read_an_event_for_a_muted_chat_or_a_partial_read() {
+        // InboxAlerts.check in 0.16.6, varying the old and new counts and the mute flag.
+        let mut changes = vec![];
+        for was in 0..3 {
+            for unread in 0..4 {
+                for muted in [false, true] {
+                    let row = NoticeReading { id: "chat", unread, previous: Some(was), muted };
+                    for change in inbox_deltas("signal", vec![row]) {
+                        changes.push(if change.event { format!("{was}->{unread}") } else { "cancel".to_owned() });
+                    }
+                }
+            }
+        }
+        assert_eq!(changes, ["0->1", "0->2", "0->3", "cancel", "cancel", "1->2", "1->3", "cancel", "cancel", "2->3"]);
+        assert_eq!(inbox_scam_cache_limit(), 4000);
+    }
+
+    #[test]
     fn only_changes_request_a_key_and_only_increases_request_the_latest_message() {
-        let row = |id, unread, previous| NoticeReading { id, unread, previous };
+        let row = |id, unread, previous| NoticeReading { id, unread, previous, muted: false };
         let deltas = inbox_deltas("slack", vec![row("a", 1, Some(1)), row("b", 0, Some(2)), row("c", 2, None)]);
         assert_eq!(deltas.len(), 2);
         assert_eq!(deltas[0].key, "slack:b");

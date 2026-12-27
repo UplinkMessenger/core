@@ -205,6 +205,11 @@ calls! {
             check.actions && check.ready && check.current && !check.revoked && check.member != Some(false)
                 && !check.actor.is_empty() && check.actor == check.me && check.connected && check.synced && !check.hidden
         }
+        /// Check the full draft before the first upload. Its mentions travel only
+        /// on the last file and its author notification only on the first.
+        pub fn linked_composition(known: bool, mentions: bool, notify: bool, broadcast: bool) -> bool {
+            known || !(mentions || notify || broadcast)
+        }
         pub fn linked_can_broadcast(threads: bool, target: Option<&str>, channel: bool) -> bool {
             threads && target.is_some() && channel
         }
@@ -405,6 +410,23 @@ mod helper_requests {
         let done = linked_voice_refresh(VoiceRefresh::Finish, false, true, second.again);
         assert!(done.read && !done.again);
     }
+    #[test]
+    fn a_legacy_helper_only_gets_plain_batches() {
+        // v0.16.6 AccountHelper.sendFiles with two paths, varying conversationV2,
+        // entities and notify. A refusal occurs before either upload.
+        let mut accepted = String::new();
+        for known in [false, true] {
+            for mentions in [false, true] {
+                for notify in [false, true] {
+                    accepted.push(if linked_composition(known, mentions, notify, false) { '2' } else { '0' });
+                }
+            }
+        }
+        assert_eq!(accepted, "20002222");
+        assert!(!linked_composition(false, false, false, true));
+        assert!(linked_composition(true, false, false, true));
+    }
+
     #[test]
     fn requests_and_transfer_boundaries() {
         let request = linked_helper_archive("1", "me", "guild:1:2", false, "");

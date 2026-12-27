@@ -4,6 +4,8 @@ use crate::json::{Json, Map};
 use crate::text::units;
 use crate::{calls, json, wire};
 
+pub(super) const EVENTS: usize = 50;
+
 wire! {
     pub struct HostCircleNote {
         pub room: String,
@@ -85,6 +87,8 @@ pub(super) fn chosen(raw: &str) -> Vec<String> {
     j.list().unwrap_or_default().iter().filter_map(Json::text).filter(|s| seen.insert(s.clone())).map(|s| s.into_owned()).collect()
 }
 
+const LATEST: i64 = 8_640_000_000_000_000;
+
 fn stats(j: &Json) -> String {
     let mut m = Map::default();
     for key in [
@@ -109,7 +113,10 @@ fn stats(j: &Json) -> String {
     }
     for key in ["resets", "oldestKept", "driveFree", "driveTotal"] {
         if let Some(n) = j.get(key).filter(|v| v.real().is_some()) {
-            m.set(key, number(n).unwrap_or(0));
+            let value = number(n).unwrap_or(0);
+            if !matches!(key, "resets" | "oldestKept") || value <= LATEST {
+                m.set(key, value);
+            }
         }
     }
     m.set("month", j.get_str("month").unwrap_or(""));
@@ -172,7 +179,7 @@ fn notes(raw: &str) -> Option<Vec<HostCircleNote>> {
 fn activity(j: &Json) -> Option<HostEvent> {
     let at = j.get("at")?.int()?;
     let event = j.get_text("e")?;
-    if !(-8_640_000_000_000_000..=8_640_000_000_000_000).contains(&at)
+    if !(-LATEST..=LATEST).contains(&at)
         || !matches!(
             event.as_str(),
             "started"
@@ -209,7 +216,7 @@ calls! {
             Json::read(raw).unwrap_or_default().list().unwrap_or_default().iter().filter_map(activity).collect()
         }
         pub fn hosting_log_entries(entries:Vec<HostEvent>)->String{
-            Json::List(entries.into_iter().take(50).map(|e|json!({"at":e.at,"e":e.event}).and("c",e.circle)).collect()).to_string()
+            Json::List(entries.into_iter().take(EVENTS).map(|e|json!({"at":e.at,"e":e.event}).and("c",e.circle)).collect()).to_string()
         }
         pub fn hosting_append_activity(raw:&str,entry:HostEvent)->String{
             let mut entries=hosting_activity(raw);
@@ -258,7 +265,7 @@ calls! {
             let on=j.get("on").and_then(Json::bool)==Some(true);
             let state=j.get_str("state").filter(|s|matches!(*s,"off"|"starting"|"up"|"failed")).unwrap_or(if on{"up"}else{"off"}).to_owned();
             HostSnapshot {
-                on,state,problem:j.get_text("problem"),since:j.get("since").and_then(Json::int),
+                on,state,problem:j.get_text("problem"),since:j.get("since").and_then(Json::int).filter(|at|(-LATEST..=LATEST).contains(at)),
                 via:j.get_str("via").filter(|s|matches!(*s,"off"|"linking"|"stays"|"linkedOnly"|"refused"|"down")).unwrap_or("off").to_owned(),
                 drives:j.get("drives").and_then(Json::list).unwrap_or_default().iter().filter_map(|v|drive(v,None)).collect(),
                 drive:j.get("drive").and_then(|v|drive(v,Some((path,used)))),
@@ -269,6 +276,16 @@ calls! {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unrepresentable_relay_times_do_not_break_the_dashboard() {
+        let raw = json!({"since":-LATEST-1,"resets":LATEST+1,"oldestKept":LATEST,"driveTotal":LATEST+1});
+        let shown = Json::read(&stats(&raw)).unwrap();
+        assert!(shown.get("resets").is_none());
+        assert_eq!(shown.get("oldestKept").and_then(Json::int), Some(LATEST));
+        assert_eq!(shown.get("driveTotal").and_then(Json::int), Some(LATEST + 1));
+        assert!(hosting_snapshot(&raw.to_string(), "", 0).since.is_none());
+    }
     #[test]
     fn malformed_transfers_do_not_clear_a_pass() {
         let r = r#"{"v":1,"to":"app","from":"window","at":9,"settings":{"on":"yes"},"pass":"kept"}"#;

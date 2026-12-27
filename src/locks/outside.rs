@@ -229,13 +229,16 @@ fn run(core: &mut Core) {
             }
             Do::Send { to, body } => {
                 let friend = to.clone();
+                // A changed notice or an answer can fail while we await our own request.
+                let request = vault::outgoing_request(&body).map(str::to_owned);
                 let session = core.locks.session;
                 vault_send(core, &to, vault::KIND, &body.to_string(), move |core, went| {
                     if went != Some(true)
+                        && let Some(request) = request.as_deref()
                         && session == core.locks.session
                         && let Some(it) = core.locks.vault.as_mut()
                     {
-                        it.unsent(&friend);
+                        it.unsent(&friend, request);
                         run(core)
                     }
                 })

@@ -4,6 +4,14 @@ use super::*;
 use std::collections::VecDeque;
 
 const NOW: i64 = 1_800_000_000_000;
+
+/// AdapterSession keys recorded with the two v0.16.6 local providers.
+#[test]
+fn local_office_providers_use_the_saved_session_keys() {
+    assert_eq!(office_plan("teams", "", "").key, "teams_session");
+    assert_eq!(office_plan("googlechat", "", "").key, "googlechat_session");
+}
+
 fn recorded() -> Value {
     read(include_str!("../../vectors/office_v1.json"))
 }

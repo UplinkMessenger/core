@@ -368,9 +368,14 @@ pub fn file_number(pointer: &Json) -> u32 {
     (hash.wrapping_add(hash << 15) & 0x3fff_ffff).max(1)
 }
 
-/// What a file is, by the ending of its name.
-pub fn mime_of(name: &str) -> &'static str {
-    match name.rsplit('.').next().unwrap_or_default().to_ascii_lowercase().as_str() {
+/// Both the helper and the saved bubble use the service's type. Voice changer
+/// outputs MP3 even when this is sent as a voice note.
+pub fn mime_of(service: LinkedService, file: &LinkedFile) -> &'static str {
+    use LinkedService::*;
+    match file.path.rsplit('.').next().unwrap_or_default().to_ascii_lowercase().as_str() {
+        "mp3" => "audio/mpeg",
+        _ if file.voice && service == WhatsApp => "audio/ogg; codecs=opus",
+        _ if file.voice && matches!(service, Matrix | Signal) => "audio/mp4",
         "jpg" | "jpeg" => "image/jpeg",
         "png" => "image/png",
         "gif" => "image/gif",
@@ -379,8 +384,7 @@ pub fn mime_of(name: &str) -> &'static str {
         "mp4" => "video/mp4",
         "mov" => "video/quicktime",
         "m4a" => "audio/mp4",
-        "mp3" => "audio/mpeg",
-        "ogg" => "audio/ogg",
+        "ogg" if !matches!(service, Matrix | Signal) => "audio/ogg",
         "pdf" => "application/pdf",
         _ => "application/octet-stream",
     }

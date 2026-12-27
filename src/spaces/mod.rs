@@ -20,6 +20,7 @@ mod seals;
 #[cfg(test)]
 mod tests;
 pub mod texts;
+pub mod wave;
 mod web_roster;
 
 use crate::crypto::signed_by;

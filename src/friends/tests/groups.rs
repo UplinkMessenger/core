@@ -1,6 +1,20 @@
 use super::super::groups::*;
 use super::*;
 
+/// The local member and other members recorded with Group in v0.16.6.
+#[test]
+fn a_phone_group_excludes_its_own_rows() {
+    for (flags, mine, others) in [
+        (vec![], None, vec![]),
+        (vec![false, false], None, vec![0, 1]),
+        (vec![true], Some(0), vec![]),
+        (vec![false, true, false, true], Some(1), vec![0, 2]),
+    ] {
+        let roll = phone_group_roll(flags);
+        assert_eq!((roll.mine, roll.others), (mine, others));
+    }
+}
+
 /// Phones that all have ann's number, as she has theirs.
 fn phones(ids: &[&'static str], numbers: &[&str]) -> World {
     let mut world = World::new();

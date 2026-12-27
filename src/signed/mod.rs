@@ -123,6 +123,14 @@ calls! {
         pub fn safety_number(my_id: &str, my_key: &str, their_id: &str, their_key: &str) -> Option<String> {
             safety::safety_number(my_id, my_key, their_id, their_key)
         }
+        /// The complete groups read aloud, including any leading zeroes.
+        pub fn safety_groups(digits: &str) -> Vec<String> {
+            let units = digits.encode_utf16().collect::<Vec<_>>();
+            units.chunks_exact(5).map(String::from_utf16_lossy).collect()
+        }
+        pub fn safety_kept_name() -> String {
+            "safety_verified".into()
+        }
         /// What the code on the other's screen carries.
         pub fn safety_code(digits: &str) -> String {
             safety::safety_code(digits)

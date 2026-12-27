@@ -93,7 +93,6 @@ impl Network for Signal {
 impl Phone for Signal {
     const WHO: &'static str = "aci";
     const FILE_KEY: &'static str = "key";
-    const VOICE: &'static str = "audio/mp4";
 
     fn book(&mut self) -> &mut Book {
         &mut self.book

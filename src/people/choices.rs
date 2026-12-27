@@ -8,8 +8,17 @@ use crate::running::Core;
 use crate::search::people::{SearchContact as Contact, Someone, Sought, last_ten};
 use crate::signed::{is_username, split_username, tidy_username};
 use crate::text::{is_gap, units::trim};
-use crate::{calls, wire};
+use crate::{calls, names, wire};
 use std::collections::{HashMap, HashSet};
+
+names! {
+    /// Whose directory may supply an Uplink presence for an address.
+    pub enum PresenceLookup {
+        Username,
+        Phone,
+        Other,
+    }
+}
 
 wire! {
     pub struct FriendQuery {
@@ -199,10 +208,23 @@ calls! {
             };
             PersonBlock { effect: effect.into(), archive: on && (thread || network.is_some()) }
         }
+        pub fn friend_presence_lookup(address: &str) -> PresenceLookup {
+            if address.starts_with('@') {
+                PresenceLookup::Username
+            } else if address.contains(':') {
+                PresenceLookup::Other
+            } else {
+                PresenceLookup::Phone
+            }
+        }
+        /// When their status is already decisive the host should not consult other networks.
+        pub fn friend_live_presence(own: PersonPresence) -> bool {
+            own.busy || own.away || own.online
+        }
         /// Whether to show the Uplink presence, ahead of another network's.
         pub fn friend_presence(own: Option<PersonPresence>, other: Option<PersonPresence>, apart: bool) -> bool {
             let Some(own) = own.filter(|_| !apart) else { return false };
-            if own.busy || own.away || own.online {
+            if friend_live_presence(own.clone()) {
                 return true;
             }
             let Some(other) = other else { return true };
@@ -484,6 +506,22 @@ mod tests {
         assert!(!friend_block_choice(None, false, true, false).archive);
         assert!(friend_block_choice(Some("matrix"), false, true, false).archive);
         assert!(!friend_block_choice(Some("telegram"), false, false, true).archive);
+    }
+
+    /// The lookup source and the number of calls to the other networks were recorded
+    /// with the v0.16.6 Presence methods and two local directory stand-ins.
+    #[test]
+    fn a_live_status_skips_the_other_networks() {
+        use PresenceLookup::*;
+        for (address, expected) in
+            [("@maya", Username), ("@maya:here", Username), ("a:other", Other), ("+1-222", Phone), ("", Phone), (" @maya", Phone)]
+        {
+            assert_eq!(friend_presence_lookup(address), expected);
+        }
+        for (online, busy, away, asks) in [(true, false, false, 0), (false, true, false, 0), (false, false, true, 0), (false, false, false, 1)] {
+            let own = PersonPresence { online, busy, away, seen: None };
+            assert_eq!(u32::from(!friend_live_presence(own)), asks);
+        }
     }
 
     #[test]

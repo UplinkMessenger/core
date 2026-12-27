@@ -97,8 +97,8 @@ pub struct Told {
     /// After it, what isn't known by then never will be.
     until: Option<i64>,
     wake: Option<i64>,
-    /// The server that answered last.
-    first: usize,
+    /// The server that answered last on each chain.
+    first: BTreeMap<i64, usize>,
     out: Vec<(usize, Ask)>,
 }
 
@@ -123,12 +123,14 @@ impl Told {
     }
 
     /// The answer to one of `out`, by its number.
-    fn hear(&mut self, number: usize, answer: Result<Json, Fault>, now: i64) {
+    fn hear(&mut self, number: usize, answer: Result<Json, Fault>, now: i64, first: &mut BTreeMap<i64, usize>) {
         let Some(one) = self.asked.get_mut(number).filter(|one| one.answer.is_none()) else { return };
         if let Ask::Chain(question, _) = &one.ask {
             let servers = question.chain.servers;
             match &answer {
-                Ok(_) => self.first = (one.from + one.tried) % servers.len(),
+                Ok(_) => {
+                    first.insert(question.chain.id, (one.from + one.tried) % servers.len());
+                }
                 Err(fault) => {
                     if let Fault::Refused(words) = fault {
                         one.refused = Some(words.clone());
@@ -173,7 +175,11 @@ impl Told {
         if number == self.asked.len() {
             let ask = ask();
             self.out.push((number, ask.clone()));
-            self.asked.push(Asked { ask, from: self.first, tried: 0, refused: None, answer: None });
+            let from = match &ask {
+                Ask::Chain(q, _) => self.first.get(&q.chain.id).copied().unwrap_or_default(),
+                _ => 0,
+            };
+            self.asked.push(Asked { ask, from, tried: 0, refused: None, answer: None });
         }
         let one = &mut self.asked[number];
         if one.answer.is_none() && self.until.is_some_and(|until| self.now >= until) {
@@ -188,7 +194,8 @@ impl Told {
     }
 
     pub fn chain<T>(&mut self, question: Question, read: impl FnOnce(&Json) -> Option<T>) -> Result<Result<T, Fault>, Halt> {
-        let server = question.chain.servers[self.first % question.chain.servers.len()];
+        let at = self.first.get(&question.chain.id).copied().unwrap_or_default();
+        let server = question.chain.servers[at % question.chain.servers.len()];
         self.ask(|| Ask::Chain(question, server), read)
     }
 
@@ -208,13 +215,13 @@ impl Told {
 pub struct Runs<J> {
     all: BTreeMap<u64, (J, Told)>,
     last: u64,
-    /// The server that answered last.
-    first: usize,
+    /// The server that answered last on each chain.
+    first: BTreeMap<i64, usize>,
 }
 
 impl<J> Default for Runs<J> {
     fn default() -> Self {
-        Self { all: BTreeMap::new(), last: 0, first: 0 }
+        Self { all: BTreeMap::new(), last: 0, first: BTreeMap::new() }
     }
 }
 
@@ -231,25 +238,58 @@ impl<J> Runs<J> {
     }
     pub fn begin(&mut self, job: J) -> u64 {
         self.last += 1;
-        self.all.insert(self.last, (job, Told { first: self.first, ..Told::default() }));
+        self.all.insert(self.last, (job, Told::default()));
         self.last
     }
     pub fn hear(&mut self, number: u64, ask: usize, answer: Result<Json, Fault>, now: i64) {
         if let Some((_, told)) = self.all.get_mut(&number) {
-            told.hear(ask, answer, now);
+            told.hear(ask, answer, now, &mut self.first);
         }
     }
     /// One of them, to go on with.
     pub fn take(&mut self, number: u64) -> Option<(J, Told)> {
-        self.all.remove(&number)
+        let (job, mut told) = self.all.remove(&number)?;
+        told.first.clone_from(&self.first);
+        Some((job, told))
     }
     /// It went as far as it can. What it asks now.
     pub fn leave(&mut self, number: u64, job: J, mut told: Told, is_done: bool) -> Vec<(usize, Ask)> {
-        self.first = told.first;
         let asks = std::mem::take(&mut told.out);
         if !is_done {
             self.all.insert(number, (job, told));
         }
         asks
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::money::chain::{MONAD, TESTNET, Way};
+
+    #[test]
+    fn last_server_is_per_chain() {
+        // v0.16.6 ChainRpc.call with three fake servers a/b/c and one testnet server d.
+        let mut jobs = Runs::default();
+        let mut order = Vec::new();
+        for chain in [&MONAD, &TESTNET, &MONAD] {
+            let id = jobs.begin(());
+            loop {
+                let (_, mut told) = jobs.take(id).unwrap();
+                let what = Question { way: Way::Relay, chain, method: "eth_blockNumber", params: Json::List(vec![]) };
+                let got = told.run(0, |told| told.chain(what, |_| Some(())).and_then(|result| result.map_err(Halt::from)));
+                let asks = jobs.leave(id, (), told, got.is_some());
+                if let Some(result) = got {
+                    result.unwrap();
+                    break;
+                }
+                let [(at, Ask::Chain(_, server))] = asks.as_slice() else { panic!("one read") };
+                let label =
+                    if *server == TESTNET.servers[0] { "d" } else { ["a", "b", "c"][MONAD.servers.iter().position(|it| it == server).unwrap()] };
+                order.push(label);
+                jobs.hear(id, *at, if order.len() == 1 { Err(Fault::Silent) } else { Ok(Json::Bool(true)) }, 0);
+            }
+        }
+        assert_eq!(Json::from(order), Json::read(include_str!("../../vectors/wallet_rpc_order_v1.json")).unwrap());
     }
 }

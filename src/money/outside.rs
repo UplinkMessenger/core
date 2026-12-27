@@ -74,9 +74,12 @@ pub fn ask(core: &mut Core, what: Ask, by: Option<&str>, then: Then) {
 
 fn ask_chain(core: &mut Core, question: &Question, server: &str, then: Then) {
     let way = question.way;
-    chain_ask(core, server, way == Way::Straight, &question.body(), move |core, said| {
-        let read = |it: WebSaid| read_reply(way, it.status(), it.passed.as_deref(), &it.body);
-        then(core, said.map_or(Err(Fault::Silent), read));
+    let direct = way == Way::Straight;
+    core.ask_within(chain_read_limit(direct).ms, |core| {
+        chain_ask(core, server, direct, &question.body(), move |core, said| {
+            let read = |it: WebSaid| read_reply(way, it.status(), it.passed.as_deref(), &it.body);
+            then(core, said.map_or(Err(Fault::Silent), read));
+        });
     });
 }
 
@@ -124,8 +127,10 @@ fn ask_relay(core: &mut Core, service: &'static str, request: Request, then: The
 
 fn post(core: &mut Core, url: &str, headers: Vec<WebHeader>, request: Request, then: Then) {
     let body = request.body.clone();
-    web_ask(core, url, headers, body.as_deref(), move |core, said| {
-        then(core, said.map_or(Err(Fault::Silent), |it| request.read_answer(it.status(), &it.body)));
+    core.ask_within(stardust_read(url).ms, |core| {
+        web_ask(core, url, headers, body.as_deref(), move |core, said| {
+            then(core, said.map_or(Err(Fault::Silent), |it| request.read_answer(it.status(), &it.body)));
+        });
     });
 }
 
@@ -148,6 +153,32 @@ pub(super) fn buy(core: &mut Core, item: &str, then: impl FnOnce(&mut Core, Opti
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn whole_answer_deadline_includes_the_body() {
+        use crate::money::chain::MONAD;
+        use crate::running::tests::Device;
+        let mut device = Device::new([]);
+        let question = Question { way: Way::Relay, chain: &MONAD, method: "eth_blockNumber", params: Json::List(vec![]) };
+        let record = |name: &'static str| -> Then {
+            Box::new(move |core, reply| {
+                assert_eq!(reply, Err(Fault::Silent));
+                core.keep(name, core.now.to_string());
+            })
+        };
+        device.turn(|core| {
+            ask_chain(core, &question, "test", record("chain"));
+            let request = Request { path: "/receipt".into(), body: None, time: 0 };
+            post(core, "test", vec![], request, record("directory"));
+        });
+        for (now, chain, directory) in [(9999, "", ""), (10000, "10000", ""), (19999, "10000", ""), (20000, "10000", "20000")] {
+            device.now = now;
+            device.turn(|core| {
+                assert_eq!(core.kept("chain"), chain);
+                assert_eq!(core.kept("directory"), directory);
+            });
+        }
+    }
 
     #[test]
     fn the_existing_relay_and_chain_read_limit_limits() {

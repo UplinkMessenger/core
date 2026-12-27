@@ -345,11 +345,16 @@ pub struct Line<'a> {
 }
 
 impl Reading<'_> {
-    /// The ids of what it gives, out of a space's messages in their order.
+    #[cfg(test)]
     pub fn of<'b>(&self, all: impl Iterator<Item = Line<'b>>) -> Vec<&'b str> {
+        self.select(all, |_, it| it.id)
+    }
+
+    /// Filter and page the original rows. An id alone does not identify a position in the host's list.
+    pub fn select<'b, T>(&self, all: impl Iterator<Item = Line<'b>>, take: impl Fn(usize, Line<'b>) -> T) -> Vec<T> {
         let is_later = |it: &Line| self.after.is_none_or(|(at, id)| it.at > at || it.at == at && !id.is_empty() && units::order(it.id, id).is_gt());
         let is_there = |it: &Line| self.thread.is_none_or(|root| it.thread == Some(root) || it.id == root);
-        let fits = all.filter(|it| self.but != Some(it.by) && is_later(it) && is_there(it)).map(|it| it.id);
+        let fits = all.enumerate().filter(|(_, it)| self.but != Some(it.by) && is_later(it) && is_there(it)).map(|(index, it)| take(index, it));
         let most = self.most.clamp(1, MOST_READ);
         if self.after.is_some() {
             return fits.take(most + usize::from(self.ahead)).collect();

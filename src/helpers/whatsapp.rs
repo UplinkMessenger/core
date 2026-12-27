@@ -102,7 +102,6 @@ impl Network for WhatsApp {
 impl Phone for WhatsApp {
     const WHO: &'static str = "jid";
     const FILE_KEY: &'static str = "kind";
-    const VOICE: &'static str = "audio/ogg; codecs=opus";
 
     fn book(&mut self) -> &mut Book {
         &mut self.book

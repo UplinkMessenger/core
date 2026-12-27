@@ -1,5 +1,5 @@
 //! Choices made while opening a connection or asking the host about its routes.
-use super::{board, start::former_hub};
+use super::{board, board::NetWent, start::former_hub};
 use crate::people::choices::PersonPresence;
 use crate::relays::choice::{OFFICIAL, Shown, official, relay_onward, shared_hub};
 use crate::relays::{
@@ -16,6 +16,11 @@ const MAX_WAITING: u32 = 128;
 const MAX_LINES: u32 = 256;
 
 names! {
+    pub enum NetworkNotice { Test, Radio }
+    pub enum NetworkProbeOutcome { Failed, Reached, Held, Sent }
+    pub enum NetworkRoomAction { Close, Keep, Open }
+    pub enum NetworkKeyAction { Absent, Read, Cached, Publish }
+
     pub enum RelaySampleAction { Read, Refine, Finish }
     pub enum NetworkLoad {
         Keys,
@@ -36,6 +41,11 @@ names! {
     }
 }
 wire! {
+    pub struct NetworkProbe {
+        pub kind: String,
+        pub metered: bool,
+        pub only: Option<Vec<String>>,
+    }
     pub struct RelaySampling {
         pub count: i64,
         pub refine: bool,
@@ -125,6 +135,14 @@ wire! {
         pub small: u32,
         pub lines: u32,
         pub recent: u32,
+    }
+}
+
+pub(super) fn notice(kind: &str) -> Option<NetworkNotice> {
+    match kind {
+        "ping" => Some(NetworkNotice::Test),
+        "loraHi" => Some(NetworkNotice::Radio),
+        _ => None,
     }
 }
 
@@ -324,6 +342,43 @@ calls! {
             }
             let next = trim(previous).parse::<i64>().unwrap_or(0).wrapping_add(1);
             Some(Kept { name: "seen_whole".into(), value: next.to_string() })
+        }
+        /// The room follows the account key and the current hub together.
+        pub fn network_room_action(board: bool, hub: bool, key: bool, same: bool) -> NetworkRoomAction {
+            if !board || !hub || !key { NetworkRoomAction::Close }
+            else if same { NetworkRoomAction::Keep }
+            else { NetworkRoomAction::Open }
+        }
+        /// Before the read, current is absent. A stale read can use only a newer
+        /// cached value for the same account, never its own result.
+        pub fn network_key_action(here: bool, gone: bool, cached: bool, current: Option<bool>) -> NetworkKeyAction {
+            use NetworkKeyAction::*;
+            if !here || gone { return Absent; }
+            match current {
+                Some(true) => Publish,
+                _ if cached => Cached,
+                Some(false) => Absent,
+                None => Read,
+            }
+        }
+        pub fn network_event_peer(id: &str, name: Option<&str>, address: Option<&str>) -> String {
+            let label = name.filter(|s| !s.is_empty()).or(address).unwrap_or_default();
+            super::display::route_fallback(id, label)
+        }
+        /// Never spend a text on a route test unless SMS itself was selected.
+        pub fn network_probe(only: Option<&str>) -> NetworkProbe {
+            NetworkProbe { kind: "ping".into(), metered: only == Some("sms"), only: only.map(|route| vec![route.into()]) }
+        }
+        pub fn network_probe_outcome(sent: bool, acked: bool, held: bool) -> NetworkProbeOutcome {
+            use NetworkProbeOutcome::*;
+            if !sent { Failed } else if acked { Reached } else if held { Held } else { Sent }
+        }
+        /// Zero is reserved for a send that requests no completion.
+        pub fn board_next_send(previous: u32) -> u32 {
+            previous.wrapping_add(1).max(1)
+        }
+        pub fn board_lost() -> NetWent {
+            NetWent::not(board::NotSent::Lost)
         }
         /// Callers know the recipient, then the address book, then just the id.
         /// The first known handle remains the fallback when none can reach them.
@@ -687,4 +742,68 @@ mod tests {
         assert!(relay_sampling(2, false).refine);
     }
 
+}
+
+#[cfg(test)]
+mod event_tests {
+    use super::*;
+    use serde_json::{Value, json};
+
+    fn recorded() -> Value {
+        serde_json::from_str(include_str!("../../vectors/net_events_dart_v1.json")).unwrap()
+    }
+
+    #[test]
+    fn event_labels_metered_probe_and_delivery_match_dart() {
+        let cases = recorded();
+        for (i, kind) in ["ping", "loraHi", "voice", "Ping"].into_iter().enumerate() {
+            let event = notice(kind).map(|n| match n {
+                NetworkNotice::Test => "test",
+                NetworkNotice::Radio => "radio",
+            });
+            assert_eq!(cases["events"][i], json!(event));
+        }
+        let names = [("abc", None, None), ("abcdefg", None, Some("")), ("1", Some(""), Some("home")), ("1", Some(" me "), Some("street"))];
+        for (i, (id, name, address)) in names.into_iter().enumerate() {
+            assert_eq!(cases["name"][i], network_event_peer(id, name, address));
+        }
+        for (i, only) in [None, Some("sms"), Some("hub"), Some("lan"), Some("lora"), Some("SMS")].into_iter().enumerate() {
+            let p = network_probe(only);
+            assert_eq!(cases["test"][i], json!([p.kind, p.metered, p.only]));
+        }
+        for i in 0..8 {
+            let outcome = network_probe_outcome(i & 1 != 0, i & 2 != 0, i & 4 != 0);
+            assert_eq!(cases["said"][i], format!("{outcome:?}").to_lowercase());
+        }
+    }
+
+    #[test]
+    fn own_room_and_key_reads_follow_the_active_account() {
+        use NetworkKeyAction::*;
+        let cases = recorded();
+        for i in 0..16 {
+            let (a, b, c, d) = (i & 1 != 0, i & 2 != 0, i & 4 != 0, i & 8 != 0);
+            let room = network_room_action(a, b, c, d);
+            assert_eq!(cases["room"][i], format!("{room:?}").to_lowercase());
+            if i < 8 {
+                let key = network_key_action(a, b, c, None);
+                assert_eq!(cases["mine"][i], format!("{key:?}").to_lowercase());
+            }
+        }
+        assert_eq!(network_key_action(true, false, false, Some(true)), Publish);
+        assert_eq!(network_key_action(true, false, false, Some(false)), Absent);
+        assert_eq!(network_key_action(true, false, true, Some(false)), Cached);
+        assert_eq!(network_key_action(false, false, true, Some(false)), Absent);
+        assert_eq!(network_key_action(true, true, true, Some(true)), Absent);
+    }
+
+    #[test]
+    fn awaited_sends_never_use_zero() {
+        assert_eq!(board_next_send(0), 1);
+        assert_eq!(board_next_send(u32::MAX), 1);
+        assert_eq!(board_next_send(31), 32);
+        let lost = board_lost();
+        assert!(lost.via.is_none() && !lost.acked && !lost.held);
+        assert_eq!(lost.tried[0].why, Some(board::NotSent::Lost));
+    }
 }

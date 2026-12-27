@@ -2,8 +2,12 @@
 #![expect(clippy::too_many_arguments, reason = "topic_linked_message and topic_space_visible receive named values from separate network and space adapters")]
 use super::topics::{Place, Ref, Said, Topic, Topics, may_be_in};
 use crate::json::Json;
-use crate::{calls, wire};
+use crate::{calls, names, wire};
 use std::collections::{HashMap, HashSet};
+
+names! {
+    pub enum TopicLookupKind { Text, Space, Call, Linked }
+}
 
 wire! {
     pub struct TopicCorrection {
@@ -52,6 +56,7 @@ wire! {
         pub chat: String,
     }
     pub struct TopicLookups {
+        pub kinds: Vec<TopicLookupKind>,
         pub texts: Vec<TopicThread>,
         pub chats: Vec<TopicLocation>,
     }
@@ -199,22 +204,47 @@ calls! {
 
         /// Text lookups are grouped by thread before linked sources are checked.
         pub fn topic_lookups(refs: Vec<Ref>) -> TopicLookups {
+            let mut kinds = Vec::with_capacity(refs.len());
             let mut texts = Vec::<TopicThread>::new();
             let mut chats = Vec::new();
             let mut seen = HashSet::new();
             for it in refs {
-                if it.provider == "text" && let Ok(id) = it.chat.trim().parse::<i64>() {
+                let kind = match it.provider.as_str() {
+                    "text" => TopicLookupKind::Text,
+                    "space" => TopicLookupKind::Space,
+                    "call" => TopicLookupKind::Call,
+                    _ => TopicLookupKind::Linked,
+                };
+                kinds.push(kind);
+                if kind == TopicLookupKind::Text && let Some(id) = crate::text::units::integer(&it.chat) {
                     if let Some(thread) = texts.iter_mut().find(|t| t.chat == it.chat) {
                         if !thread.messages.contains(&it.message) { thread.messages.push(it.message); }
                     } else {
                         texts.push(TopicThread { chat: it.chat.clone(), id, messages: vec![it.message] });
                     }
                 }
-                if seen.insert((it.provider.clone(), it.chat.clone())) {
+                if kind == TopicLookupKind::Linked && seen.insert((it.provider.clone(), it.chat.clone())) {
                     chats.push(TopicLocation { network: it.provider, chat: it.chat });
                 }
             }
-            TopicLookups { texts, chats }
+            TopicLookups { kinds, texts, chats }
+        }
+
+        /// Return matches in storage order. Later instances of the same text key replace earlier ones.
+        pub fn topic_text_rows(keys: Vec<&str>, messages: Vec<&str>) -> Vec<u32> {
+            let keys: HashSet<_> = keys.into_iter().collect();
+            messages.into_iter().enumerate().filter_map(|(i, k)| keys.contains(k).then_some(i as u32)).collect()
+        }
+
+        /// Convert to milliseconds only after adding the offset, as on the recording clock.
+        pub fn topic_moments(recorded_us: i64, offsets_us: Vec<i64>, at: i64) -> Vec<u32> {
+            offsets_us.into_iter().enumerate().filter_map(|(i, offset)| {
+                (recorded_us.saturating_add(offset) / 1000 == at).then_some(i as u32)
+            }).collect()
+        }
+        /// An edit can change the revision of the quote being sought, but not its source identity.
+        pub fn topic_match_source(wanted: &str, candidates: Vec<Option<&str>>) -> Option<u32> {
+            candidates.into_iter().position(|id| id == Some(wanted)).map(|i| i as u32)
         }
     }
 }
@@ -222,6 +252,32 @@ calls! {
 #[cfg(test)]
 mod destination_examples {
     use super::*;
+    #[test]
+    fn released_local_lookups() {
+        use serde_json::{Value, json};
+        let tape: Value = serde_json::from_str(include_str!("../../vectors/quote_lookup_0166.json")).unwrap();
+        let refs = [
+            ("text", "+12", "a"), ("text", " 0x1a ", "b"), ("call", "3", "x"), ("text", "+12", "a"),
+            ("text", "+12", "c"), ("text", "-8", "d"), ("text", "one", "x"), ("space", "3", "x"),
+            ("inbox", "4", "q"), ("inbox", "4", "r"),
+        ];
+        let lookups = topic_lookups(refs.into_iter().map(|(service,chat,m)| {
+            topic_read_ref(&json!([service,"scope",chat,m,42,"rev"]).to_string()).unwrap()
+        }).collect());
+        let texts = lookups.texts.iter().map(|t| json!([t.chat,t.id,t.messages])).collect::<Vec<_>>();
+        assert_eq!(tape["texts"], json!(texts));
+        assert_eq!(lookups.chats.len(), 1);
+        assert_eq!(lookups.chats[0].network, "inbox");
+        assert_eq!(lookups.kinds.len(), refs.len());
+        assert_eq!(tape["matches"], json!(topic_moments(1800, vec![0, 200, 500, 1000, 1300], 2)));
+        assert_eq!(tape["keys"], json!(topic_text_rows(vec!["a", "c"], vec!["b","a","z","c","a"])));
+        let ids = [None, Some("other"), Some("quote")];
+        for (i, id) in ids.into_iter().enumerate() {
+            assert_eq!(tape["refs"][i], topic_match_source("quote", vec![id]).is_some());
+        }
+        assert_eq!(topic_match_source("quote", ids.to_vec()), Some(2));
+    }
+
     #[test]
     fn draft_requires_live_approval() {
         assert!(topic_can_draft(true, true, None));

@@ -139,6 +139,32 @@ fn row(unread: u32, at: i64) -> LinkedChat {
 }
 
 #[test]
+fn watching_a_network_resets_the_baseline_and_keeps_microsecond_precision() {
+    let first = inbox_watch(true, None, 1000, vec![], vec!["Signal"]);
+    assert_eq!(first, InboxWatch { since: Some(1000), compare: false, keep_alive: true });
+    let next = inbox_watch(true, first.since, 1100, vec!["Signal"], vec!["Signal"]);
+    assert_eq!(next, InboxWatch { since: Some(1000), compare: true, keep_alive: false });
+    let tells = [999, 1000, 1001].map(|at| {
+        inbox_change(IncomingAlert {
+            network: "signal",
+            chat: row(1, at),
+            was: 0,
+            since: next.since.unwrap(),
+            event: None,
+            quiet: false,
+            prior: None,
+            screen: NoticeScreen { front: false, chat: None, thread: None, links: "" },
+        })
+        .tell
+        .is_some()
+    });
+    assert_eq!(tells, [false, false, true]);
+    let off = inbox_watch(false, next.since, 1200, vec!["Signal"], vec![]);
+    assert!(off.since.is_none() && off.keep_alive);
+    assert!(!inbox_watch(true, off.since, 1300, vec![], vec!["Signal"]).compare);
+}
+
+#[test]
 fn counts_before_start_are_not_news() {
     let mut d = Device::new([]);
     let screen = NoticeScreen { front: true, chat: None, thread: None, links: "" };
@@ -149,6 +175,23 @@ fn counts_before_start_are_not_news() {
     assert!(check(Some("signal:one"), 3).tell.is_empty());
     assert_eq!(check(None, 4).tell[0].key, "signal:one");
     assert_eq!(check(None, 0).clear, ["signal:one"]);
+}
+
+#[test]
+fn thread_roots_follow_the_first_reply_and_keep_precise_times() {
+    // v0.16.6 InboxThreads.roots and lineOf, including a service summary with no held replies.
+    let row = |id, at, root, replies| ThreadItem { id, at, root, replies, sender: "", broadcast: false, latest: None, who: None };
+    let view = thread_positions(vec![
+        row("summary", 1000, None, 4),
+        row("a", 1001, None, 0),
+        row("b", 1002, None, 0),
+        row("second", 1005, Some("b"), 0),
+        row("first", 1004, Some("b"), 0),
+        row("last", 1006, Some("a"), 0),
+    ]);
+    assert_eq!(view.threads.iter().map(|t| (t.root, t.at)).collect::<Vec<_>>(), [(2, 1005), (1, 1006), (0, 1000)]);
+    assert_eq!(view.threads[0].replies, [4, 3]);
+    assert_eq!(view.threads[2].count, 4);
 }
 
 #[test]

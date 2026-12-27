@@ -24,6 +24,11 @@ wire! {
 
 calls! {
     now {
+        /// The stable address in the synced inbox_links record. The phone's own
+        /// thread numbers can differ between devices, so it supplies the peer.
+        pub fn linked_chat_address(network: Option<&str>, chat: &str) -> String {
+            format!("{}:{chat}", network.unwrap_or("text"))
+        }
         pub fn chat_link(kept: &str, chat: &str, other: &str, now: i64) -> ChatLinkResult {
             let mut links = read(kept);
             let person = links.link(chat, other, now);
@@ -79,6 +84,13 @@ fn read(kept: &str) -> Links {
 #[cfg(test)]
 mod link_tests {
     use super::*;
+
+    #[test]
+    fn addresses_keep_their_service_and_all_parts_of_the_chat_id() {
+        assert_eq!(linked_chat_address(Some("telegram"), "1"), "telegram:1");
+        assert_eq!(linked_chat_address(Some("discord"), "guild:3"), "discord:guild:3");
+        assert_eq!(linked_chat_address(None, "@jo"), "text:@jo");
+    }
 
     #[test]
     fn a_second_link_keeps_the_person_and_the_original_twelve_hex_digit_format() {

@@ -429,11 +429,15 @@ impl Order {
     }
 }
 
-fn base36(mut n: i64) -> String {
+pub(crate) fn base36(n: i64) -> String {
+    let mut remaining = n.unsigned_abs();
     let mut digits = Vec::new();
-    while n > 0 || digits.is_empty() {
-        digits.push(char::from_digit((n % 36) as u32, 36).expect("a digit below 36"));
-        n /= 36;
+    while remaining > 0 || digits.is_empty() {
+        digits.push(char::from_digit((remaining % 36) as u32, 36).expect("a digit below 36"));
+        remaining /= 36;
+    }
+    if n < 0 {
+        digits.push('-');
     }
     digits.iter().rev().collect()
 }

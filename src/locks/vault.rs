@@ -143,6 +143,13 @@ pub fn name(account: &str) -> String {
     format!("vault1-{account}")
 }
 
+pub(super) fn outgoing_request(body: &Json) -> Option<&str> {
+    if body.get_str("op")? != "get" {
+        return None;
+    }
+    body.get_str("request")
+}
+
 /// Which of the two files a record says holds, and its key.
 pub fn read_record(record: &str) -> Option<(u8, Zeroizing<Vec<u8>>)> {
     let (slot, key) = record.split_once('.')?;
@@ -345,9 +352,12 @@ impl Vault {
         it.asked = Some((number, own, until));
     }
 
-    /// The last thing sent to this friend did not go.
-    pub fn unsent(&mut self, to: &str) {
-        if self.shown.as_ref().is_some_and(|it| it.friend == to && it.asked.is_some()) {
+    /// Only the outstanding request can fail this wait. A send callback may
+    /// arrive after a reply and a subsequent refresh for the same friend.
+    pub fn unsent(&mut self, to: &str, request: &str) {
+        if self.shown.as_ref().is_some_and(|it| {
+            it.friend == to && it.asked.as_ref().is_some_and(|(number, _, _)| number == request)
+        }) {
             self.shut(Why::NoAnswer);
         }
     }

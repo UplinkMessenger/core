@@ -2,6 +2,7 @@
 //! only once the new one has it, so that a run cut off at any point loses nothing.
 use crate::json;
 use crate::json::{Json, Map};
+use std::collections::{HashMap, HashSet};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct File {
@@ -46,7 +47,17 @@ pub struct Going {
 
 impl Going {
     pub fn read(kept: &Json) -> Self {
-        let list = |key: &str| kept.get(key).and_then(Json::list).unwrap_or_default().iter().filter_map(Json::str).map(Into::into).collect();
+        let list = |key: &str| {
+            let mut seen = HashSet::new();
+            kept.get(key)
+                .and_then(Json::list)
+                .unwrap_or_default()
+                .iter()
+                .filter_map(Json::str)
+                .filter(|id| seen.insert(*id))
+                .map(Into::into)
+                .collect()
+        };
         let number = kept.get("of").and_then(Json::int).and_then(|it| usize::try_from(it).ok());
         Self { going: list("q"), gone: list("gone"), of: number.unwrap_or(0), is_done: kept.get("done").and_then(Json::bool) == Some(true) }
     }
@@ -77,10 +88,14 @@ impl Going {
         folders.into_iter().cloned().map(Do::Folder).chain(old.files.iter().filter_map(step)).collect()
     }
     pub fn is_going(&mut self, file: &str) {
-        self.going.push(file.into());
+        if !self.going.iter().any(|id| id == file) {
+            self.going.push(file.into());
+        }
     }
     pub fn is_gone(&mut self, file: &str) {
-        self.gone.push(file.into());
+        if !self.gone.iter().any(|id| id == file) {
+            self.gone.push(file.into());
+        }
     }
 
     /// Whether everything is over, once what there was to do was done. `old`: the drive as it was before that.
@@ -98,8 +113,11 @@ crate::wire! {
     pub struct RecoveryDrive {
         pub files: Vec<RecoveryFile>, pub folders: Vec<String>,
     }
+    pub struct RecoveryFileStep {
+        pub id: String, pub copy: bool, pub folder: Option<String>,
+    }
     pub struct RecoveryFiles {
-        pub folders: Vec<String>, pub copy: Vec<String>, pub delete: Vec<String>,
+        pub total: u32, pub folders: Vec<String>, pub steps: Vec<RecoveryFileStep>,
     }
     pub struct RecoveryCopied {
         pub kept: String, pub done: bool,
@@ -117,12 +135,17 @@ crate::calls! {
     now {
         pub fn recovery_files(kept: &str, old: RecoveryDrive, next: RecoveryDrive) -> RecoveryFiles {
             let mut it = Going::read(&Json::read(kept).unwrap_or_default());
-            let mut result = RecoveryFiles { folders: vec![], copy: vec![], delete: vec![] };
-            for step in it.next(&old.drive(), &next.drive()) {
+            let old = old.drive();
+            let actions = it.next(&old, &next.drive());
+            let folders: HashMap<_, _> = old.files.into_iter().map(|file| (file.id, file.folder)).collect();
+            let mut result = RecoveryFiles { total: it.of as u32, folders: vec![], steps: vec![] };
+            // Keep the source order even when copies alternate with deletions.
+            // If a fetch fails, the earlier confirmed removals have already run.
+            for step in actions {
                 match step {
                     Do::Folder(name) => result.folders.push(name),
-                    Do::Copy(id) => result.copy.push(id),
-                    Do::Delete(id) => result.delete.push(id),
+                    Do::Copy(id) => result.steps.push(RecoveryFileStep { folder: folders[&id].clone(), id, copy: true }),
+                    Do::Delete(id) => result.steps.push(RecoveryFileStep { id, copy: false, folder: None }),
                 }
             }
             result
@@ -134,7 +157,67 @@ crate::calls! {
             for id in queued { it.is_going(id); }
             for id in gone { it.is_gone(id); }
             let done = it.is_over(&old);
-            RecoveryCopied { kept: Json::from(it.to_json()).to_string(), done }
+            // The progress map may contain fields from another client.
+            let mut progress = Json::read(kept).unwrap_or_default().into_map();
+            for (key, value) in it.to_json().0 { progress.set(&key, value); }
+            RecoveryCopied { kept: Json::from(progress).to_string(), done }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::account::install::account_choice_pieces;
+    use crate::account::roster::{EntryAsk, EntryWaiting, entry_answer_result};
+    use serde_json::Value;
+
+    fn recorded() -> Value {
+        serde_json::from_str(include_str!("../../vectors/account_files_dart_v1.json")).unwrap()
+    }
+
+    #[test]
+    fn partial_recovery_keeps_dart_order_and_progress() {
+        let expected = recorded();
+        let file = |id: &str, folder: Option<&str>, size| RecoveryFile { id: id.into(), name: id.into(), folder: folder.map(str::to_owned), size };
+        let old = RecoveryDrive {
+            folders: vec!["Work/Jan".into(), "Work".into()],
+            files: vec![file("a", None, 9), file("b", Some("Work"), 10), file("c", Some("Work/Jan"), 11), file("q", None, 5)],
+        };
+        let new = RecoveryDrive { folders: vec![], files: vec![old.files[0].clone(), old.files[2].clone()] };
+        let kept = r#"{"q":["q","q"],"gone":["z","z"],"old":3}"#;
+        let plan = recovery_files(kept, old.clone(), new);
+        assert_eq!(plan.total, 5);
+        let mut steps: Vec<_> = plan.folders.iter().map(|f| serde_json::json!(["folder", f])).collect();
+        for step in plan.steps {
+            steps.push(if step.copy { serde_json::json!(["copy", step.id, step.folder]) } else { serde_json::json!(["delete", step.id]) });
+        }
+        assert_eq!(expected["steps"], serde_json::json!(steps));
+        let copied = recovery_copied(kept, old, vec!["b", "b"], vec!["a", "c", "c"]);
+        assert_eq!(expected["kept"], serde_json::from_str::<Value>(&copied.kept).unwrap());
+        assert_eq!(expected["done"], copied.done);
+    }
+
+    #[test]
+    fn account_pieces_and_unanswered_requests() {
+        let expected = recorded();
+        let ids = ["a", "b", "c"].map(String::from).to_vec();
+        assert_eq!(expected["pieces"], serde_json::json!(account_choice_pieces(ids, vec![0, 1, 2])));
+        for i in 0..3 {
+            let asks = ["a", "b"]
+                .map(|request| EntryAsk {
+                    request: request.into(),
+                    by: String::new(),
+                    name: String::new(),
+                    platform: String::new(),
+                    at: 100,
+                    until: None,
+                })
+                .to_vec();
+            let was = EntryWaiting { asks, answered: vec![] };
+            let now = entry_answer_result(was.clone(), "a", i == 2, 100).unwrap_or(was);
+            let pending = now.asks.into_iter().map(|a| a.request).collect::<String>();
+            assert_eq!(expected["answers"][i], pending);
         }
     }
 }

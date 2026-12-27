@@ -5,7 +5,7 @@ use super::cards::{self, Card};
 use super::file::File;
 use super::polls::{self, Poll};
 use super::seals::{self, Check};
-use super::{bare_name, filled, is_hex, is_word, put, start};
+use super::{bare_name, filled, is_word, put, start};
 use crate::agents::Proof;
 use crate::circles::Tag;
 use crate::json::{Json, Map};
@@ -16,9 +16,9 @@ pub const WIRE_MOST: usize = 52 * 1024;
 pub(super) const FILES_MOST: usize = 10;
 /// The most units of words: of a message of words, and of one with files or a sticker.
 const WORDS_MOST: usize = 4000;
-const BESIDE_MOST: usize = 2000;
+pub(super) const BESIDE_MOST: usize = 2000;
 /// The most units of a quote.
-const QUOTE_MOST: usize = 140;
+pub(super) const QUOTE_MOST: usize = 140;
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Message {
@@ -88,7 +88,7 @@ impl Message {
         Some(Self {
             name: j.get_text("n").map_or_else(String::new, |it| bare_name(&it)),
             mentions: Mention::checked(mentions, &kept),
-            shape: j.get_text("wf").filter(|_| voice).and_then(|it| shape(&it)),
+            shape: j.get_text("wf").filter(|_| voice).and_then(|it| super::wave::canonical(&it)),
             voice,
             note: j.get("pn").filter(|_| !extras).and_then(Note::read),
             edited: j.get("ed").and_then(Json::int),
@@ -247,16 +247,12 @@ impl Message {
     /// Everything in it that a person reads, each on a line of its own: what the automod judges and what a moderator's
     /// approval of it covers. The SDK reads the same in this order.
     pub fn automod_text(&self) -> String {
-        let mut all = vec![self.text.clone()];
-        all.extend(self.poll.iter().flat_map(|it| it.options.clone()));
-        all.extend(self.files.iter().map(|it| it.name.clone()));
-        for card in &self.cards {
-            all.extend([card.head().into(), card.words.clone(), card.footer.clone()]);
-            all.extend(card.facts.iter().map(|(name, value)| if name.is_empty() { value.clone() } else { format!("{name} {value}") }));
-            all.extend(card.buttons.iter().map(|it| it.label.clone()));
-        }
-        all.retain(|it| !it.is_empty());
-        all.join("\n")
+        review(
+            self.text.clone(),
+            self.poll.iter().flat_map(|it| it.options.clone()),
+            self.files.iter().map(|it| it.name.clone()),
+            &self.cards,
+        )
     }
 
     /// The message with its files' small pictures let go of, the biggest first, until it goes in one packet. That is done
@@ -367,10 +363,27 @@ pub struct Reply {
     pub text: String,
 }
 
+pub(super) fn review<'a>(
+    text: String,
+    options: impl IntoIterator<Item = String>,
+    files: impl IntoIterator<Item = String>,
+    cards: impl IntoIterator<Item = &'a Card>,
+) -> String {
+    let mut all = vec![text];
+    all.extend(options);
+    all.extend(files);
+    for card in cards {
+        all.extend([card.head().into(), card.words.clone(), card.footer.clone()]);
+        all.extend(card.facts.iter().map(|(name, value)| if name.is_empty() { value.clone() } else { format!("{name} {value}") }));
+        all.extend(card.buttons.iter().map(|it| it.label.clone()));
+    }
+    all.retain(|it| !it.is_empty());
+    all.join("\n")
+}
+
 impl Reply {
     pub fn to(message: &Message) -> Self {
-        let words = message.summary().split(is_gap).filter(|it| !it.is_empty()).collect::<Vec<_>>().join(" ");
-        Self { id: message.id.clone(), from: message.from.clone(), name: message.name.clone(), text: quote(&words) }
+        Self { id: message.id.clone(), from: message.from.clone(), name: message.name.clone(), text: quote_summary(&message.summary()) }
     }
 
     fn read(j: &Json) -> Option<Self> {
@@ -385,6 +398,10 @@ impl Reply {
     fn write(&self) -> Json {
         crate::json!({"id": &*self.id, "f": &*self.from, "n": &*self.name, "x": &*self.text})
     }
+}
+
+pub(super) fn quote_summary(summary: &str) -> String {
+    quote(&summary.split(is_gap).filter(|it| !it.is_empty()).collect::<Vec<_>>().join(" "))
 }
 
 fn quote(text: &str) -> String {
@@ -425,14 +442,8 @@ pub fn recording_line(text: &str) -> Option<&str> {
     words.strip_prefix(' ').filter(says).or(Some(words).filter(says))
 }
 
-fn is_sticker(name: &str) -> bool {
+pub(super) fn is_sticker(name: &str) -> bool {
     let is_pack = |it: &str| is_word(it, 24, |c| c.is_ascii_lowercase());
     let is_place = |it: &str| is_word(it, 24, |c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'_');
     name.split_once('-').is_some_and(|(pack, place)| is_pack(pack) && is_place(place))
-}
-
-/// How long a voice message is and how loud as it goes: up to 9999 seconds, then a hex digit for each of 48 places.
-fn shape(said: &str) -> Option<String> {
-    let (seconds, levels) = said.split_once(':').filter(|(seconds, levels)| is_word(seconds, 4, |c| c.is_ascii_digit()) && is_hex(levels, 48))?;
-    Some(format!("{}:{levels}", seconds.parse::<u16>().ok()?))
 }

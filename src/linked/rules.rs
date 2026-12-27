@@ -384,6 +384,36 @@ fn nothing_is_written_where_the_account_may_not() {
 }
 
 #[test]
+fn uploads_keep_the_caption_and_the_recording_type() {
+    // Recorded from the four sendFiles implementations in v0.16.6. The same
+    // bytes can be an ordinary file or a recording. A changed voice stays MP3.
+    use LinkedService::*;
+    let (other, opus, mp4) = ("application/octet-stream", "audio/ogg; codecs=opus", "audio/mp4");
+    for (name, voice, types) in [
+        ("a.ogg", false, [other, "audio/ogg", other, "audio/ogg"]),
+        ("a.ogg", true, [mp4, opus, mp4, "audio/ogg"]),
+        ("clip.bin", false, [other; 4]),
+        ("clip.bin", true, [mp4, opus, mp4, other]),
+        ("a.m4a", false, [mp4; 4]),
+        ("a.m4a", true, [mp4, opus, mp4, mp4]),
+        ("clip.mp3", false, ["audio/mpeg"; 4]),
+        ("clip.mp3", true, ["audio/mpeg"; 4]),
+    ] {
+        for (service, mime) in [Matrix, WhatsApp, Signal, Twitter].into_iter().zip(types) {
+            let mut it = account(service);
+            let file = LinkedFile { path: name.into(), kept: name.into(), name: name.into(), voice };
+            let ticket = it.send_file("7", file, &words("  Jo!  "), false).unwrap();
+            let args = &asked(&mut it, "send_media")[0].1;
+            assert_eq!(args.get_str("text"), Some("  Jo!  "));
+            assert_eq!(args.get_str("mime"), Some(mime));
+            assert!(args.get("voice").is_none());
+            it.answered(NOW, ticket, Ok(&json!({"id": "8"})));
+            assert_eq!(it.messages("7")[0].media[0].mime, mime);
+        }
+    }
+}
+
+#[test]
 fn a_file_shows_once_it_has_gone() {
     let mut it = account(LinkedService::Twitter);
     let file = |name: &str| LinkedFile { path: format!("/tmp/{name}"), kept: format!("/kept/{name}"), name: name.into(), voice: false };

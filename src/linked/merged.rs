@@ -25,6 +25,14 @@ wire! {
         pub present: bool,
     }
 
+    pub struct MergedCandidate<'a> {
+        pub address: &'a str,
+        pub micros: i64,
+    }
+    pub struct MergedChoice {
+        pub target: Option<String>,
+        pub change: bool,
+    }
     pub struct MergedWriter {
         pub files: bool,
         pub reply: bool,
@@ -96,6 +104,12 @@ wire! {
 
 calls! {
     now {
+        /// A newer message overrides the last choice. Selecting the effective
+        /// destination again must not advance the stored choice's timestamp.
+        pub fn merged_choice(members: Vec<MergedCandidate>, chosen: Option<&str>, at: i64, selecting: Option<&str>) -> MergedChoice {
+            let target = crate::list::people::target_micros(chosen.map(|it| (it, at)), members.iter().map(|it| (it.address, it.micros)));
+            MergedChoice { target: target.map(Into::into), change: selecting.is_some() && selecting != target }
+        }
         /// These are capabilities of the selected writer, independent of the message being edited.
         pub fn merged_writer(address: Option<&str>, service: Option<MergedWriter>) -> MergedWriter {
             let none = MergedWriter { files: false, reply: false, react: false };
@@ -263,6 +277,24 @@ calls! {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn the_newest_message_can_outdo_a_choice_in_the_same_millisecond() {
+        // v0.16.6 MergedChats.target. Choices: none, a, b, gone, each at 1001 and 1002.
+        for (a, b, expected) in [(1001, 1002, "bbbabbbb"), (1001, 1001, "aaaabbaa"), (1002, 1001, "aaaaabaa")] {
+            let mut answers = String::new();
+            for choice in [None, Some("a"), Some("b"), Some("gone")] {
+                for at in [1001, 1002] {
+                    let rows = vec![MergedCandidate { address: "a", micros: a }, MergedCandidate { address: "b", micros: b }];
+                    let answer = merged_choice(rows, choice, at, Some("a"));
+                    assert_eq!(answer.change, answer.target.as_deref() != Some("a"));
+                    answers.push_str(&answer.target.unwrap());
+                }
+            }
+            assert_eq!(answers, expected);
+        }
+        assert_eq!(merged_choice(vec![], Some("a"), 1, None), MergedChoice { target: None, change: false });
+    }
+
     #[test]
     fn source_and_order_do_not_depend_on_the_current_writer() {
         let line = |id: &str, at| MergedLine { at, id: id.into(), local: Some("a".into()), reply: Some("r".into()), via: None };

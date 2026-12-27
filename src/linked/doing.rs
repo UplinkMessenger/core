@@ -99,10 +99,11 @@ impl Account {
         if !is_away {
             self.may_write(chat, words.target.as_deref())?;
         }
-        let is_plain = words.mentions.is_empty() && !words.broadcast && !words.notify;
-        let may_broadcast = super::workspace_rules::linked_can_broadcast(self.service.has_threads(), words.target.as_deref(), self.channel_of(chat).is_some());
+        let supported = super::workspace_rules::linked_composition(self.knows_mentions, !words.mentions.is_empty(), words.notify, words.broadcast);
+        let may_broadcast =
+            super::workspace_rules::linked_can_broadcast(self.service.has_threads(), words.target.as_deref(), self.channel_of(chat).is_some());
         let may_thread = words.thread.is_none() || self.service == LinkedService::Matrix;
-        if (!is_plain && !self.knows_mentions) || (words.broadcast && !may_broadcast) || !may_thread {
+        if !supported || (words.broadcast && !may_broadcast) || !may_thread {
             return Err(LinkedRefusal::Unknown);
         }
         let quote = words.target.as_deref().filter(|_| !is_away).map(|target| self.quote(chat, target)).transpose()?;
@@ -150,21 +151,24 @@ impl Account {
     pub fn send_file(&mut self, chat: &str, file: LinkedFile, words: &LinkedWords, is_sticker: bool) -> Went<i64> {
         self.opened(chat);
         self.may_write(chat, None)?;
-        let is_new = !words.mentions.is_empty() || words.notify;
+        let supported = super::workspace_rules::linked_composition(self.knows_mentions, !words.mentions.is_empty(), words.notify, false);
         let is_answer = words.target.is_some() || words.thread.is_some();
-        if (is_new && !self.knows_mentions) || (is_answer && !self.service.has_workspaces()) {
+        if !supported || (is_answer && !self.service.has_workspaces()) {
             return Err(LinkedRefusal::Unknown);
         }
         let quote = words.target.as_deref().map(|target| self.quote(chat, target)).transpose()?;
         let options = self.options(words);
-        let text = units::trim(&words.text);
+        // A helper's mention spans refer to the original caption. Only Telegram trims
+        // nonempty captions. Keep treating a blank sticker label as absent.
+        let trimmed = units::trim(&words.text);
+        let text = if self.service == LinkedService::Telegram || (is_sticker && trimmed.is_empty()) { trimmed } else { &words.text };
         let mut args = options.clone();
-        for (key, one) in [("to", chat), ("path", &file.path), ("mime", mime_of(&file.path)), ("name", &file.name), ("text", text)] {
+        for (key, one) in [("to", chat), ("path", &file.path), ("mime", mime_of(self.service, &file)), ("name", &file.name), ("text", text)] {
             args.set(key, one);
         }
         put(&mut args, "quote", quote.clone());
-        // The helpers that sign in with cookies send either as any other file.
-        let tells = self.service.cookies().0.is_empty();
+        // Only TDLib needs separate flags. Other helpers use the media type.
+        let tells = self.service == LinkedService::Telegram;
         put(&mut args, "voice", Some(true).filter(|_| tells && file.voice));
         put(&mut args, "sticker", Some(true).filter(|_| tells && is_sticker));
         let sending = Sending { file, text: text.into(), options, quote, is_sticker };
@@ -520,7 +524,7 @@ impl Account {
             self.files.insert(super::message::file_number(&pointer), file.kept.clone());
         }
         if is_new {
-            let mut media = json!({"mime": mime_of(&file.path), "name": file.name.as_str()}).into_map();
+            let mut media = json!({"mime": mime_of(self.service, &file), "name": file.name.as_str()}).into_map();
             put(&mut media, "sticker", Some(true).filter(|_| is_sticker));
             // The service may say what it made of it.
             for (key, one) in answer.get("media").map(Json::members).unwrap_or_default() {

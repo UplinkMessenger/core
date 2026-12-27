@@ -6,6 +6,7 @@
 pub mod amount;
 pub mod book;
 pub mod cards;
+pub mod catalog;
 pub mod chain;
 pub mod connect;
 pub mod gifts;

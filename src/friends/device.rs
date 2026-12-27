@@ -62,6 +62,15 @@ mod tests {
     use super::*;
     use crate::friends::{friend_card_limit, friends_drop_write, friends_warn_move};
 
+    /// OwnDevices.vouch in v0.16.6 read nothing for a partial request.
+    #[test]
+    fn only_a_complete_device_request_reads_the_account() {
+        use crate::friends::own_device_query;
+        assert!(!own_device_query("", "hub"));
+        assert!(!own_device_query("b", ""));
+        assert!(own_device_query("b", "hub"));
+    }
+
     #[test]
     fn file_lookups_use_the_visible_username_and_shared_relay() {
         let lookup =

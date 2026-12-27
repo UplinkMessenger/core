@@ -14,7 +14,7 @@ use std::fmt::Write;
 /// The longest answer that is taken.
 const MOST: usize = 32 << 20;
 /// The most words there may be in one.
-const WORDS: i64 = 16_000;
+pub(super) const WORDS: i64 = 16_000;
 /// The most that is told of why a service refused.
 const REASON: usize = 300;
 

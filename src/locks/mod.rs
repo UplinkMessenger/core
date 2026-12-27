@@ -10,6 +10,7 @@ mod lock;
 pub mod outside;
 mod record;
 pub mod screens;
+pub mod views;
 #[cfg(test)]
 pub mod tests;
 mod vault;

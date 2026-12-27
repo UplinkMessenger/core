@@ -1,4 +1,5 @@
 //! How the app runs a relay on this device. The host opens files, doors, sockets and platform services.
+pub(crate) mod adapter;
 pub(crate) mod control;
 pub(crate) mod device;
 pub(crate) mod kept;
@@ -11,6 +12,8 @@ use crate::text::units;
 use crate::{calls, json, names, wire};
 
 const GB: i64 = 1_000_000_000;
+const HISTORY_MOST: i64 = 100 * GB;
+const HELD_MOST: i64 = 50 * GB;
 
 wire! {
     pub struct HostWeight {
@@ -137,8 +140,8 @@ fn divide(disk: i64, weights: &[i64]) -> Vec<i64> {
 
 fn budget(disk: i64, weights: &[i64]) -> HostingBudget {
     let disk = disk.max(0);
-    let history = (disk / 5).min(100 * GB);
-    let held = (disk / 10).min(50 * GB);
+    let history = (disk / 5).min(HISTORY_MOST);
+    let held = (disk / 10).min(HELD_MOST);
     HostingBudget { history, held, files: disk - history - held, shares: divide(disk, weights) }
 }
 

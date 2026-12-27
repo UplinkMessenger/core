@@ -572,6 +572,8 @@ questions! {
     pub fn wallet_agree(number: u32, asked: PaymentAsked);
     /// What came of what was asked for under this number: what there is to say of it, or why it didn't happen.
     pub fn money_did(number: u32, no: Option<MoneyNo>, said: &str);
+    /// The reply and its original account, even if the wallet selection has since changed.
+    pub fn wallet_message_result(number: u32, chain: i64, address: &str, signature: &str);
     /// Dials WalletConnect's relay, as the line with this number. `wallet_opened` or `wallet_closed` says how it went.
     pub fn wallet_dial(line: u32, url: &str);
     pub fn wallet_say(line: u32, words: &str);
@@ -866,6 +868,16 @@ impl Core {
     /// Does `then` once what is being done now is done, still in this turn.
     pub fn soon(&mut self, then: impl FnOnce(&mut Core) + Send + 'static) {
         self.soon.push_back(Box::new(then));
+    }
+
+    /// The host can still report a late reply, but the work must go on once the shorter deadline passes.
+    pub(crate) fn ask_within(&mut self, ms: u32, ask: impl FnOnce(&mut Core)) {
+        let first = self.questions.saturating_add(1);
+        ask(self);
+        let until = self.now.saturating_add(i64::from(ms));
+        for (_, reply) in self.waiting.range_mut(first..) {
+            reply.until = reply.until.min(until);
+        }
     }
 
     fn ask(&mut self, question: &str, given: Vec<u8>, then: Option<Then>) {

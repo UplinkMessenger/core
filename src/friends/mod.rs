@@ -96,15 +96,20 @@ calls! {
         pub fn own_device_present(signed_in: bool, holds_key: bool) -> bool {
             signed_in || holds_key
         }
+        /// A request missing either the device or its relay identity
+        /// needs no account, roster or pairing reads.
+        pub fn own_device_query(device: &str, hub: &str) -> bool {
+            !device.is_empty() && !hub.is_empty()
+        }
         /// A device and its relay name must both be known before asking the roster.
         pub fn own_device_account(device: &str, hub: &str, signed_in: Option<&str>, paired: Option<&str>) -> Option<String> {
-            if device.is_empty() || hub.is_empty() { return None; }
+            if !own_device_query(device, hub) { return None; }
             signed_in.or(paired).filter(|it| !it.is_empty()).map(str::to_owned)
         }
         /// A roster name takes precedence. On failure a previously paired hub name
         /// is the only other proof, and it has no display name on the roster.
         pub fn own_device_vouched(device: &str, hub: &str, listed: Option<&str>, linked: Vec<&str>) -> Option<String> {
-            if device.is_empty() || hub.is_empty() { return None; }
+            if !own_device_query(device, hub) { return None; }
             listed.map(str::to_owned).or_else(|| linked.contains(&hub).then(String::new))
         }
         pub fn friends_kept_names() -> Vec<String> {

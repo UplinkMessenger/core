@@ -288,9 +288,9 @@ fn remembered(raw: &str, nonce: &str, now: i64) -> Option<String> {
     if seen.get(nonce).is_some() {
         return None;
     }
-    seen.0.retain(|(_, at)| at.int().is_some_and(|t| t.abs_diff(now) <= 600_000));
-    if seen.0.len() >= 4096 {
-        seen.0.drain(..seen.0.len() - 4095);
+    seen.0.retain(|(_, at)| at.int().is_some_and(|t| t.abs_diff(now) <= 2 * super::manage::WINDOW));
+    if seen.0.len() >= super::manage::NONCES {
+        seen.0.drain(..seen.0.len() - (super::manage::NONCES - 1));
     }
     seen.set(nonce, now);
     Some(Json::from(seen).to_string())

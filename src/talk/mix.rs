@@ -173,7 +173,8 @@ wire! {
     pub struct RecordingTap { pub name: bool, pub add: bool, pub remove: bool }
     pub struct RecordingClock { pub sample: i64, pub tick: u32, pub adjust: Vec<u32>, pub stop: bool }
     pub struct RecordingSeek { pub sample: i64, pub micros: i64 }
-    pub struct RecordingCache { pub build: bool, pub keep: bool }
+    pub struct RecordingCache { pub build: bool, pub keep: bool, pub temporary: String, pub discard: Vec<String> }
+    pub struct RecordingStorage { pub header: u32, pub rate: i64, pub endings: Vec<String> }
     pub struct RecordingInput { pub id: String, pub samples: i64 }
     pub struct RecordingTracks { pub keys: Vec<String>, pub seconds: i64 }
     pub struct RecordingTiming { pub meter: i64, pub follow: i64 }
@@ -217,6 +218,9 @@ impl Mix {
 }
 
 const RATE: i64 = 48_000;
+const HEADER: u32 = 44;
+// The raw file marks an interrupted copy. It must go last, after any partial output.
+const REMNANTS: [&str; 4] = [".pcm", ".part.wav", ".part.wav.pcm", ".raw"];
 const RETRY: i64 = 1000;
 
 fn sample_at(micros: i64) -> i64 {
@@ -326,11 +330,30 @@ calls! {
             }
             RecordingClock { sample, tick, adjust, stop: sample >= length.saturating_sub(RATE / 50) && !playing }
         }
+        pub fn recording_storage() -> RecordingStorage {
+            let endings = [".wav"].into_iter().chain(REMNANTS).map(String::from).collect();
+            RecordingStorage { header: HEADER, rate: RATE, endings }
+        }
+        pub fn recording_abandoned(paths: Vec<&str>, active: Vec<&str>) -> Vec<u32> {
+            paths.iter().enumerate().filter_map(|(i, path)| {
+                let name = path.rsplit(['/', '\\']).next()?;
+                (name.starts_with("save-") && !active.contains(&name)).then_some(i as u32)
+            }).collect()
+        }
+        pub fn recording_data_size(header: &[u8]) -> Option<u32> {
+            Some(u32::from_le_bytes(header.get(40..44)?.try_into().ok()?))
+        }
+        pub fn recording_samples(lengths: Vec<i64>) -> i64 {
+            lengths.into_iter().map(|len| len.saturating_sub(i64::from(HEADER)) / 2).fold(0, i64::max)
+        }
         /// A .raw left behind means the previous copy never completed.
         pub fn recording_cache(cut: bool, fresh: bool, length: i64, data: i64, pcm: i64) -> RecordingCache {
-            let size = length.saturating_sub(44);
+            let size = length.saturating_sub(i64::from(HEADER));
             let keep = !cut && fresh && size > 0 && data == (size & 0xffff_ffff);
-            RecordingCache { build: !cut && pcm > 0 && !(keep && size == pcm), keep }
+            RecordingCache {
+                build: !cut && pcm > 0 && !(keep && size == pcm), keep,
+                temporary: ".part.wav".into(), discard: REMNANTS.into_iter().map(String::from).collect(),
+            }
         }
         /// Effective gain automation, including every voice affected by a solo.
         pub fn recording_change(state: RecordingControls, key: &str, control: &str, value: f64, sample: i64, among: Vec<&str>) -> RecordingControls {
@@ -357,6 +380,36 @@ calls! {
 }
 
 // Hand-recorded at 48 kHz from _Taking.checkConsent, _follow and RecordingPlayback.
+#[cfg(test)]
+#[test]
+fn recording_recovery_order() {
+    use serde_json::{Value, json};
+    let tape: Value = serde_json::from_str(include_str!("../../vectors/recording_cleanup_0166.json")).unwrap();
+    let paths = vec!["a/save-prev", r"a\save-new", "a/else", "a/other-save-q", r"C:\save-x"];
+    assert_eq!(tape["saves"], json!(recording_abandoned(paths, vec!["save-new"])));
+    for row in tape["rows"].as_array().unwrap() {
+        let pcm = row[3].as_i64().unwrap();
+        let mut plan = recording_cache(row[0].as_bool().unwrap(), true, row[1].as_i64().unwrap(), row[2].as_i64().unwrap(), pcm);
+        let mut events = Vec::<String>::new();
+        if plan.build {
+            events.extend(["build".into(), plan.temporary]);
+            if !row[4].as_bool().unwrap() {
+                assert_eq!(row[5], json!(events));
+                continue;
+            }
+            plan = recording_cache(false, true, pcm + 44, pcm, pcm);
+        }
+        if !plan.keep { events.push(".wav".into()); }
+        events.extend(plan.discard);
+        assert_eq!(row[5], json!(events));
+    }
+    assert_eq!(recording_data_size(&[0; 43]), None);
+    let mut bytes = [0u8; 44];
+    bytes[41] = 1;
+    assert_eq!(recording_data_size(&bytes), Some(256));
+    assert_eq!(recording_samples(vec![40, 50, 45]), 3);
+}
+
 #[cfg(test)]
 #[test]
 fn recording_device_decisions() {

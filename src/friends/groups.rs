@@ -35,6 +35,10 @@ wire! {
         pub admin: bool,
         pub me: bool,
     }
+    pub struct PhoneGroupRoll {
+        pub mine: Option<u32>,
+        pub others: Vec<u32>,
+    }
     pub struct PhoneGroup {
         pub id: String,
         pub name: String,
@@ -83,6 +87,13 @@ calls! {
         }
         pub fn phone_group_stand_in(shown: &str) -> bool {
             shown.ends_with("@member.ghost-sms.com")
+        }
+        /// As the phone lists them. The first local row represents this account,
+        /// and no row belonging to this account is another participant.
+        pub fn phone_group_roll(local: Vec<bool>) -> PhoneGroupRoll {
+            let mine = local.iter().position(|me| *me).map(|i| i as u32);
+            let others = (0u32..).zip(local).filter_map(|(i, me)| (!me).then_some(i)).collect();
+            PhoneGroupRoll { mine, others }
         }
         pub fn phone_group_admin(gone: bool, mine: Option<bool>) -> bool {
             !gone && mine == Some(true)

@@ -10,8 +10,12 @@ const LETTERS: &str = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 const CODE_LENGTH: usize = 12;
 const ROUTE: &str = "relay-manage";
 const REQUEST: &str = "manage";
-const WINDOW: u64 = 300_000;
-const OPS: [&str; 7] = ["pair", "get-limits", "set-limits", "stats", "pause", "resume", "set-grants"];
+pub(super) const WINDOW: u64 = 300_000;
+pub(super) const NONCES: usize = 4096;
+pub(super) const PAIR_LIFETIME: i64 = 1_800_000;
+pub(super) const TRIES: i64 = 5;
+pub(super) const DEVICES: usize = 8;
+pub(super) const OPS: [&str; 7] = ["pair", "get-limits", "set-limits", "stats", "pause", "resume", "set-grants"];
 
 names! {
     pub enum HostLeaseEvent { Acquire, Release, Failed, Idle }
@@ -124,12 +128,12 @@ fn attempt(record: &str, code: Option<&str>, now: i64) -> Option<HostingAttempt>
     let hash = item.get_str("hash")?;
     let used = item.get("tries")?.whole()?;
     let until = item.get("until")?.whole()?;
-    if now > until || used >= 5 {
+    if now > until || used >= TRIES {
         return Some(HostingAttempt { accepted: false, keep: None });
     }
     let Some(code) = code else { return Some(HostingAttempt { accepted: false, keep: Some(record.to_owned()) }) };
     let accepted = digest(salt, code) == hash;
-    let keep = if accepted || used >= 4 {
+    let keep = if accepted || used >= TRIES - 1 {
         None
     } else {
         let mut m = item.into_map();
@@ -153,7 +157,7 @@ fn devices(raw: &str) -> Option<Vec<HostingDevice>> {
     if !item.get("v")?.is_one() {
         return None;
     }
-    Some(item.get("managers")?.list()?.iter().take(8).filter_map(device).collect())
+    Some(item.get("managers")?.list()?.iter().take(DEVICES).filter_map(device).collect())
 }
 
 fn book(entries: Vec<HostingDevice>) -> String {
@@ -327,7 +331,7 @@ calls! {
             link
         }
         pub fn hosting_pair_record(salt:&str,code:&str,now:i64)->String {
-            json!({"v":1,"salt":salt,"hash":digest(salt,code),"until":now.saturating_add(1_800_000),"tries":0}).to_string()
+            json!({"v":1,"salt":salt,"hash":digest(salt,code),"until":now.saturating_add(PAIR_LIFETIME),"tries":0}).to_string()
         }
         pub fn hosting_attempt(record:&str,code:Option<&str>,now:i64)->Option<HostingAttempt>{ attempt(record,code,now) }
         pub fn hosting_devices(record:&str)->Vec<HostingDevice>{devices(record).unwrap_or_default()}
@@ -335,7 +339,7 @@ calls! {
             let mut entries=devices(record).unwrap_or_default();
             if name_of(&unhex(&dev.key)?)?!=dev.id {return None}
             entries.retain(|d|d.id!=dev.id);
-            if entries.len()>=8 {return None}
+            if entries.len()>=DEVICES {return None}
             entries.push(dev);
             Some(book(entries))
         }

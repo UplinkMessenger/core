@@ -34,8 +34,14 @@ wire! {
     }
 }
 
+const LAYOUT_PREFIX: &str = "workspace_layout:";
+
 calls! {
     now {
+        pub fn channel_layout_key(workspace: &str) -> String { format!("{LAYOUT_PREFIX}{workspace}") }
+        pub fn channel_layout_workspace(key: &str) -> Option<String> { key.strip_prefix(LAYOUT_PREFIX).map(str::to_owned) }
+        /// As written in the user's synced layout since 0.16.6.
+        pub fn channel_group_id(micros: i64) -> String { format!("own:{}", crate::rail::base36(micros)) }
         /// Channels in their groups, by what is kept of what the person changed.
         pub fn channel_groups(kept: &str, channels: Vec<PlacedChannel>) -> Vec<ChannelGroup> {
             Layout::read(kept).arrange(&channels)

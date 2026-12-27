@@ -20,8 +20,6 @@ pub trait Phone: Network {
     const WHO: &'static str;
     /// The key a file can be brought down by.
     const FILE_KEY: &'static str;
-    /// What a recording made in the app is.
-    const VOICE: &'static str;
 
     fn book(&mut self) -> &mut Book;
     /// What someone can be looked up by there, from how it was typed.
@@ -262,7 +260,7 @@ impl<N: Phone> Helper<N> {
 
     pub(super) fn send_file(&mut self, ticket: i64, args: Map, read: fn(&mut Self, &str, Json) -> Json) {
         let chat = word(args.get("to"));
-        self.ask("send_media", file(args, N::VOICE).into(), move |it, answer| {
+        self.ask("send_media", args.into(), move |it, answer| {
             let answer = answer.map(|said| read(it, &chat, said));
             it.answer(ticket, answer);
             it.mark_group(&chat);

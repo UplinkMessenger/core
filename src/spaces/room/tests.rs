@@ -584,7 +584,7 @@ fn emoji_and_votes_count_once_for_each_person() {
     world.settle();
     for (p, choice) in [(0, 0), (1, 0), (2, 1), (other_device, 1)] {
         world.now += 1;
-        assert!(world.turn(p, |core, room| room_vote(core, room, &poll, &[choice])));
+        assert!(world.turn(p, |core, room| room_vote(core, room, &poll, vec![choice])));
         world.settle();
     }
     for p in 0..4 {
@@ -606,7 +606,7 @@ fn nobody_speaks_for_somebody_else() {
     let id = world.say(0, "hello");
     let poll = world.says(0, "?", r#","w":"?","pl":{"o":["a","b"]}"#).unwrap();
     world.settle();
-    world.turn(1, |core, room| (room_react(core, room, &id, "🔥"), room_vote(core, room, &poll, &[0])));
+    world.turn(1, |core, room| (room_react(core, room, &id, "🔥"), room_vote(core, room, &poll, vec![0])));
     world.settle();
     let (at, victim) = (world.now + 5, &*ids[1]);
     // A seal of theirs, on something else that they said.
@@ -751,7 +751,7 @@ fn whoever_was_away_is_told_by_one_of_those_who_were_there() {
     world.turn(0, |core, room| (room_delete(core, room, &ids[7]), room_delete(core, room, &had)));
     let poll = world.says(2, "?", r#","w":"?","pl":{"o":["a","b"]}"#).unwrap();
     world.settle();
-    world.turn(2, |core, room| room_vote(core, room, &poll, &[1]));
+    world.turn(2, |core, room| room_vote(core, room, &poll, vec![1]));
     world.does(0, |core, room, task| room_set_about(core, room, task, "what it is for"));
     // The relay lost all of it.
     world.kept.clear();
@@ -1261,7 +1261,7 @@ fn who_the_circle_lets_write_is_heard_and_nobody_else() {
     let id = world.say(0, "news");
     let poll = world.says(0, "?", r#","w":"?","pl":{"o":["a","b"]}"#).unwrap();
     world.settle();
-    assert!(!world.turn(1, |core, room| room_vote(core, room, &poll, &[0])));
+    assert!(!world.turn(1, |core, room| room_vote(core, room, &poll, vec![0])));
     world.forge(1, &json!({"t": "vote", "p": &*poll, "c": vec![0_i64], "at": world.now}).to_string(), RoomKey::Space);
     assert!(!world.people[2].screen.said.contains_key(&poll));
     assert!(world.turn(0, |core, room| room_delete(core, room, &poll)));
@@ -1689,8 +1689,8 @@ impl World {
             15 | 16 => drop(self.turn(p, |core, room| room_delete(core, room, &id))),
             17..=19 => drop(self.turn(p, |core, room| room_react(core, room, &id, ["👍", "🔥"][p % 2]))),
             20 | 21 => {
-                let choices = [dice.below(3) as u8, dice.below(3) as u8];
-                self.turn(p, |core, room| room_vote(core, room, &id, &choices));
+                let choices = vec![dice.below(3) as i64, dice.below(3) as i64];
+                self.turn(p, |core, room| room_vote(core, room, &id, choices));
             }
             22 => self.turn(p % 4, |core, room| room_approve(core, room, 1, &id)),
             23 => self.turn(p % 3, |core, room| room_mute(core, room, 1, &who, p % 2 == 0)),
@@ -1885,7 +1885,7 @@ fn a_person_with_another_id_or_a_second_device_votes_once() {
     world.settle();
     for (p, choice) in [(1, 0), (moved, 1)] {
         world.now += 5;
-        world.turn(p, |core, room| room_vote(core, room, &poll, &[choice]));
+        world.turn(p, |core, room| room_vote(core, room, &poll, vec![choice]));
         world.settle();
     }
     let voters = |world: &World| {
@@ -1920,7 +1920,7 @@ fn a_gathering_takes_no_votes_once_it_is_over() {
     let poll = world.says(0, "Who is in?", &format!(r#","w":"Who is in?","pl":{{"o":["I'm in","I can't"],"g":[2,{ends}]}}"#)).unwrap();
     world.settle();
     let asked = world.people[1].screen.messages[&poll].poll.clone().unwrap();
-    let count = |world: &mut World, p: usize| world.turn(p, |core, room| room_vote(core, room, &poll, &[0]));
+    let count = |world: &mut World, p: usize| world.turn(p, |core, room| room_vote(core, room, &poll, vec![0]));
     assert!(count(&mut world, 1));
     world.wait(11 * MINUTE);
     assert_eq!(count(&mut world, 0), asked.until.is_none());

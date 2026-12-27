@@ -100,7 +100,7 @@ impl Network for Matrix {
                 it.pass(ticket, "send", line.into());
             }),
             "send_media" => it.once_in(ticket, &room, move |it, room| {
-                let mut line = with(file(args, "audio/mp4").into(), "room", room).into_map();
+                let mut line = with(args.into(), "room", room).into_map();
                 ["to", "thread"].iter().for_each(|key| _ = line.remove(key));
                 it.ask("send_media", line.into(), move |it, answer| {
                     let sent = |said: Json| {

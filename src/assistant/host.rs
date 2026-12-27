@@ -14,8 +14,10 @@ names! {
     pub enum AssistantMedium { Plain, Picture, Pdf }
 }
 wire! {
-    /// Host limits in milliseconds. The task driver and the network adapter use the same values.
+    /// Durations are in milliseconds. The task driver and the network adapter use the same defaults.
     pub struct AssistantLimits {
+        pub ready_for: i64, pub quiet: i64, pub caption: u32, pub rounds: u32, pub tokens: i64,
+        pub direct: Vec<String>, pub concurrency: Vec<u32>,
         pub claim: i64, pub beat: i64, pub doing: i64, pub ready: i64,
         pub connect: i64, pub receive: i64, pub transfer: i64, pub finish: i64,
         pub shell: i64, pub interrupt: i64, pub interval: i64, pub slack: i64, pub notes: i64,
@@ -72,6 +74,9 @@ calls! {
             use super::desk::{CLAIM, BEAT, DOING, READY};
             AssistantLimits {
                 claim: CLAIM, beat: BEAT, doing: DOING, ready: READY,
+                ready_for: super::dm::READY, quiet: super::dm::QUIET, caption: super::dm::TEXT_WITH_FILES as u32,
+                rounds: super::run::ROUNDS, tokens: super::talk::WORDS,
+                direct: vec!["p2p".into(), "lan".into()], concurrency: vec![1, 2, 3, 5, 8],
                 connect: 20_000, receive: 600_000, transfer: 300_000, finish: 30_000,
                 shell: 1_200_000, interrupt: 3_000, interval: 5_000, slack: 90_000, notes: 60_000,
             }
@@ -332,6 +337,18 @@ mod tests {
             let poll = assistant_poll(trailer, ended, left);
             assert_eq!((poll.code, poll.wait_us, poll.restart), (code, wait, restart));
         }
+    }
+
+    #[test]
+    fn released_device_defaults() {
+        let answers: serde_json::Value = serde_json::from_str(include_str!("../../vectors/assistant_limits_0166.json")).unwrap();
+        let limits = assistant_limits();
+        let local = crate::assistant::device::assistant_local_limits();
+        assert_eq!(answers["durations"], serde_json::json!([limits.ready_for, limits.ready, limits.quiet, local.metadata]));
+        assert_eq!(answers["links"], serde_json::json!(limits.direct));
+        assert_eq!(answers["files"], limits.caption);
+        assert_eq!(answers["mosts"], serde_json::json!(limits.concurrency));
+        assert_eq!((limits.tokens, limits.notes, limits.rounds), (16_000, 60_000, 250));
     }
 
     #[test]

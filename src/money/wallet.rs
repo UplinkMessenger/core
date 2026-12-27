@@ -3,11 +3,12 @@
 use super::amount::{Amount, coins, coins_about, parse_coins};
 use super::book::Book;
 use super::cards::{Address, Card, Money, Payment, Request, is_like_card, is_request_id, preview, tidy_note};
+use super::catalog::WalletCardState;
 use super::chain::{Asset, BUILT_IN, CONNECTED, Chain, MONAD, TESTNET, read_hash, read_payee};
 use super::connect::{self, Setup};
 use super::names;
 use super::outside::ask;
-use super::payments::{Do, Order, PaymentStands, Payments, Quote, State, claim_of, read_amount, read_target};
+use super::payments::{Do, Order, Payments, Quote, State, claim_of, read_amount, read_target};
 use super::stardust::signed::BRIDGE;
 use super::told::{Ask, Why};
 use super::{no, run};
@@ -81,6 +82,9 @@ wire! {
         pub name: String,
         /// The site that shows what is on it.
         pub explorer: String,
+        pub explorer_name: String,
+        pub native_coin: String,
+        pub symbol: String,
     }
     pub struct CoinSeen {
         pub id: String,
@@ -185,7 +189,7 @@ wire! {
     }
     pub struct CardStands {
         pub claim: String,
-        pub stands: PaymentStands,
+        pub stands: WalletCardState,
     }
     pub struct FriendAddress {
         pub id: String,
@@ -310,7 +314,11 @@ calls! {
             link
         }
         pub fn money_chains() -> Vec<ChainSeen> {
-            let seen = |it: &Chain| ChainSeen { id: it.id, name: it.name.into(), explorer: it.explorer.into() };
+            let seen = |it: &Chain| {
+                let native = Asset::on(it.id, None).expect("a chain has a native coin");
+                ChainSeen { id: it.id, name: it.name.into(), explorer: it.explorer.into(), explorer_name: "Monadscan".into(),
+                    native_coin: native.id(), symbol: native.symbol.into() }
+            };
             [&MONAD, &TESTNET].map(seen).into()
         }
         pub fn money_coins() -> Vec<CoinSeen> {
@@ -450,7 +458,7 @@ calls! {
                 with(core, |it, now| it.hear(step, at, Ok(Json::Bool(yes)), now));
             }
         }
-        /// Has a text signed by the wallet in use. `money_did` has the signature.
+        /// Has a text signed by the wallet in use. `wallet_message_result` has the reply, `money_did` any error.
         pub fn wallet_sign_text(core: &mut Core, number: u32, text: &str) {
             let now = core.now;
             match core.money.wallet.payments.as_mut().ok_or(Why::NoWallet).and_then(|it| it.sign_text(text, now)) {
@@ -528,7 +536,7 @@ calls! {
             let is_new = |id: &str| first || it.new_friends.iter().any(|one| one == id);
             let friends: Vec<_> = it.book.all().filter(|one| is_new(one.0)).map(friend).collect();
             let is_new = |claim: &str| first || it.new_cards.iter().any(|one| one == claim);
-            let cards = payments.cards().filter(|one| is_new(one.0)).map(|(claim, stands)| CardStands { claim: claim.into(), stands });
+            let cards = payments.cards().filter(|one| is_new(one.0)).map(|(claim, stands)| CardStands { claim: claim.into(), stands: stands.into() });
             let cards: Vec<_> = cards.collect();
             (first || !cards.is_empty() || !friends.is_empty()).then_some(WalletNews { cards, friends })
         }
@@ -755,7 +763,16 @@ fn act(core: &mut Core, what: Do) {
         }
         Do::Payment(id, State::Over(why)) => done(core, id, Err(no(why))),
         Do::Payment(_, State::Asked | State::Stands(_)) => {}
-        Do::Signed(id, signed) => done(core, id, signed.map(|it| it.signature).map_err(no)),
+        Do::Signed(id, signed) => match signed {
+            Ok(it) => {
+                if let Some((number, _)) = core.money.wallet.asked.remove(&id)
+                    && number != 0
+                {
+                    crate::running::wallet_message_result(core, number, it.chain, &it.address, &it.signature);
+                }
+            }
+            Err(why) => done(core, id, Err(no(why))),
+        },
         Do::Holds(number, held) => to_app(number)(core, held.map(Amount::digits).map_err(no)),
         Do::Card(claim, _) => core.money.wallet.new_cards.push(claim),
         Do::Line(what) => line(core, what),
@@ -806,6 +823,30 @@ fn line(core: &mut Core, what: connect::Do) {
 #[cfg(test)]
 mod device_tests {
     use super::*;
+
+    #[test]
+    fn original_wallet_in_delayed_response() {
+        use crate::money::payments::Signed;
+        use crate::running::{QUESTIONS, tests::Device};
+        use crate::wire::{In, Take};
+
+        // Replay an inert completion. No wallet or signing operation is involved.
+        let mut host = Device::new([]);
+        let reply = Signed { chain: MONAD.id, address: "original".into(), signature: "placeholder".into() };
+        host.turn(|core| {
+            core.money.wallet.asked.insert(42, (7, to_app(7)));
+            core.money.wallet.own = Some("new selection".into());
+            act(core, Do::Signed(42, Ok(reply.clone())));
+            act(core, Do::Signed(42, Ok(reply)));
+        });
+        let events: Vec<_> = host.asked.iter().filter(|it| QUESTIONS[it.question as usize].name == "wallet_message_result").collect();
+        assert_eq!(events.len(), 1);
+        let data = &mut In::new(&events[0].given);
+        assert_eq!(u32::take(data), Some(7));
+        assert_eq!(i64::take(data), Some(MONAD.id));
+        assert_eq!(String::take(data).as_deref(), Some("original"));
+        assert_eq!(String::take(data).as_deref(), Some("placeholder"));
+    }
 
     #[test]
     fn setup_and_failure_flags_match_the_old_wallet() {

@@ -16,11 +16,11 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 pub(super) const MOST: usize = 600;
 /// The longest a message may be, and one with files, whose card needs its room in the packet.
 const TEXT: usize = 24_000;
-const TEXT_WITH_FILES: usize = 8_000;
+pub(super) const TEXT_WITH_FILES: usize = 8_000;
 /// How long the computer at work on a task may say nothing before it is taken for gone.
 pub(super) const QUIET: i64 = 90_000;
 /// How long a computer that said it is ready for tasks counts as that, and how many computers are known.
-const READY: i64 = 75_000;
+pub(super) const READY: i64 = 75_000;
 const COMPUTERS: usize = 32;
 /// The most that is owed, the oldest going first; and the most messages told to a device that asks.
 const OWED: usize = 400;

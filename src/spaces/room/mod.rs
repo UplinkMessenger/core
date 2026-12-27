@@ -244,8 +244,7 @@ calls! {
         pub fn room_delete(core: &mut Core, room: u32, id: &str) -> bool {
             at(core, room, |at| at.delete(id)).unwrap_or_default()
         }
-        pub fn room_vote(core: &mut Core, room: u32, poll: &str, choices: &[u8]) -> bool {
-            let choices: Vec<_> = choices.iter().map(|it| i64::from(*it)).collect();
+        pub fn room_vote(core: &mut Core, room: u32, poll: &str, choices: Vec<i64>) -> bool {
             at(core, room, |at| at.vote(poll, &choices)).unwrap_or_default()
         }
         /// Puts an emoji on a message, or takes it off again.

@@ -35,6 +35,9 @@ names! {
 }
 
 wire! {
+    pub struct AgentStyles {
+        pub hues: Vec<String>, pub kinds: Vec<String>,
+    }
     pub struct AgentWriters {
         pub writers: crate::circles::SpaceWriters, pub humans: bool, pub agents: bool,
     }
@@ -146,6 +149,25 @@ fn paper(text: &str) -> Option<Paper> {
 
 calls! {
     now {
+        /// The agent editor's display order differs from that of the circle editor.
+        pub fn agent_styles() -> AgentStyles {
+            AgentStyles {
+                hues: ["purple", "amber", "blue", "cyan", "green", "coral", "indigo", "orange", "rose", "mint", "magenta", "slate"].map(String::from).into(),
+                kinds: ["claude", "codex", "custom"].map(String::from).into(),
+            }
+        }
+        pub fn agent_mode_wire(writers: crate::circles::SpaceWriters) -> String {
+            use crate::circles::SpaceWriters;
+            match writers { SpaceWriters::People => "h", SpaceWriters::Both => "m", SpaceWriters::Agents => "a" }.into()
+        }
+        pub fn agent_room_refresh(same_channel: bool, same_web: bool) -> bool {
+            !same_channel || !same_web
+        }
+        /// Stop each identity once in connection order, including any with rooms but no longer a hub.
+        pub fn agent_stop_order(hubs: Vec<String>, rooms: Vec<String>) -> Vec<String> {
+            let mut seen = std::collections::HashSet::new();
+            hubs.into_iter().chain(rooms).filter(|id| seen.insert(id.clone())).collect()
+        }
         pub fn agent_join_within() -> i64 {
             15_000
         }
@@ -408,10 +430,10 @@ calls! {
                 after: cursor.after.map(|at| (at, cursor.after_id.unwrap_or_default())),
                 ahead: cursor.ahead, thread: cursor.thread, but: cursor.exclude_self.then_some(cursor.agent),
             };
-            let shown: std::collections::BTreeSet<_> = reading
-                .of(messages.iter().map(|it| Line { id: &it.id, by: &it.by, at: it.at, thread: it.thread.as_deref() }))
-                .into_iter().collect();
-            messages.iter().enumerate().filter_map(|(i, m)| shown.contains(m.id.as_str()).then_some(i as u32)).collect()
+            reading.select(
+                messages.iter().map(|it| Line { id: &it.id, by: &it.by, at: it.at, thread: it.thread.as_deref() }),
+                |index, _| index as u32,
+            )
         }
     }
     turn {

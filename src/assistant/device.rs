@@ -82,6 +82,7 @@ wire! {
         pub skip: bool,
     }
     pub struct DeskHttpLimits {
+        pub metadata: i64,
         pub connect: i64,
         pub idle: i64,
         pub headers: i64,
@@ -210,7 +211,7 @@ calls! {
         }
 
         pub fn assistant_local_limits() -> DeskHttpLimits {
-            DeskHttpLimits { connect: 4000, idle: 30000, headers: 30000, receive: 300000 }
+            DeskHttpLimits { metadata: 60_000, connect: 4000, idle: 30000, headers: 30000, receive: 300000 }
         }
         pub fn assistant_model_pull(tag: &str) -> Option<String> {
             super::engine::local_known(tag).then(|| crate::json!({"model":tag,"stream":true}).to_string())

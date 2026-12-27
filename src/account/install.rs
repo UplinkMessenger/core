@@ -257,6 +257,10 @@ calls! {
         pub fn account_forget(address: &str) -> AccountForget {
             forget(address)
         }
+        /// Only customizable pieces have a per-account choice to move.
+        pub fn account_choice_pieces(ids: Vec<String>, counts: Vec<u32>) -> Vec<String> {
+            ids.into_iter().zip(counts).filter_map(|(id,n)| (n>0).then_some(id)).collect()
+        }
         pub fn account_profile_fresh(paired: bool, username: Option<&str>, friends: bool, circles: bool, links: bool) -> bool {
             !paired && username.is_none() && !friends && !circles && !links
         }
@@ -303,8 +307,8 @@ calls! {
             was.is_some_and(|was| {
                 was.look == look
                     && was.account == now.account
-                    && was.parts.len() == now.parts.len()
-                    && was.parts.iter().zip(&now.parts).all(|(a, b)| a.ready == b.ready && a.lines == b.lines)
+                    && was.after == now.after
+                    && was.parts == now.parts
             })
         }
         pub fn standings_load(kept: &str, undated: Vec<&str>, now: i64) -> LeftOnDevice {
@@ -774,6 +778,15 @@ mod tests {
         assert!(!account_can_put(before.clone(), snapshot("b", true, "{}"), 4));
         assert!(!account_can_put(before.clone(), snapshot("a", true, "{}"), 3));
         assert!(!account_can_put(before.clone(), snapshot("a", false, "{}"), 4));
+        let mut changed = snapshot("a", true, "{}");
+        changed.after = "another".into();
+        assert!(!account_can_put(before.clone(), changed, 4));
+        let mut changed = snapshot("a", true, "{}");
+        changed.parts[0].id = "other".into();
+        assert!(!account_can_put(before.clone(), changed, 4));
+        let mut changed = snapshot("a", true, "{}");
+        changed.parts[0].damaged = true;
+        assert!(!account_can_put(before.clone(), changed, 4));
         assert!(!account_can_put(before, snapshot("a", true, r#"{"a":true}"#), 4));
         assert!(!account_can_put(None, snapshot("a", true, "{}"), 4));
     }

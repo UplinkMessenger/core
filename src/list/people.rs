@@ -214,12 +214,22 @@ fn newest<'a>(chats: &[&'a Row]) -> Option<&'a Row> {
 /// The address of the chat a person's next message goes to: the one that was chosen, unless something newer has come in
 /// another since, or else the one with the newest message.
 pub fn target<'a>(chosen: Option<(&str, i64)>, chats: &[&'a Row]) -> Option<&'a str> {
-    let newest = newest(chats)?;
-    let chosen = chosen.and_then(|(address, at)| {
-        let it = chats.iter().find(|it| it.address == address)?;
-        (it.key == newest.key || newest.at.saturating_mul(1000) <= at).then_some(it)
-    });
-    Some(&chosen.unwrap_or(&newest).address)
+    let rows = chats.iter().map(|it| (it.address.as_str(), it.at.saturating_mul(1000)));
+    target_micros(chosen, rows)
+}
+
+/// The list has millisecond rows, but an open conversation can also have more precise
+/// local dates. Compare both with the original choice time in microseconds.
+pub(crate) fn target_micros<'a>(chosen: Option<(&str, i64)>, chats: impl Iterator<Item = (&'a str, i64)>) -> Option<&'a str> {
+    let mut picked = None;
+    let (newest, at) = chats
+        .inspect(|&(address, _)| {
+            if let Some((_, when)) = chosen.filter(|(it, _)| *it == address) {
+                picked = Some((address, when));
+            }
+        })
+        .reduce(|a, b| if b.1 > a.1 { b } else { a })?;
+    Some(picked.filter(|(_, when)| at <= *when).map_or(newest, |(address, _)| address))
 }
 
 /// How a message to a linked chat goes out.

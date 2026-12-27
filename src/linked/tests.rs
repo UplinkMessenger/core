@@ -116,6 +116,15 @@ fn chats_are_linked_as_before() {
 }
 
 #[test]
+fn a_workspace_keeps_its_layout_key_and_group_ids() {
+    let key = channel_layout_key("discord:100");
+    assert_eq!(key, "workspace_layout:discord:100");
+    assert_eq!(channel_layout_workspace(&key).as_deref(), Some("discord:100"));
+    assert_eq!(channel_layout_workspace("other"), None);
+    assert_eq!([0, 1, 35, 36, 1763200008123456].map(channel_group_id), ["own:0", "own:1", "own:z", "own:10", "own:hd02wgd0lc"]);
+}
+
+#[test]
 fn a_workspace_is_arranged_as_before() {
     for run in recorded().all("layouts") {
         let placed = |it: &Json| PlacedChannel {

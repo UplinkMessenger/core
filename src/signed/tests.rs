@@ -957,3 +957,13 @@ fn nothing_anyone_sends_breaks_a_rule() {
 fn body_is_part(body: &str) -> bool {
     body.contains(preview(body))
 }
+
+/// Plain display strings recorded from SafetyNumber.groups in v0.16.6.
+#[test]
+fn a_safety_number_is_read_in_whole_groups() {
+    assert_eq!(super::safety_kept_name(), "safety_verified");
+    assert!(super::safety_groups("").is_empty());
+    assert!(super::safety_groups("123").is_empty());
+    assert_eq!(super::safety_groups("123456"), ["12345"]);
+    assert_eq!(super::safety_groups("00000012340999"), ["00000", "01234"]);
+}

@@ -522,15 +522,6 @@ fn with(args: Json, key: &str, one: impl Into<Json>) -> Json {
     args.into()
 }
 
-/// A file as it is sent: a recording made in the app is `voice`, but for one that Voice changer made, whose name says so.
-fn file(mut args: Map, voice: &str) -> Map {
-    args.remove("sticker");
-    if flag(args.remove("voice").as_ref()) && args.get("mime").and_then(Json::str) != Some("audio/mpeg") {
-        args.set("mime", voice);
-    }
-    args
-}
-
 /// The most people a search gives.
 const MOST_FOUND: usize = 50;
 

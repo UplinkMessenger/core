@@ -164,8 +164,9 @@ fn give(core: &mut Core, part: Part, it: &Came) {
         Part::Host => {
             let Way { route, device, address, line } = it.way.clone();
             // Without the key that was offered with it, which was taken in.
+            let notice = super::adapter::notice(&envelope.kind);
             let envelope = Envelope { fs: None, ..envelope.clone() }.write();
-            net_came(core, NetCame { from, route, device, address, line, envelope });
+            net_came(core, NetCame { from, route, device, address, line, envelope, notice });
         }
     }
 }
