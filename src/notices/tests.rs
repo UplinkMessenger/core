@@ -1,0 +1,221 @@
+use super::inbox::*;
+use super::menu::*;
+use super::phone::*;
+use super::*;
+use crate::linked::LinkedChat;
+use crate::running::tests::Device;
+
+#[test]
+fn delayed_lines_are_current_and_bounded() {
+    let mut d = Device::new([]);
+    d.turn(|core| notices_begin(core, 9));
+    d.now = 10;
+    for i in 0..10 {
+        let row = d.turn(|core| chats::chat_in(core, "@friend", &format!("note {i}"), i + 1, true, None));
+        d.turn(|core| notice_soon(core, 9, row.thread, None, 300, 1200));
+        d.now += 100;
+    }
+    assert_eq!(d.wake, Some(1210));
+    d.now = 1210;
+    d.core.now = d.now;
+    deliver(&mut d.core);
+    let fresh = friend_notices(&d.core, false).unwrap();
+    assert_eq!(fresh.len(), 1);
+    assert_eq!(fresh[0].unread, 10);
+    assert_eq!(fresh[0].lines.len(), 8);
+    assert_eq!(fresh[0].lines[0].body, "note 2");
+    let thread = fresh[0].thread;
+    d.turn(|core| notice_soon(core, 9, thread, None, 300, 1200));
+    d.turn(|core| chats::chat_read(core, thread));
+    d.core.now += 300;
+    deliver(&mut d.core);
+    assert!(friend_notices(&d.core, false).is_none());
+    d.turn(|core| notice_soon(core, 9, thread, None, 300, 1200));
+    d.turn(|core| notices_begin(core, 10));
+    assert!(!d.core.is_later(TIMER));
+}
+
+#[test]
+fn previews_and_sound() {
+    assert!(!notice_preview(true, "open", false, false, 0));
+    assert!(!notice_preview(true, "400", true, true, 300));
+    assert!(notice_preview(true, "400", false, false, 399));
+    assert!(!notice_preview(true, "400", false, false, 400));
+    assert_eq!(desktop_lines(vec!["text", "two"], false), [""]);
+    assert_eq!(desktop_lines(vec!["**note**"], true), ["note"]);
+    assert_eq!(desktop_lines(vec!["one", " two   words", "3", "4", "5"], true), ["two words", "3", "4", "5"]);
+    assert_eq!(notice_chime(5, None, false, false, true), Chime::Message);
+    assert_eq!(notice_chime(5, None, true, true, true), Chime::Activity);
+    assert_eq!(notice_chime(100, Some(105), false, true, true), Chime::Silent);
+    assert_eq!(notice_chime(2005, Some(5), false, true, true), Chime::Callsign);
+    assert_eq!(inbox_tone("space:1"), NoticeTone::Activity);
+    assert_eq!(inbox_tone("account:devices"), NoticeTone::Problem);
+    assert_eq!(notice_words("I sent you 50 Stardust\nStardust receipt: abcd"), "I sent you 50 Stardust");
+    assert!(quiet_text(true, true, true, false, 22, "helpful"));
+    assert!(!quiet_text(true, true, true, false, 6, "CALL ME!"));
+    assert!(quiet_text(true, true, false, true, 3, "help"));
+    assert!(!quiet_text(true, true, true, true, 7, "ordinary"));
+}
+
+#[test]
+fn phones_and_codes() {
+    let now = 1_000_000;
+    let row = |code: &str, at| NoticeLine { body: format!("Your verification code is {code}"), at };
+    let texts = vec![row("482913", now - 100), row("482913", now), row("653482", now - 600_000), row("561843", now + 60_001)];
+    let shown = phone_lines("", texts.clone(), false, now);
+    assert_eq!(shown.len(), 1);
+    assert!(shown[0].body.is_empty());
+    assert_eq!(recent_codes(texts, now), [RecentCode { code: "482913".into(), at: now }]);
+    assert!(peek_friends(r#"[{"s":"invited"}]"#));
+    assert_eq!(peek_action(0, 3, true, true), PeekAction::Reset);
+    assert_eq!(peek_action(2, 1, true, true), PeekAction::Settle);
+    assert_eq!(peek_action(2, 1, false, true), PeekAction::Fetch);
+    assert_eq!(text_notice(1, false, false, true, Some("ok"), "", vec![], false), TextNotice::Bubble);
+    assert_eq!(text_notice(1, false, false, false, None, "", vec![], false), TextNotice::Clear);
+}
+
+#[test]
+fn a_gathering_is_consumed_once() {
+    let first = gathering_notice(r#"{"old":50}"#, "new", 200, 100, true, true, false, false, false, false);
+    assert!(!first.tell);
+    assert_eq!(first.kept, r#"{"new":200}"#);
+    assert!(!gathering_notice(&first.kept, "new", 200, 101, true, true, true, false, false, false).tell);
+    let m = |at| NoticeMention { at, mine: false, names_me: true };
+    assert_eq!(mention_to_tell(true, false, 1, vec![m(1), m(5), m(5), m(3)]), Some(1));
+}
+
+fn row(unread: u32, at: i64) -> LinkedChat {
+    LinkedChat {
+        id: "one".into(),
+        title: "May".into(),
+        at,
+        said: "hello".into(),
+        kind: None,
+        unread,
+        group: false,
+        picture: None,
+        from_me: false,
+        muted: false,
+        pinned: false,
+        archived: false,
+        invite: false,
+        service: false,
+        stranger: false,
+        cold: false,
+        flag: None,
+        listed: true,
+    }
+}
+
+#[test]
+fn counts_before_start_are_not_news() {
+    let mut d = Device::new([]);
+    let screen = NoticeScreen { front: true, chat: None, thread: None, links: "" };
+    let mut check = |chat, unread| {
+        d.turn(|core| inbox_notices(core, "signal", Some(vec![row(unread, 10)]), NoticeScreen { chat, ..screen.clone() }, vec![], vec![], vec![]))
+    };
+    assert!(check(None, 2).tell.is_empty());
+    assert!(check(Some("signal:one"), 3).tell.is_empty());
+    assert_eq!(check(None, 4).tell[0].key, "signal:one");
+    assert_eq!(check(None, 0).clear, ["signal:one"]);
+}
+
+#[test]
+fn each_reply_is_somewhere() {
+    let item = |id, root, broadcast| ThreadItem { id, at: 1, sender: "", root, broadcast, replies: 0, latest: None, who: None };
+    let view = thread_positions(vec![
+        item("one", None, false),
+        item("a", Some("one"), false),
+        item("b", Some("a"), false),
+        item("c", Some("gone"), false),
+        item("d", Some("one"), true),
+    ]);
+    assert_eq!(view.timeline, [0, 3, 4]);
+    assert_eq!(view.strays, [3]);
+    assert_eq!(view.threads[0].replies, [1, 2, 4]);
+    assert_eq!(inbox_list_with("a\u{1f}b", "a", false), "b");
+}
+
+#[test]
+fn addresses_as_typed() {
+    let cases: serde_json::Value = serde_json::from_str(include_str!("../../vectors/compose_v1.json")).unwrap();
+    for row in cases.as_array().unwrap() {
+        assert_eq!(compose_plan(row[0].as_str().unwrap()).typed.is_some(), row[1].as_bool().unwrap());
+    }
+}
+
+#[test]
+fn a_new_conversation_can_become_a_contact_during_the_check() {
+    let mut d = Device::new([]);
+    d.now = 100;
+    d.turn(|core| guard_network(core, "signal", true));
+    let mut policy = GuardPolicy { groups: false, marks_strangers: true, contacts: vec![], non_personal: vec![], gone: vec![] };
+    d.turn(|core| guard_review(core, "signal", vec![], policy.clone()));
+    d.now += 300;
+    let chat = row(1, 200);
+    let work = d.turn(|core| guard_review(core, "signal", vec![chat.clone()], policy.clone()));
+    assert!(work.fetch.is_empty());
+    policy.marks_strangers = false;
+    let work = d.turn(|core| guard_review(core, "signal", vec![chat.clone()], policy.clone()));
+    assert_eq!(work.fetch, ["one"]);
+    assert_eq!(guarded_chats(&d.core, "signal").len(), 1);
+    policy.contacts.push("one");
+    let lines = vec![GuardLine { mine: false, text: "hello" }];
+    assert_eq!(d.turn(|core| guard_fetched(core, "signal", chat, policy, Some(lines))), None);
+    assert!(guarded_chats(&d.core, "signal").is_empty());
+    assert!(!d.core.kept("humancheck_signal").is_empty());
+}
+
+#[test]
+fn a_synchronous_list_holds_a_new_chat_before_asking_and_drops_late_answers() {
+    use super::guard::*;
+    let policy = GuardPolicy { groups: false, marks_strangers: false, contacts: vec![], non_personal: vec![], gone: vec![] };
+    let old = guard_step("signal", "", vec![], 1, GuardStep::Review, "", vec![], policy.clone(), None);
+    let new = guard_step("signal", &old.kept.unwrap(), vec![], 5, GuardStep::Review, "", vec![row(1, 4)], policy.clone(), None);
+    assert_eq!(new.fetch, ["one"]);
+    assert_eq!(new.pending.len(), 1);
+    let held = new.kept.unwrap();
+    let saved = guard_snapshot("signal", &held);
+    assert!(saved.chats[0].held);
+    assert_eq!(saved.chats[0].id, "one");
+    assert_eq!(guard_order(vec![4, 7, 4, 5]), [1, 3, 0, 2]);
+    let released = guard_step("signal", &held, new.pending, 6, GuardStep::Release, "one", vec![], policy.clone(), None);
+    let later = guard_step("signal", &released.kept.unwrap(), released.pending, 7, GuardStep::Fetched, "one", vec![row(1, 4)], policy, Some(vec![]));
+    assert!(later.say.is_none());
+    assert!(later.pending.is_empty());
+    let question = guard_question("signal", "one", 0);
+    assert!(guard_accepts(question.clone(), &question.answers[0]));
+    assert!(guard_prompt(question, false).starts_with("Automatic check"));
+}
+
+#[test]
+fn the_directory_has_separate_lists_for_routes_and_faces() {
+    let people = ["blocked", "asked", "yes", "invited"].map(|state| DirectoryPerson { state, username: "al", name: "Alex" });
+    let shown = directory_rows(people.to_vec(), "@AL");
+    assert_eq!(shown.peers, [1, 2, 3]);
+    assert_eq!(shown.friends, [2]);
+    assert!(directory_rows(people.to_vec(), "Betty").friends.is_empty());
+}
+
+#[test]
+fn a_thread_target_replaces_the_previous_message_only_once() {
+    let event = AlertLine { id: "new", thread: Some("root"), mine: false, at: 3, text: "text", broadcast: false, blocked: false, visible: true };
+    let screen = NoticeScreen { front: true, chat: Some("signal:one"), thread: None, links: "" };
+    let change = inbox_change("signal", row(2, 2), 1, 1, Some(event.clone()), false, Some("previous".into()), screen.clone());
+    let target = change.tell.unwrap().key;
+    assert_eq!(target, "signal:one\u{1e}new\u{1f}root");
+    assert_eq!(change.clear.as_deref(), Some("previous"));
+    assert!(inbox_change("signal", row(3, 2), 2, 1, Some(event), false, Some(target), screen).tell.is_none());
+}
+
+#[test]
+fn routes_and_actions_on_a_waking_phone() {
+    assert_eq!(outgoing_route(vec!["@bee"], true, true), OutgoingRoute::Username);
+    assert_eq!(outgoing_route(vec!["+1", "@bee"], true, false), OutgoingRoute::UsernameAlone);
+    assert_eq!(outgoing_route(vec!["+1"], true, true), OutgoingRoute::TextsOff);
+    assert_eq!(outgoing_route(vec!["+1"], false, false), OutgoingRoute::Text);
+    assert_eq!(notice_button("reply", "  ").action, ButtonAction::Nothing);
+    assert_eq!(notice_button("reply", " yes ").reply, "yes");
+    assert_eq!(notice_button("read", "").action, ButtonAction::MarkRead);
+    assert_eq!(notice_button("mute", "").action, ButtonAction::Mute);
+}

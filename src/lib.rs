@@ -39,6 +39,7 @@ mod me;
 mod money;
 mod net;
 mod notes;
+mod notices;
 mod open_chat;
 mod open_text;
 mod packets;
@@ -106,6 +107,11 @@ static PARTS: &[&[&[calls::Call]]] = &[
     texts::page::CALLS,
     texts::people::CALLS,
     texts::local::CALLS,
+    notices::CALLS,
+    notices::INBOX,
+    notices::GUARD,
+    notices::MENU,
+    notices::PHONE,
     strangers::CALLS,
     linked::workspace::CALLS,
     linked::workspace::collections::CALLS,

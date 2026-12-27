@@ -714,6 +714,7 @@ engines! {
     entry_page: crate::account::screens::Entry,
     /// Signing in by comparing a code with another device.
     transfer: crate::account::transfer::Transfer,
+    notices: crate::notices::Notices,
     /// The rooms of spaces.
     space_list: crate::spaces::list::List,
     text_spaces: crate::spaces::texts::Texts,

@@ -163,6 +163,7 @@ calls! {
         }
         /// Lets go of them and of the file they are in, and so of all else that is in it.
         pub fn chats_end(core: &mut Core) {
+            crate::notices::chats_closed(core);
             chats_closed(core);
             search::closed(core);
             *core.chats = Chats::default();
@@ -1185,6 +1186,13 @@ impl Chats {
         // One kept before messages had names, or in a conversation that goes by another address now.
         let is_it = |at: &Placed| at.row.out && at.row.mid.as_deref().is_none_or(|it| it == mid);
         named.or_else(|| self.shelf.row(row).filter(is_it)).map_or(0, |at| at.row.id)
+    }
+    /// Whether a delayed notification is still wanted.
+    pub fn notifies(&self, thread: i64) -> bool {
+        self.are_open() && self.at(thread).is_some_and(|t| {
+            let head = &self.all[t].head;
+            head.unread && !head.muted
+        })
     }
     /// What became of a message.
     pub fn state_of(&mut self, row: i64) -> Option<ChatState> {

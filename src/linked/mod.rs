@@ -3,9 +3,10 @@
 //! what the screens show of it.
 mod account;
 mod accounts;
+pub(crate) mod alerts;
 mod carry;
 mod chat;
-mod check;
+pub(crate) mod check;
 mod cookies;
 #[cfg(not(target_family = "wasm"))]
 mod database;
@@ -27,6 +28,7 @@ mod shown;
 pub mod start;
 #[cfg(test)]
 mod tests;
+pub(crate) mod threads;
 mod workspaces;
 pub(crate) mod workspace;
 

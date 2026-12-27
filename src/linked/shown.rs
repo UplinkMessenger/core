@@ -1,5 +1,6 @@
 //! What the screens are given of a linked account. Where one says something in words of its own ("Photo", "You"), it is
 //! given a code here, and has the words in the person's language.
+use crate::strangers::{ScamSign, scam_signs};
 use crate::{names, wire};
 
 names! {
@@ -458,4 +459,50 @@ impl MediaKind {
             _ => Self::File,
         }
     }
+}
+
+wire! {
+    pub struct LinkedAlert {
+        /// Its own name, which also says what a press on it opens.
+        pub key: String,
+        pub network: String,
+        pub title: String,
+        /// What was said. Neither this nor a kind for a message with only a picture or a file.
+        pub said: String,
+        pub kind: Option<MediaKind>,
+        pub group: bool,
+        /// How many messages wait there.
+        pub count: u32,
+    }
+}
+
+/// Why a chat is put with the scams.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Scam {
+    /// The network itself says so of who it is with, in these words.
+    Marked(String),
+    /// It calls itself Telegram, there, and is not.
+    Pretends,
+    /// What a stranger's name and newest words show.
+    Signs(Vec<ScamSign>),
+}
+
+/// Whether a chat is a scam by all that is seen of it. A group is never one, nor a chat the account wrote in last.
+pub fn scam_of(network: &str, chat: &LinkedChat) -> Option<Scam> {
+    if chat.group {
+        return None;
+    }
+    if let Some(flag) = &chat.flag {
+        return Some(Scam::Marked(flag.clone()));
+    }
+    if chat.from_me {
+        return None;
+    }
+    let mut signs = scam_signs(&chat.title, &chat.said);
+    let had = signs.len();
+    signs.retain(|it| *it != ScamSign::Telegram);
+    if signs.len() < had && !chat.service && network == "telegram" {
+        return Some(Scam::Pretends);
+    }
+    (chat.stranger && !signs.is_empty()).then_some(Scam::Signs(signs))
 }
