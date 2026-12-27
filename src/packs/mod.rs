@@ -7,13 +7,16 @@
 #![allow(dead_code)] // until the app asks it
 pub mod asks;
 pub mod browse;
+pub mod screens;
 pub mod author;
 pub mod author_panel;
 mod compare;
 pub mod command;
 pub mod drafts;
 pub mod device;
+pub mod host_plan;
 pub mod call_media;
+pub mod host_list;
 pub mod threads;
 pub mod resources;
 pub mod sync;
@@ -48,6 +51,7 @@ pub mod run;
 mod run_tests;
 pub mod shop;
 pub mod shelf;
+pub mod registration;
 #[cfg(test)]
 mod shelf_tests;
 #[cfg(test)]
@@ -55,6 +59,7 @@ mod sync_tests;
 #[cfg(test)]
 mod tests;
 pub mod tool;
+pub mod contributions;
 #[cfg(test)]
 mod turn_tests;
 pub mod turns;

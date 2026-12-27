@@ -49,8 +49,12 @@ wire! {
     }
 }
 
+pub(super) fn field(path: &str) -> &str {
+    path.split(['.', '[']).next().unwrap_or_default()
+}
+
 fn section(path: &str) -> &'static str {
-    match path.split(['.', '[']).next().unwrap_or_default() {
+    match field(path) {
         "name" | "tagline" | "description" | "icon" | "symbol" | "hue" | "shelf" | "labels" => "listed",
         "version" | "whatsNew" | "support" | "minApp" => "version",
         "shots" => "shots",

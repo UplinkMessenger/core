@@ -4,10 +4,12 @@ use super::MINUTE;
 
 names! {
     pub enum LoginStatus { Soon, Download, Ready, Signing, Passcode, SignedOut, Setup, Unavailable }
+    pub enum LoginPluginHint { Unavailable, Summary, OtherDevice, None }
     pub enum LoginNews { Hide, Account, Summary }
 }
 
 wire! {
+    pub struct LoginWorkspaceChoice { pub synced: bool, pub hidden: bool }
     pub struct LoginApp { pub id: String, pub name: String }
     pub struct LoginCandidate { pub app: LoginApp, pub available: bool, pub ready: bool }
     pub struct LoginConnect { pub install: bool, pub skip: bool, pub unavailable: bool }
@@ -47,6 +49,21 @@ impl LoginNetwork {
 
 calls! {
     now {
+        pub fn login_on_desktop(computer: bool, browser: bool) -> bool { computer && !browser }
+        pub fn login_plugin_hint(available: bool, enabled: bool, android: bool, elsewhere: bool) -> LoginPluginHint {
+            if !available { LoginPluginHint::Unavailable }
+            else if enabled { LoginPluginHint::Summary }
+            else if android && elsewhere { LoginPluginHint::OtherDevice }
+            else { LoginPluginHint::None }
+        }
+        pub fn login_workspace_picker(choose: bool, ready: bool) -> bool { choose && ready }
+        /// An unsynced server is absent from the rail even when its previous hidden flag is set.
+        pub fn login_workspace_rows(rows: Vec<LoginWorkspaceChoice>) -> Vec<LoginWorkspaceChoice> {
+            rows.into_iter().map(|mut row| {
+                row.hidden &= row.synced;
+                row
+            }).collect()
+        }
         pub fn login_apps(known: Vec<LoginApp>, networks: Vec<LoginCandidate>, texts: &str) -> Vec<LoginApp> {
             let here = |n: &LoginCandidate| n.available || n.ready;
             let mut apps: Vec<_> = known.iter()
@@ -122,6 +139,26 @@ calls! {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn connecting_elsewhere_and_showing_hidden_servers() {
+        use LoginPluginHint::*;
+        assert!(!login_on_desktop(false, false));
+        assert!(login_on_desktop(true, false));
+        assert!(!login_on_desktop(true, true));
+        assert_eq!(login_plugin_hint(false, true, true, true), Unavailable);
+        assert_eq!(login_plugin_hint(true, true, true, true), Summary);
+        assert_eq!(login_plugin_hint(true, false, true, true), OtherDevice);
+        assert_eq!(login_plugin_hint(true, false, false, true), None);
+        assert_eq!(login_plugin_hint(true, false, true, false), None);
+        let rows = || (0..4).map(|i| LoginWorkspaceChoice { synced: i & 1 != 0, hidden: i & 2 != 0 }).collect();
+        assert!(!login_workspace_picker(true, false));
+        assert!(!login_workspace_picker(false, true));
+        assert!(login_workspace_picker(true, true));
+        let choices = login_workspace_rows(rows());
+        assert_eq!(choices.into_iter().map(|r| (r.synced, r.hidden)).collect::<Vec<_>>(),
+            [(false, false), (true, false), (false, false), (true, true)]);
+    }
 
     fn network(state: &str) -> LoginNetwork {
         LoginNetwork {

@@ -4,7 +4,7 @@ use crate::running::{Core, Engine};
 use crate::{calls, wire};
 use std::collections::{HashMap, VecDeque};
 
-const MOST: usize = 600;
+pub(crate) const MOST: usize = 600;
 const TIMER: &str = "translation";
 
 #[derive(Default)]

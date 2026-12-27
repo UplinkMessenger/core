@@ -161,6 +161,8 @@ fn notification(rules: &ClassificationRules, sections: &[TextSection], filed: &[
     json!({"v": 1,"kinds": kinds,"spam": spam,"filed": by}).to_string()
 }
 
+pub(crate) const QUIET_KINDS: &[&str] = &["spam", "political", "debt", "sales"];
+
 calls! {
     now {
         /// The phone's notification filter and the list use the same preference
@@ -205,7 +207,7 @@ calls! {
         /// What the Spam and Quiet hours plugins do on arrival, after filing.
         pub fn incoming_effects(section: Option<&str>, mute_spam: bool, read_spam: bool, quiet: bool) -> IncomingEffects {
             let spam = section == Some("spam");
-            let hush = matches!(section, Some("spam" | "political" | "debt" | "sales"));
+            let hush = section.is_some_and(|id| QUIET_KINDS.contains(&id));
             IncomingEffects { mute: (mute_spam && spam) || (quiet && hush), read: read_spam && spam }
         }
         /// The two lists after teaching the filter about a sender.

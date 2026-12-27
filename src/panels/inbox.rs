@@ -48,6 +48,16 @@ wire! {
         pub enabled: bool,
         pub schedule: bool,
     }
+    pub struct InboxImageInput {
+        pub sending: bool, pub editing: bool, pub recording: bool, pub files: u32,
+        pub assistant: bool, pub upload: bool, pub emoji: bool,
+        pub thread: bool, pub thread_files: bool, pub replying: bool,
+        pub workspace: bool, pub writable: bool,
+    }
+    pub struct InboxQuoteInput {
+        pub reaction: bool, pub replying: bool, pub files: u32, pub thread: bool,
+        pub reply: bool, pub workspace: bool, pub threads: bool, pub reply_is_thread: bool,
+    }
     pub struct InboxGenerated {
         pub same: bool,
         pub image: bool,
@@ -135,6 +145,24 @@ calls! {
             let words=!units::trim(text).is_empty();
             InboxComposer{enabled:(words||!editing&&files)&&!sending,schedule:later&&words}
         }
+        /// The file picker and paste callback can outlive the limit check on the button.
+        pub fn inbox_attachment_room(files: u32) -> bool {
+            files < crate::open_chat::screen::LINKED_ATTACHMENT_LIMIT
+        }
+        /// Check the effective network again when the image editor hands back its file.
+        pub fn inbox_can_create(state: InboxImageInput) -> bool {
+            !state.sending && !state.editing && !state.recording && inbox_attachment_room(state.files)
+                && !state.assistant && state.upload && state.emoji && (!state.thread || state.thread_files)
+                && (!state.replying || state.workspace) && state.writable
+        }
+        /// A provider whose reply creates a thread must not turn a reaction into a new thread.
+        pub fn inbox_quote_image(state: InboxQuoteInput) -> bool {
+            state.reaction && !state.replying && state.files == 0 && !state.thread && state.reply
+                && state.workspace && !(state.threads && state.reply_is_thread)
+        }
+        pub fn inbox_attach_as_reply(eligible: bool, reaction: bool, files: u32) -> bool {
+            eligible && reaction && files == 0
+        }
         pub fn inbox_edit_words(text:&str,original:&str,helper:bool)->Option<String>{
             let trimmed=units::trim(text);
             if trimmed.is_empty()||!helper && text==original{return None;}
@@ -153,6 +181,32 @@ calls! {
 mod tests {
     use super::*;
     use crate::{json, json::Json};
+    #[test]
+    fn image_choices_match_the_old_composer_and_recheck_file_counts() {
+        let samples = Json::read(include_str!("../../vectors/inbox_images_dart.json")).unwrap();
+        for (i, sample) in samples.list().unwrap().iter().enumerate() {
+            // The first set exercises mixed providers. The second flips a single
+            // field at a time on a writable, fully capable workspace.
+            let mask = if i < 1024 { i as u64 * 1_327_217_885 + 0x8400 } else { 0x3e18 ^ (1 << ((i - 1024) / 16)) };
+            let bit = |n: u32| mask & (1_u64 << n) != 0;
+            let files = [0, 1, 9, 10, 11][i % 5];
+            let create = inbox_can_create(InboxImageInput {
+                sending: bit(0), editing: bit(1), recording: bit(2), files, upload: bit(3), emoji: bit(4),
+                assistant: bit(5), thread: bit(6), thread_files: bit(7), replying: bit(8), workspace: bit(9), writable: bit(10),
+            });
+            let quote = inbox_quote_image(InboxQuoteInput {
+                reaction: bit(11), replying: bit(8), files, thread: bit(6), reply: bit(12), workspace: bit(13),
+                threads: bit(14), reply_is_thread: bit(15),
+            });
+            let bits = i64::from(create) + 2 * i64::from(quote) + 4 * i64::from(inbox_attachment_room(files));
+            assert_eq!(sample.int(), Some(bits), "sample {i}");
+        }
+        assert!(inbox_attach_as_reply(true, true, 0));
+        assert!(!inbox_attach_as_reply(true, true, 1));
+        assert!(!inbox_attach_as_reply(true, false, 0));
+        assert!(!inbox_attach_as_reply(false, true, 0));
+    }
+
     fn input() -> InboxLineInput {
         InboxLineInput {
             mine: false,

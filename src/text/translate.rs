@@ -164,6 +164,7 @@ wire! {
     }
     pub struct TranslationDecision {
         pub request: bool,
+        pub words: Option<String>,
         pub menu: TranslationMenu,
     }
     pub struct TranslationView {
@@ -251,7 +252,7 @@ calls! {
                 _ if held || asked || words.is_empty() || automatic => Menu::None,
                 _ => Menu::Ask,
             };
-            TranslationDecision { request, menu }
+            TranslationDecision { request, words: request.then(|| words.to_owned()), menu }
         }
         /// A device translation, a progress note, or another try after a wait in milliseconds.
         pub fn translation_view(original: &str, state: &str, text: Option<&str>, asked: bool) -> Option<TranslationView> {

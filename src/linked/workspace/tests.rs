@@ -248,6 +248,10 @@ fn helper_projection_never_restores_a_watch_without_a_gap() {
         revision: None,
     });
     assert_eq!(saved.result, Completed);
+    assert!(saved.effect.notify && saved.effect.replace && !saved.empty);
+    assert!(!plugin_workspace_effect(WorkspaceUpdate::Restore, true).notify);
+    assert!(!plugin_workspace_effect(WorkspaceUpdate::List, true).replace);
+    assert!(plugin_workspace_effect(WorkspaceUpdate::Save, true).notify);
     assert_eq!(saved.items[0].change, WorkspaceChange::Following);
     let list = |provider: &str, update| {
         workspace_projection(WorkspaceProjectionInput {

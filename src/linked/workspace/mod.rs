@@ -45,7 +45,13 @@ wire! {
         pub message:Option<&'a str>,pub handle:Option<&'a str>,pub address:Option<WorkspaceAddress>,pub label:Option<&'a str>,
         pub follow:bool,pub allowed:bool,pub change:Option<WorkspaceChange>,pub revision:Option<&'a str>,
     }
+    pub struct PluginWorkspaceEffect {
+        pub replace: bool,
+        pub notify: bool,
+    }
     pub struct WorkspaceProjection {
+        pub effect:PluginWorkspaceEffect,
+        pub empty:bool,
         pub kept:String,
         pub items:Vec<WorkspaceSource>,
         pub result:WorkspaceOutcome,
@@ -297,6 +303,11 @@ fn expire(core: &mut Core) {
     }
 }
 
+fn plugin_workspace_effect(update: WorkspaceUpdate, dirty: bool) -> PluginWorkspaceEffect {
+    use WorkspaceUpdate::*;
+    PluginWorkspaceEffect { replace: update != List, notify: dirty && !matches!(update, List | Restore | Gap) }
+}
+
 calls! {
     now {
         pub fn workspace_grant_ms() -> i64 { GRANT_MS }
@@ -348,8 +359,11 @@ calls! {
                 }
             }
             let kept = Json::List(entries.iter().map(Source::encode).collect()).to_string();
+            // A filtered view can be empty while another tool still owns entries.
+            let empty = entries.is_empty();
+            let effect = plugin_workspace_effect(update, saved != kept);
             let items = entries.into_iter().map(|s| s.item).filter(|it| update != WorkspaceUpdate::List || matches(it)).collect();
-            WorkspaceProjection { kept, items, result }
+            WorkspaceProjection { kept, items, result, effect, empty }
         }
         /// Capture only a current channel, with the same network as its workspace.
         pub fn workspace_capture(state: WorkspaceAccess, network: &str, chat: &str, root: &str, message: &str, sending: bool) -> Option<WorkspaceAddress> {

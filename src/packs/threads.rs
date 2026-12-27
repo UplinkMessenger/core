@@ -2,7 +2,7 @@
 //! Secondary tabs count the same thread without changing its primary section or unread count.
 use super::messages::{PackText, pack_allows};
 use super::words::may_hold_code;
-use crate::linked::workspace::{WorkspaceMessageState, WorkspaceUpdate};
+use crate::linked::workspace::WorkspaceMessageState;
 use crate::list::sections::chat_number;
 use crate::strangers::sign_in_code;
 use crate::text::{shown::shown_incoming, units};
@@ -105,10 +105,6 @@ wire! {
         pub sending: bool,
         pub mine: bool,
         pub at: i64,
-    }
-    pub struct PluginWorkspaceEffect {
-        pub replace: bool,
-        pub notify: bool,
     }
     pub struct PluginRowState {
         pub archived: bool,
@@ -456,10 +452,6 @@ calls! {
             let sending = selected.as_ref().is_some_and(|it| it.sending);
             let message_root = selected.map(|it| it.parent.unwrap_or_default());
             WorkspaceMessageState { root_present, message_root, sending, latest_mine }
-        }
-        pub fn plugin_workspace_effect(update: WorkspaceUpdate, dirty: bool) -> PluginWorkspaceEffect {
-            use WorkspaceUpdate::*;
-            PluginWorkspaceEffect { replace: update != List, notify: dirty && !matches!(update, List|Restore|Gap) }
         }
         /// Sort only active threads. A pending code check shields unread
         /// messages just as a confirmed waiting code does.
@@ -852,9 +844,6 @@ mod tests {
             assert_eq!(Some(got.sending), sending.bool());
             assert_eq!(got.latest_mine, mine.int());
         }
-        assert!(!plugin_workspace_effect(WorkspaceUpdate::Restore, true).notify);
-        assert!(!plugin_workspace_effect(WorkspaceUpdate::List, true).replace);
-        assert!(plugin_workspace_effect(WorkspaceUpdate::Save, true).notify);
     }
 
     #[test]

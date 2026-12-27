@@ -48,6 +48,26 @@ fn transcript_waits_for_the_first_list_and_remembers_two_hundred_changes() {
 }
 
 #[test]
+fn greetings_preserve_the_room_order_of_sixty_simultaneous_messages() {
+    let feed = |greet| gathering_feed("general", None, None, greet, false, false, false);
+    let on = feed(Some("general"));
+    let off = feed(None);
+    assert!(on.sorted && on.greet);
+    assert!(!off.sorted && !off.greet);
+
+    let room: Vec<u32> = (0..60).rev().collect();
+    assert_eq!(gathering_rows(vec![10; 60], on.sorted), room);
+    assert_eq!(gathering_rows(vec![10; 60], off.sorted), room);
+
+    // The host appends notes after the messages. The tied note follows
+    // the newer note and precedes the tied messages in newest-first order.
+    let mut times = vec![10; 60];
+    times.extend([9, 10, 11]);
+    let expected: Vec<_> = [62, 61].into_iter().chain(room).chain([60]).collect();
+    assert_eq!(gathering_rows(times, on.sorted), expected);
+}
+
+#[test]
 fn lists_match_dart() {
     let dart = answers();
     assert_eq!(dart["rows"], json!(gathering_rows(vec![10, 15, 10, 10, 9, 3], true)));

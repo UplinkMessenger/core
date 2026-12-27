@@ -155,7 +155,7 @@ impl From<Offer> for PackOffer {
 }
 
 /// Only the checked program is reused, never a text, tag, decision or choice. A miss asks for the package again.
-fn program(digest: &str, bytes: Option<&[u8]>) -> Option<Rc<Pack>> {
+pub(super) fn program(digest: &str, bytes: Option<&[u8]>) -> Option<Rc<Pack>> {
     thread_local! {
         static PROGRAMS: RefCell<VecDeque<(String, Rc<Pack>)>> = const { RefCell::new(VecDeque::new()) };
     }

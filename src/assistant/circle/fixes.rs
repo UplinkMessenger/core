@@ -463,7 +463,15 @@ impl Desktop {
             FixRequest::Check => unreachable!(),
             FixRequest::Find => done.answer = Some(repo),
             FixRequest::Fix => self.fix(&input, &repo).await?,
-            FixRequest::Land | FixRequest::Branches => done.landing = Some(self.land(&input, &repo).await?),
+            FixRequest::Land | FixRequest::Branches => {
+                let landing = self.land(&input, &repo).await?;
+                // Chat requests need a reply even when there were no branches.
+                // The programmatic caller consumes the structured result alone.
+                if input.request == FixRequest::Land {
+                    self.say(&land_report(&landing)).await?;
+                }
+                done.landing = Some(landing);
+            }
             FixRequest::Release => {
                 let landing = self.land(&input, &repo).await?;
                 self.release(&input, &repo, &landing).await?;
@@ -684,6 +692,44 @@ mod second_pass_blends {
             assert_eq!(launches, if stop { vec![true] } else { vec![true, false] });
         }
     }
+    #[test]
+    fn empty_landing_reports_once_to_chat_and_stays_silent_for_the_api() {
+        for request_kind in [FixRequest::Land, FixRequest::Branches] {
+            let mut job = Job::start(request(request_kind));
+            let mut step = job.next(None, false);
+            let mut messages = Vec::new();
+            let mut listed = false;
+            for _ in 0..5 {
+                let answer = match step.action {
+                    FixAction::Read => "name: ghost_messaging",
+                    FixAction::Git if step.args[2] == "rev-parse" => "true",
+                    FixAction::Git if step.args[2] == "for-each-ref" => {
+                        assert!(!listed);
+                        listed = true;
+                        ""
+                    }
+                    FixAction::Say => {
+                        assert!(listed);
+                        messages.push(step.value.clone());
+                        ""
+                    }
+                    FixAction::Done => break,
+                    _ => panic!("unexpected operation {:?}", step.action),
+                };
+                step = job.next(Some(Ok(FixRun { code: 0, out: answer.into(), err: String::new() })), false);
+            }
+            assert!(listed);
+            assert_eq!(step.action, FixAction::Done);
+            assert!(step.value.is_empty());
+            assert!(step.landing.unwrap().landed.is_empty());
+            if request_kind == FixRequest::Land {
+                assert_eq!(messages, ["There are no fixes of mine to land."]);
+            } else {
+                assert!(messages.is_empty());
+            }
+        }
+    }
+
     #[test]
     fn a_failed_fast_forward_discards_only_the_temporary_copy() {
         let mut job = Job::start(request(FixRequest::Branches));

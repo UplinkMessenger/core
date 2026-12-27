@@ -3,6 +3,8 @@ use super::rows::{ChatKind, Stage};
 use crate::running::Core;
 use crate::{calls, names, wire};
 
+pub(crate) const LINKED_ATTACHMENT_LIMIT: u32 = 10;
+
 names! {
     /// Facts of the chat, the device and its composer. An absent capability is off.
     pub enum ChatFact {
@@ -216,7 +218,7 @@ pub(super) fn view(chat: &ChatFacts) -> ChatView {
         show(has(Encrypted) && !by_name && !empty, ChatBanner::PlainPictures);
     }
     let mut buttons = Vec::new();
-    let most_files = if phone { 5 } else { 10 };
+    let most_files = if phone { 5 } else { LINKED_ATTACHMENT_LIMIT };
     let mut friend_tools = vec![];
     let spends = !has(StoreBuild) && has(Spends);
     if closed.is_none() && !has(Editing) {

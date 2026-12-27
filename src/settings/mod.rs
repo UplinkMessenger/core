@@ -3,6 +3,7 @@
 mod choices;
 pub mod controls;
 pub mod export;
+pub mod inspection;
 pub mod pages;
 pub mod record;
 pub mod standalone;

@@ -42,6 +42,7 @@ wire! {
         pub moves:bool,
         pub locked:i64,
     }
+    pub struct StardustGuideTabs { pub available: bool, pub wallet: bool }
     pub struct StardustGuide {
         pub link:bool,
         pub withdraw:bool,
@@ -199,6 +200,10 @@ calls! {
         }
         pub fn stardust_linkable(own:bool,linked:bool,other:bool)->bool {own&&(!linked||other)}
         pub fn stardust_pending(ready:i64,now:i64)->bool {ready>now}
+        pub fn stardust_guide_tabs(web: bool, ios: bool, store: bool, requested: bool) -> StardustGuideTabs {
+            let available = !web && !ios && !store;
+            StardustGuideTabs { available, wallet: requested && available }
+        }
         pub fn stardust_guide(address:bool,read:bool,linked:bool,on_chain:bool)->StardustGuide{
             StardustGuide{link:address&&read&&!linked,withdraw:linked&&!on_chain}
         }
@@ -500,6 +505,11 @@ mod panel_tests {
 
     #[test]
     fn wallet_choices_from_the_screens() {
+        for i in 0..16 {
+            let tabs = stardust_guide_tabs(i & 1 != 0, i & 2 != 0, i & 4 != 0, i & 8 != 0);
+            assert_eq!(tabs.available, i == 0 || i == 8);
+            assert_eq!(tabs.wallet, i == 8);
+        }
         let examples = Json::read(include_str!("../../vectors/market_wallet_v1.json")).unwrap();
         for sample in examples.list().unwrap() {
             let r = sample.list().unwrap();
