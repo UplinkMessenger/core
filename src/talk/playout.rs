@@ -17,6 +17,10 @@ names! {
 }
 
 wire! {
+    pub struct MusicStereo {
+        pub frames: u32, pub peak: f64, pub pcm: Vec<u8>, pub discard: u32,
+    }
+    pub struct MusicMeterStep { pub discard: u32, pub silent: bool }
     pub struct MusicThresholds {
         pub start: i64, pub most: i64, pub proving: i64, pub gap: i64, pub low: i64,
         pub drift_most: i64, pub drift_near: i64, pub strikes: u32, pub window: i64,
@@ -177,6 +181,33 @@ impl MusicPlayback {
 
 calls! {
     now {
+        pub fn music_samples(pcm: &[u8]) -> Vec<i16> {
+            pcm.chunks_exact(2).map(|p| i16::from_le_bytes([p[0], p[1]])).collect()
+        }
+        pub fn music_stereo(samples: Vec<i16>, peaks: u32) -> MusicStereo {
+            let frames = (samples.len() / 2) as u32;
+            let mut peak = 0;
+            let mut pcm = Vec::with_capacity(samples.len() * 2);
+            for sample in samples {
+                peak = peak.max(sample.unsigned_abs());
+                pcm.extend_from_slice(&sample.to_le_bytes());
+            }
+            MusicStereo {
+                frames, peak: f64::from(peak) / 32768.0, pcm,
+                discard: peaks.saturating_sub(199),
+            }
+        }
+        pub fn music_meter_at(written: i64, buffer: MusicBuffer, ends: Vec<i64>) -> MusicMeterStep {
+            let at = written.saturating_sub(buffer.waiting).saturating_sub(buffer.flying);
+            let discard = ends.iter().take(ends.len().saturating_sub(1)).take_while(|&&end| end < at).count();
+            MusicMeterStep { discard: discard as u32, silent: buffer.priming || ends.is_empty() }
+        }
+        pub fn music_invalid(version: Option<u32>) -> MusicBufferEvent {
+            if version.is_some_and(|v| v != 1) { MusicBufferEvent::Unsupported } else { MusicBufferEvent::Broken }
+        }
+        pub fn music_sink(buffer: MusicBuffer, silent: bool, closing: bool) -> Option<bool> {
+            (buffer.opened && (!buffer.closed || closing)).then_some(silent || !buffer.heard)
+        }
         pub fn music_thresholds() -> MusicThresholds {
             MusicThresholds {
                 start: START, most: MOST, proving: RATE, gap: RATE, low: LOW,
@@ -374,4 +405,20 @@ mod tests {
             }
         }
     }
+}
+
+// LosslessEar._give and level kept the current peak even at the exact boundary.
+#[cfg(test)]
+#[test]
+fn stereo_sink_bytes_and_meter_boundaries() {
+    let frames = music_stereo(vec![i16::MIN, i16::MAX, 1, 0], 200);
+    assert_eq!(frames.peak, 1.0);
+    assert_eq!(frames.pcm, [0,128,255,127,1,0,0,0]);
+    assert_eq!(music_samples(&frames.pcm), [i16::MIN, i16::MAX, 1, 0]);
+    assert_eq!(frames.discard, 1);
+    let mut buffer = music_buffer();
+    buffer.waiting = 1;
+    assert_eq!(music_meter_at(11, buffer.clone(), vec![10, 20]).discard, 0);
+    assert_eq!(music_meter_at(12, buffer.clone(), vec![10, 20]).discard, 1);
+    assert_eq!(music_meter_at(90, buffer, vec![10, 20]).discard, 1);
 }

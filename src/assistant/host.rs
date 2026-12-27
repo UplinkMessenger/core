@@ -18,14 +18,14 @@ wire! {
     pub struct AssistantLimits {
         pub claim: i64, pub beat: i64, pub doing: i64, pub ready: i64,
         pub connect: i64, pub receive: i64, pub transfer: i64, pub finish: i64,
-        pub shell: i64, pub interrupt: i64, pub interval: i64, pub slack: i64,
+        pub shell: i64, pub interrupt: i64, pub interval: i64, pub slack: i64, pub notes: i64,
     }
     pub struct AssistantPoll { pub code: Option<i64>, pub wait_us: Option<i64>, pub restart: bool }
     pub struct AssistantRoute {pub room:String,pub relay:bool,pub straight:bool}
     pub struct AssistantLink {pub action:AssistantControl,pub task:String}
     pub struct AssistantCard {pub url:String,pub action:AssistantControl,pub text:String}
     pub struct AssistantLine {pub activity:AssistantActivity,pub live:bool,pub count:i64,pub words:String}
-    pub struct AssistantView {pub layout:String,pub filter:String,pub reveal:bool}
+    pub struct AssistantView {pub layout:String,pub filter:String,pub reveal:bool,pub visible:Vec<Option<TaskView>>}
     pub struct AssistantBatch {pub paths:Vec<String>,pub caption:String,pub cache:Vec<u32>}
     pub struct AssistantUpload {pub groups:Vec<AssistantBatch>,pub reveal:bool,pub unarchive:bool,pub stop:bool}
     pub struct AssistantNews {pub who:Assistant,pub kind:String,pub hello:String,pub signal:Option<String>,pub sender:String,pub me:Option<String>,pub sealed:bool,pub connected:bool}
@@ -73,7 +73,7 @@ calls! {
             AssistantLimits {
                 claim: CLAIM, beat: BEAT, doing: DOING, ready: READY,
                 connect: 20_000, receive: 600_000, transfer: 300_000, finish: 30_000,
-                shell: 1_200_000, interrupt: 3_000, interval: 5_000, slack: 90_000,
+                shell: 1_200_000, interrupt: 3_000, interval: 5_000, slack: 90_000, notes: 60_000,
             }
         }
         pub fn assistant_slept(gap_us: i64) -> bool {
@@ -156,7 +156,10 @@ calls! {
         pub fn assistant_view(layout:&str,filter:&str)->AssistantView{
             let layout=if layout=="inbox"{"focus"}else{layout};
             let filter=super::models::task_filter(filter);
-            AssistantView{layout:layout.into(),filter:filter.into(),reveal:matches!(filter,"archived"|"done"|"you")}
+            // Compile the filter once per view. The host only maps matching row handles to widgets.
+            let visible = std::iter::once(None).chain(TaskView::ALL.iter().copied().map(Some))
+                .filter(|v|assistant_in_view(*v,filter)).collect();
+            AssistantView{layout:layout.into(),filter:filter.into(),reveal:matches!(filter,"archived"|"done"|"you"),visible}
         }
         /// Which thread to draw in the selected view.
         pub fn assistant_in_view(task:Option<TaskView>,view:&str)->bool{

@@ -37,9 +37,11 @@ wire! {
         pub shares: Vec<i64>,
     }
     pub struct HostingOptions {
-        pub quick: bool,
-        pub lan: bool,
-        pub in_use: bool,
+        pub quick: String,
+        pub lan: String,
+        pub live: Option<String>,
+        pub saved: String,
+        pub current: String,
         pub shared: bool,
         pub public: bool,
         pub handed_away: bool,
@@ -52,10 +54,22 @@ wire! {
         pub circles_only: bool,
         pub direct: bool,
     }
+    pub struct HostCapacity { pub own:bool, pub free:i64, pub total:i64 }
+    pub struct HostSetup {
+        pub configured:bool, pub elsewhere:bool, pub file:Option<bool>, pub drives:Option<Vec<HostCapacity>>,
+        pub enabled:bool, pub id:Option<String>, pub phone:bool,
+    }
+    pub struct HostPreference { pub key:String, pub value:String }
+    pub struct HostLimitsChange { pub change:HostAdjustment, pub event:Option<String> }
+    pub struct HostSetupPlan {
+        pub stage:HostPreparation,
+        pub limits:Option<HostingLimits>,
+        pub choices:Vec<HostPreference>,
+    }
 }
 
 names! {
-    pub enum HostPreparation { Configured, Elsewhere, CheckLimits, NoSpace, Existing, Fresh }
+    pub enum HostPreparation { Configured, Elsewhere, InspectFile, CheckLimits, InspectDrive, NoSpace, Existing, Fresh }
     pub enum HostAdjustment { Same, Traffic, Direct, Restart }
 }
 
@@ -140,21 +154,28 @@ fn public_disk(raw: &Json) -> i64 {
     (i128::from(total) * 70 / 200) as i64
 }
 
-fn prepare(configured: bool, elsewhere: bool, unreadable: bool, free: Option<i64>, total: i64, fresh: bool) -> HostPreparation {
+fn prepare(s: &HostSetup) -> HostPreparation {
     use HostPreparation::*;
-    if configured {
-        Configured
-    } else if elsewhere {
-        Elsewhere
-    } else if unreadable {
-        CheckLimits
-    } else if free.is_some_and(|free| free < GB || i128::from(free) * 20 <= i128::from(total)) {
-        NoSpace
-    } else if fresh {
-        Fresh
-    } else {
-        Existing
+    // Re-check these after every asynchronous operation. A user can configure
+    // the relay or transfer it while a drive is being inspected.
+    if s.configured {
+        return Configured;
     }
+    if s.elsewhere {
+        return Elsewhere;
+    }
+    match s.file {
+        None => return InspectFile,
+        Some(true) => return CheckLimits,
+        Some(false) => {}
+    }
+    let Some(drives) = &s.drives else { return InspectDrive };
+    if let Some(d) = drives.iter().find(|d| d.own)
+        && (d.free < GB || i128::from(d.free) * 20 <= i128::from(d.total))
+    {
+        return NoSpace;
+    }
+    if !s.enabled && s.id.is_none() { Fresh } else { Existing }
 }
 
 calls! {
@@ -163,6 +184,10 @@ calls! {
         pub fn hosting_write(limits:HostingLimits) -> String { encode(&limits) }
         pub fn hosting_weights(text:&str) -> Vec<HostWeight> { Json::read(text).as_ref().map(weights).unwrap_or_default() }
         pub fn hosting_budget(disk:i64,weights:Vec<i64>) -> HostingBudget { budget(disk,&weights) }
+        pub fn hosting_allocation(disk:i64,shares:Vec<HostWeight>,keys:Vec<String>) -> Vec<i64> {
+            let by_key=shares.into_iter().map(|s|(s.room,s.weight)).collect::<std::collections::HashMap<_,_>>();
+            divide(disk,&keys.iter().map(|k|by_key.get(k).copied().unwrap_or(runtime::DEFAULTS.missing_weight)).collect::<Vec<_>>())
+        }
         pub fn hosting_public_disk(text:&str) -> i64 { public_disk(&Json::read(text).unwrap_or(Json::Null)) }
         pub fn hosting_share(text:&str,on:bool) -> String {
             let mut m=Json::read(text).filter(|v|!v.members().is_empty()).unwrap_or_else(||json!({
@@ -172,18 +197,39 @@ calls! {
             Json::from(m).to_string()
         }
         pub fn hosting_routes(state:HostingOptions) -> HostingRoutes {
-            let direct=state.built && (!state.quick || state.direct_when_down) && (state.direct_on || state.route_on);
-            let circles_only=state.quick && !state.lan && !state.in_use && !state.shared && !state.public && !state.handed_away;
+            let quick=state.quick=="on";
+            let lan=control::hosting_enabled(control::HostSetting::Lan,&state.lan);
+            let id=state.live.or_else(||control::hosting_saved_id(&state.saved));
+            let direct=state.built && (!quick || state.direct_when_down) && (state.direct_on || state.route_on);
+            let circles_only=quick && !lan && !state.shared && !state.public && !state.handed_away && !runtime::owns(id.as_deref(),Some(&state.current));
             HostingRoutes{circles_only,direct}
         }
-        pub fn hosting_prepare(configured:bool,elsewhere:bool,unreadable:bool,free:Option<i64>,total:i64,fresh:bool) -> HostPreparation {
-            prepare(configured,elsewhere,unreadable,free,total,fresh)
+        pub fn hosting_quick(phone:bool)->HostingLimits {
+            HostingLimits{
+                disk:GB,up:1_000_000,down:1_000_000,month:100*GB,reset_day:1,wifi_only:phone,
+                drive:String::new(),direct_when_down:false,public:false,storage_pay:false,shares:vec![],
+            }
         }
-        pub fn hosting_adjust(before:Option<HostingLimits>, after:HostingLimits, running:bool, metered:bool, quick:bool) -> HostAdjustment {
+        pub fn hosting_prepare(input:HostSetup) -> HostSetupPlan {
+            use HostPreparation::*;
+            let stage=prepare(&input);
+            let limits=matches!(stage,Existing|Fresh).then(||hosting_quick(input.phone));
+            let choices=if stage==Fresh {
+                [("relay_host_quick","on"),("relay_host_lan","off"),("relay_host_place","off")]
+                    .into_iter().map(|(key,value)|HostPreference{key:key.into(),value:value.into()}).collect()
+            } else { vec![] };
+            HostSetupPlan{stage,limits,choices}
+        }
+        pub fn hosting_adjust(before:Option<HostingLimits>, after:HostingLimits, running:bool, metered:bool, quick:&str) -> HostLimitsChange {
             use HostAdjustment::*;
-            if before.as_ref().is_some_and(|l|encode(l)==encode(&after)) {return Same}
-            if running && (!metered || before.as_ref().is_none_or(|l| l.disk!=after.disk || l.drive!=after.drive)) {return Restart}
-            if running && quick && before.as_ref().is_none_or(|l| l.direct_when_down!=after.direct_when_down) {Direct} else {Traffic}
+            let change=match before.as_ref(){
+                Some(l) if encode(l)==encode(&after)=>Same,
+                old if running && (!metered || old.is_none_or(|l|l.disk!=after.disk || l.drive!=after.drive))=>Restart,
+                old if running && quick=="on" && old.is_none_or(|l|l.direct_when_down!=after.direct_when_down)=>Direct,
+                _=>Traffic,
+            };
+            let event=(change!=Same && before.is_some()).then(||"limitsChanged".to_owned());
+            HostLimitsChange{change,event}
         }
     }
 }
@@ -200,10 +246,58 @@ mod tests {
         assert_eq!((b.history, b.held, b.files), (100 * GB, 50 * GB, 850 * GB));
     }
     #[test]
+    fn quick_relays_do_not_make_direct_or_public_offers_without_the_hosts_choice() {
+        let data = Json::read(include_str!("../../vectors/host_lifecycle_v1.json")).unwrap();
+        for row in data.get("routes").unwrap().list().unwrap() {
+            let r = row.list().unwrap();
+            let saved = "a".repeat(32);
+            let routes = hosting_routes(HostingOptions {
+                quick: r[0].str().unwrap().to_owned(),
+                lan: r[1].str().unwrap().to_owned(),
+                live: None,
+                current: if r[2].bool() == Some(true) { format!("ghost-relay://{saved}") } else { String::new() },
+                saved,
+                direct_when_down: r[3].bool().unwrap(),
+                shared: r[4].bool().unwrap(),
+                public: false,
+                handed_away: false,
+                built: true,
+                direct_on: false,
+                route_on: true,
+            });
+            assert_eq!(json!([routes.circles_only, routes.direct]), Json::List(r[5..].to_vec()));
+        }
+    }
+
+    #[test]
     fn an_unreadable_record_is_not_a_new_relay() {
-        assert!(matches!(prepare(false, false, true, None, 0, true), HostPreparation::CheckLimits));
-        assert!(matches!(prepare(false, false, false, Some(GB), 20 * GB, true), HostPreparation::NoSpace));
-        assert!(matches!(prepare(false, false, false, Some(GB + 1), 20 * GB, true), HostPreparation::Fresh));
+        let data = Json::read(include_str!("../../vectors/host_lifecycle_v1.json")).unwrap();
+        for row in data.get("setup").unwrap().list().unwrap() {
+            let r = row.list().unwrap();
+            let drives = r[3].bool().unwrap().then(|| {
+                r[4].int().map(|free| HostCapacity { own: true, free, total: r[5].int().unwrap() }).into_iter().collect()
+            });
+            let plan = hosting_prepare(HostSetup {
+                configured: r[0].bool().unwrap(),
+                elsewhere: r[1].bool().unwrap(),
+                file: r[2].bool(),
+                drives,
+                enabled: r[6].bool().unwrap(),
+                id: r[7].str().map(str::to_owned),
+                phone: true,
+            });
+            assert_eq!(Some(plan.stage), HostPreparation::named(r[8].str().unwrap()));
+            if plan.stage == HostPreparation::Fresh {
+                assert!(plan.limits.unwrap().wifi_only);
+                let mut choices = Map::default();
+                for choice in plan.choices {
+                    choices.set(&choice.key, choice.value);
+                }
+                assert_eq!(Json::from(choices), *data.get("defaults").unwrap());
+            } else {
+                assert!(plan.choices.is_empty());
+            }
+        }
     }
     #[test]
     fn limits_reopen_in_order_with_zero_weights_intact() {

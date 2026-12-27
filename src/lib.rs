@@ -303,6 +303,7 @@ static PARTS: &[&[&[calls::Call]]] = &[
     sign_ins::CALLS,
     assistant::CALLS,
     assistant::host::CALLS,
+    assistant::device::CALLS,
     assistant::jobs::CALLS,
     assistant::circle::CALLS,
     assistant::circle::answering::CALLS,

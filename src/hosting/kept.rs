@@ -211,7 +211,23 @@ calls! {
         pub fn hosting_log_entries(entries:Vec<HostEvent>)->String{
             Json::List(entries.into_iter().take(50).map(|e|json!({"at":e.at,"e":e.event}).and("c",e.circle)).collect()).to_string()
         }
-        pub fn hosting_receive(raw:&str,side:&str)->Option<HostTransfer>{transfer(raw,side)}
+        pub fn hosting_append_activity(raw:&str,entry:HostEvent)->String{
+            let mut entries=hosting_activity(raw);
+            entries.insert(0,entry);
+            hosting_log_entries(entries)
+        }
+        pub fn hosting_receive(raw:&str,side:&str,choices_only:bool)->Option<HostTransfer>{
+            let mut result=transfer(raw,side)?;
+            if result.mine && choices_only {
+                let settings=Json::read(&result.settings)?;
+                let mut moved=Map::default();
+                for key in super::runtime::hosting_moved_keys(){
+                    if let Some(value)=settings.get(&key){moved.set(&key,value.clone())}
+                }
+                result.settings=Json::from(moved).to_string();
+            }
+            Some(result)
+        }
         pub fn hosting_give(side:&str,at:i64,settings:&str,pass:Option<&str>)->Option<String>{
             let to=match side {"app"=>"window","window"=>"app",_=>return None};
             let mut item=json!({"v":1,"from":side,"to":to,"at":at,"settings":Json::read(settings)?}).into_map();

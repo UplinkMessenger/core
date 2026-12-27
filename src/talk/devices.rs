@@ -7,6 +7,7 @@ use crate::running::Core;
 use crate::{calls, wire};
 
 wire! {
+    pub struct RemoteRoute { pub known: Option<bool>, pub probe: bool }
     pub struct RemoteVoice {
         pub channel: Channel,
         pub muted: bool,
@@ -22,11 +23,21 @@ wire! {
     }
     pub struct RemoteCalls {
         pub devices: Vec<RemoteDevice>,
-        pub shown: Option<String>,
+        pub shown: Option<u32>,
     }
 }
 
 calls! {
+    now {
+        pub fn remote_stale() -> i64 { super::elsewhere::STALE }
+        pub fn remote_route(previous: Option<bool>, joined: bool, siblings: bool) -> RemoteRoute {
+            RemoteRoute {
+                known: (joined || previous.is_some()).then_some(joined),
+                probe: joined && previous == Some(false) && siblings,
+            }
+        }
+        pub fn remote_value(number: Option<i64>, on: bool) -> i64 { number.unwrap_or(i64::from(on)) }
+    }
     turn {
         /// Starts watching for calls elsewhere. A device that is not watching can still send a command.
         pub fn remote_begin(core: &mut Core, device: &str, name: &str, watch: bool, probe: bool) {
@@ -76,7 +87,8 @@ calls! {
                 let call = RemoteVoice { channel, muted, deafened, locked, volume };
                 RemoteDevice { device: other.device.clone(), name: other.name.clone(), call, heard: other.heard }
             }).collect();
-            Some(RemoteCalls { devices, shown: it.shown().map(|one| one.device.clone()) })
+            let shown = it.shown().and_then(|one| it.there.iter().position(|v| v.device == one.device)).map(|i| i as u32);
+            Some(RemoteCalls { devices, shown })
         }
     }
 }
@@ -97,5 +109,17 @@ fn settle(core: &mut Core) {
     match next {
         Some(time) => core.later("remote", time - core.now, wake),
         None => core.not_later("remote"),
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn first_sighting_is_not_a_return_to_the_route() {
+    let mut known = None;
+    for (joined, siblings, notify) in [(false,true,false), (true,true,false), (false,false,false),
+                                       (true,false,false), (false,false,false), (true,true,true)] {
+        let step = remote_route(known, joined, siblings);
+        known = step.known;
+        assert_eq!(step.probe, notify);
     }
 }

@@ -10,7 +10,7 @@ use std::collections::{HashMap, HashSet};
 
 /// How often a call says that it is still on, and how long one is believed without that.
 const BEAT: i64 = 20_000;
-const STALE: i64 = 55_000;
+pub(super) const STALE: i64 = 55_000;
 /// A run of changes is said once, this long after the last of them.
 const PAUSE: i64 = 150;
 /// The longest a beat, which has a way of its own, comes behind what was said after it.

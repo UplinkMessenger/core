@@ -71,7 +71,7 @@ pub struct Message {
     pub model: String,
     pub effort: String,
     /// What a newer version says of it.
-    more: Map,
+    pub(super) more: Map,
 }
 
 /// Where a task stands, and what is known of it.

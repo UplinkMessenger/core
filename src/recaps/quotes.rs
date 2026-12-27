@@ -84,6 +84,20 @@ impl TopicMessage<'_> {
 
 calls! {
     now {
+        pub fn topic_can_draft(mine: bool, direct: bool, workspace: Option<bool>) -> bool {
+            mine && direct && workspace.unwrap_or(true)
+        }
+        pub fn topic_destination_refs(raw: &str, name: &str, change: TopicCorrection, to: Ref) -> Option<Vec<Ref>> {
+            let topics = Topics::read(raw)?;
+            let topic = topics.named(name)?;
+            let (earlier, later) = topic.change.as_ref()?;
+            if *earlier != change.earlier || *later != change.later {
+                return None;
+            }
+            let versions = topic.refs.iter().filter(|r| r.version == *earlier || r.version == *later);
+            Some(std::iter::once(to).chain(versions.cloned()).collect())
+        }
+
         pub fn topic_owner(id: Option<&str>, address: Option<&str>, locked: bool) -> Option<TopicOwner> {
             let id = id.filter(|it| !it.is_empty() && !locked)?;
             let key = Topics::key(id, address);
@@ -202,5 +216,17 @@ calls! {
             }
             TopicLookups { texts, chats }
         }
+    }
+}
+
+#[cfg(test)]
+mod destination_examples {
+    use super::*;
+    #[test]
+    fn draft_requires_live_approval() {
+        assert!(topic_can_draft(true, true, None));
+        assert!(!topic_can_draft(true, true, Some(false)));
+        assert!(!topic_can_draft(false, true, Some(true)));
+        assert!(!topic_can_draft(true, false, None));
     }
 }

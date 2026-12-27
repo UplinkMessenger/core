@@ -1,11 +1,12 @@
 //! Rings are kept together so an invite cannot take the place of a call.
 use super::names::Channel;
-use super::ringing::{Came, Friend, NoCall, Ring, Rings, What};
+use super::ringing::{Came, Friend, Line, NoCall, Ring, Rings, What};
 use crate::json::Json;
 use crate::running::Core;
 use crate::{calls, wire};
 
 wire! {
+    pub struct RingNotice { pub end: bool, pub begin: bool }
     pub struct CallFriend {
         pub id: String,
         pub name: String,
@@ -39,6 +40,8 @@ wire! {
         pub number: String,
     }
     pub struct CallRings {
+        pub keep: Vec<String>,
+        pub outgoing: Option<String>,
         pub top: Option<CallRing>,
         pub waiting: Option<CallWaiting>,
         pub offers: Vec<CallRing>,
@@ -75,6 +78,22 @@ const OFFERS: &str = "voice_offers";
 impl crate::running::Engine for Rings {}
 
 calls! {
+    now {
+        /// None leaves this packet for another handler. Otherwise return
+        /// whether the sender can be treated as a current friend.
+        pub fn ring_receive(packet: &str, me: &str, state: Option<&str>) -> Option<bool> {
+            let body = Json::read(packet)?;
+            let kind = body.get_str("t");
+            if !matches!(kind, Some("channel" | "ring")) && body.get("i").and_then(Json::text).is_none() {
+                return None;
+            }
+            Some(state == Some("yes") && (!me.is_empty() || kind == Some("channel")))
+        }
+        pub fn ring_notice(previous: Option<&str>, next: Option<&str>) -> RingNotice {
+            RingNotice { end: previous.is_some() && previous != next, begin: next.is_some() && previous != next }
+        }
+        pub fn ring_outgoing(line: Line) -> bool { !matches!(line, Line::Missed | Line::OtherRelay) }
+    }
     turn {
         pub fn rings_begin(core: &mut Core, me: &str, own: Vec<String>) {
             let offers = Json::read(core.kept(OFFERS));
@@ -167,7 +186,12 @@ calls! {
             let waiting = rings.waiting().map(|it| CallWaiting {
                 friend: it.friend.clone(), channel: it.channel.clone(), ringing: it.rings_out(), video: it.video, number: it.call.clone(),
             });
-            CallRings { top: rings.top().map(show), waiting, offers: rings.offers.iter().map(show).collect() }
+            let top = rings.top().map(show);
+            let offers: Vec<_> = rings.offers.iter().map(show).collect();
+            let mut keep: Vec<_> = top.iter().chain(&offers).map(|r| r.channel.seed.clone()).collect();
+            if let Some(w) = &waiting { keep.push(w.channel.seed.clone()); }
+            let outgoing = waiting.as_ref().filter(|w| w.ringing && !w.number.is_empty()).map(|w| w.number.clone());
+            CallRings { top, waiting, offers, keep, outgoing }
         }
     }
 }
@@ -185,4 +209,17 @@ fn settle(core: &mut Core) -> super::outside::Outgoing {
         None => core.not_later("rings"),
     }
     super::outside::rings(core, out)
+}
+
+#[cfg(test)]
+#[test]
+fn previous_friend_routing_and_system_ring() {
+    assert_eq!(ring_receive(r#"{"t":"channel"}"#, "", Some("yes")), Some(true));
+    assert_eq!(ring_receive(r#"{"t":"ring"}"#, "", Some("yes")), Some(false));
+    assert_eq!(ring_receive("{}", "me", Some("yes")), None);
+    assert_eq!(ring_receive(r#"{"i":""}"#, "me", Some("waiting")), Some(false));
+    let step = ring_notice(Some("old"), Some("new"));
+    assert!(step.end && step.begin);
+    let same = ring_notice(Some("old"), Some("old"));
+    assert!(!same.end && !same.begin);
 }

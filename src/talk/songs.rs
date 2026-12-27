@@ -31,6 +31,12 @@ calls! {
         pub fn song_id(text: &str) -> Option<String> { song_in(text).map(Into::into) }
         pub fn song_track(track: &str) -> bool { is_track(track) }
         pub fn song_cover(cover: &str) -> bool { is_cover(cover) }
+        pub fn song_missing(title: &str, track: &str) -> Option<String> {
+            title.is_empty().then(|| track.to_owned())
+        }
+        pub fn song_resolved(current: bool, added: Option<i64>, title: &str) -> Option<i64> {
+            added.filter(|_| current && !title.is_empty())
+        }
         pub fn song_lookup(track: &str, data: &str) -> Song { Song::looked_up(track, &Json::read(data).unwrap_or(Json::Null)) }
         pub fn song_read(data: &str, named: bool) -> Option<Song> { Song::read(&Json::read(data)?, named) }
         pub fn song_write(song: Song) -> String { song.json().to_string() }
@@ -77,4 +83,14 @@ calls! {
             Some(change(deck, now, None))
         }
     }
+}
+
+#[test]
+fn unnamed_tracks_are_resolved_only_on_the_adding_deck() {
+    assert_eq!(song_missing("", "abc").as_deref(), Some("abc"));
+    assert_eq!(song_missing(" ", "abc"), None);
+    assert_eq!(song_resolved(false, Some(8), "name"), None);
+    assert_eq!(song_resolved(true, Some(8), ""), None);
+    assert_eq!(song_resolved(true, None, "name"), None);
+    assert_eq!(song_resolved(true, Some(8), "name"), Some(8));
 }

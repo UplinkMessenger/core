@@ -5,6 +5,8 @@ use crate::automod::{self, Review, Verdict};
 use crate::json::Json;
 use crate::text::units;
 use crate::{calls, wire};
+mod roles;
+use roles::{SpaceRoleData, SpaceRosterData};
 
 wire! {
     pub struct SpaceRights {
@@ -76,6 +78,13 @@ calls! {
             else { "ask" }.into()
         }
 
+        pub fn space_role_read(raw: &str) -> Option<SpaceRoleData> { SpaceRoleData::read(&Json::read(raw)?) }
+        pub fn space_role_write(role: SpaceRoleData) -> String { role.into_role().write().to_string() }
+        pub fn space_roster_read(raw: &str) -> Option<SpaceRosterData> { SpaceRosterData::read(&Json::read(raw)?) }
+        pub fn space_roster_write(roster: SpaceRosterData) -> String { roster.write() }
+        pub fn space_owner_id(owner: &str) -> String {
+            super::unhex(owner).and_then(|key| crate::crypto::name_of(&key)).unwrap_or_default()
+        }
         /// A single roster read for the people on a page. The role includes fields a newer app may have written.
         pub fn space_rights(text: &str, actor: &str, ids: Vec<&str>) -> Vec<SpaceRights> {
             let Some(book) = roster(text) else { return vec![] };

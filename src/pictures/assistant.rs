@@ -22,12 +22,30 @@ wire! {
     }
 }
 
+// Encode on the worker that already owns the image. An editor caption names
+// the original file even when the platform supplied a temporary conversion.
+fn block(picture: ReadyPicture, caption: Option<&str>) -> String {
+    let data = crate::text::base64::encode(&picture.picture);
+    let source = crate::json!({"type":"base64","media_type":picture.mime,"data":data});
+    let image = crate::json!({"type":"image","source":source});
+    match caption {
+        Some(path) => {
+            let note = crate::json!({"type":"text","text":format!("The picture at {path}.")});
+            crate::json!([image, note]).to_string()
+        }
+        None => image.to_string(),
+    }
+}
+
 calls! {
     aside {
         /// The picture at `path` as Claude takes one: as it is where that fits, else smaller, or a JPEG. None where it
         /// is no picture that can be opened here.
         pub fn assistant_picture(path: &str) -> Result<Option<ReadyPicture>, Refusal> {
             Ok(ready(std::fs::read(path)?, WEIGHT))
+        }
+        pub fn assistant_picture_content(path: &str, caption: Option<&str>) -> Result<Option<String>, Refusal> {
+            Ok(assistant_picture(path)?.map(|it|block(it,caption)))
         }
     }
 }
@@ -116,6 +134,14 @@ fn on_white(picture: DynamicImage) -> RgbImage {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn old_image_and_editor_blocks() {
+        let picture = || ReadyPicture { mime: "image/png".into(), picture: vec![1,2,3] };
+        let image = r#"{"type":"image","source":{"type":"base64","media_type":"image/png","data":"AQID"}}"#;
+        assert_eq!(block(picture(),None), image);
+        assert_eq!(block(picture(),Some("photo")), format!(r#"[{image},{{"type":"text","text":"The picture at photo."}}]"#));
+    }
+
     use super::*;
     use std::io::Cursor;
 

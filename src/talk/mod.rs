@@ -7,6 +7,7 @@
 pub mod captions;
 pub mod controls;
 pub mod preview;
+mod changer;
 pub mod media;
 pub mod lossless;
 pub mod playout;
@@ -57,6 +58,7 @@ crate::names! {
     pub enum WaitFor { Space, Microphone, Relay, Back, People, Discord, DiscordAudio }
     pub enum PeerStep { Direct, Relay, Offer, Answer, Take, Candidate, Close }
     pub enum MediaStep { Start, Stop, Enter, Exit, Check, Missing, Mute, Unmute, Deafen, Undeafen, Camera, NoCamera, StopSharing }
+    pub enum AudioSignalKind { Hello, Stop, Candidate, Offer, Answer, Quality }
     pub enum CallAction { RaiseHand, Captions, Camera, Deafen, Mute, QuietMute, Away }
     pub enum CallStage { Before, Microphone, Relay, Joined, Left }
     pub enum CallEvent { Came, Went, Lost, Back, Replaced, PutOut, KeyCame }
@@ -64,6 +66,10 @@ crate::names! {
 }
 
 wire! {
+    pub struct AudioSignal {
+        pub kind: AudioSignalKind, pub screen: bool, pub to: String, pub mark: String,
+        pub value: String, pub relay: bool,
+    }
     pub struct WaitingOn {
         pub id: String,
         pub way: Option<WaitLink>,
@@ -410,7 +416,7 @@ calls! {
             at(core, call, |s, _| s.described(line, &words));
         }
         pub fn call_candidate(core: &mut Core, call: u32, line: u32, candidate: &str) {
-            if let Some(way) = Json::read(candidate) { at(core, call, |s, _| s.found(line, way)); }
+            if let Some(way) = Json::read(candidate) { at(core, call, |s, _| s.local_candidate(line, way)); }
         }
         /// A scheduled check also answers when none of the paths changed. An update from
         /// an individual connection in the meantime does not complete that check.
@@ -433,6 +439,9 @@ calls! {
         pub fn call_record(core: &mut Core, call: u32, recording: Option<Recording>) { at(core, call, |s, _| s.record(recording)); }
         pub fn call_consent(core: &mut Core, call: u32, id: &str, yes: bool) { at(core, call, |s, _| s.answer_recording(id, yes)); }
         pub fn call_caption(core: &mut Core, call: u32, words: &str, done: bool) { at(core, call, |s, _| s.caption(words, done)); }
+        pub fn call_audio_signal(core: &mut Core, call: u32, signal: AudioSignal) {
+            if let Some(packet) = signal.packet() { at(core, call, |s, _| s.say(packet)); }
+        }
         pub fn call_say(core: &mut Core, call: u32, packet: &str) {
             if let Some(what) = Json::read(packet) { at(core, call, |s, _| s.say(what)); }
         }

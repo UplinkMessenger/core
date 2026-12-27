@@ -318,6 +318,9 @@ struct Line {
     lost: bool,
     /// What its own words are to go out with: an offer of this device's, or the answer to one that came from this join.
     says: Words,
+    // Local ICE can arrive synchronously while the platform creates the offer.
+    // A replacement line drops its pending candidates along with the old handle.
+    early: Option<Vec<Json>>,
 }
 
 #[derive(Clone, Debug)]
@@ -836,7 +839,7 @@ impl Session {
         let number = self.lines;
         let relay_only = relay_only || !self.may_go_direct(at);
         let it = &mut self.people[at];
-        (it.apart, it.line) = (false, Some(Line { number, way: Way::Finding, lost: false, says }));
+        (it.apart, it.line) = (false, Some(Line { number, way: Way::Finding, lost: false, says, early: Some(Vec::new()) }));
         self.out.push(Do::Connect { number, to: it.id.clone(), relay_only });
         number
     }
@@ -877,8 +880,26 @@ impl Session {
             // They may have come in after this was last said.
             self.say_mine();
         }
+        if let Some(pending) = self.local_line(number).and_then(|line| line.early.take()) {
+            for candidate in pending {
+                self.found(number, candidate);
+            }
+        }
     }
-    /// A way to connect that was found.
+    fn local_line(&mut self, number: u32) -> Option<&mut Line> {
+        self.people.iter_mut().filter_map(|it| it.line.as_mut()).find(|line| line.number == number)
+    }
+    /// A native peer may report a candidate while it is still making the offer.
+    /// Buffer only these device callbacks. Already released signaling events,
+    /// including those in the original session recordings, have no such wait.
+    pub fn local_candidate(&mut self, number: u32, way: Json) {
+        if let Some(pending) = self.local_line(number).and_then(|line| line.early.as_mut()) {
+            pending.push(way);
+        } else {
+            self.found(number, way);
+        }
+    }
+    /// Emit a candidate released by the device adapter for this active line.
     pub fn found(&mut self, number: u32, way: Json) {
         if let Some((it, _)) = self.line(number) {
             let out = json!({"t": "ice", "to": it.id.as_str(), "c": way});

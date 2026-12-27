@@ -149,9 +149,13 @@ impl MapWarmState {
         MapSelection { rows, keys, state: self }
     }
 
+    fn needs_stamp(&self, room: &MapSpace) -> bool {
+        room.hangout && !room.archived && (!self.phone || self.spaces.contains(&room.room))
+    }
+
     fn spaces(&mut self, rooms: Vec<MapSpace>) -> Vec<u32> {
         let mut at: Vec<usize> = rooms.iter().enumerate().filter_map(|(i, room)| {
-            (room.hangout && !room.archived && room.at.is_some() && (!self.phone || self.spaces.contains(&room.room))).then_some(i)
+            (self.needs_stamp(room) && room.at.is_some()).then_some(i)
         }).collect();
         at.sort_by_key(|i| (!self.spaces.contains(&rooms[*i].room), Reverse(rooms[*i].at)));
         at.truncate(SPACES);
@@ -160,8 +164,40 @@ impl MapWarmState {
     }
 }
 
+wire! {
+    pub struct MapWarmPerson {pub address:String,pub label:String}
+    pub struct MapWarmNames {pub friend:bool,pub labels:Vec<String>}
+    pub struct MapWarmPrune {pub pending:Vec<String>,pub history:Vec<String>}
+}
+
 calls! {
     now {
+        /// Probe the hangout log only for rooms that can enter the warmup.
+        pub fn map_warm_probe(state: MapWarmState, rooms: Vec<MapSpace>) -> Vec<u32> {
+            rooms.iter().enumerate().filter_map(|(i, r)| state.needs_stamp(r).then_some(i as u32)).collect()
+        }
+        pub fn map_warm_prune(chosen: Vec<String>, pending: Vec<String>, history: Vec<String>) -> MapWarmPrune {
+            let keys: HashSet<_> = chosen.into_iter().collect();
+            MapWarmPrune {
+                pending: pending.into_iter().filter(|s| s.starts_with("inbox:") && !keys.contains(s)).collect(),
+                history: history.into_iter().filter(|s| !keys.contains(s)).collect(),
+            }
+        }
+        pub fn map_warm_people(people: Vec<MapWarmPerson>, senders: Vec<&str>) -> MapWarmNames {
+            let friend = !people.is_empty() && people.iter().all(|p| p.address.starts_with('@'));
+            let labels = senders
+                .into_iter()
+                .map(|address| {
+                    people
+                        .iter()
+                        .find(|p| p.address == address)
+                        .or_else(|| (people.len() == 1).then(|| &people[0]))
+                        .map_or_else(|| address.to_owned(), |p| p.label.clone())
+                })
+                .collect();
+            MapWarmNames { friend, labels }
+        }
+
         pub fn map_warm_open(phone: bool, blocked: Vec<String>) -> MapWarmState {
             MapWarmState {
                 phone, blocked, enabled: false, generation: 0, nearby: vec![], spaces: vec![], texts: vec![],
@@ -333,5 +369,30 @@ mod tests {
         assert!(map_warm_load(it.clone(), "a".into(), 10 + AGAIN).is_none());
         let it = it.pick(0, 0, vec![], 11 + AGAIN).state;
         assert!(map_warm_load(it, "a".into(), 11 + AGAIN).is_some());
+    }
+}
+
+#[cfg(test)]
+mod adapter_examples {
+    use super::*;
+    #[test]
+    fn queue_scope_and_text_labels() {
+        let removed = map_warm_prune(
+            vec!["inbox:a".into()],
+            ["inbox:a", "sms:7", "space:c", "inbox:b"].map(String::from).into(),
+            vec!["x".into(), "inbox:a".into()],
+        );
+        assert_eq!(removed.pending, ["inbox:b"]);
+        assert_eq!(removed.history, ["x"]);
+        let names = map_warm_people(vec![MapWarmPerson { address: "@one".into(), label: "One".into() }], vec!["@two"]);
+        assert!(names.friend);
+        assert_eq!(names.labels, ["One"]);
+        assert!(!map_warm_people(vec![], vec![]).friend);
+    }
+    #[test]
+    fn room_stamps_follow_visibility() {
+        let rooms = || vec![MapSpace { room: "r".into(), at: None, archived: false, hangout: true }];
+        assert!(map_warm_probe(map_warm_open(true, vec![]), rooms()).is_empty());
+        assert_eq!(map_warm_probe(map_warm_open(false, vec![]), rooms()), [0]);
     }
 }

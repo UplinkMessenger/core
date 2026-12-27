@@ -1,11 +1,15 @@
 //! Updating a screen of messages. Only the rows touched by a change cross back from the screen.
 //! If a late message came in, the host asks for the order once, without the message bodies.
-#![expect(clippy::too_many_arguments, reason = "space_feed accepts independent filters and source rows from the existing feed adapter")]
 use crate::text::units;
 use crate::{calls, wire};
 use std::collections::{BTreeMap, BTreeSet};
 
 wire! {
+    pub struct SpaceFeedChange<'a> {
+        pub whole: bool, pub incoming: Vec<SpaceFeedItem>, pub gone: Vec<String>,
+        pub previous: Vec<SpaceFeedRow>, pub last: Option<SpaceFeedRow>, pub held: Vec<String>,
+        pub elsewhere: Vec<String>, pub me: &'a str, pub now: i64,
+    }
     pub struct SpaceFeedRow { pub id: String, pub author: String, pub at: i64, pub written: u32 }
     pub struct SpaceFeedItem {
         pub row: SpaceFeedRow, pub held: bool, pub elsewhere: bool,
@@ -29,11 +33,8 @@ calls! {
             indexes.sort_by(|a, b| order(&rows[*a as usize], &rows[*b as usize]));
             indexes
         }
-        pub fn space_feed(
-            whole: bool, incoming: Vec<SpaceFeedItem>, gone: Vec<String>,
-            previous: Vec<SpaceFeedRow>, last: Option<SpaceFeedRow>, held: Vec<String>,
-            elsewhere: Vec<String>, me: &str, now: i64,
-        ) -> SpaceFeedUpdate {
+        pub fn space_feed(change: SpaceFeedChange) -> SpaceFeedUpdate {
+            let SpaceFeedChange { whole, incoming, gone, previous, last, held, elsewhere, me, now } = change;
             let had = held.len();
             let mut held: BTreeSet<_> = if whole { BTreeSet::new() } else { held.into_iter().collect() };
             let mut elsewhere: BTreeSet<_> = elsewhere.into_iter().collect();
@@ -103,16 +104,17 @@ mod tests {
         let row = |id: &str, at, written| SpaceFeedRow { id: id.into(), author: "anna".into(), at, written };
         let seen = |row| SpaceFeedItem { row, held: false, elsewhere: false };
         let old = row("a", 20, 1);
-        let update = space_feed(
-            false, vec![seen(row("b", 10, 1)), seen(old.clone())], vec![], vec![old.clone()],
-            Some(old), vec![], vec![], "anna", 100,
-        );
+        let update = space_feed(SpaceFeedChange {
+            whole:false, incoming:vec![seen(row("b", 10, 1)), seen(old.clone())], gone:vec![], previous:vec![old.clone()],
+            last:Some(old), held:vec![], elsewhere:vec![], me:"anna", now:100,
+        });
         assert!(update.sort && update.own && update.recent && !update.all);
         assert_eq!(update.fresh, vec![0]);
         assert_eq!(update.write[0].count, 2);
         let rows = vec![row("a", 20, 2), row("b", 10, 2)];
         assert_eq!(space_feed_order(rows.clone()), vec![1, 0]);
-        let update = space_feed(true, vec![], vec![], rows, None, vec![], vec![], "anna", 100);
+        let update = space_feed(SpaceFeedChange { whole:true, incoming:vec![], gone:vec![], previous:rows,
+            last:None, held:vec![], elsewhere:vec![], me:"anna", now:100 });
         assert!(update.all && update.own);
         assert_eq!(update.write[0].count, 0);
         assert_eq!(update.remove.len(), 2);

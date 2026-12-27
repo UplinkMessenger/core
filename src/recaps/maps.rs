@@ -247,7 +247,7 @@ calls! {
             let next = recent.iter().rev().find(|it| it.waiting).or_else(|| recent.iter().find(|it| it.background))?;
             Some(next.chat.clone())
         }
-        pub fn chat_map_pop(panel: ChatMapPanel, now: i64) -> ChatMapPop {
+        pub fn chat_map_pop(panel: ChatMapPanel, now: i64, permitted: bool) -> ChatMapPop {
             let mut panel = panel;
             let background = panel.waiting.is_empty();
             let queue = if background { &mut panel.background } else { &mut panel.waiting };
@@ -259,14 +259,15 @@ calls! {
                     break;
                 }
             }
+            if background && request.is_some() && !permitted {
+                panel.background.clear();
+                request = None;
+            }
             ChatMapPop { panel, request }
         }
-        pub fn chat_map_wanted(panel: ChatMapPanel, request: ChatMapRequest, local: bool, desktop: bool, allowed: bool) -> bool {
-            local && !desktop && panel.lines.iter().any(|it| it.lines == request.lines
+        pub fn chat_map_wanted(panel: ChatMapPanel, request: ChatMapRequest, local: bool, desktop: Option<&str>, allowed: bool) -> bool {
+            local && desktop.and_then(|answer|sections::check(answer,&request.lines)).is_none() && panel.lines.iter().any(|it| it.lines == request.lines
                 && (it.visible || request.background && allowed && it.warm))
-        }
-        pub fn chat_map_denied(panel: ChatMapPanel) -> ChatMapPanel {
-            ChatMapPanel { background: vec![], ..panel }
         }
         pub fn chat_map_answer(panel: ChatMapPanel, request: ChatMapRequest, answer: Option<&str>, now: i64) -> Option<ChatMapResult> {
             let mut panel = panel;
@@ -291,9 +292,9 @@ calls! {
         pub fn chat_map_version(version: u32, generated: Option<bool>, synced: Option<bool>, local: bool, desktop: bool) -> u32 {
             if generated.is_none_or(|it| it == local) && synced.is_none_or(|it| it == desktop) { version } else { 0 }
         }
-        pub fn chat_map_synced(panel: ChatMapPanel, change: ChatMapSync) -> ChatMapPublish {
+        pub fn chat_map_synced(panel: ChatMapPanel, change: ChatMapSync, allowed:bool) -> ChatMapPublish {
             let mut panel = panel;
-            let answers = panel.lines.iter().filter(|it| change.publish && it.answered).map(|it| ChatMapAnswer {
+            let answers = panel.lines.iter().filter(|it| change.publish && it.answered && (it.visible || allowed)).map(|it| ChatMapAnswer {
                 chat: panel.chat.clone(), lines: it.lines.clone(), name: it.name.clone(), visible: it.visible,
             }).collect();
             if panel.active && change.notify { panel.version = panel.version.saturating_add(1); }
@@ -347,7 +348,7 @@ mod tests {
 
     #[test]
     fn a_temporary_failure_is_retried_on_demand_only_past_the_cooldown() {
-        let pop = chat_map_pop(submit(None, 0), 0);
+        let pop = chat_map_pop(submit(None, 0), 0, true);
         let failed = chat_map_answer(pop.panel, pop.request.unwrap(), None, 0).unwrap();
         assert!(failed.failure);
         let soon = submit(Some(failed.panel), MINUTE - 1);

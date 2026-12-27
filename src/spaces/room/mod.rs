@@ -5,6 +5,11 @@
 //! which keeps what it hears, and those of agents, which keep nothing from one run to the next. The rules it goes by are
 //! the space's ([`super`]), and all it asks of the rest of the app is in [`outside`].
 mod answer;
+mod signals;
+use signals::*;
+mod adapter;
+use adapter::*;
+use shown::RoomPerson;
 mod circles;
 mod heard;
 mod held;
@@ -43,6 +48,49 @@ use std::sync::Arc;
 
 calls! {
     now {
+        pub fn space_history(input: SpaceHistoryInput) -> SpaceHistoryPlan { adapter::history(input) }
+        pub fn space_writes(granted: bool, out: bool, outside: bool) -> bool { granted && !out && !outside }
+        pub fn space_dj(songs: Vec<Option<String>>) -> Option<String> { songs.into_iter().flatten().find(|s| !s.is_empty()) }
+        pub fn space_post_defaults(ids: Vec<&str>, open: bool, exceptions: Vec<&str>) -> Vec<bool> {
+            let exceptions: BTreeSet<_> = exceptions.into_iter().collect();
+            ids.into_iter().map(|id| exceptions.contains(id) != open).collect()
+        }
+        pub fn space_sign_limit() -> u32 { 10_000 }
+        pub fn space_opened(words: &[u8], key: RoomKey) -> Option<SpaceOpened> { signals::opened(words,key) }
+        pub fn space_signal(from: &str, packet: &str) -> Option<SpaceSignalPlan> { signals::receive(from,packet) }
+        pub fn space_photo_request(id: &str, present: Option<&str>) -> SpacePhotoRequest { signals::request(id,present) }
+        pub fn space_photo_reply(to: &str, small: &str, sharp: &str) -> Option<String> { signals::picture(to,small,sharp) }
+        pub fn space_revoke(to: Option<&str>, raw: &str) -> Option<String> { signals::revoke(to,raw) }
+        pub fn space_typing(on: bool) -> String { crate::json!({"t":"typing","on":on}).to_string() }
+        /// A removal or failed write invalidates the old copy immediately. Reserve a fresh
+        /// timestamp before starting the write so a second request cannot start the same work.
+        pub fn space_keep_old(begun: bool, keeps: bool, previous: Option<i64>, now: i64, after: i64) -> Option<i64> {
+            (begun && keeps && previous.is_none_or(|at| now.saturating_sub(at) >= after)).then_some(now)
+        }
+        pub fn space_room_data(channel: crate::talk::Channel, room: String, web: Option<i64>) -> RoomSpace { adapter::space(channel,room,web) }
+        pub fn space_dispatch(send: SpaceSend) -> SpaceDispatch { adapter::dispatch(send) }
+        pub fn space_retune(changed: bool, opened: bool, old: &str, next: &str, anchor: bool) -> SpaceRetune { adapter::retune(changed,opened,old,next,anchor) }
+        pub fn space_queue(heard: u32, locked: u32) -> SpaceQueue { adapter::queue(heard,locked) }
+        pub fn space_music(was: SpaceMusic, song: Option<&str>, camera: Option<bool>, screen: Option<bool>, voice: Option<bool>) -> Option<SpaceMusic> {
+            adapter::music(was,song,camera,screen,voice)
+        }
+        pub fn space_people(previous: Vec<RoomPerson>, incoming: Vec<RoomPerson>, stranger: Option<RoomPerson>, drawn: Vec<RoomPerson>, whole: bool) -> SpacePeople {
+            adapter::people(previous,incoming,stranger,drawn,whole)
+        }
+        pub fn space_notifications(delta: SpaceRoomDelta, old: RoomState, now: RoomState) -> SpaceNotifications { adapter::notifications(delta,old,now) }
+        pub fn space_voting_times(times: Vec<i64>, at: i64, now: i64, until: i64) -> Vec<u32> {
+            times.into_iter().enumerate().filter(|(_,t)| *t >= at && *t <= now && *t < until).map(|(i,_)| i as u32).collect()
+        }
+        pub fn space_blocked_words(words: &str, rules: &str, moderates: bool) -> Option<Verdict> {
+            if moderates { return None; }
+            let verdict = room_verdict(words,rules);
+            (verdict.action == crate::automod::Action::Block).then_some(verdict)
+        }
+        pub fn space_circle_claim(circle: Option<&str>, blend: bool) -> Option<String> {
+            let id = circle.filter(|c| !blend && crate::files::is_hex(c,64))?;
+            let parent = crate::files::hex(&crate::crypto::derive(&crate::files::unhex(id)?, "circle room")[..16]);
+            Some(crate::files::hex(&crate::crypto::sha256(parent.as_bytes())))
+        }
         /// Counts votes of a poll, each person once. `me` is this device's person, `person` what their votes are counted under
         /// ([`RoomState`]).
         pub fn poll_tally(poll: RoomPoll, votes: Vec<RoomVote>, me: &str, person: &str) -> RoomTally {

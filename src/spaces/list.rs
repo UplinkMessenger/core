@@ -80,6 +80,9 @@ wire! {
         pub last: Option<String>,
         pub threads: Vec<SpaceThread>,
     }
+    pub struct SpaceReadPage { pub take: u32, pub next: u32 }
+    pub struct SpaceUnreadLine<'a> { pub author: &'a str, pub naming: bool, pub excluded: bool }
+    pub struct SpaceUnreadRows { pub count: u32, pub naming: Vec<u32> }
 }
 
 #[derive(Default)]
@@ -305,6 +308,10 @@ pub fn read_up_to(core: &mut Core, seed: &str, at: i64) -> bool {
 
 calls! {
     now {
+        pub fn space_visible_choice(key: &str) -> bool { matches!(key, OWN | ARCHIVED | GONE | LEFT) }
+        pub fn space_peer_volume(volume: f64) -> f64 {
+            if volume.is_nan() { 2.0 } else { volume.clamp(0.0, 2.0) }
+        }
         /// A folder change is immediate: its id is used by the very next drag, even before a turn can return.
         pub fn space_folders(
             kept: &str,
@@ -356,6 +363,24 @@ calls! {
         }
         pub fn personal_space_keys() -> Vec<String> {
             KEPT.iter().map(|s| s.to_string()).collect()
+        }
+        /// Probe just the newest time first. Stop at the first already-read message, including ties.
+        pub fn space_read_page(times: Vec<i64>, since: i64, remaining: u32) -> SpaceReadPage {
+            let take = times.iter().take_while(|at| **at > since).count();
+            let batch = (take as u32).saturating_mul(8).min(128);
+            let next = if take == times.len() { remaining.min(batch) } else { 0 };
+            SpaceReadPage { take:take as u32, next }
+        }
+        /// A short scan does not need a thread index, message IDs or message bodies.
+        pub fn space_unread_rows(lines: Vec<SpaceUnreadLine>, me: &str) -> SpaceUnreadRows {
+            let excluded: BTreeSet<_> = lines.iter().filter(|m| m.excluded).map(|m| m.author).collect();
+            let mut result = SpaceUnreadRows { count:0, naming:vec![] };
+            for (i,m) in lines.iter().enumerate() {
+                if m.author == me || excluded.contains(m.author) { continue; }
+                result.count += 1;
+                if m.naming { result.naming.push(i as u32); }
+            }
+            result
         }
         /// The first space with a seed wins. Groups and phone spaces come before one's own, then circles.
         pub fn space_order(seeds: Vec<&str>) -> Vec<u32> {
@@ -528,6 +553,24 @@ calls! {
 mod tests {
     use super::*;
     use crate::running::tests::Device;
+    #[test]
+    fn read_cursor_stops_at_ties_and_skips_whole_authors() {
+        let tape = Json::read(include_str!("../../vectors/space_windows_v1.json")).unwrap();
+        let times:Vec<_> = tape.get("newest").unwrap().list().unwrap().iter().map(|v| v.int().unwrap()).collect();
+        for pair in tape.get("marks").unwrap().list().unwrap() {
+            let pair = pair.list().unwrap();
+            let since = pair[0].int().unwrap();
+            let page = space_read_page(vec![times[0]], since, (times.len()-1) as u32);
+            let more = space_read_page(times[1..1+page.next as usize].to_vec(), since, 0);
+            assert_eq!(i64::from(page.take+more.take),pair[1].int().unwrap());
+        }
+        assert_eq!(space_read_page(vec![5],5,100000).next,0);
+        assert_eq!(space_read_page(vec![6],5,100000).next,8);
+        assert_eq!(space_read_page(vec![6;64],5,100000).next,128);
+        let line = |author,excluded| SpaceUnreadLine { author,naming:true,excluded };
+        let result = space_unread_rows(vec![line("me",false),line("a",false),line("b",false),line("a",true)],"me");
+        assert_eq!(result, SpaceUnreadRows { count:1, naming:vec![2] });
+    }
     #[test]
     fn standings_across_devices() {
         let mut marks = Marks::default();

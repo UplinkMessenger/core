@@ -189,11 +189,11 @@ impl Engine for Assistants {
 }
 
 impl Assistant {
-    fn key(self) -> &'static str {
+    pub(super) fn key(self) -> &'static str {
         ["claude_dm", "codex_dm", "local_dm"][self as usize]
     }
 
-    fn read_key(self) -> &'static str {
+    pub(super) fn read_key(self) -> &'static str {
         ["claude_dm_read", "codex_dm_read", "local_dm_read"][self as usize]
     }
 

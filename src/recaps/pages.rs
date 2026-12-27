@@ -1,5 +1,4 @@
 //! Chat maps and dashboard requests. Indices point into the original rows held by the screen.
-#![expect(clippy::too_many_arguments, reason = "recap_edit_topics retains the flat interface of the separate followed-topics adapter")]
 use super::layout::{Layout, Options};
 use super::sections::{self, Mark, Section};
 use super::topics::{Ref, Topics};
@@ -23,6 +22,14 @@ wire! {
     pub struct RecapGridDefaults {
         pub preference:String,pub columns:i64,pub tallest:i64,pub narrowest:i64,pub feeds:u32,
     }
+    pub struct TopicEdit {
+        pub action:String,pub name:String,pub refs:Vec<Ref>,pub visible:Vec<Ref>,
+        pub flag:bool,pub earlier:String,pub later:String,
+    }
+    pub struct TopicEditResult {pub save:Option<String>}
+}
+
+wire! {
     pub struct RecapTileSize {
         pub name:String,pub width:i64,pub height:i64,pub minimum:i64,
     }
@@ -144,17 +151,20 @@ calls! {
             super::topics::may_be_in(words)
         }
         /// The caller resolves the references again from local messages only, immediately before the edit.
-        pub fn recap_edit_topics(raw: &str, action: &str, name: &str, refs: &str, visible: &str, flag: bool, earlier: &str, later: &str) -> Option<String> {
+        pub fn recap_edit_topics(raw:&str,edit:TopicEdit)->Option<TopicEditResult> {
             let mut topics=Topics::read(raw)?;
-            let read=|text:&str| Json::read(text)?.list()?.iter().map(Ref::read).collect::<Option<Vec<_>>>();
-            let refs=read(refs)?;
-            let visible=read(visible)?;
+            let TopicEdit{action,name,refs,visible,flag,earlier,later}=edit;
+            let (name,action)=(name.as_str(),action.as_str());
+            // Rebuild derived ids from the same six fields used by the saved format.
+            let canonical=|items:Vec<Ref>|items.into_iter().map(|r|Ref::read(&r.written())).collect::<Option<Vec<_>>>();
+            let refs=canonical(refs)?;
+            let visible=canonical(visible)?;
             let now=|it:&Ref| visible.iter().find(|row|row.id==it.id).cloned();
             let ok=match (action,refs.as_slice()) {
                 ("attach",[it])=>topics.attach(name,it.clone(),flag,&now),
                 ("review",[it])=>topics.review(name,it.clone(),&now),
                 ("confirm",[a,b])=>topics.confirm(name,a.clone(),b.clone(),flag,&now),
-                ("destination",[it])=>topics.may_tell(name,&(earlier.into(),later.into()),it,&now),
+                ("destination",[it])=>topics.may_tell(name,&(earlier,later),it,&now),
                 ("dismiss",[it])=>{topics.dismiss(name,&it.version);true},
                 ("undo",[])=>{topics.undo(name);true},
                 ("remove",[])=>{topics.remove(name);true},
@@ -162,7 +172,9 @@ calls! {
                 ("suggest",[])=>{topics.suggest(name,flag);true},
                 _=>false
             };
-            ok.then(|| topics.written())
+            ok.then(||TopicEditResult{
+                save:(action!="destination").then(||topics.written()).filter(|next|next!=raw),
+            })
         }
         /// Oldest first, with the end index exclusive.
         pub fn recap_ranges(marks: Vec<RecapMark>, turns: bool, bookmarks: Vec<&str>, folds: Vec<Vec<String>>) -> Vec<RecapRange> {

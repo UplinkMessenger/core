@@ -233,6 +233,11 @@ calls! {
             match tag {Some(0)=>HostFrame::Text,Some(1)=>HostFrame::Binary,_=>HostFrame::Invalid}
         }
         pub fn hosting_tag(text:bool)->u32 {if text{0}else{1}}
+        /// Include the tag in the bound before allocating the output frame.
+        pub fn hosting_outbound(text:bool,body:i64,limit:Option<i64>)->Option<u32>{
+            let size=body.checked_add(1)?;
+            limit.is_none_or(|n|size<=n).then(||hosting_tag(text))
+        }
         pub fn hosting_enqueue(waiting:i64,size:i64,limit:i64)->Option<i64>{
             waiting.checked_add(size).filter(|n|*n<=limit)
         }
@@ -300,6 +305,9 @@ calls! {
         }
         pub fn hosting_available(total:i64,used:i64,other:i64,ceiling:Option<i64>)->i64 {
             total.saturating_sub(used).saturating_sub(other).clamp(0,ceiling.unwrap_or(i64::MAX).max(0))
+        }
+        pub fn hosting_accepting(low:bool,capped:bool,degraded:bool)->bool {
+            !(low || capped || degraded)
         }
         pub fn hosting_drives(own:&str,here:Option<HostVolume>,others:Vec<HostVolume>,separator:&str)->Vec<HostDrive>{
             drives(own,here,others,separator)

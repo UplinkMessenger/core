@@ -158,9 +158,27 @@ mod tests {
     }
 }
 
-use crate::{calls,wire};
+use crate::{calls, names, wire};
+
+names! {
+    pub enum RecordingAdmission { Missing, Unsupported, Busy, Audio, Video }
+}
 
 wire! {
+    pub struct RecordingWatch { pub stop: bool, pub release: bool }
+    pub struct RecordingTransport { pub ready: bool, pub play: bool, pub rewind: bool, pub pause: bool, pub follow: bool }
+    pub struct RecordingPermission { pub id: String, pub yes: bool, pub no: bool, pub share: bool }
+    pub struct RecordingPermit { pub people: Vec<String>, pub allowed: bool }
+    pub struct RecordingAttached { pub detach: bool, pub clear: bool, pub retry: Option<i64> }
+    pub struct RecordingTap { pub name: bool, pub add: bool, pub remove: bool }
+    pub struct RecordingClock { pub sample: i64, pub tick: u32, pub adjust: Vec<u32>, pub stop: bool }
+    pub struct RecordingSeek { pub sample: i64, pub micros: i64 }
+    pub struct RecordingCache { pub build: bool, pub keep: bool }
+    pub struct RecordingInput { pub id: String, pub samples: i64 }
+    pub struct RecordingTracks { pub keys: Vec<String>, pub seconds: i64 }
+    pub struct RecordingTiming { pub meter: i64, pub follow: i64 }
+    pub struct RecordingFile { pub stem: String, pub people: Vec<String> }
+    pub struct RecordingStream { pub kind: String, pub name: String }
     /// A mixer snapshot is owned by its recording. Independent previews never share state.
     pub struct RecordingVoice {
         pub key: String,
@@ -198,8 +216,122 @@ impl Mix {
     }
 }
 
+const RATE: i64 = 48_000;
+const RETRY: i64 = 1000;
+
+fn sample_at(micros: i64) -> i64 {
+    (i128::from(micros) * i128::from(RATE) / 1_000_000) as i64
+}
+
 calls! {
     now {
+        pub fn recording_begin(call: bool, supported: bool, active: bool, finishing: bool, video: bool, camera: bool) -> RecordingAdmission {
+            use RecordingAdmission::*;
+            if !call { Missing }
+            else if !supported { Unsupported }
+            else if active || finishing { Busy }
+            else if video && camera { Video }
+            else { Audio }
+        }
+        /// A departed session ends the take. Never clear the announcement
+        /// of a subsequent recording while the previous take is closing.
+        pub fn recording_watch(current: bool, joined: bool, id: &str, announced: Option<&str>) -> RecordingWatch {
+            RecordingWatch { stop: !current || !joined, release: announced == Some(id) }
+        }
+        pub fn recording_transport(opening: bool, failed: bool, playing: bool, position: i64, length: i64, players: bool) -> RecordingTransport {
+            let ready = !opening && !failed;
+            let play = ready && !playing;
+            RecordingTransport { ready, play, rewind: play && position >= length, pause: playing, follow: players && playing }
+        }
+        pub fn recording_timing() -> RecordingTiming {
+            RecordingTiming { meter: 50, follow: 40 }
+        }
+        /// Permission is withdrawn for the rest of the recording if someone
+        /// who was heard takes it back, even if they later join again.
+        pub fn recording_permit(people: Vec<String>, members: Vec<RecordingPermission>) -> RecordingPermit {
+            let mut people = people;
+            let mut allowed = true;
+            for m in members {
+                let known = people.contains(&m.id);
+                if m.yes && !m.no {
+                    if !known { people.push(m.id); }
+                    allowed &= m.share;
+                } else if known {
+                    allowed = false;
+                }
+            }
+            RecordingPermit { people, allowed }
+        }
+        pub fn recording_tap(yes: bool, no: bool, tapped: bool, previous: Option<&str>, mark: Option<&str>) -> RecordingTap {
+            let name = yes && !no;
+            let add = name && mark.is_some() && (!tapped || previous != mark);
+            RecordingTap { name, add, remove: !name && tapped }
+        }
+        /// A missing native track is transient. An error opening one
+        /// detaches it, and an older missing response cannot clear a replacement.
+        pub fn recording_attached(result: Option<bool>, same: bool, failed: bool) -> RecordingAttached {
+            let missing = !failed && result == Some(false);
+            RecordingAttached { detach: failed, clear: failed || missing && same, retry: missing.then_some(RETRY) }
+        }
+        pub fn recording_picture(missing: bool, active: bool, current: bool) -> Option<i64> {
+            (missing && active && current).then_some(RETRY)
+        }
+        pub fn recording_gone(tapped: Vec<String>, present: Vec<String>) -> Vec<String> {
+            tapped.into_iter().filter(|id| !present.contains(id)).collect()
+        }
+        pub fn recording_people(names: Vec<String>, tapped: Vec<String>) -> Vec<String> {
+            names.into_iter().filter(|id| id == "me" || tapped.contains(id)).collect()
+        }
+        pub fn recording_tracks(keys: Vec<String>, counts: Vec<RecordingInput>) -> RecordingTracks {
+            let maximum = counts.iter().map(|c| c.samples).max().unwrap_or(0).max(0);
+            let seconds = (maximum as f64 / RATE as f64).round() as i64;
+            let keys = keys.into_iter().filter(|k| counts.iter().any(|c| &c.id == k && c.samples > 0)).collect();
+            RecordingTracks { keys, seconds }
+        }
+        pub fn recording_id(micros: i64) -> String { format!("rec{micros:x}") }
+        pub fn recording_key(id: &str) -> String {
+            // Dart's original regex matched individual UTF-16 code units.
+            id.encode_utf16().map(|unit| match u8::try_from(unit) {
+                Ok(c) if c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_') => c as char,
+                _ => '_',
+            }).collect()
+        }
+        pub fn recording_name(name: &str, parts: bool) -> bool {
+            let ext = if parts { ".parts" } else { ".mp4" };
+            let lowered;
+            let name = if parts { name } else { lowered = name.to_ascii_lowercase(); &lowered };
+            name.strip_prefix("rec").and_then(|n| n.strip_suffix(ext))
+                .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')))
+        }
+        pub fn recording_file(path: &str, tracks: Vec<RecordingStream>) -> Option<RecordingFile> {
+            if tracks.len() < 2 || tracks[0].name != "Everyone" || tracks.iter().any(|t| t.kind != "soun") { return None; }
+            let name = path.rsplit(['/', '\\']).next()?;
+            let stem = if name.to_ascii_lowercase().ends_with(".mp4") { &name[..name.len()-4] } else { name };
+            Some(RecordingFile { stem: stem.into(), people: tracks.into_iter().skip(1).map(|t| t.name).collect() })
+        }
+        pub fn recording_sample(micros: i64) -> i64 { sample_at(micros) }
+        pub fn recording_seek(length: i64, second: f64) -> RecordingSeek {
+            let end = length.max(0) as f64 / RATE as f64;
+            let sample = (second.min(end).max(0.0) * RATE as f64).round() as i64;
+            RecordingSeek { sample, micros: (i128::from(sample) * 1_000_000 / i128::from(RATE)) as i64 }
+        }
+        pub fn recording_clock(tick: u32, length: i64, lead: i64, playing: bool, others: Vec<i64>) -> RecordingClock {
+            let tick = (tick % 25 + 1) % 25;
+            let sample = sample_at(lead).min(length);
+            let mut adjust = Vec::new();
+            if tick == 0 {
+                for (i, at) in others.into_iter().enumerate() {
+                    if at.abs_diff(lead) > 50_000 { adjust.push(i as u32); }
+                }
+            }
+            RecordingClock { sample, tick, adjust, stop: sample >= length.saturating_sub(RATE / 50) && !playing }
+        }
+        /// A .raw left behind means the previous copy never completed.
+        pub fn recording_cache(cut: bool, fresh: bool, length: i64, data: i64, pcm: i64) -> RecordingCache {
+            let size = length.saturating_sub(44);
+            let keep = !cut && fresh && size > 0 && data == (size & 0xffff_ffff);
+            RecordingCache { build: !cut && pcm > 0 && !(keep && size == pcm), keep }
+        }
         /// Effective gain automation, including every voice affected by a solo.
         pub fn recording_change(state: RecordingControls, key: &str, control: &str, value: f64, sample: i64, among: Vec<&str>) -> RecordingControls {
             let mut mix=Mix::restore(state);
@@ -222,4 +354,73 @@ calls! {
             drift(&samples,more)
         }
     }
+}
+
+// Hand-recorded at 48 kHz from _Taking.checkConsent, _follow and RecordingPlayback.
+#[cfg(test)]
+#[test]
+fn recording_device_decisions() {
+    let mut listener = RecordingPermission { id: "a".into(), yes: true, no: false, share: true };
+    let choice = recording_permit(vec![], vec![listener.clone()]);
+    assert!(choice.allowed);
+    assert_eq!(choice.people, ["a"]);
+    listener.no = true;
+    assert!(!recording_permit(choice.people, vec![listener]).allowed);
+    assert!(!recording_tap(true, false, true, Some("1"), Some("1")).add);
+    assert!(recording_tap(true, false, true, Some("1"), Some("2")).add);
+    assert!(recording_tap(true, true, true, Some("1"), None).remove);
+    assert!(recording_name("recF2.MP4", false));
+    assert!(!recording_name("recF2.parts", true));
+    assert_eq!(recording_key("a.b/🥳"), "a_b___");
+    assert_eq!(recording_clock(24, 96000, 1_000_000, true, vec![950_000, 949_999]).adjust, [1]);
+    assert!(!recording_clock(0, 48_000, 979_999, false, vec![]).stop);
+    assert!(recording_clock(0, 48_000, 980_000, false, vec![]).stop);
+    assert_eq!(recording_seek(48_000, 0.125).micros, 125_000);
+    assert!(!recording_cache(true, true, 45, 1, 1).keep);
+    assert!(recording_cache(false, true, 45, 1, 2).build);
+    assert!(recording_cache(false, true, 45, 1, 1).keep);
+}
+
+#[cfg(test)]
+#[test]
+fn unavailable_tracks_retry_without_detaching_replacements() {
+    let late = recording_attached(Some(false), false, false);
+    assert_eq!(late.retry, Some(1000));
+    assert!(!late.detach && !late.clear);
+    let same = recording_attached(Some(false), true, false);
+    assert!(same.clear && !same.detach);
+    assert_eq!(same.retry, Some(1000));
+    let error = recording_attached(None, true, true);
+    assert!(error.clear && error.detach && error.retry.is_none());
+    let no_reply = recording_attached(None, true, false);
+    assert!(!no_reply.clear && !no_reply.detach && no_reply.retry.is_none());
+}
+
+#[test]
+fn recording_admission_and_departure() {
+    use RecordingAdmission::*;
+    assert_eq!(recording_begin(false, false, true, true, true, true), Missing);
+    assert_eq!(recording_begin(true, false, true, true, true, true), Unsupported);
+    assert_eq!(recording_begin(true, true, false, true, true, true), Busy);
+    assert_eq!(recording_begin(true, true, true, false, true, true), Busy);
+    assert_eq!(recording_begin(true, true, false, false, true, false), Audio);
+    assert_eq!(recording_begin(true, true, false, false, false, true), Audio);
+    assert_eq!(recording_begin(true, true, false, false, true, true), Video);
+    let other = recording_watch(false, true, "old", Some("new"));
+    assert!(other.stop && !other.release);
+    let gone = recording_watch(true, false, "old", Some("old"));
+    assert!(gone.stop && gone.release);
+    assert!(!recording_watch(true, true, "old", None).stop);
+}
+
+#[test]
+fn transport_waits_for_open_and_rewinds_only_at_the_end() {
+    assert!(!recording_transport(true, false, false, 0, 0, false).play);
+    assert!(!recording_transport(false, true, false, 0, 0, false).ready);
+    let paused = recording_transport(false, false, false, 9, 10, true);
+    assert!(paused.play && !paused.rewind && !paused.follow);
+    assert!(recording_transport(false, false, false, 10, 10, true).rewind);
+    assert!(recording_transport(false, false, false, 0, 0, false).rewind);
+    let active = recording_transport(false, true, true, 10, 10, true);
+    assert!(active.pause && active.follow && !active.play && !active.rewind);
 }

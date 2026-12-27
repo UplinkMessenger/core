@@ -64,6 +64,7 @@ wire! {
         pub chat: String,
         pub stamp: i64,
         pub previous: Option<Vec<String>>,
+        pub fetch: bool,
     }
     pub struct TopicRead {
         pub chat: String,
@@ -169,8 +170,63 @@ impl TopicBatch {
     }
 }
 
+wire! {
+    pub struct TopicWake {pub invalidate:bool,pub tell:bool,pub revisit:bool,pub texts:bool,pub cancel:bool}
+    pub struct TopicScanChunk {pub start:u32,pub end:u32,pub pause:bool}
+    pub struct TopicPageId {pub id:i64,pub seen:bool}
+    pub struct TopicPageStep {pub positions:Vec<u32>,pub next:Option<i64>}
+    pub struct TopicScanEnd {pub state:TopicState,pub again:bool}
+}
+
+fn pending(state:&TopicState)->bool{
+    !(state.dirty.is_empty() && state.heard.is_empty() && state.threads.is_empty())
+}
+
 calls! {
     now {
+        pub fn topic_scan_wake(was: bool, front: bool, paused: bool, attached: bool, paired: bool, phone: bool) -> TopicWake {
+            let tell = was != front && attached;
+            let revisit = tell && front;
+            TopicWake { invalidate: paused, tell, revisit, texts: revisit && (paired || phone), cancel: tell && !front }
+        }
+        pub fn topic_scan_delay(busy: bool, scheduled: bool, attached: bool, front: bool) -> Option<u32> {
+            (!busy && !scheduled && attached && front).then(|| topic_scan_limits().delay)
+        }
+        /// Words are newest first. Apply the same cap before intersecting with
+        /// previously matched ids for every source, including a cold cache.
+        pub fn topic_scan_positions(ids: Vec<&str>, previous: Option<Vec<&str>>) -> Vec<u32> {
+            let previous = previous.map(|items| items.into_iter().collect::<HashSet<_>>());
+            ids.into_iter()
+                .take(RECENT)
+                .enumerate()
+                .filter_map(|(i, id)| previous.as_ref().is_none_or(|items| items.contains(id)).then_some(i as u32))
+                .collect()
+        }
+        pub fn topic_scan_chunks(count: u32) -> Vec<TopicScanChunk> {
+            let size = topic_scan_limits().lines;
+            (0..count)
+                .step_by(size as usize)
+                .map(|start| {
+                    let end = start.saturating_add(size).min(count);
+                    TopicScanChunk { start, end, pause: end - start == size }
+                })
+                .collect()
+        }
+        /// Only the ids in this page need to cross the bridge, even late in a large inbox.
+        pub fn topic_scan_page(rows: Vec<TopicPageId>, offset: i64, next: Option<i64>) -> TopicPageStep {
+            let mut seen = HashSet::new();
+            let positions = rows.into_iter().enumerate().filter_map(|(i, r)| (!r.seen && seen.insert(r.id)).then_some(i as u32)).collect();
+            TopicPageStep { positions, next: next.filter(|&n| n > offset) }
+        }
+        pub fn topic_scan_end(pass: TopicPass, same: bool) -> TopicScanEnd {
+            let TopicPass { state, providers, threads } = pass;
+            // Stash interrupted work for a later wake. Only a new notice can
+            // schedule an immediate repeat on the same scan.
+            let again = !same || pending(&state);
+            let state = if same { topic_scan_interrupted(state, providers, threads) } else { state };
+            TopicScanEnd { state, again }
+        }
+
         pub fn topic_scan_limits() -> TopicScanLimits {
             TopicScanLimits { cap: MOST as u32, recent: RECENT as u32, delay: 220, slice: 6, lines: 50 }
         }
@@ -223,7 +279,7 @@ calls! {
             Some(state)
         }
         pub fn topic_scan_pending(state: TopicState) -> bool {
-            !(state.dirty.is_empty() && state.heard.is_empty() && state.threads.is_empty())
+            pending(&state)
         }
         pub fn topic_scan_begin(state: TopicState, heard: Vec<TopicStamps>) -> TopicPass {
             let mut state = state;
@@ -262,7 +318,7 @@ calls! {
                 .map(|row| (&row.chat, row)).collect();
             group.chats.into_iter().flatten().map(|it| {
                 let previous = cache.get(&it.chat).filter(|old| old.stamp == Some(it.stamp)).map(|old| old.fits.clone());
-                TopicChat { chat: it.chat, stamp: it.stamp, previous }
+                TopicChat { chat: it.chat, stamp: it.stamp, fetch: previous.as_ref().is_none_or(|items| !items.is_empty()), previous }
             }).collect()
         }
         /// Only matches need live permission and the four source hashes.
@@ -387,5 +443,31 @@ mod tests {
         let blank = TopicBatch { read: vec![], results: vec![] };
         let state = topic_scan_finish(state, "text".into(), blank, vec![8], false, None);
         assert_eq!(topic_scan_hits(state, "one"), vec![hit("9")]);
+    }
+}
+
+#[cfg(test)]
+mod device_examples {
+    use super::*;
+    #[test]
+    fn lifecycle_and_interruptions() {
+        assert!(topic_scan_wake(false, false, true, true, false, false).invalidate);
+        assert!(topic_scan_wake(false, true, false, true, true, false).texts);
+        assert_eq!(topic_scan_delay(true, false, true, true), None);
+        let pass = TopicPass { state: topic_scan_state(), providers: vec!["text".into(), "space".into()], threads: vec![3] };
+        let end = topic_scan_end(pass, true);
+        assert!(!end.again);
+        assert_eq!(end.state.dirty, ["space"]);
+        assert_eq!(end.state.threads, [3]);
+    }
+    #[test]
+    fn page_order_and_yields() {
+        assert_eq!(topic_scan_positions(vec!["c", "b", "a"], Some(vec!["a", "c"])), [0, 2]);
+        let steps = topic_scan_chunks(101);
+        assert_eq!(steps.iter().map(|r| (r.end, r.pause)).collect::<Vec<_>>(), [(50, true), (100, true), (101, false)]);
+        let rows = [4, 1, 1, 2].map(|id| TopicPageId { id, seen: id == 4 });
+        let step = topic_scan_page(rows.into(), 15, Some(15));
+        assert_eq!(step.positions, [1, 3]);
+        assert!(step.next.is_none());
     }
 }

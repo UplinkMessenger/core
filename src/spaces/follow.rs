@@ -1,13 +1,29 @@
 //! What to hold while the channels change, and when a call can start.
-#![expect(clippy::too_many_arguments, reason = "space_join preserves the named checks in the existing invitation adapter")]
 use crate::talk::Channel;
 use crate::{calls, names, wire};
 use std::collections::BTreeSet;
+mod lease;
+use lease::*;
+use super::list::SpaceTime;
+mod rights;
+use rights::*;
+mod keys;
+use keys::*;
+use super::room::RoomKey;
+mod watch;
+use watch::*;
+mod floor;
+use floor::*;
+use crate::talk::floor::{FloorGroup, FloorGuest, FloorPlace, FloorPoint};
 
 names! {
     pub enum SpaceDelivery { Ignore, Remote, Friend, Group }
 }
 wire! {
+    pub struct SpaceJoinRequest<'a> {
+        pub channel: Channel, pub room: &'a str, pub active: Option<&'a str>, pub joining: Option<&'a str>,
+        pub available: bool, pub via: Option<&'a str>, pub connected: bool, pub allowed: bool, pub out: bool,
+    }
     pub struct SpaceJoin {
         pub kind: String,
         pub refused: Option<String>,
@@ -27,6 +43,85 @@ wire! {
 
 calls! {
     now {
+        pub fn space_channel_plan(channel: Channel) -> SpaceChannelPlan {
+            let circle = channel.circle.is_some();
+            SpaceChannelPlan { hangout:channel.group.is_none(), resolve_blend:circle && channel.blend,
+                follow_circle:circle, gatherings:circle && !channel.blend }
+        }
+        pub fn space_room_pulse(loading: bool, was: bool, same: bool, previous: u32, count: u32) -> SpaceRoomPulse {
+            lease::pulse(loading, was, same, previous, count)
+        }
+        pub fn space_picture(sources: SpacePictureSources) -> SpacePicture { lease::picture(sources) }
+        pub fn space_loading_preview(routed: bool, app: bool, channel: Channel) -> bool { !routed && app && channel.group.is_none() }
+        pub fn space_phone_kept(seeds: Vec<&str>, removed: &str) -> Vec<u32> {
+            seeds.iter().enumerate().filter(|(_,s)| **s != removed).map(|(i,_)| i as u32).collect()
+        }
+        pub fn space_lease(was: Option<SpaceLease>, event: SpaceLeaseEvent, same: bool, active: bool) -> SpaceLeasePlan {
+            lease::lease(was, event, same, active)
+        }
+        pub fn space_list_change(before: Vec<String>, after: Vec<String>, old: Vec<SpaceTime>, incoming: Vec<SpaceTime>) -> SpaceListChange {
+            lease::change(before, after, old, incoming)
+        }
+        pub fn space_carry(own: Vec<Channel>, old: &str) -> Vec<u32> {
+            own.iter().enumerate().filter(|(_, c)| c.circle.is_none() && c.owner == old).map(|(i,_)| i as u32).collect()
+        }
+        pub fn space_messages_from(hangout: bool, read: Option<bool>, app: bool, cached: bool) -> SpaceMessagesFrom {
+            use SpaceMessagesFrom::*;
+            if !hangout { Empty }
+            else if read.is_some_and(|ready| ready || !app) { Room }
+            else if cached { Last }
+            else if app { Load } else { Empty }
+        }
+        pub fn space_initial_mark(newest: Option<i64>, from: Option<i64>, now: i64) -> i64 { newest.or(from).unwrap_or(now) }
+        pub fn space_candidates(named: Vec<String>, plugins: Vec<String>, moved: Vec<SpaceAlias>, owner: String, admins: Vec<String>, removed: Vec<String>) -> SpaceCandidates {
+            rights::candidates(named, plugins, moved, owner, admins, removed)
+        }
+        pub fn space_post_rights(open: bool, post: Vec<SpaceDecision>, run: Vec<SpaceDecision>, removed: Vec<String>) -> SpacePostRights {
+            rights::rights(open, post, run, removed)
+        }
+        pub fn space_key_seal(scope: SpaceKeyScope, key: RoomKey) -> SpaceKeyRoute { scope.seal(key) }
+        pub fn space_key_attempts(scope: SpaceKeyScope) -> Vec<SpaceKeyRoute> { scope.attempts() }
+        pub fn space_key_result(scope: SpaceKeyScope, attempt: SpaceKeyAttempt) -> Option<SpaceKeyResult> { scope.opened(attempt) }
+        pub fn space_key_needed(scope: SpaceKeyScope) -> SpaceKeyRoute {
+            if scope.blend { SpaceKeyRoute::Blend }
+            else if scope.circle.is_some() && !scope.open() { SpaceKeyRoute::Circle }
+            else { SpaceKeyRoute::Plain }
+        }
+        pub fn space_member_words(scope: SpaceKeyScope, id: &str, from: &str, proof: Option<&str>) -> Option<Vec<u8>> {
+            scope.circle.as_ref()?;
+            let valid = proof.map_or_else(|| scope.open(), |p| crate::text::units::length(p) <= 600);
+            valid.then(|| format!("{id}|{from}").into_bytes())
+        }
+        pub fn space_member_check(expected: &[u8], clear: Option<&[u8]>, unknown: bool, stale: bool) -> Option<bool> {
+            if clear.is_none() && unknown { None } else { Some(!stale && clear == Some(expected)) }
+        }
+        pub fn space_inside_key(circle: &str, key: &[u8]) -> Option<Vec<u8>> {
+            Some(crate::crypto::hkdf(key, &super::unhex(circle)?, b"ghost-circle web space v1|inside", 32))
+        }
+        pub fn space_watch_start(id: String, space: String, now: i64) -> SpaceWatchStart { watch::start(id, space, now) }
+        pub fn space_watch_packet(file: &str, state: Option<SpaceWatch>) -> String { watch::send(file, state) }
+        pub fn space_watch_news(from: &str, raw: &str, at: i64, previous: Option<SpaceWatch>) -> Option<SpaceWatchNews> {
+            watch::receive(from, raw, at, previous)
+        }
+        pub fn space_watch_position(state: SpaceWatch, now: i64) -> i64 { watch::position(&state, now) }
+        pub fn space_watch_player(watch: Option<SpaceWatch>, player: SpacePlayer, now: i64) -> SpacePlayback { watch::apply(watch, player, now) }
+        pub fn space_watch_beat(watch: Option<SpaceWatch>, session: bool, player: Option<SpacePlayer>, now: i64) -> SpaceHeartbeat {
+            watch::heartbeat(watch, session, player, now)
+        }
+        pub fn space_arrive(angle: f64, range: f64) -> SpaceMotion { floor::arrive(angle, range) }
+        pub fn space_step(motion: SpaceMotion, event: SpaceStep, point: Option<FloorPoint>, seconds: Option<f64>, now: i64, joined: bool) -> SpaceMotionPlan {
+            floor::move_on(motion, event, point, seconds, now, joined)
+        }
+        pub fn space_floor_edit(action: SpaceGroupEdit, old: Option<FloorGroup>, count: u32, at: FloorPoint, name: &str, now: i64) -> Option<FloorGroup> {
+            floor::edit(action, old, count, at, name, now)
+        }
+        pub fn space_floor_group(group: FloorGroup) -> String { floor::group(&group).to_string() }
+        pub fn space_floor_groups(groups: Vec<FloorGroup>, packet: bool) -> String { floor::groups(groups, packet) }
+        pub fn space_floor_heard(raw: &str, previous: Option<FloorPlace>) -> Option<SpaceFloorNews> { floor::heard(raw, previous) }
+        pub fn space_visitors(known: Vec<String>, present: Vec<String>) -> SpaceVisitors { floor::visitors(known, present) }
+        pub fn space_floor_mix(groups: Vec<FloorGroup>, guests: Vec<FloorGuest>, previous: Vec<SpaceFloorLevel>) -> SpaceFloorMix {
+            floor::mix(groups, guests, previous)
+        }
         pub fn space_circles_changed(before: Vec<Channel>, after: Vec<Channel>) -> bool {
             fn mark(list: Vec<Channel>) -> String {
                 let mut key = String::new();
@@ -41,10 +136,8 @@ calls! {
             mark(before) != mark(after)
         }
         pub fn space_after_invite(channel: Channel, calls: bool) -> bool { channel.kind.has_voice() && calls }
-        pub fn space_join(
-            channel: Channel, room: &str, active: Option<&str>, joining: Option<&str>,
-            available: bool, via: Option<&str>, connected: bool, allowed: bool, out: bool,
-        ) -> SpaceJoin {
+        pub fn space_join(request: SpaceJoinRequest) -> SpaceJoin {
+            let SpaceJoinRequest { channel, room, active, joining, available, via, connected, allowed, out } = request;
             let kind = match channel.group.as_deref() { Some("call") => "friend", Some(_) => "group", None => "space" };
             let duplicate = active == Some(room) || joining == Some(room);
             let refused = if duplicate { None }
@@ -114,12 +207,15 @@ mod tests {
         let answers = ["no_relay", "no_voice", "no_voice"];
         for (i, kind) in [SpaceKind::Open, SpaceKind::Text, SpaceKind::Files].into_iter().enumerate() {
             let channel = Channel { kind, group: None, ..Channel::of_group("id","old") };
-            let join = space_join(channel, "room", None, None, true, None, i > 0, true, false);
+            let join = space_join(SpaceJoinRequest { channel, room:"room", active:None, joining:None, available:true,
+                via:None, connected:i > 0, allowed:true, out:false });
             assert_eq!(join.refused.as_deref(), Some(answers[i]));
         }
         let channel = Channel::of_group("discord:room", "Discord");
-        assert_eq!(space_join(channel.clone(), "room", None, None, true, None, true, true, false).refused.as_deref(), Some("discord_route"));
-        assert!(space_join(channel, "room", None, Some("room"), false, None, false, false, false).duplicate);
+        let request = SpaceJoinRequest { channel, room:"room", active:None, joining:None, available:true,
+            via:None, connected:true, allowed:true, out:false };
+        assert_eq!(space_join(request.clone()).refused.as_deref(), Some("discord_route"));
+        assert!(space_join(SpaceJoinRequest { joining:Some("room"), available:false, connected:false, allowed:false, ..request }).duplicate);
         assert_eq!(space_delivery(Some("ring"), true, true, false), SpaceDelivery::Ignore);
         assert_eq!(space_delivery(Some("ring"), true, true, true), SpaceDelivery::Group);
         assert_eq!(space_delivery(Some("rcs"), false, false, false), SpaceDelivery::Remote);

@@ -872,3 +872,41 @@ fn a_call_says_what_it_waits_for() {
     it.leave(false, 6);
     assert_eq!(it.waits(false, 6), None);
 }
+
+// VoiceSession._early held the local candidates until callDescribed returned.
+#[test]
+fn description_precedes_candidates_in_their_original_order() {
+    let mut it = with("me", &["sam"]);
+    it.local_candidate(1, json!({"candidate":"one"}));
+    it.local_candidate(1, json!({"candidate":"two"}));
+    assert!(it.todo().is_empty());
+    it.described(1, "offer");
+    it.local_candidate(1, json!({"candidate":"three"}));
+    let sent: Vec<_> = it.todo().into_iter().filter_map(|one| match one {
+        Do::Say(m) => m.get("c").and_then(|c| c.get_text("candidate")).or_else(|| m.get_text("t")),
+        _ => None,
+    }).collect();
+    assert_eq!(sent, ["offer", "one", "two", "three"]);
+}
+
+#[test]
+fn replacing_a_line_discards_its_early_candidates() {
+    let mut it = with("me", &[]);
+    it.heard("ann", &offer("phone", "p", false), 0);
+    it.todo();
+    it.local_candidate(1, json!({"candidate":"on old line"}));
+    assert!(it.todo().is_empty());
+    it.heard("ann", &offer("desk", "d", false), 1);
+    assert!(matches!(&it.todo()[..], [Do::Close(1), Do::Connect { number: 2, .. }, Do::Answer(2, _)]));
+    it.described(1, "late");
+    it.local_candidate(1, json!({"candidate":"after close"}));
+    assert!(it.todo().is_empty());
+    it.local_candidate(2, json!({"candidate":"new line"}));
+    assert!(it.todo().is_empty());
+    it.described(2, "here");
+    let emitted: Vec<_> = it.todo().into_iter().filter_map(|one| match one {
+        Do::Say(m) => m.get("c").and_then(|c| c.get_text("candidate")),
+        _ => None,
+    }).collect();
+    assert_eq!(emitted, ["new line"]);
+}

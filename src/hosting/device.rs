@@ -4,6 +4,13 @@ use crate::text::units;
 use crate::{calls, json, names, wire};
 
 wire! {
+    pub struct HostInterface {pub name:String,pub address:String,pub bytes:Vec<u8>}
+    pub struct HostAddresses {pub urls:Vec<String>,pub names:Vec<String>}
+    pub struct HostCharge {pub history:bool,pub total:i64,pub sent:i64,pub received:i64}
+    pub struct HostForwardProbe {
+        pub open:bool,pub running:bool,pub on:bool,pub helpers_only:bool,pub direct_when_down:bool,
+        pub room:String,pub names:Vec<String>,pub chosen:String,pub node:Option<String>,
+    }
     pub struct HostedPlace {
         pub city: String,
         pub lat: f64,
@@ -60,6 +67,34 @@ calls! {
     now {
         pub fn hosting_room(room:&str)->String { crate::files::hex(&crate::crypto::sha256(room.as_bytes())) }
         pub fn hosting_lan(interface:&str, address:&[u8])->bool {local(interface,address)}
+        pub fn hosting_interfaces(all:Vec<HostInterface>)->Vec<String>{
+            all.into_iter().filter(|i|local(&i.name,&i.bytes)).take(super::runtime::DEFAULTS.addresses as usize).map(|i|i.address).collect()
+        }
+        pub fn hosting_addresses(found:Vec<String>,port:u16,before:Option<Vec<String>>)->Option<HostAddresses>{
+            use crate::relays::address::{local_hub,host_of};
+            let urls=found.into_iter().map(|a|local_hub(&a,port)).collect::<Vec<_>>();
+            if before.as_ref()==Some(&urls){return None}
+            let names=urls.iter().map(|url|host_of(url)).collect();
+            Some(HostAddresses{urls,names})
+        }
+        pub fn hosting_grant_rooms(rooms:Vec<String>,quick:&str,chosen:&str)->Vec<String>{
+            if quick!="on" {return rooms}
+            let selected=super::runtime::hosting_known(chosen).into_iter().collect::<std::collections::HashSet<_>>();
+            rooms.into_iter().filter(|r|selected.contains(r)).collect()
+        }
+        pub fn hosting_forward_index(input:HostForwardProbe)->Option<u32>{
+            let s=input;
+            if s.node.is_none() || !super::runtime::hosting_can_forward(s.open,s.running,s.on,s.helpers_only,s.direct_when_down){return None}
+            if !super::runtime::hosting_known(&s.chosen).contains(&s.room){return None}
+            s.names.iter().position(|name|hosting_room(name)==s.room).map(|i|i as u32)
+        }
+        pub fn hosting_chunk_charge(op:Option<&str>,received:i64,sent:i64)->Option<HostCharge>{
+            let total=received.wrapping_add(sent);
+            (total>0).then_some(HostCharge{history:op==Some("history-put"),total,sent,received})
+        }
+        pub fn hosting_runner(raw:&str,side:&str)->String{
+            super::control::hosting_seat(raw).runner.unwrap_or_else(||if side=="app"{"window".into()}else{"app".into()})
+        }
         pub fn hosting_admit(local:bool,open:i64,most:i64,mine:i64,each:i64)->bool {
             local && open<most && mine<each
         }
@@ -77,8 +112,8 @@ calls! {
             if !j.get("v")?.is_one() || units::length(&room)!=64 || units::length(&relay)!=32 {return None}
             Some(HostHop{room,relay})
         }
-        pub fn hosting_target(enabled:bool, selected:bool, own:Option<&str>, node:Option<&str>, target:&str, grants:Vec<HostRouteGrant>)->Option<String>{
-            if !enabled || !selected || own==Some(target){return None}
+        pub fn hosting_target(own:Option<&str>, node:Option<&str>, target:&str, grants:Vec<HostRouteGrant>)->Option<String>{
+            if own==Some(target){return None}
             let node=node?;
             if !grants.iter().any(|g| Some(g.relay.as_str())==own && g.direct.as_deref()==Some(node)) {return None}
             grants.into_iter().find(|g|g.relay==target && g.direct.as_deref()!=Some(node))?.direct

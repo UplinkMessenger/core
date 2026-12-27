@@ -1,6 +1,5 @@
 //! The small exchange keeping the phone's channels in step with its computer.
 //! The host holds the last full response (including the circles' pictures) until it is replaced.
-#![expect(clippy::too_many_arguments, reason = "space_pair_answer keeps the original request and independent local sync markers separate")]
 use crate::circles::SpaceKind;
 use crate::json::{Json, Map};
 use crate::net::start::former_hub;
@@ -20,6 +19,10 @@ names! {
     pub enum SpacePairTask { List, Add, Forget, Circle }
 }
 wire! {
+    pub struct SpacePairList<'a> {
+        pub have: Option<&'a str>, pub channels: Vec<Channel>, pub circles: &'a str, pub gone: Vec<String>,
+        pub name: &'a str, pub username: Option<&'a str>, pub hub: &'a str, pub home: &'a str,
+    }
     pub struct SpacePairRequest {
         pub task: SpacePairTask,
         pub channel: Option<Channel>,
@@ -86,10 +89,11 @@ calls! {
             let channel = Channel::read(&data).map(|c| Channel { mine: true, ..c });
             SpacePairRequest { task, channel, seed: data.get_text("s"), have: data.get_text("have") }
         }
-        pub fn space_pair_answer(
-            have: Option<&str>, channels: Vec<Channel>, circles: &str, gone: Vec<String>,
-            name: &str, username: Option<&str>, hub: &str, home: &str,
-        ) -> String {
+        pub fn space_pair_ack(accepted: bool) -> String {
+            json!({"ok":accepted}).and("gone", (!accepted).then_some(true)).to_string()
+        }
+        pub fn space_pair_answer(list: SpacePairList) -> String {
+            let SpacePairList { have, channels, circles, gone, name, username, hub, home } = list;
             // Field order matters to the short stamp. Circles include their own spaces.
             let list = channels.iter().filter(|c| c.circle.is_none()).map(desk_row).collect::<Vec<_>>();
             let mut out = Map(vec![("channels".into(), list.into())]);
@@ -212,9 +216,12 @@ mod tests {
         let reply = tape.get("list").unwrap();
         let rows = items(reply, "channels").unwrap();
         let channels = rows.iter().map(|row| Channel::read_whole(row).unwrap()).collect::<Vec<_>>();
-        let answer = |stamp| space_pair_answer(
-            stamp, channels.clone(), r#"{"circles":[],"circles_gone":[]}"#, Vec::new(), "", None, "", "",
-        );
+        let answer = |stamp| space_pair_answer(SpacePairList {
+            have:stamp, channels:channels.clone(), circles:r#"{"circles":[],"circles_gone":[]}"#, gone:Vec::new(),
+            name:"", username:None, hub:"", home:"",
+        });
+        assert_eq!(space_pair_ack(false), r#"{"ok":false,"gone":true}"#);
+        assert_eq!(space_pair_ack(true), r#"{"ok":true}"#);
         assert_eq!(Json::read(&answer(None)).unwrap(), *reply);
         assert_eq!(Json::read(&answer(reply.get_str("stamp"))).as_ref(), tape.get("same"));
         for row in items(&tape, "relays").unwrap() {

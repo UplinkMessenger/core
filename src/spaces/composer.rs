@@ -1,5 +1,4 @@
 //! What goes into a draft before a receipt is spent, and where to draw each message.
-#![expect(clippy::too_many_arguments, reason = "space_draft_part and space_actions keep the existing named parameters shared with the composer")]
 use super::{file, message, polls, room::say};
 use crate::json::{Json, Map};
 use crate::text::units;
@@ -7,6 +6,20 @@ use crate::{calls, wire};
 use std::collections::HashMap;
 
 wire! {
+    pub struct SpaceDraftRequest<'a> {
+        pub text: &'a str, pub files: u32, pub sticker: bool, pub voice: bool, pub cards: bool,
+        pub poll: bool, pub shown: bool, pub writable: bool, pub agent: bool,
+    }
+    pub struct SpaceActionInput {
+        pub react: bool, pub own: bool, pub out: bool, pub here: bool, pub editable: bool,
+        pub writable: bool, pub local: bool, pub delegated: bool, pub manages: bool,
+    }
+    pub struct SpaceDraftInput<'a> {
+        pub id: &'a str, pub at: Option<i64>, pub name: Option<&'a str>, pub files: Vec<&'a str>,
+        pub sticker: Option<&'a str>, pub shape: Option<&'a str>, pub mentions: Option<&'a str>,
+        pub poll: Option<&'a str>, pub note: Option<&'a str>, pub reply: Option<&'a str>, pub thread: Option<&'a str>,
+        pub cards: Option<&'a str>, pub agent: Option<&'a str>, pub proof: Option<&'a str>,
+    }
     pub struct SpaceAttachment { pub name: String, pub mime: String }
     pub struct SpaceOutgoing { pub id: String, pub voice: bool, pub text: String }
     pub struct SpaceUploads { pub pending: Vec<u32>, pub thumbnail: u32, pub send: bool }
@@ -17,14 +30,16 @@ wire! {
         pub at: i64, pub thread: Option<String>, pub gathering: bool,
     }
     pub struct SpaceReplies { pub root: String, pub rows: Vec<u32> }
+    pub struct SpacePollWindow { pub count: u32, pub since: Option<i64>, pub until: Option<i64> }
     pub struct SpaceLayout {
         pub main: Vec<u32>, pub threads: Vec<SpaceReplies>, pub gatherings: Vec<u32>, pub newest: Option<i64>,
     }
     pub struct SpaceActions { pub tip: bool, pub edit: bool, pub delete: bool }
 }
 
-fn said(input: &mut Map, draft: &mut Map, key: &str) {
-    if let Some(value) = input.remove(key) { draft.set(key, value); }
+fn field(draft: &mut Map, key: &str, raw: Option<&str>) -> Option<()> {
+    if let Some(raw) = raw { draft.set(key, Json::read(raw)?); }
+    Some(())
 }
 
 calls! {
@@ -52,9 +67,8 @@ calls! {
         }
 
         /// Decide before asking for the proof or encoding anything a sticker or an attachment displaces.
-        pub fn space_draft_parts(
-            text: &str, files: u32, sticker: bool, voice: bool, cards: bool, poll: bool, shown: bool, writable: bool, agent: bool,
-        ) -> Option<SpaceDraftParts> {
+        pub fn space_draft_parts(request: SpaceDraftRequest) -> Option<SpaceDraftParts> {
+            let SpaceDraftRequest { text, files, sticker, voice, cards, poll, shown, writable, agent } = request;
             let words = units::trim(text);
             let alone = files == 0 && !sticker;
             let more = !alone || poll || cards;
@@ -66,32 +80,35 @@ calls! {
         }
 
         /// The draft is also what room_may_say checks when the circle charges per post.
-        pub fn space_draft(parts: SpaceDraftParts, input: &str) -> Option<String> {
-            let Json::Map(mut raw) = Json::read(input)? else { return None };
-            let files = raw.get("a").and_then(Json::list).unwrap_or_default();
-            let files = files.iter().take(parts.files as usize).cloned().map(|file| {
-                let mut file = file.into_map();
+        pub fn space_draft(parts: SpaceDraftParts, input: SpaceDraftInput) -> Option<String> {
+            let mut draft = Map::default();
+            draft.set("id", input.id);
+            draft.set("x", parts.words.as_str());
+            if let Some(at) = input.at { draft.set("at", at); }
+            field(&mut draft, "n", input.name)?;
+            if parts.more { draft.set("w", parts.words); }
+            let mut files = Vec::new();
+            for raw in input.files.into_iter().take(parts.files as usize) {
+                let mut file = Json::read(raw)?.into_map();
                 file.remove("u");
                 file.remove("at");
-                Json::Map(file)
-            }).collect::<Vec<_>>();
-            let mut draft = Map::default();
-            said(&mut raw, &mut draft, "id");
-            draft.set("x", parts.words.as_str());
-            for key in ["at", "n"] { said(&mut raw, &mut draft, key); }
-            if parts.more { draft.set("w", parts.words); }
+                files.push(Json::Map(file));
+            }
             if !files.is_empty() { draft.set("a", files); }
-            said(&mut raw, &mut draft, "st");
+            if let Some(sticker) = input.sticker { draft.set("st", sticker); }
             if parts.voice {
                 draft.set("vo", 1);
-                said(&mut raw, &mut draft, "wf");
+                field(&mut draft, "wf", input.shape)?;
             }
-            for key in ["mn", "pl"] { said(&mut raw, &mut draft, key); }
+            field(&mut draft, "mn", input.mentions)?;
+            field(&mut draft, "pl", input.poll)?;
             if parts.shown { draft.set("pw", 1); }
-            if !parts.more { said(&mut raw, &mut draft, "pn"); }
-            for key in ["rp", "th"] { said(&mut raw, &mut draft, key); }
-            if parts.cards { said(&mut raw, &mut draft, "em"); }
-            for key in ["ag", "im"] { said(&mut raw, &mut draft, key); }
+            if !parts.more { field(&mut draft, "pn", input.note)?; }
+            field(&mut draft, "rp", input.reply)?;
+            if let Some(thread) = input.thread { draft.set("th", thread); }
+            if parts.cards { field(&mut draft, "em", input.cards)?; }
+            field(&mut draft, "ag", input.agent)?;
+            if let Some(proof) = input.proof { draft.set("im", proof); }
             Some(Json::Map(draft).to_string())
         }
 
@@ -130,13 +147,16 @@ calls! {
             view
         }
 
-        pub fn space_recent_polls(now: i64, newest_first: Vec<i64>) -> u32 {
-            newest_first.into_iter().take_while(|at| *at > now.saturating_sub(polls::WAIT_MOST)).count() as u32
+        /// The oldest included poll expires first. A backwards clock can restore the first excluded one.
+        pub fn space_recent_polls(now: i64, newest_first: Vec<i64>) -> SpacePollWindow {
+            let count = newest_first.iter().take_while(|at| **at > now.saturating_sub(polls::WAIT_MOST)).count();
+            let expires = |at: &i64| at.checked_add(polls::WAIT_MOST);
+            let until = newest_first[..count].last().and_then(expires);
+            let since = newest_first.get(count).and_then(expires);
+            SpacePollWindow { count:count as u32, since, until }
         }
-        pub fn space_actions(
-            react: bool, own: bool, out: bool, here: bool, editable: bool,
-            writable: bool, local: bool, delegated: bool, manages: bool,
-        ) -> SpaceActions {
+        pub fn space_actions(input: SpaceActionInput) -> SpaceActions {
+            let SpaceActionInput { react, own, out, here, editable, writable, local, delegated, manages } = input;
             SpaceActions { tip: react && !own && !out && here, edit: editable && own && writable, delete: local || delegated || manages }
         }
     }
@@ -147,10 +167,27 @@ mod tests {
     use super::*;
 
     #[test]
+    fn gatherings_age_out_even_without_a_new_message() {
+        let tape = Json::read(include_str!("../../vectors/space_windows_v1.json")).unwrap();
+        let times = || tape.get("gatherings").unwrap().list().unwrap().iter().map(|v| v.int().unwrap()).collect();
+        let age = tape.get("age_ms").unwrap().int().unwrap();
+        let all = space_recent_polls(age+19,times());
+        assert_eq!(all.count,3);
+        assert_eq!(all.until,Some(age+20));
+        let next = space_recent_polls(age+20,times());
+        assert_eq!(next,SpacePollWindow{count:2,since:Some(age+20),until:Some(age+30)});
+        assert_eq!(space_recent_polls(age+42,times()).count,0);
+    }
+
+    fn request(text: &str) -> SpaceDraftRequest<'_> {
+        SpaceDraftRequest { text, files:0, sticker:false, voice:false, cards:false, poll:false, shown:false, writable:true, agent:false }
+    }
+
+    #[test]
     fn questions_and_replies_from_the_previous_host() {
         let tape = Json::read(include_str!("../../vectors/space_room_policy_v1.json")).unwrap();
         let sent = tape.get("sent").unwrap().list().unwrap();
-        assert_eq!(space_draft_parts("  ", 0, false, false, false, false, false, true, false).is_some(), sent[0].bool().unwrap());
+        assert_eq!(space_draft_parts(request("  ")).is_some(), sent[0].bool().unwrap());
         for (i, (q, answers, attending)) in [("  ", 2, false), ("Drink?", 1, false), ("Drink?", 2, true), ("  Drink?  ", 2, false)].into_iter().enumerate() {
             assert_eq!(space_poll_question(q, answers, attending, true, false).is_some(), sent[i + 5].bool().unwrap());
         }
@@ -180,13 +217,16 @@ mod tests {
 
     #[test]
     fn drafts_and_postage() {
-        let input = r#"{"id":"m","a":[{"u":"one","at":42,"name":"hello"}],"wf":"loud","em":[1],"pn":{"p":"a"}}"#;
-        let parts = space_draft_parts("  hi ", 1, false, true, true, false, false, true, false).unwrap();
+        let input = SpaceDraftInput {
+            id:"m", files:vec![r#"{"u":"one","at":42,"name":"hello"}"#], shape:Some(r#""loud""#), cards:Some("[1]"),
+            note:Some(r#"{"p":"a"}"#), at:None,name:None,sticker:None,mentions:None,poll:None,reply:None,thread:None,agent:None,proof:None,
+        };
+        let parts = space_draft_parts(SpaceDraftRequest { files:1,voice:true,cards:true,..request("  hi ") }).unwrap();
         let draft = space_draft(parts, input).unwrap();
         assert_eq!(draft, r#"{"id":"m","x":"hi","w":"hi","a":[{"name":"hello"}],"vo":1,"wf":"loud"}"#);
         assert_eq!(space_paid_draft(&draft, "{}"), Some(draft.clone()));
         assert!(space_paid_draft(&draft, r#"{"paid":1}"#).unwrap().ends_with(r#","pr":{"paid":1}}"#));
-        assert!(space_draft_parts("hi", 1, false, true, true, false, false, false, false).is_none());
+        assert!(space_draft_parts(SpaceDraftRequest { files:1,voice:true,cards:true,writable:false,..request("hi") }).is_none());
         assert_eq!(space_message_time(400, 1399), 1400);
         assert_eq!(space_message_time(400, 1400), 400);
         assert_eq!(space_poll_question("  Cafe  ", 2, true, true, true).as_deref(), Some("Cafe"));
@@ -195,13 +235,14 @@ mod tests {
 
     #[test]
     fn excluded_parts_are_known_before_encoding() {
-        let sticker = space_draft_parts("", 1, true, true, true, false, false, true, false).unwrap();
+        let sticker = space_draft_parts(SpaceDraftRequest { files:1,sticker:true,voice:true,cards:true,..request("") }).unwrap();
         assert!(sticker.more && !sticker.cards && !sticker.voice);
         assert_eq!(sticker.files, 0);
-        let files = space_draft_parts("", 12, false, true, true, false, false, true, false).unwrap();
+        let files = space_draft_parts(SpaceDraftRequest { files:12,voice:true,cards:true,..request("") }).unwrap();
         assert_eq!(files.files, 10);
         assert!(!files.cards && !files.voice);
-        assert!(space_draft_parts("", 0, false, false, true, false, false, false, false).is_none());
-        assert!(space_draft_parts("", 0, false, false, true, false, false, false, true).unwrap().cards);
+        let cards = SpaceDraftRequest { cards:true,writable:false,..request("") };
+        assert!(space_draft_parts(cards.clone()).is_none());
+        assert!(space_draft_parts(SpaceDraftRequest { agent:true,..cards }).unwrap().cards);
     }
 }

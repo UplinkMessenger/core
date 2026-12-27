@@ -42,8 +42,22 @@ fn memo(at: i64, until: Option<i64>, size: u32, first: Option<String>) -> WorkMe
     WorkMemo { reuse: false, discard: if size >= 40 { first } else { None }, until: at.saturating_add(10 * MINUTE * 1000) }
 }
 
+wire! {
+    pub struct WorkDuration {pub hours:i64,pub minutes:i64,pub seconds:i64}
+}
+
 calls! {
     now {
+        pub fn work_duration(seconds: i64) -> WorkDuration {
+            let hours = (seconds / 3600).max(0);
+            let minutes = (seconds / 60 % 60).max(0);
+            WorkDuration { hours, minutes, seconds: if seconds < 60 { seconds.max(1) } else { 0 } }
+        }
+        pub fn work_graph_body(words: &str, variables: &str) -> String {
+            let values = crate::json::Json::read(variables).unwrap_or_default();
+            crate::json!({"query":words,"variables":values}).to_string()
+        }
+
         pub fn work_permit(state:Option<WorkGate>,limit:u32,finished:bool)->WorkPermit {permit(state,limit,finished)}
         /// Times are in microseconds, matching the native clock of the original requests.
         pub fn work_memo(at:i64,until:Option<i64>,size:u32,first:Option<String>)->WorkMemo {memo(at,until,size,first)}
@@ -131,5 +145,23 @@ mod tests {
         assert!(!memo(choice.until, Some(choice.until), 40, None).reuse);
         assert_eq!(work_retry_seconds("  +12 "), Some(12));
         assert_eq!(work_retry_seconds("none"), None);
+    }
+}
+
+#[cfg(test)]
+mod request_examples {
+    use super::*;
+    #[test]
+    fn duration_and_query() {
+        let span = |seconds| {
+            let d = work_duration(seconds);
+            (d.hours, d.minutes, d.seconds)
+        };
+        assert_eq!(span(-1), (0, 0, 1));
+        assert_eq!(span(59), (0, 0, 59));
+        assert_eq!(span(60), (0, 1, 0));
+        assert_eq!(span(3600), (1, 0, 0));
+        assert_eq!(span(3661), (1, 1, 0));
+        assert_eq!(work_graph_body("query", r#"{"k":1}"#), r#"{"query":"query","variables":{"k":1}}"#);
     }
 }

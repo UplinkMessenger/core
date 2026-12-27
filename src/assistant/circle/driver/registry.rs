@@ -67,8 +67,71 @@ fn call(method: &str, p: Json) -> BrowserCall {
     BrowserCall { method: method.into(), params: p.to_string() }
 }
 
+wire! {
+    pub struct DriverFrame {pub signal:Option<BrowserSignal>,pub id:Option<i64>,pub result:String,pub error:Option<String>}
+    pub struct DriverLimits {pub start:i64,pub close:i64,pub call:i64}
+}
+
+fn handle_signal(mut registry: BrowserRegistry, event: Json) -> BrowserSignal {
+    let method = event.get_str("method").unwrap_or_default();
+    let session = event.get_str("sessionId").unwrap_or_default().to_owned();
+    let params = event.get("params").unwrap_or(&Json::Null);
+    let mut saw = None;
+    let mut accept = None;
+    if method == "Target.detachedFromTarget" {
+        registry.pages.retain(|p| Some(p.session.as_str()) != params.get_str("sessionId"));
+        registry.focus();
+    } else if let Some(page) = registry.pages.iter_mut().find(|p| p.session == session) {
+        let main = params.get_str("frameId") == Some(page.target.as_str());
+        let val = |key| params.get_str(key).unwrap_or("null");
+        match method {
+            "Page.lifecycleEvent" if main => saw = Some(format!("{}:{}", val("loaderId"), val("name"))),
+            "Page.frameStartedLoading" if main => page.loading = true,
+            "Page.frameStoppedLoading" if main => page.loading = false,
+            "Page.frameNavigated" => {
+                if let Some(frame) = params.get("frame").filter(|f| f.map().is_some() && f.get("parentId").is_none_or(Json::is_null)) {
+                    page.world = None;
+                    if let Some(url) = frame.get_text("url") {
+                        page.url = url;
+                    }
+                }
+            }
+            "Page.javascriptDialogOpening" => {
+                let kind = params.get_str("type").unwrap_or("alert");
+                let article = if kind == "alert" { "an" } else { "a" };
+                let note = driver_clip(params.get_str("message").unwrap_or(""), 200);
+                registry.notes.push(format!("The page in {} showed {article} {kind} (\"{note}\"), which was accepted.", page.id));
+                accept = Some(json!({"accept":true,"promptText":params.get_str("defaultPrompt").unwrap_or("")}).to_string());
+            }
+            _ => {}
+        }
+    }
+    BrowserSignal { registry, session, saw, accept }
+}
+
 calls! {
     now {
+        pub fn driver_limits() -> DriverLimits {
+            DriverLimits { start: 20000, close: 3000, call: 30000 }
+        }
+        /// Replies finish an outstanding command. Unsolicited frames update page state.
+        pub fn driver_frame(registry: BrowserRegistry, data: &str) -> Option<DriverFrame> {
+            let frame = Json::read(data)?;
+            frame.map()?;
+            if let Some(id) = frame.get("id").and_then(Json::int) {
+                let error = frame
+                    .get("error")
+                    .filter(|e| e.map().is_some())
+                    .map(|e| e.get_str("message").map(str::to_owned).unwrap_or_else(|| e.get("message").unwrap_or(&Json::Null).to_string()));
+                let result = frame.get("result").filter(|v| v.map().is_some()).map_or_else(|| "{}".into(), ToString::to_string);
+                return Some(DriverFrame { signal: None, id: Some(id), result, error });
+            }
+            Some(DriverFrame { signal: Some(handle_signal(registry, frame)), id: None, result: String::new(), error: None })
+        }
+        pub fn driver_poll(open: bool, waiting: bool, left_us: i64) -> bool {
+            open && waiting && left_us > 0
+        }
+
         /// Reject unsupported members before launching the browser.
         pub fn driver_problem(name:&str,closed:bool)->Option<String>{
             if !super::browser::MEMBERS.contains(&name){
@@ -197,40 +260,7 @@ calls! {
         }
         /// One event from a session, including ones arriving while its tool is waiting.
         pub fn driver_signal(registry:BrowserRegistry,event:&str)->BrowserSignal{
-            let mut registry=registry;
-            let event=Json::read(event).unwrap_or_default();
-            let method=event.get_str("method").unwrap_or_default();
-            let session=event.get_str("sessionId").unwrap_or_default().to_owned();
-            let params=event.get("params").unwrap_or(&Json::Null);
-            let mut saw=None;
-            let mut accept=None;
-            if method=="Target.detachedFromTarget" {
-                registry.pages.retain(|p|Some(p.session.as_str())!=params.get_str("sessionId"));
-                registry.focus();
-            } else if let Some(page)=registry.pages.iter_mut().find(|p|p.session==session){
-                let main=params.get_str("frameId")==Some(page.target.as_str());
-                let val=|key|params.get_str(key).unwrap_or("null");
-                match method {
-                    "Page.lifecycleEvent" if main=>saw=Some(format!("{}:{}",val("loaderId"),val("name"))),
-                    "Page.frameStartedLoading" if main=>page.loading=true,
-                    "Page.frameStoppedLoading" if main=>page.loading=false,
-                    "Page.frameNavigated"=>{
-                        if let Some(frame)=params.get("frame").filter(|f|f.map().is_some()&&f.get("parentId").is_none_or(Json::is_null)){
-                            page.world=None;
-                            if let Some(url)=frame.get_text("url"){page.url=url;}
-                        }
-                    }
-                    "Page.javascriptDialogOpening"=>{
-                        let kind=params.get_str("type").unwrap_or("alert");
-                        let article=if kind=="alert"{"an"}else{"a"};
-                        let note=driver_clip(params.get_str("message").unwrap_or(""),200);
-                        registry.notes.push(format!("The page in {} showed {article} {kind} (\"{note}\"), which was accepted.",page.id));
-                        accept=Some(json!({"accept":true,"promptText":params.get_str("defaultPrompt").unwrap_or("")}).to_string());
-                    }
-                    _=>{}
-                }
-            }
-            BrowserSignal{registry,session,saw,accept}
+            handle_signal(registry,Json::read(event).unwrap_or_default())
         }
         /// Save or invalidate a page's isolated execution context.
         pub fn driver_world(registry:BrowserRegistry,session:&str,world:Option<i64>)->BrowserRegistry{
@@ -271,5 +301,21 @@ calls! {
             let count=shots.len().saturating_sub(40);
             shots.into_iter().take(count).map(|f|f.path).collect()
         }
+    }
+}
+
+#[cfg(test)]
+mod frame_examples {
+    use super::*;
+    #[test]
+    fn events_and_replies_are_distinct() {
+        let read = |text| driver_frame(driver_reset(0), text);
+        assert!(read("[").is_none());
+        assert!(read("{}").unwrap().signal.is_some());
+        let reply = read(r#"{"id":3,"error":{"message":"failed"},"result":{}}"#).unwrap();
+        assert_eq!((reply.id, reply.error.as_deref()), (Some(3), Some("failed")));
+        assert!(reply.signal.is_none());
+        assert_eq!(read(r#"{"id":1}"#).unwrap().result, "{}");
+        assert!(!driver_poll(true, true, 0));
     }
 }

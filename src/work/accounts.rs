@@ -159,9 +159,20 @@ impl Seat {
 wire! {
     pub struct WorkRead {
         pub ticket: u32, pub version: i64, pub reuse: bool, pub evicted: Option<String>,
-        pub order: Vec<u32>, pub error: Option<String>, pub shown: Option<u32>,
+        pub attempt: WorkAttempt, pub shown: Option<u32>,
+    }
+    pub struct WorkAttempt {
+        pub index: Option<u32>, pub remaining: Vec<u32>, pub error: Option<String>, pub expired: Option<String>,
     }
     pub struct WorkVault { pub version: i64, pub kept: String, pub expired: Vec<String> }
+}
+
+/// Keep the initial account order for this one request even if another
+/// read updates the preferred account for this place in the meantime.
+fn attempt(order:Vec<u32>, error:Option<&str>, expired:Option<String>)->WorkAttempt {
+    let mut remaining=order.into_iter();
+    let index=remaining.next();
+    WorkAttempt{index,remaining:remaining.collect(),expired,error:error.filter(|_|index.is_none()).map(str::to_owned)}
 }
 
 impl Accounts {
@@ -234,17 +245,18 @@ calls! {
                 }
             };
             Some(WorkRead {
-                ticket: ticket as u32, reuse, order, version: s.accounts.version as i64, evicted, shown,
-                error: failure.map(|e| e.name().into()),
+                ticket: ticket as u32, reuse, version: s.accounts.version as i64, evicted, shown,
+                attempt:attempt(order,Some(failure.map_or("hidden",|e|e.name())),None),
             })
         }
         /// The account tried, including attempts followed by another account for the same link.
-        pub fn work_answered(core: &mut Core, seat: u32, url: &str, version: i64, index: u32, error: Option<&str>) -> Option<bool> {
+        pub fn work_answered(core: &mut Core, seat: u32, url: &str, version: i64, index: u32, error: Option<&str>, remaining:Vec<u32>) -> Option<WorkAttempt> {
             let s = core.work.0.get_mut(&seat)?;
             let link = s.link(url, version)?;
             let count = s.accounts.expired.len();
             s.accounts.answered(&link, version as u64, index as usize, error.map(Trouble::of)).ok()?;
-            Some(s.accounts.expired.len() != count)
+            let expired=(s.accounts.expired.len()!=count).then(||s.accounts.list[index as usize].key.clone());
+            Some(attempt(if error.is_some(){remaining}else{vec![]},error,expired))
         }
         pub fn work_finish(core: &mut Core, seat: u32, ticket: u32, version: i64, at: i64, moving: bool, error: Option<&str>) -> bool {
             let Some(s) = core.work.0.get_mut(&seat) else { return false; };
@@ -307,5 +319,21 @@ mod tests {
             accounts.answered(&link, accounts.version, i, Some(Trouble::SignedOut)).unwrap();
         }
         assert_eq!(accounts.order(&link), Err(Trouble::SignedOut));
+    }
+}
+
+#[cfg(test)]
+mod account_attempts {
+    use super::*;
+    #[test]
+    fn keep_order_and_return_only_the_last_failure() {
+        let a = attempt(vec![2, 1, 0], Some("hidden"), None);
+        assert_eq!((a.index, a.error), (Some(2), None));
+        let b = attempt(a.remaining, Some("signedOut"), Some("notion:x".into()));
+        assert_eq!((b.index, b.expired.as_deref()), (Some(1), Some("notion:x")));
+        let c = attempt(b.remaining, Some("offline"), None);
+        assert_eq!(c.index, Some(0));
+        let d = attempt(c.remaining, Some("busy"), None);
+        assert_eq!((d.index, d.error.as_deref()), (None, Some("busy")));
     }
 }
