@@ -67,6 +67,13 @@ pub(super) fn leave_out(
 
 /// Makes an invite for one circle more; its link is what is said of the work.
 pub(super) fn invite(core: &mut Core, work: u32, seed: &str, space: &str, to: &str) {
+    make_invite(core, seed, space, to, move |core, invite| match invite {
+        Some(invite) => circle_done(core, work, CircleDid::Done, &invite.link(None)),
+        None => circle_done(core, work, CircleDid::Refused, ""),
+    });
+}
+
+fn make_invite(core: &mut Core, seed: &str, space: &str, to: &str, then: impl FnOnce(&mut Core, Option<Invite>) + Send + 'static) {
     let (secret, to, now) = (random(), to.to_owned(), core.now);
     let (of, room) = (seed.to_owned(), space.to_owned());
     set(
@@ -75,17 +82,37 @@ pub(super) fn invite(core: &mut Core, work: u32, seed: &str, space: &str, to: &s
         space,
         move |host| host.inviting(&secret, &to, now),
         move |core, did| {
-            let link = core.circles.held(&of).and_then(|circle| {
+            let invite = core.circles.held(&of).and_then(|circle| {
                 let space = circle.record.space(&room)?;
                 let host = space.host()?;
-                Some(host.invite(&circle.record, space, &host.circles.last()?.id())?.link(None))
+                host.invite(&circle.record, space, &super::blend::blend_id(&crate::files::hex(&secret)))
             });
-            match link.filter(|_| did == CircleDid::Done) {
-                Some(link) => circle_done(core, work, did, &link),
-                None => circle_done(core, work, CircleDid::Refused, ""),
-            }
+            then(core, invite.filter(|_| did == CircleDid::Done));
         },
     );
+}
+
+/// When both circles are here the invite stays on this device. Take it back if the second change fails.
+pub(super) fn bring(core: &mut Core, work: u32, seed: &str, space: &str, guest: &str) {
+    let Some(c) = core
+        .circles
+        .held(guest)
+        .filter(|c| c.seed != seed && c.record.space(space).is_none() && c.record.may(core.circles.my_id(), None, CircleRight::Spaces))
+    else {
+        return circle_done(core, work, CircleDid::Refused, "");
+    };
+    let (host, room, guest, name) = (seed.to_owned(), space.to_owned(), guest.to_owned(), c.record.name.clone());
+    make_invite(core, seed, space, &name, move |core, invite| {
+        let Some(invite) = invite else { return circle_done(core, work, CircleDid::Refused, "") };
+        let id = invite.guest().id();
+        join(core, &guest, invite, None, move |core, did| {
+            if did == CircleDid::Done {
+                circle_done(core, work, did, "");
+            } else {
+                not_sent(core, &host, &room, &id, move |core, _| circle_done(core, work, CircleDid::Refused, ""));
+            }
+        });
+    });
 }
 
 /// Lets go of an invite that never went out.

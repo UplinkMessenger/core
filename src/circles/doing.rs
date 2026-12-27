@@ -32,6 +32,7 @@ struct Doing {
     make: Make,
     then: Then<CircleDid>,
     tries: u8,
+    reviewed: bool,
 }
 
 /// Changes a circle's record as the person.
@@ -46,11 +47,21 @@ pub(super) fn change_by(
     then: impl FnOnce(&mut Core, CircleDid) + Send + 'static,
 ) {
     let Some(by) = core.circles.me.clone() else { return then(core, CircleDid::Refused) };
-    attempt(core, Doing { seed: seed.into(), by, make: Box::new(make), then: Box::new(then), tries: TRIES });
+    attempt(core, Doing { seed: seed.into(), by, make: Box::new(make), then: Box::new(then), tries: TRIES, reviewed: false });
 }
 pub(super) fn change_as(core: &mut Core, seed: &str, by: Signer, change: Change, then: impl FnOnce(&mut Core, CircleDid) + Send + 'static) {
     let make = move |_: &Circle| Some(change.clone());
-    attempt(core, Doing { seed: seed.into(), by, make: Box::new(make), then: Box::new(then), tries: TRIES });
+    attempt(core, Doing { seed: seed.into(), by, make: Box::new(make), then: Box::new(then), tries: TRIES, reviewed: false });
+}
+
+/// A change reviewed against this exact record. Never reapply it to a newer one.
+pub(super) fn reviewed(core: &mut Core, seed: &str, record: &str, change: Change, then: impl FnOnce(&mut Core, CircleDid) + Send + 'static) {
+    let Some(by) = core.circles.me.clone() else { return then(core, CircleDid::Refused) };
+    if !core.circles.held(seed).is_some_and(|c| c.record.write().to_string() == record) {
+        return then(core, CircleDid::Refused);
+    }
+    let make = move |_: &Circle| Some(change.clone());
+    attempt(core, Doing { seed: seed.into(), by, make: Box::new(make), then: Box::new(then), tries: 1, reviewed: true });
 }
 
 fn attempt(core: &mut Core, doing: Doing) {
@@ -68,6 +79,9 @@ fn attempt(core: &mut Core, doing: Doing) {
         Box::new(move |core, record| {
             let circles = &*core.circles;
             let (Some(circle), Some(record)) = (circles.held(&doing.seed), record) else { return (doing.then)(core, CircleDid::Refused) };
+            if doing.reviewed && circles.my_id() != doing.by.id {
+                return (doing.then)(core, CircleDid::Refused);
+            }
             if circle.record.signature != was {
                 let tries = doing.tries.saturating_sub(1);
                 return if tries == 0 { (doing.then)(core, CircleDid::Refused) } else { attempt(core, Doing { tries, ..doing }) };

@@ -315,7 +315,7 @@ impl Room {
     }
 
     /// Everyone something is known of.
-    fn known(&self, books: &Books) -> BTreeSet<String> {
+    pub(super) fn known(&self, books: &Books) -> BTreeSet<String> {
         let roster = &self.roster;
         let named = roster.assigned.keys().chain(&roster.banned).chain(&roster.muted).chain(&self.mutes).chain(self.tags.keys());
         let named = named.chain(&self.told.admins).chain([&self.told.host]).filter(|id| !id.is_empty());

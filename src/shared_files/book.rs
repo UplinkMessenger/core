@@ -9,7 +9,7 @@ use crate::json::Json;
 use crate::running::{self, Core};
 use crate::spaces::{roster::Roster, unhex};
 use crate::{calls, wire};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 crate::names! {
@@ -569,5 +569,23 @@ fn wake(core: &mut Core) {
                 run(core, id, |it, with| it.space.pass(with));
             }
         }),
+    }
+}
+
+impl super::engine::SharedFiles {
+    /// File authors for a circle, once per person. A list being restored is only published when it is complete.
+    pub(crate) fn authors(&self, seed: &str, first: bool) -> Option<BTreeMap<String, String>> {
+        let book = self.books.values().find(|book| book.seed == seed && !book.own)?;
+        if (!first && !book.changed) || book.space.batch.as_ref().is_some_and(|batch| batch.more) {
+            return None;
+        }
+        let mut all = BTreeMap::<String, String>::new();
+        for file in book.space.list.files() {
+            let name = all.entry(file.by.clone()).or_default();
+            if name.is_empty() {
+                name.clone_from(&file.by_name);
+            }
+        }
+        Some(all)
     }
 }

@@ -382,7 +382,7 @@ calls! {
         /// A packet from the room, still sealed.
         pub fn call_packet(core: &mut Core, call: u32, from: &str, sealed: &[u8]) {
             let Some(it) = core.talk.calls.get(&call) else { return };
-            match it.channel.open(core.circles.keys.as_ref(), &it.blends, sealed, core.now) {
+            match it.channel.open(core.circles.keys.as_ref(), core.circle_pages.blend_keys().unwrap_or(&it.blends), sealed, core.now) {
                 Opened::Said(bytes) => {
                     if let Some(packet) = std::str::from_utf8(&bytes).ok().and_then(Json::read) {
                         at(core, call, |s, now| s.heard(from, &packet, now));

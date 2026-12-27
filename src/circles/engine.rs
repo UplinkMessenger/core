@@ -237,6 +237,8 @@ fn wake(core: &mut Core) {
 /// the app has put something else in the place of what was kept.
 pub(super) fn begin(core: &mut Core, keys: Option<&str>, device: &str, quantum: bool) {
     let now = core.now;
+    core.not_later("blend sweep");
+    *core.circle_pages = Default::default();
     let before = std::mem::take(&mut *core.circles);
     before.rooms.keys().for_each(|seed| circle_room_close(core, seed));
     let mut circles = Circles::kept(core);

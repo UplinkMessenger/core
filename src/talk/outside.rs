@@ -40,7 +40,7 @@ pub(super) fn do_all(core: &mut Core, call: u32, out: Vec<Do>) {
 
 fn send(core: &mut Core, call: u32, to: Option<&str>, packet: Json) {
     let it = &core.talk.calls[&call];
-    match it.channel.seal(core.circles.keys.as_ref(), &it.blends, packet.to_string().as_bytes()) {
+    match it.channel.seal(core.circles.keys.as_ref(), core.circle_pages.blend_keys().unwrap_or(&it.blends), packet.to_string().as_bytes()) {
         Some(bytes) => running::call_send(core, call, to, &bytes),
         None => missing(core, call),
     }

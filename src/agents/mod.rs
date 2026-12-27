@@ -8,4 +8,4 @@ mod reports;
 #[cfg(test)]
 mod tests;
 
-pub use papers::Proof;
+pub use papers::{Proof, Said};

@@ -859,6 +859,17 @@ pub struct BlendKeys(BTreeMap<String, Blend>);
 
 #[allow(dead_code)]
 impl BlendKeys {
+    pub(super) fn newest_at(&self, seed: &str) -> i64 {
+        self.0.get(seed).map_or(0, |b| b.newest_at)
+    }
+    pub(super) fn learned(&mut self, seed: &str, at: i64) {
+        if let Some(b) = self.0.get_mut(seed) {
+            b.newest_at = at;
+        }
+    }
+    pub(crate) fn seeds(&self) -> impl Iterator<Item = &String> {
+        self.0.keys()
+    }
     /// From what was kept, whatever can't be read left out.
     pub fn read(kept: &Json) -> Self {
         let mut blends = Self::default();

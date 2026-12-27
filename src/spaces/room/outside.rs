@@ -222,7 +222,11 @@ impl At<'_> {
     /// Hands on what another part of the app takes.
     pub fn pass(&mut self, from: &str, packet: String) {
         let from = from.to_owned();
-        self.after(move |core, room| room_pass(core, room, &from, &packet));
+        self.after(move |core, room| {
+            if !crate::circles::sharing::heard(core, room, &from, &packet) {
+                room_pass(core, room, &from, &packet);
+            }
+        });
     }
     pub fn done(&mut self, task: u32, went: bool) {
         self.after(move |core, room| room_done(core, room, task, went));

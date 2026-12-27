@@ -66,6 +66,7 @@ pub enum Change {
     CloseToWeb(String),
     // A blend is ended first (`Blend`), so that its guests hear of it.
     RemoveSpace(String),
+    Empty,
     // To a place among all the spaces.
     MoveSpace { space: String, to: usize },
     // Under a heading or none, before another space there or last.
@@ -302,6 +303,13 @@ impl Making<'_> {
                 let space = next.space_mut(&space)?;
                 need(space.is_on_web())?;
                 space.rest.set("web", 0);
+            }
+            Change::Empty => {
+                allow(self.owner && was.spaces.iter().all(|s| s.host().is_none()))?;
+                need(!was.spaces.is_empty())?;
+                next.spaces.clear();
+                next.put_exceptions(&was.exceptions);
+                next.drop_direct(|_, _| true);
             }
             Change::RemoveSpace(seed) => {
                 allow(next.space_mut(&seed)?.host().is_none())?;

@@ -3,7 +3,7 @@
 mod cards;
 pub(crate) mod file;
 mod kept;
-mod message;
+pub(crate) mod message;
 mod packets;
 mod polls;
 pub mod room;

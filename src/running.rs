@@ -520,6 +520,7 @@ engines! {
     rings: crate::talk::Rings,
     /// The circles.
     circles: Circles,
+    circle_pages: crate::circles::pages::Pages,
     /// The links to relays, and the switchboard.
     net: Net,
     /// Friends by username.
@@ -652,6 +653,9 @@ impl Core {
     /// What this turn changed. A watch that was worked out from any of it is worked out again, and sent where it is another
     /// than it was.
     fn hand_over(&mut self) -> Parcel {
+        if self.files.mark.changed.get() || self.rooms.mark.changed.get() || self.circles.mark.changed.get() || self.circle_pages.mark.changed.get() {
+            crate::circles::pages::follow(self);
+        }
         open_chat::follow(self);
         let blocks = self.commit();
         let mut seen = Vec::new();

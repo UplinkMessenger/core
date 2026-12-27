@@ -54,6 +54,15 @@ pub struct Invited {
     pub to: String,
 }
 
+pub(super) fn expired(made: i64, now: i64) -> bool {
+    made > 0 && now.saturating_sub(made) > INVITE_LASTS
+}
+
+pub(super) fn days_left(made: i64, now: i64) -> i64 {
+    let left = if made > 0 { made.saturating_add(INVITE_LASTS).saturating_sub(now) } else { INVITE_LASTS };
+    (left.saturating_add(DAY / 2).div_euclid(DAY)).clamp(0, INVITE_LASTS / DAY)
+}
+
 impl Invited {
     pub fn id(&self) -> String {
         blend_id(&self.secret)
@@ -62,12 +71,11 @@ impl Invited {
         self.joined == 0
     }
     pub fn lapsed(&self, now: i64) -> bool {
-        self.is_waiting() && self.made > 0 && now.saturating_sub(self.made) > INVITE_LASTS
+        self.is_waiting() && expired(self.made, now)
     }
     /// The days left to take it up, to the nearest.
     pub fn days_left(&self, now: i64) -> i64 {
-        let left = if self.made > 0 { self.made.saturating_add(INVITE_LASTS).saturating_sub(now) } else { INVITE_LASTS };
-        (left.saturating_add(DAY / 2).div_euclid(DAY)).clamp(0, INVITE_LASTS / DAY)
+        days_left(self.made, now)
     }
 
     fn read(j: &Json) -> Option<Self> {

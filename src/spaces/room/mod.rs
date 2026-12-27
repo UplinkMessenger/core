@@ -5,6 +5,7 @@
 //! which keeps what it hears, and those of agents, which keep nothing from one run to the next. The rules it goes by are
 //! the space's ([`super`]), and all it asks of the rest of the app is in [`outside`].
 mod answer;
+mod circles;
 mod heard;
 mod held;
 mod here;
@@ -12,7 +13,7 @@ mod outside;
 mod rights;
 mod run;
 mod say;
-mod shown;
+pub(crate) mod shown;
 #[cfg(test)]
 mod tests;
 

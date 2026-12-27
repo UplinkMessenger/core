@@ -125,7 +125,7 @@ impl Invite {
 
     /// Nobody took it up in time: its host has taken it back, or is about to.
     pub fn lapsed(&self, now: i64) -> bool {
-        self.made > 0 && now.saturating_sub(self.made) > INVITE_LASTS
+        super::blend::expired(self.made, now)
     }
 
     /// What the circle that takes it up keeps of it.

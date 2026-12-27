@@ -351,8 +351,11 @@ pub fn roster_names(roster: &str, owner: &str, by: &str) -> bool {
 impl Circle {
     /// What the circle's room is called where only its relays are meant to know which it is.
     pub fn room_hash(&self) -> String {
-        hex(&sha256(self.room().as_bytes()))
+        room_hash(&self.room())
     }
+}
+pub(super) fn room_hash(room: &str) -> String {
+    hex(&sha256(room.as_bytes()))
 }
 
 /// Whether an address is that of `relay` by way of another: `ghost-relay://<relay>?via=wss://<host>/hub`. One that names

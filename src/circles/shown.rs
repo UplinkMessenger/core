@@ -290,7 +290,7 @@ pub(super) struct Fresh {
     pub left: bool,
     /// Another person looks at it: what they may do is another.
     pub rights: bool,
-    now: BTreeMap<String, FreshIn>,
+    pub(super) now: BTreeMap<String, FreshIn>,
     /// What came of the past, and is shown at once with the rest of it.
     late: BTreeMap<String, FreshIn>,
 }
@@ -305,7 +305,7 @@ pub(super) struct FreshIn {
     pub moved: BTreeMap<String, bool>,
     pub notes: bool,
     pub relays: bool,
-    whole: bool,
+    pub(super) whole: bool,
 }
 
 impl Fresh {
@@ -405,7 +405,12 @@ impl Circles {
             notes: (all || fresh.notes).then(|| people.map(|people| people.notes.iter().map(note).collect()).unwrap_or_default()),
             relays: (all || fresh.relays).then(|| {
                 let relays = self.relays.get(seed).into_iter().flatten();
-                relays.map(|(id, relay)| shown_relay(id, relay, &circle.record, now)).collect()
+                let mut rows: Vec<_> = relays.map(|(id, relay)| shown_relay(id, relay, &circle.record, now)).collect();
+                rows.sort_by_key(|r| match r.state {
+                    CircleRelayState::Offered => r.offer.as_ref().map(|o| o.at),
+                    _ => None,
+                });
+                rows
             }),
         }
     }

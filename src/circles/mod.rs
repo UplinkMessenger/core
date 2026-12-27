@@ -17,6 +17,7 @@ pub mod keys;
 pub(crate) mod links;
 mod outside;
 mod owner;
+pub(crate) mod pages;
 mod paired;
 #[allow(dead_code)] // until the spaces ask it
 mod pay;
@@ -27,6 +28,7 @@ mod record_tests;
 mod relays;
 mod rights;
 mod room;
+pub(crate) mod sharing;
 mod shown;
 #[cfg(test)]
 mod tests;

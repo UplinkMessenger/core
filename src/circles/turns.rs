@@ -137,6 +137,85 @@ fn read(record: &str) -> Option<Record> {
 
 calls! {
     now {
+        /// The name a relay knows this circle by.
+        pub fn circle_room_hash(room: &str) -> String {
+            super::relays::room_hash(room)
+        }
+        /// Whether an invite to the testers' circle is still due on this install.
+        pub fn circle_alpha(kept: &str, store: bool, new_install: bool, seen: bool) -> String {
+            if store || !kept.is_empty() {
+                kept.into()
+            } else if new_install || !seen {
+                "due".into()
+            } else {
+                "done".into()
+            }
+        }
+        /// Delay for the one retry of a lookup that failed.
+        pub fn circle_alpha_retry(last: bool) -> Option<i64> {
+            (!last).then_some(crate::time::MINUTE)
+        }
+        /// What may be written in this space, including a delegated post and a hosted assistant.
+        pub fn circle_post(
+            record: &str,
+            circle: &str,
+            space: &str,
+            id: &str,
+            same: &str,
+            assistant: bool,
+            proof: Option<&str>,
+            principal: &str,
+            out: bool,
+            revoked: bool,
+            history: bool,
+            at: Option<i64>,
+            room: &str,
+            message: Option<&str>,
+            now: i64,
+        ) -> bool {
+            let Some(m) = read(record) else { return false };
+            let Some(s) = m.space(space) else { return true };
+            if s.is_blend() {
+                return true;
+            }
+            let hosted = || {
+                !id.is_empty()
+                    && ["claude", "codex"].iter().any(|plugin| {
+                        m.plugin_on(plugin) == Some(true) && m.plugin(plugin).and_then(|j| j.get("ci")).and_then(Json::str) == Some(id)
+                    })
+            };
+            if proof.is_some() || assistant || hosted() {
+                if s.writers() == SpaceWriters::People || s.read_only() {
+                    return false;
+                }
+                let Some(proof) = proof else { return true };
+                if out || revoked || m.rest.get("pay").is_some_and(|j| !j.is_null()) {
+                    return false;
+                }
+                let Some(proof) = Json::read(proof).as_ref().and_then(crate::agents::Proof::read) else { return false };
+                let paper = &proof.paper;
+                if !paper.is_on(at.unwrap_or(now)) || !history && !paper.is_on(now) {
+                    return false;
+                }
+                let verified = match (message, at) {
+                    (Some(message), Some(at)) => proof.is_of(&crate::agents::Said { by: id, room, id: message, at }, circle, space),
+                    _ => paper.agent == id && paper.covers(circle, space) && paper.holds(),
+                };
+                let may = |right| [paper.person.as_str(), principal].iter().any(|who| m.may(who, Some(space), right));
+                return verified && may(CircleRight::Write) && may(CircleRight::Delegate);
+            }
+            s.writers() != SpaceWriters::Agents
+                && [id, same].iter().any(|who| m.may(who, Some(space), CircleRight::Write))
+                && (!s.read_only() || [id, same].iter().any(|who| m.can_sign(who)))
+        }
+        /// A permission of the composer needs the right to post as well.
+        pub fn circle_requires_post(kind: SpaceKind, right: CircleRight) -> bool {
+            matches!(right, CircleRight::Claude | CircleRight::Codex | CircleRight::Delegate)
+                || right == CircleRight::Files && kind == SpaceKind::Text
+        }
+        pub fn circle_agent_choice(kind: SpaceKind, blend: bool, may: bool, writers: SpaceWriters, system: bool, sms: bool) -> bool {
+            !blend && kind != SpaceKind::Files && may && (writers != SpaceWriters::Agents || (!system && !sms))
+        }
         /// The words who comes into a circle is greeted with, for someone of this name.
         pub fn circle_welcome_for(text: &str, name: &str) -> String {
             welcome_for(text, name)
@@ -365,6 +444,17 @@ calls! {
             finish(core);
             true
         }
+        /// Ends the hosted blends, then publishes a single empty record before leaving.
+        pub fn circle_delete(core: &mut Core, work: u32, seed: &str, record: &str) {
+            let Some(c) =
+                core.circles.held(seed).filter(|c| c.record.owner_id == core.circles.my_id() && c.record.write().to_string() == record)
+            else {
+                return circle_done(core, work, CircleDid::Refused, "");
+            };
+            let hosts = c.record.spaces.iter().filter(|s| s.host().is_some()).map(|s| s.seed.clone()).collect();
+            empty(core, work, seed.into(), hosts);
+            finish(core);
+        }
         pub fn circle_leave(core: &mut Core, seed: &str) {
             engine::leave(core, seed);
             finish(core);
@@ -374,6 +464,33 @@ calls! {
             Some(core.circles.invite_to(seed, by)?.to_string())
         }
 
+        /// Tries the smaller stand-in once if the first would not go.
+        pub fn circle_picture(
+            core: &mut Core,
+            work: u32,
+            seed: &str,
+            banner: bool,
+            small: &str,
+            lighter: Option<&str>,
+            file: Option<&str>,
+        ) {
+            let (file, lighter, of) = (file.map(object), lighter.map(str::to_owned), seed.to_owned());
+            let change = move |small| {
+                let picture = Some(Picture { small: Some(small), file: file.clone() });
+                let (picture, banner) = if banner { (None, picture) } else { (picture, None) };
+                Change::Look { name: None, hue: None, icon: None, picture, banner }
+            };
+            doing::change(core, seed, change(small.into()), move |core, did| {
+                if did == CircleDid::Refused
+                    && let Some(next) = lighter
+                {
+                    make(core, work, &of, change(next))
+                } else {
+                    circle_done(core, work, did, "")
+                }
+            });
+            finish(core);
+        }
         /// Gives a circle another name, colour, icon or picture.
         pub fn circle_look(core: &mut Core, work: u32, seed: &str, look: CircleLook) {
             let own = |it: Option<&str>| it.map(str::to_owned);
@@ -508,7 +625,15 @@ calls! {
         /// Takes another circle's blend, by the link of its invite, into this one.
         pub fn circle_blend_join(core: &mut Core, work: u32, seed: &str, link: &str, grouping: Option<&str>) {
             match Invite::from_link(links::split_relay(link).0) {
-                Some(invite) => blends::join(core, seed, invite, grouping.map(Into::into), move |core, did| circle_done(core, work, did, "")),
+                Some(invite) => {
+                    let id = invite.guest().id();
+                    blends::join(core, seed, invite, grouping.map(Into::into), move |core, did| {
+                        if did == CircleDid::Done {
+                            super::sharing::blend_answer(core, &id, InviteAnswer::Accept);
+                        }
+                        circle_done(core, work, did, "")
+                    })
+                }
                 None => circle_done(core, work, CircleDid::Refused, ""),
             }
             finish(core);
@@ -519,7 +644,51 @@ calls! {
             finish(core);
         }
 
-        /// Changes a role, or makes one.
+        /// An entire role, or a new one, as it was reviewed.
+        pub fn circle_reviewed_role(core: &mut Core, work: u32, seed: &str, record: &str, role: NewCircleRole) {
+            let NewCircleRole { id, name, hue, rights } = role;
+            let change = Change::SaveRole(Role { id: id.into(), name: name.into(), hue: hue.into(), rights: Rights::of_bits(rights) });
+            doing::reviewed(core, seed, record, change, move |core, did| circle_done(core, work, did, ""));
+            finish(core);
+        }
+        /// The assignment or administrator change that the owner saw.
+        pub fn circle_reviewed_member(
+            core: &mut Core,
+            work: u32,
+            seed: &str,
+            record: &str,
+            id: &str,
+            roles: Option<Vec<String>>,
+            admin: Option<bool>,
+        ) {
+            let change = match (roles, admin) {
+                (Some(roles), None) => Change::RolesOf { id: id.into(), roles },
+                (None, Some(on)) => Change::Admin { id: id.into(), on },
+                _ => return circle_done(core, work, CircleDid::Refused, ""),
+            };
+            if admin != Some(false) && core.circles.held(seed).is_none_or(|c| core.circles.is_out(seed, &c.record, id)) {
+                return circle_done(core, work, CircleDid::Refused, "");
+            }
+            doing::reviewed(core, seed, record, change, move |core, did| circle_done(core, work, did, ""));
+            finish(core);
+        }
+        /// Changes a role, or everyone's rights, exactly as reviewed in the table.
+        pub fn circle_reviewed_grant(core: &mut Core, work: u32, seed: &str, record: &str, role: Option<&str>, right: CircleRight) {
+            let Some(m) = core.circles.held(seed).map(|c| &c.record) else { return circle_done(core, work, CircleDid::Refused, "") };
+            let toggle = |rights: Rights| Rights::of_bits(super::pages::circle_toggle(rights.bits(), right, role.is_none()).rights);
+            let change = match role {
+                None => Change::Everyone(toggle(m.everyone())),
+                Some(id) => {
+                    let Some(mut role) = m.roles.iter().find(|r| r.id == id).cloned() else {
+                        return circle_done(core, work, CircleDid::Refused, "");
+                    };
+                    role.rights = toggle(role.rights);
+                    Change::SaveRole(role)
+                }
+            };
+            doing::reviewed(core, seed, record, change, move |core, did| circle_done(core, work, did, ""));
+            finish(core);
+        }
         pub fn circle_save_role(core: &mut Core, work: u32, seed: &str, role: NewCircleRole) {
             let NewCircleRole { id, name, hue, rights } = role;
             make(core, work, seed, Change::SaveRole(Role { id: id.into(), name: name.into(), hue: hue.into(), rights: Rights::of_bits(rights) }));
@@ -545,6 +714,23 @@ calls! {
         pub fn circle_roles_of(core: &mut Core, work: u32, seed: &str, id: &str, roles: Vec<&str>) {
             let roles = roles.into_iter().map(Into::into).collect();
             make_for(core, work, seed, &[id], Change::RolesOf { id: id.into(), roles });
+        }
+        /// Changes what was reviewed only if all the people and the reviewed record still qualify.
+        pub fn circle_reviewed_roles(core: &mut Core, work: u32, seed: &str, record: &str, ids: Vec<&str>, step: RoleStep, role: &str) {
+            let people = ids.iter().map(|id| (*id).to_owned()).collect();
+            reviewed(core, work, seed, record, &ids, Change::Step { ids: people, step, role: role.into() });
+        }
+        pub fn circle_reviewed_right(
+            core: &mut Core,
+            work: u32,
+            seed: &str,
+            record: &str,
+            id: &str,
+            space: &str,
+            right: CircleRight,
+            on: bool,
+        ) {
+            reviewed(core, work, seed, record, &[id], Change::Direct { id: id.into(), space: space.into(), right, on });
         }
         /// One step with a role for several people, for all of them or none.
         pub fn circle_step_role(core: &mut Core, work: u32, seed: &str, ids: Vec<&str>, step: RoleStep, role: &str) {
@@ -694,6 +880,43 @@ calls! {
             shown::shown(&core.circles, first, core.now)
         }
     }
+}
+
+fn reviewed(core: &mut Core, work: u32, seed: &str, record: &str, ids: &[&str], change: Change) {
+    let all = &*core.circles;
+    let can = |c: &Circle| {
+        ids.iter().all(|&id| {
+            !all.is_out(seed, &c.record, id)
+                && all.same(id) == id
+                && c.record.may_edit_quickly(all.my_id(), id)
+                && (c.record.given.contains_key(id) || all.people.get(seed).is_some_and(|p| p.seen.contains_key(id)))
+        })
+    };
+    if ids.is_empty() || !all.held(seed).is_some_and(can) {
+        return circle_done(core, work, CircleDid::Refused, "");
+    }
+    doing::reviewed(core, seed, record, change, move |core, did| circle_done(core, work, did, ""));
+    finish(core);
+}
+
+fn empty(core: &mut Core, work: u32, seed: String, mut hosts: Vec<String>) {
+    let Some(c) = core.circles.held(&seed).filter(|c| !core.circles.my_id().is_empty() && c.record.owner_id == core.circles.my_id()) else {
+        return circle_done(core, work, CircleDid::Refused, "");
+    };
+    if let Some(space) = hosts.pop() {
+        return blends::open(core, &seed.clone(), &space, false, move |core, did| {
+            if did == CircleDid::Refused { circle_done(core, work, did, "") } else { empty(core, work, seed, hosts) }
+        });
+    }
+    let record = c.record.write().to_string();
+    doing::reviewed(core, &seed.clone(), &record, Change::Empty, move |core, did| {
+        if did != CircleDid::Refused && core.circles.held(&seed).is_some_and(|c| c.record.spaces.is_empty()) {
+            engine::leave(core, &seed);
+            circle_done(core, work, CircleDid::Done, "");
+        } else {
+            circle_done(core, work, CircleDid::Refused, "");
+        }
+    });
 }
 
 /// Makes a change and tells how it came out.
