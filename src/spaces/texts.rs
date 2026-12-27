@@ -80,18 +80,19 @@ fn list(s: &str) -> Vec<Json> {
         _ => vec![],
     }
 }
+fn member(p: &Json) -> Option<TextMember> {
+    Some(TextMember {
+        number: p.get_text("n")?,
+        name: p.get_text("m")?,
+        seen: p.get("s").and_then(Json::whole).unwrap_or(0),
+        member: p.get_text("i"),
+    })
+}
+fn write(p: &TextMember) -> Json {
+    json!({"n":p.number.as_str(),"m":p.name.as_str(),"s":p.seen}).and("i", p.member.as_deref())
+}
 fn read(people: &str, stopped: &str) -> TextRoster {
-    let people = list(people)
-        .iter()
-        .filter_map(|p| {
-            Some(TextMember {
-                number: p.get_text("n")?,
-                name: p.get_text("m")?,
-                seen: p.get("s").and_then(Json::whole).unwrap_or(0),
-                member: p.get_text("i"),
-            })
-        })
-        .collect();
+    let people = list(people).iter().filter_map(member).collect();
     let stopped = list(stopped).iter().map(super::said).collect();
     TextRoster { people, stopped }
 }
@@ -100,8 +101,7 @@ impl TextRoster {
         read(core.kept(&people_key(seed)), core.kept(&stop_key(seed)))
     }
     fn keep(&self, core: &mut Core, seed: &str) {
-        let people =
-            self.people.iter().map(|p| json!({"n":p.number.as_str(),"m":p.name.as_str(),"s":p.seen}).and("i", p.member.as_deref())).collect();
+        let people = self.people.iter().map(write).collect();
         core.keep(&people_key(seed), Json::List(people).to_string());
         core.keep(&stop_key(seed), Json::List(self.stopped.iter().cloned().map(Json::Text).collect()).to_string());
     }
@@ -212,6 +212,11 @@ fn outward(m: &TextLine) -> bool {
 
 calls! {
     now {
+        pub fn space_text_member(text: &str) -> Option<TextMember> {member(&Json::read(text)?)}
+        pub fn space_text_entry(person: TextMember) -> String {write(&person).to_string()}
+        pub fn space_text_inbox(thread: i64, received: i64) -> Option<u32> {
+            (received == -1 || received == thread).then_some(20)
+        }
         pub fn space_text_people(people: &str, stopped: &str) -> TextRoster {
             read(people, stopped)
         }

@@ -46,6 +46,12 @@ calls! {
             let raw = units::trim(connection).strip_prefix(PREFIX)?;
             is_hex(raw, 64).then(|| unhex(raw)).flatten()
         }
+        pub fn api_key(secret: &[u8]) -> Vec<u8> {
+            derived(secret, b"seal key").to_vec()
+        }
+        pub fn api_connection(kept: &str) -> String {
+            if api_secret(kept).is_some() { kept.into() } else { api_new_secret() }
+        }
         pub fn api_channel(secret: &[u8]) -> String { hex(&derived(secret, b"relay channel")[..16]) }
         pub fn api_relay_token(secret: &[u8]) -> String { hex(&derived(secret, b"relay token")) }
         pub fn api_seal(secret: &[u8], clear: &[u8]) -> Vec<u8> {

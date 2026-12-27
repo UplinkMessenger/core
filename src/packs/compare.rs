@@ -5,6 +5,7 @@ use crate::{
     json::Json,
     text::{base64, units},
 };
+use std::collections::HashSet;
 use std::fmt::Write;
 
 pub fn pretty(bytes: &[u8]) -> Option<String> {
@@ -65,13 +66,37 @@ fn write(v: &Json, depth: usize, phrase: bool, text: &mut String) {
     text.push(end);
 }
 
+const TRACE_LIMIT: usize = 2000;
+
+/// With no common line there is only one block to replace. Index references
+/// from the shorter side, bounded by the number of bytes a pack can hold.
+/// The index is released before any Myers trace is allocated.
+fn disjoint(left: &[String], right: &[String]) -> bool {
+    let (short, long) = if left.len() < right.len() { (left, right) } else { (right, left) };
+    if long.len() > format::MOST || short.iter().chain(long).map(String::len).sum::<usize>() > 2 * format::MOST {
+        return false;
+    }
+    let lines: HashSet<_> = short.iter().collect();
+    long.iter().all(|line| !lines.contains(line))
+}
+
 /// Myers' shortest edit path. Only keep diagonals already reached for backtracking.
 /// The limit applies to the edit count, independent of any common leading or trailing lines.
 pub fn diff(a: &[String], b: &[String], most: usize) -> Option<Vec<String>> {
     let start = a.iter().zip(b).take_while(|(x, y)| x == y).count();
     let tail = a[start..].iter().rev().zip(b[start..].iter().rev()).take_while(|(x, y)| x == y).count();
     let (left, right) = (&a[start..a.len() - tail], &b[start..b.len() - tail]);
-    let most = most.min(2000);
+    // A caller may allow a larger edit without increasing the trace budget.
+    // A wholesale replacement has a known shortest script, deletions first.
+    let edits = left.len() + right.len();
+    if edits > TRACE_LIMIT && edits <= most && disjoint(left, right) {
+        let mut out = a[..start].iter().map(|s| format!("  {s}")).collect::<Vec<_>>();
+        out.extend(left.iter().map(|s| format!("- {s}")));
+        out.extend(right.iter().map(|s| format!("+ {s}")));
+        out.extend(a[a.len() - tail..].iter().map(|s| format!("  {s}")));
+        return Some(out);
+    }
+    let most = most.min(TRACE_LIMIT);
     if left.len().abs_diff(right.len()) > most {
         return None;
     }
@@ -161,6 +186,36 @@ mod tests {
         assert_eq!(diff(&a, &b, 3), None);
         assert_eq!(shown(diff(&a, &b, 4).unwrap(), 1), ["  same", "- a", "+ z", "  b", "…", "  i", "- j", "+ y", "  k"]);
         assert!(shown(diff(&a, &a, 0).unwrap(), 1).is_empty());
+    }
+    #[test]
+    fn complete_replacement_can_exceed_the_trace_but_never_the_requested_limit() {
+        let before = (0..3000).map(|i| format!("a{i}")).collect::<Vec<_>>();
+        let after = (0..3000).map(|i| format!("b{i}")).collect::<Vec<_>>();
+        assert!(diff(&before, &after, 2000).is_none());
+        assert!(diff(&before, &after, 5999).is_none());
+        let changed = diff(&before, &after, 6000).unwrap();
+        assert_eq!(changed.len(), 6000);
+        assert_eq!(changed[0], "- a0");
+        assert_eq!(changed[2999], "- a2999");
+        assert_eq!(changed[3000], "+ b0");
+        assert_eq!(changed[5999], "+ b2999");
+    }
+    #[test]
+    fn only_disjoint_interiors_can_skip_the_search() {
+        let mut before = vec!["a".to_owned(); 1003];
+        let mut after = vec!["b".to_owned(); 1003];
+        for lines in [&mut before, &mut after] {
+            lines[0] = "head".into();
+            lines[1002] = "tail".into();
+        }
+        let changed = diff(&before, &after, 2002).unwrap();
+        assert_eq!(changed.len(), 2004);
+        assert_eq!(changed.first().unwrap(), "  head");
+        assert_eq!(changed.last().unwrap(), "  tail");
+        after[501] = "a".into();
+        let shorter = diff(&before, &after, 2002).unwrap();
+        assert_eq!(shorter.len(), 2003);
+        assert!(shorter.iter().any(|s| s == "  a"));
     }
     #[test]
     fn every_short_edit_reconstructs_both_inputs() {

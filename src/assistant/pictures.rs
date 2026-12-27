@@ -23,7 +23,7 @@ const LONGEST: usize = 1500;
 const PAGES: u32 = 8;
 const PROTOCOLS: [&str; 3] = ["2025-11-25", "2025-06-18", "2025-03-26"];
 /// Where a sign-in comes back to on this computer.
-const HERE: &str = "127.0.0.1:53943";
+pub(super) const HERE: &str = "127.0.0.1:53943";
 
 names! {
     pub enum PictureKind { Reaction, Image, Sticker }

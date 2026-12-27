@@ -6,10 +6,12 @@ use super::invites::{self, WordProblem};
 use super::keys::{Opened, Purpose, Ring};
 use super::links::Invite;
 use super::outside::{circle_done, circle_room_again};
+use super::pages::{CircleMembers, circle_members};
 use super::pay::Terms;
 use super::record::{Circle, HUES, Record, Space, SpaceKind, SpaceWriters, hue_of_seed};
 use super::relays::{Limits, Offered, address_of};
 use super::rights::{CircleRight, EVERYONE, Rights, Role};
+use super::sharing::{BlendView, blends_shown};
 use super::shown::{self, CircleDid, CircleRecord, CircleShown, CirclesShown};
 use super::welcome::welcome_for;
 use super::{blends, doing, links, owner, paired, people, room};
@@ -31,6 +33,12 @@ names! {
 }
 
 wire! {
+    /// A device drawing circles, members and blends together applies the whole turn before it redraws.
+    pub struct CircleUpdates {
+        pub shown: Option<CirclesShown>,
+        pub members: Vec<CircleMembers>,
+        pub blends: Option<BlendView>,
+    }
     pub struct NewCircle<'a> {
         pub name: &'a str,
         /// One of the circles' colours; none for one by its seed.
@@ -115,7 +123,7 @@ wire! {
     }
 }
 
-fn read(record: &str) -> Option<Record> {
+pub(super) fn read(record: &str) -> Option<Record> {
     Record::read(&Json::read(record)?)
 }
 
@@ -407,6 +415,7 @@ calls! {
                     engine::join(core, circle);
                 }
                 InviteAnswer::Dismiss => drop(circles.answered(seed)),
+                InviteAnswer::Seen if !circles.invites[at].fresh => return true,
                 InviteAnswer::Later | InviteAnswer::Seen => {
                     circles.invites[at].fresh = false;
                     circles.invites[at].later |= answer == InviteAnswer::Later;
@@ -453,9 +462,7 @@ calls! {
                 Change::Look { name: None, hue: None, icon: None, picture, banner }
             };
             doing::change(core, seed, change(small.into()), move |core, did| {
-                if did == CircleDid::Refused
-                    && let Some(next) = lighter
-                {
+                if let Some(next) = super::artwork::circle_art_retry(did == CircleDid::Refused, lighter) {
                     make(core, work, &of, change(next))
                 } else {
                     circle_done(core, work, did, "")
@@ -574,6 +581,12 @@ calls! {
 
         /// Opens a space to other circles, or ends that.
         pub fn circle_blend(core: &mut Core, work: u32, seed: &str, space: &str, on: bool) {
+            let Some(room) = core.circles.held(seed).and_then(|c| c.record.space(space)) else {
+                return circle_done(core, work, CircleDid::Refused, "");
+            };
+            if (on && room.is_blend()) || (!on && room.host().is_none()) {
+                return circle_done(core, work, CircleDid::Refused, "");
+            }
             blends::open(core, seed, space, on, move |core, did| circle_done(core, work, did, ""));
             finish(core);
         }
@@ -584,6 +597,9 @@ calls! {
         }
         /// Takes a circle out of a blend, by its id there; `unsent`: only an invite that never went out.
         pub fn circle_blend_remove(core: &mut Core, work: u32, seed: &str, space: &str, id: &str, unsent: bool) {
+            if !core.circles.held(seed).and_then(|c| c.record.space(space)?.host()).is_some_and(|h| h.circle(id).is_some()) {
+                return circle_done(core, work, CircleDid::Refused, "");
+            }
             let (of, then) = (id.to_owned(), move |core: &mut Core, did| circle_done(core, work, did, ""));
             if unsent { blends::not_sent(core, seed, space, id, then) } else { blends::leave_out(core, seed, space, move |one| one.id() == of, then) }
             finish(core);
@@ -789,7 +805,7 @@ calls! {
             finish(core);
         }
         /// Signs that a relay is the person's own, to be paid for what it keeps, unless the card there is (`had`) will do.
-        /// The new one is what is said of the work.
+        /// With no supplied card, return the current one, reusing the one remembered for this relay.
         pub fn circle_keeper_card(core: &mut Core, work: u32, relay: &str, had: Option<&str>) {
             doing::keeper_card(core, work, relay, had.and_then(Json::read).as_ref());
             finish(core);
@@ -840,6 +856,13 @@ calls! {
         }
     }
     feed {
+        /// The same changes as the separate feeds, including a turn that changes only members or only blends.
+        pub fn circle_updates(core: &Core, first: bool) -> Option<CircleUpdates> {
+            let shown = circles(core, first);
+            let members = circle_members(core, first).unwrap_or_default();
+            let blends = blends_shown(core, first);
+            (shown.is_some() || !members.is_empty() || blends.is_some()).then_some(CircleUpdates { shown, members, blends })
+        }
         /// The circles, for as long as they are looked at.
         pub fn circles(core: &Core, first: bool) -> Option<CirclesShown> {
             shown::shown(&core.circles, first, core.now)
@@ -938,5 +961,91 @@ impl NewCircleSpace<'_> {
 impl From<CirclePurpose> for Purpose {
     fn from(purpose: CirclePurpose) -> Self {
         [Self::Space, Self::Files, Self::WebMember, Self::Call][purpose as usize]
+    }
+}
+
+#[cfg(test)]
+mod updates {
+    use super::*;
+    use crate::circles::pages::{CircleAuthor, circle_company, circle_pages_begin, follow};
+    use crate::running::Engine;
+
+    fn settle(core: &mut Core) {
+        core.circle_pages.settle();
+        core.circles.settle();
+        assert!(circle_updates(core, false).is_none());
+    }
+
+    #[test]
+    fn a_live_join_flushes_the_earlier_names_and_notes_once() {
+        let mut core = Core::default();
+        core.now = 100_000;
+        let seed = "ab".repeat(32);
+        let record = Record::blank("", "Example", "blue");
+        core.circles.add(Circle { seed: seed.clone(), record, owner: String::new(), mine: false }, core.now);
+        finish(&mut core);
+        settle(&mut core);
+        people::heard_joined(&mut core, &seed, "early", "Early", 40_000);
+        finish(&mut core);
+        settle(&mut core);
+        people::heard_joined(&mut core, &seed, "new", "New", 101_000);
+        finish(&mut core);
+        let update = circle_updates(&core, false).unwrap().shown.unwrap();
+        assert_eq!(update.circles[0].notes.as_ref().unwrap().len(), 2);
+        assert_eq!(update.circles[0].people.iter().map(|it| it.id.as_str()).collect::<Vec<_>>(), ["early", "new"]);
+        for part in ["circles_last_join", "circles_seen", "circles_system", "circles_joins"] {
+            assert!(core.kept(part).contains("early") && core.kept(part).contains("new"), "{part}");
+        }
+        settle(&mut core);
+        engine::keep_now(&mut core, Some(&seed));
+        finish(&mut core);
+        assert!(circle_updates(&core, false).is_none());
+    }
+
+    #[test]
+    fn one_delivery_includes_every_changed_view() {
+        let mut core = Core::default();
+        core.now = 100_000;
+        let mut record = Record::blank("", "Example", "blue");
+        record.owner_id = "owner".into();
+        let seed = "ab".repeat(32);
+        core.circles.add(Circle { seed: seed.clone(), record, owner: String::new(), mine: false }, core.now);
+        circle_pages_begin(&mut core);
+        follow(&mut core);
+        let all = circle_updates(&core, true).unwrap();
+        assert_eq!(all.shown.unwrap().order.unwrap(), [seed.clone()]);
+        assert!(all.blends.is_some());
+        assert_eq!(all.members[0].order.as_ref().unwrap(), &["owner"]);
+        settle(&mut core);
+
+        people::heard_joined(&mut core, &seed, "early", "Early", 40_000);
+        follow(&mut core);
+        // A join from the past waits until the history is flushed.
+        assert!(circle_updates(&core, false).is_none());
+        engine::keep_now(&mut core, Some(&seed));
+        follow(&mut core);
+        let old = circle_updates(&core, false).unwrap();
+        assert_eq!(old.shown.unwrap().circles[0].notes.as_ref().unwrap().len(), 1);
+        assert_eq!(old.members[0].changed[0].id, "early");
+        settle(&mut core);
+
+        people::heard_joined(&mut core, &seed, "new", "New", 101_000);
+        follow(&mut core);
+        let join = circle_updates(&core, false).unwrap();
+        assert_eq!(join.shown.unwrap().circles[0].notes.as_ref().unwrap().len(), 2);
+        assert_eq!(join.members[0].changed[0].id, "new");
+        settle(&mut core);
+
+        circle_company(&mut core, vec![], vec![CircleAuthor { id: "owner".into(), name: "Ada".into() }], "", "", "");
+        follow(&mut core);
+        let people = circle_updates(&core, false).unwrap();
+        assert_eq!(people.members[0].changed[0].name, "Ada");
+        assert!(people.blends.is_none());
+        settle(&mut core);
+
+        core.circle_pages.sharing.changed = true;
+        let blends = circle_updates(&core, false).unwrap();
+        assert!(blends.blends.is_some() && blends.members.is_empty() && blends.shown.is_none());
+        settle(&mut core);
     }
 }

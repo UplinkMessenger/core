@@ -18,6 +18,7 @@ use crate::{calls, names, wire};
 use std::collections::HashSet;
 
 names! {
+    pub enum ShopAction { Preview, Review, PutOn, TakeOff }
     pub enum ShopButton { Buy, PutOn, LevelUp, Worn, None }
 }
 wire! {
@@ -72,6 +73,27 @@ wire! {
         pub total: i64,
         pub remove: bool,
         pub can_buy: bool,
+        pub action: ShopAction,
+    }
+    pub struct ShopSample {
+        pub id:String,
+        pub price:i64,
+    }
+    pub struct ShopOutfit {
+        pub items:Vec<String>,
+        pub filter:String,
+        pub sorted:bool,
+        pub chat:bool,
+    }
+    pub struct ShopFitting {
+        pub outfit:ShopOutfit,
+        pub prior:Option<ShopOutfit>,
+        pub scene:String,
+    }
+    pub struct ShopOrder {
+        pub several:bool,
+        pub left:i64,
+        pub missing:i64,
     }
     pub struct ShopView {
         pub held: Vec<String>,
@@ -98,7 +120,32 @@ calls! {
     now {
         /// What is for sale, in the order shown, and what the selection would cost. Each piece is agreed to separately.
         pub fn shop_page(view: ShopView) -> ShopPage {
-            page(view)
+            page(view, None)
+        }
+        /// A catalog supplied by a preview or test may omit kinds or add sample pieces.
+        /// It only affects display. Checkout always checks the real catalog and price.
+        pub fn shop_sample(view: ShopView, offers: Vec<ShopSample>) -> ShopPage {
+            page(view, Some(offers))
+        }
+        pub fn shop_saved_pieces(raw: &str, change: Option<&str>) -> Vec<String> {
+            let mut seen = HashSet::new();
+            let mut ids: Vec<String> = raw.split(',').filter(|id| !id.is_empty() && seen.insert(*id)).map(Into::into).collect();
+            if let Some(id) = change {
+                if let Some(index) = ids.iter().position(|it| it == id) {
+                    ids.remove(index);
+                } else if !id.is_empty() && !id.contains(',') {
+                    ids.push(id.into())
+                }
+            }
+            ids
+        }
+        pub fn shop_order(total: i64, count: u32, balance: i64) -> ShopOrder {
+            let left = balance.saturating_sub(total);
+            ShopOrder { several: count > 1, left, missing: left.saturating_neg().max(0) }
+        }
+        /// The first set remembers the previous outfit. Trying another set retains that starting point.
+        pub fn shop_fitting(state: ShopFitting, action: &str, id: &str, available: Vec<String>) -> ShopFitting {
+            fitting(state, action, id, &available)
         }
         /// The same balance before a device opens its core, for the first frame.
         pub fn shop_saved(kept: &str) -> ShopBalance {
@@ -281,10 +328,97 @@ fn sold(held: &[String]) -> impl Iterator<Item = &'static Piece> {
     worn::sold().filter(|it| it.pack.is_none_or(|pack| held.iter().any(|p| p == pack)))
 }
 
-fn page(view: ShopView) -> ShopPage {
+fn fitting(mut state: ShopFitting, action: &str, id: &str, sold: &[String]) -> ShopFitting {
+    fn kind(id: &str) -> &str {
+        id.split_once(':').map_or("", |it| it.0)
+    }
+    let visible = |it: &str| sold.iter().any(|v| v == it);
+    let exists = |scene: &str| SETS.iter().find(|(_, name, all)| *name == scene && all.iter().all(|it| visible(it)));
+    if exists(&state.scene).is_none() {
+        state.scene.clear();
+        state.prior = None;
+    }
+    state.outfit.items.retain(|it| visible(it));
+    match action {
+        "browse" => {
+            state.scene.clear();
+            state.prior = None;
+            state.outfit.filter = id.into();
+        }
+        "set" if id == state.scene => {
+            if let Some(before) = state.prior.take() {
+                state.outfit = before
+            }
+            state.scene.clear();
+        }
+        "set" => {
+            if let Some((_, _, all)) = exists(id) {
+                if state.prior.is_none() {
+                    state.prior = Some(state.outfit.clone());
+                }
+                state.scene = id.into();
+                state.outfit.filter = "all".into();
+                state.outfit.sorted = false;
+                state.outfit.items = sold.iter().filter(|it| all.contains(&it.as_str())).cloned().collect();
+                if state.outfit.items.iter().any(|it| kind(it) == "pe") {
+                    state.outfit.chat = false;
+                }
+            }
+        }
+        "piece" if visible(id) => {
+            let items = &mut state.outfit.items;
+            if let Some(i) = items.iter().position(|it| it == id) {
+                items.remove(i);
+            } else {
+                if let Some(it) = items.iter_mut().find(|it| kind(it) == kind(id)) {
+                    *it = id.into()
+                } else {
+                    items.push(id.into())
+                }
+                if matches!(kind(id), "pe" | "fr") {
+                    state.outfit.chat = false
+                }
+            }
+        }
+        "shuffle" => {
+            state.scene.clear();
+            state.prior = None;
+            let kinds: Vec<_> = if state.outfit.items.is_empty() { vec!["d", "np"] } else { state.outfit.items.iter().map(|v| kind(v)).collect() };
+            let changes = kinds
+                .into_iter()
+                .filter_map(|k| {
+                    let pool: Vec<_> = sold.iter().filter(|it| kind(it) == k && !state.outfit.items.contains(*it)).collect();
+                    if pool.is_empty() {
+                        return None;
+                    }
+                    Some(pool[u32::from_le_bytes(crate::crypto::random::<4>()) as usize % pool.len()].clone())
+                })
+                .collect::<Vec<_>>();
+            for choice in changes {
+                if let Some(it) = state.outfit.items.iter_mut().find(|it| kind(it) == kind(&choice)) {
+                    *it = choice
+                } else {
+                    state.outfit.items.push(choice)
+                }
+            }
+        }
+        _ => {}
+    }
+    state
+}
+fn shop_action(owned: bool, wearing: bool, spends: bool) -> ShopAction {
+    match (owned, wearing, spends) {
+        (true, true, _) => ShopAction::TakeOff,
+        (true, false, _) => ShopAction::PutOn,
+        (false, _, true) => ShopAction::Review,
+        _ => ShopAction::Preview,
+    }
+}
+
+fn page(view: ShopView, offers: Option<Vec<ShopSample>>) -> ShopPage {
     let look = Json::read(&view.worn).and_then(|it| Worn::read(&it)).unwrap_or_default();
     let buys = !view.store && view.spends;
-    let sold: Vec<_> = sold(&view.held)
+    let mut sold: Vec<_> = sold(&view.held)
         .filter(|_| !view.store)
         .map(|it| {
             let level = it.level_for(&view.held);
@@ -308,6 +442,25 @@ fn page(view: ShopView) -> ShopPage {
             }
         })
         .collect();
+    if let Some(offers) = offers
+        && !view.store
+    {
+        sold.retain(|it| offers.iter().any(|offer| offer.id == it.id));
+        for offer in offers {
+            if sold.iter().any(|it| it.id == offer.id) {
+                continue;
+            }
+            let owned = view.held.contains(&offer.id);
+            let button = if owned {
+                ShopButton::PutOn
+            } else if buys {
+                ShopButton::Buy
+            } else {
+                ShopButton::None
+            };
+            sold.push(ShopItem { id: offer.id, price: offer.price, level: i64::from(owned), next: None, next_price: None, worn: false, button });
+        }
+    }
     let get = |id: &str| sold.iter().find(|it| it.id == id);
     let sets: Vec<_> = SETS
         .iter()
@@ -332,10 +485,13 @@ fn page(view: ShopView) -> ShopPage {
     let mut seen = HashSet::new();
     let items: Vec<_> = view.selection.iter().filter_map(|id| get(id)).filter(|it| seen.insert(it.id.split_once(':').map(|(k, _)| k))).collect();
     let selection = items.iter().map(|it| it.id.clone()).collect();
-    let owed = items.iter().filter(|it| it.level == 0).map(|it| it.id.clone()).collect();
+    let owed: Vec<_> = items.iter().filter(|it| it.level == 0).map(|it| it.id.clone()).collect();
     let total = items.iter().filter(|it| it.level == 0).map(|it| it.price).sum();
     let remove = !items.is_empty() && items.iter().all(|it| it.worn);
-    ShopPage { sets, sold, shown, selection, owed, total, remove, can_buy: buys && total > 0 }
+    let can_buy = buys && total > 0;
+    let action =
+        if items.is_empty() || items.len() != view.selection.len() { ShopAction::Preview } else { shop_action(owed.is_empty(), remove, can_buy) };
+    ShopPage { sets, sold, shown, selection, owed, total, remove, can_buy, action }
 }
 
 pub struct Shop {
@@ -615,5 +771,91 @@ mod tests {
         assert_eq!(it.kept("me_packs"), "old,new");
         assert_eq!(it.kept("me_owned"), "d:lotus");
         assert_eq!(it.kept("me_souls"), "50");
+    }
+}
+
+#[cfg(test)]
+mod fitting_tests {
+    use super::*;
+    fn view(held: &[&str], worn: &str, filter: &str) -> ShopView {
+        ShopView {
+            held: held.iter().map(|it| (*it).into()).collect(),
+            worn: worn.into(),
+            store: false,
+            spends: true,
+            filter: filter.into(),
+            scene: String::new(),
+            sorted: false,
+            saved: Vec::new(),
+            selection: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn empty_stock_recovers_and_sample_items_remain_available_by_id() {
+        let empty = shop_sample(view(&[], "{}", "all"), vec![]);
+        assert!(empty.shown.is_empty() && empty.sets.is_empty() && empty.sold.is_empty());
+        let stock = || vec![ShopSample { id: "ne:prism".into(), price: 500 }, ShopSample { id: "ne:test-aurora".into(), price: 500 }];
+        assert!(shop_sample(view(&[], "{}", "fr"), stock()).shown.is_empty());
+        let names = shop_sample(view(&[], "{}", "ne"), stock());
+        assert_eq!(names.shown, ["ne:prism", "ne:test-aurora"]);
+        assert_eq!(names.sold[1].button, ShopButton::Buy);
+        let owned = shop_sample(view(&["ne:test-aurora"], "{}", "yours"), stock());
+        assert_eq!(owned.shown, ["ne:test-aurora"]);
+        assert_eq!(owned.sold[1].button, ShopButton::PutOn);
+    }
+
+    #[test]
+    fn orbit_button_tracks_ownership_wear_and_the_current_level_price() {
+        let orbit = |held: &[&str], worn: &str| shop_page(view(held, worn, "d")).sold.into_iter().find(|it| it.id == "d:orbit").unwrap();
+        let first = orbit(&[], "{}");
+        assert_eq!((first.button, first.price), (ShopButton::Buy, 2500));
+        let base = ["d:orbit"];
+        assert_eq!(orbit(&base, "{}").button, ShopButton::PutOn);
+        let wearing = orbit(&base, r#"{"d":"orbit-1-prismatic"}"#);
+        assert_eq!((wearing.button, wearing.next, wearing.next_price), (ShopButton::LevelUp, Some(2), Some(500)));
+        assert_eq!(shop_order(wearing.next_price.unwrap(), 1, 400).missing, 100);
+        let newer = orbit(&["d:orbit", "d:orbit-2"], r#"{"d":"orbit-2-prismatic"}"#);
+        assert_eq!((newer.level, newer.next, newer.next_price), (2, Some(3), Some(1000)));
+    }
+
+    #[test]
+    fn fitting_button_matches_the_old_room() {
+        let rows = Json::read(include_str!("../../vectors/shop_action_v1.json")).unwrap();
+        for row in rows.list().unwrap() {
+            let values = row.list().unwrap();
+            let action = shop_action(values[0].bool().unwrap(), values[1].bool().unwrap(), values[2].bool().unwrap());
+            let label = match action {
+                ShopAction::TakeOff => "Take off",
+                ShopAction::PutOn => "Put on",
+                ShopAction::Review => "Review",
+                ShopAction::Preview => "Preview only",
+            };
+            assert_eq!(Some(label), values[4].str());
+            assert_eq!(Some(action != ShopAction::Preview), values[3].bool());
+        }
+    }
+    #[test]
+    fn saved_pieces_stay_in_the_order_chosen() {
+        let all = Json::read(include_str!("../../vectors/market_device_v1.json")).unwrap();
+        for row in all.list().unwrap() {
+            let r = row.list().unwrap();
+            if r[0].str() == Some("saved") {
+                assert_eq!(shop_saved_pieces(r[1].str().unwrap(), r[2].str()).join(","), r[3].str().unwrap());
+            }
+        }
+    }
+    #[test]
+    fn a_set_and_its_undo_preserve_the_old_filter() {
+        let before = ShopFitting {
+            outfit: ShopOutfit { items: vec!["d:lotus".into()], filter: "yours".into(), sorted: true, chat: true },
+            scene: String::new(),
+            prior: None,
+        };
+        let sold = vec!["d:orbit".into(), "np:orbit".into(), "d:lotus".into()];
+        let now = fitting(before.clone(), "set", "orbit", &sold);
+        assert_eq!(now.outfit.items, ["d:orbit", "np:orbit"]);
+        assert_eq!(fitting(now, "set", "orbit", &sold), before);
+        assert_eq!(shop_order(700, 2, 400).missing, 300);
     }
 }

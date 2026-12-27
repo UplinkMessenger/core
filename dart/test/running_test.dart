@@ -1,10 +1,15 @@
+import 'dart:convert';
+import 'dart:typed_data';
+
 import 'package:fake_async/fake_async.dart';
 import 'package:test/test.dart';
 import 'package:uplink_core/uplink_core.dart';
 
 /// A core that is running, asked as the app asks it, by the first thing that lives in one: the rail's order.
 class _Seat implements Host {
-  final kept = {'rail_order': '', 'rail_order_sync': ''}, sent = <String>[];
+  final kept = {'rail_order': '', 'rail_order_sync': ''}, sent = <Uint8List>[];
+  final key = Uint8List(32);
+  final me = 'ab' * 16;
   Object? trouble;
   int opened = 0;
   late final core = Core(this)
@@ -14,6 +19,14 @@ class _Seat implements Host {
         keep: (name, value) => kept[name] = value,
         begin: (core) {
           opened++;
+          if (trouble != null) {
+            core.netBegin(me: me, device: 'cd' * 16, replacedAt: 0);
+            core.netKeys(true, [(who: me, key: key)]);
+            core.routeIs((
+              id: 'hub', link: null, up: true, maxPacket: 61440, maxParts: 1, metered: false,
+              live: false, answerWithin: 4000, links: false, wakes: true, named: false,
+            ));
+          }
           core.railBegin();
           core.railSay();
         },
@@ -21,10 +34,13 @@ class _Seat implements Host {
     );
 
   @override
-  Future<bool> sendMine({required String kind, required String body, required bool keep}) async {
+  Future<List<RouteTo>> routeReaches(String who) async => [(id: 'hub', linked: false)];
+
+  @override
+  Future<RouteTook> routeSend({required String route, required String to, required Uint8List packet, required RouteBy by, required int line}) async {
     if (trouble != null) throw trouble!;
-    sent.add('$kind $keep $body');
-    return true;
+    sent.add(packet);
+    return (how: RouteHow.held, why: '');
   }
 
   /// Nothing else is asked here.
@@ -115,7 +131,14 @@ void main() {
       expect(seat.sent, isEmpty);
       seat.trouble = null;
       async.elapse(const Duration(seconds: 5));
-      expect(seat.sent.single, startsWith('rail-mine true {"at":'));
+      final packet = seat.sent.single;
+      expect(packet[0], 17);
+      final clear = unseal(key: seat.key, bound: utf8.encode('ghost-net-v1'), sealed: packet.sublist(17))!;
+      final envelope = jsonDecode(utf8.decode(clear)) as Map;
+      expect(envelope['k'], 'rail-mine');
+      expect(envelope.containsKey('n'), isFalse, reason: 'the order is kept for the other devices');
+      expect(envelope['b']['at'], isPositive);
+      expect(envelope['b']['order'], '["c:b","c:a"]');
       expect(async.nonPeriodicTimerCount, 0);
     });
   });

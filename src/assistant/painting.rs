@@ -1,4 +1,5 @@
 //! One drawing per request. Only the device has the bearer token and handles HTTP or the Codex process.
+pub(crate) mod device;
 use super::pictures::{self, Drawing, Next, PictureKind, PictureProblem, PictureService, Reply, SignIn};
 use crate::json::Json;
 use crate::running::Core;

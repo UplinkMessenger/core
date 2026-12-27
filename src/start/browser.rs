@@ -1,0 +1,176 @@
+//! One browser tab holds the device. The browser supplies Web Locks, the
+//! broadcast channel, IndexedDB and its non-exportable WebCrypto key.
+use crate::time::{MINUTE, SECOND};
+use crate::{calls, names, wire};
+
+names! {
+    pub enum PageLock { Free, Ask, Wait, Steal, Held, Failed }
+}
+wire! {
+    pub struct PageSoundRequest {
+        pub exclusive: bool,
+        pub sink: String,
+        pub wait_ms: i64,
+    }
+
+    pub struct PageLockRequest {
+        pub action: PageLock,
+        pub wait_ms: i64,
+    }
+    pub struct PageWatch {
+        pub ever: bool,
+        pub up: bool,
+        pub last: Option<i64>,
+        pub check: bool,
+    }
+    pub struct PageBlocks {
+        pub names: Vec<String>,
+        pub history: bool,
+        pub old: String,
+    }
+    pub struct PageClear {
+        pub database_ms: i64,
+        pub site_ms: i64,
+    }
+    pub struct PageRecord {
+        pub prefix: Vec<u8>,
+        pub nonce_bytes: u32,
+        pub valid: bool,
+    }
+}
+
+const CHATS: &str = "chats:";
+const OLD: &str = "old";
+const NONCE: u32 = 12;
+
+calls! {
+    now {
+        pub fn page_sound(repeat: bool, preview: bool, output: &str) -> PageSoundRequest {
+            let sink = if output == "default" { String::new() } else { output.to_owned() };
+            PageSoundRequest { exclusive: repeat || preview, sink, wait_ms: SECOND }
+        }
+        pub fn page_http_headers() -> Vec<String> {
+            ["content-type", "etag", "x-relay-pass"].map(String::from).into()
+        }
+        pub fn page_http_accept(length: &str, most: i64) -> bool {
+            let value = length.trim();
+            let size = match value.strip_prefix("0x").or_else(|| value.strip_prefix("0X")) {
+                Some(hex) => u64::from_str_radix(hex, 16).ok().map(|n| n as i64),
+                None => value.parse::<i64>().ok(),
+            };
+            size.is_none_or(|n| n <= most)
+        }
+
+        pub fn browser_name(ua: &str) -> String {
+            let has = |words: &[&str]| words.iter().any(|s| ua.contains(s));
+            let mut names = vec!["Browser"];
+            for (needles, name) in [
+                (&["Firefox/", "FxiOS/"][..], "Firefox"),
+                (&["Edg/", "EdgA/", "EdgiOS/"], "Edge"),
+                (&["OPR/"], "Opera"),
+                (&["Chrome/", "CriOS/"], "Chrome"),
+                (&["Safari/"], "Safari"),
+            ] {
+                if has(needles) {
+                    names.push(name);
+                    break;
+                }
+            }
+            for (needles, name) in [
+                (&["Android"][..], "Android"),
+                (&["iPhone", "iPad"], "iOS"),
+                (&["Windows"], "Windows"),
+                (&["CrOS"], "ChromeOS"),
+                (&["Mac OS X", "Macintosh"], "Mac"),
+                (&["Linux"], "Linux"),
+            ] {
+                if has(needles) {
+                    names.push(name);
+                    break;
+                }
+            }
+            names.join(" · ")
+        }
+        pub fn page_note(fragment: &str) -> Option<String> {
+            let note = fragment.strip_prefix('#').unwrap_or(fragment);
+            matches!(note, "signed-out" | "removed" | "lost").then(|| note.to_owned())
+        }
+        pub fn page_open_link(url: &str, scheme: &str, host: &str) -> bool {
+            url.trim_matches(|c: char| c.is_whitespace() || c == '\u{feff}') == url && matches!(scheme, "http" | "https") && !host.is_empty()
+        }
+        pub fn page_lock(after: Option<PageLock>, ok: bool, take: bool) -> PageLockRequest {
+            use PageLock::*;
+            let action = match after {
+                None => Free,
+                Some(Ask) if ok => Wait,
+                Some(Free | Wait | Steal) if ok => Held,
+                Some(Free) if take => Ask,
+                Some(Ask | Wait) => Steal,
+                Some(Held) => Held,
+                _ => Failed,
+            };
+            let wait_ms = match action {
+                Ask => 1500,
+                Wait => 15 * SECOND,
+                _ => 0,
+            };
+            PageLockRequest { action, wait_ms }
+        }
+        pub fn page_yield(mine: bool, going: bool, word: &str) -> Option<i64> {
+            (mine && !going && word == "yield").then_some(10 * SECOND)
+        }
+        pub fn page_yielded(word: &str) -> bool {
+            matches!(word, "yielding" | "yielded")
+        }
+        pub fn page_clear() -> PageClear {
+            PageClear { database_ms: 15 * SECOND, site_ms: 10 * SECOND }
+        }
+        pub fn page_watch_interval() -> i64 {
+            3 * MINUTE
+        }
+        /// No initial check on the first connection. A replacement route counts
+        /// as a reconnection. All triggers share the same minimum interval.
+        pub fn page_watch(previous: Option<PageWatch>, now: i64, up: Option<bool>, changed: bool) -> PageWatch {
+            let mut state = previous.unwrap_or(PageWatch { ever: false, up: false, last: None, check: false });
+            let ask = match up {
+                None => true,
+                Some(online) => {
+                    let reconnect = online && (!state.up || changed) && state.ever;
+                    state.up = online;
+                    state.ever |= online;
+                    reconnect
+                }
+            };
+            state.check = ask && state.last.is_none_or(|last| now.saturating_sub(last) >= 30 * SECOND);
+            if state.check {
+                state.last = Some(now);
+            }
+            state
+        }
+        pub fn page_secret(name: &str) -> String {
+            format!("secret:{name}")
+        }
+        pub fn page_block(name: &str) -> String {
+            if name == OLD { "history".into() } else { format!("{CHATS}{name}") }
+        }
+        pub fn page_blocks(keys: Vec<String>, old: bool) -> PageBlocks {
+            let history = old || keys.is_empty();
+            let names = keys.iter().map(|s| s.strip_prefix(CHATS).unwrap_or(s).to_owned()).collect();
+            PageBlocks { names, history, old: OLD.into() }
+        }
+        pub fn page_identity_lost(state: bool, identity: bool) -> bool {
+            state && !identity
+        }
+        pub fn page_reseal(plain: Option<bool>) -> bool {
+            plain == Some(true)
+        }
+        /// Format used by the released page. Keep the large ciphertext in the browser.
+        pub fn page_record(name: &str, size: Option<u32>) -> PageRecord {
+            PageRecord {
+                prefix: format!("ghost-messaging kept v1|{name}").into_bytes(),
+                nonce_bytes: NONCE,
+                valid: size.is_none_or(|n| n >= NONCE + 16),
+            }
+        }
+    }
+}

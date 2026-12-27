@@ -7,6 +7,7 @@ use crate::{calls, wire};
 use std::collections::{HashMap, HashSet};
 
 const RECENT: i64 = 300_000;
+const LOOK_BACK: usize = 250;
 const GUESTS: usize = 5;
 
 wire! {
@@ -92,7 +93,33 @@ wire! {
         pub text: String,
         pub mentions: Vec<RoomMention>,
     }
+    pub struct LiveCard<'a> {
+        pub seed: &'a str,
+        pub latest: i64,
+        pub voices: u32,
+        pub active: bool,
+        pub mentioned: bool,
+        pub connected: bool,
+        pub snoozed: bool,
+        pub ready: Option<bool>,
+        pub mine: bool,
+    }
+    pub struct LiveSelection {
+        pub order: Vec<u32>,
+        pub index: u32,
+        pub current: u32,
+        pub next: Option<u32>,
+    }
+    pub struct LiveJoin {
+        pub show: bool,
+        pub enter: bool,
+    }
+    pub struct LiveWindow {
+        pub at_least: u32,
+        pub since: i64,
+    }
     pub struct LiveChatView {
+        pub goals: Vec<u32>,
         pub connected: bool,
         pub may_invite: bool,
         pub waiting: bool,
@@ -206,7 +233,7 @@ fn view(
         let here: HashSet<_> = present.iter().copied().collect();
         let mut earlier = HashMap::new();
         let mut previous = vec![];
-        for m in lines.iter().rev().take(250).filter(|m| m.at <= now && !m.note && here.contains(m.author)) {
+        for m in lines.iter().rev().take(LOOK_BACK).filter(|m| m.at <= now && !m.note && here.contains(m.author)) {
             if !earlier.contains_key(m.author) {
                 earlier.insert(m.author, m.name);
                 previous.push(m.author);
@@ -265,7 +292,9 @@ fn view(
         }
         gatherings.push(LiveGathering { id: p.id.to_owned(), tally, mine, ended, ready, until });
     }
+    let goals = gatherings.iter().enumerate().filter(|(_, g)| connected && !g.ended).map(|(i, _)| i as u32).collect();
     Some(LiveChatView {
+        goals,
         connected,
         may_invite,
         waiting,
@@ -284,6 +313,37 @@ fn view(
 
 calls! {
     now {
+        /// Do not build a complete roster for a room without a call, recent message or gathering.
+        pub fn live_quiet(now: i64, last: Option<i64>, voice: bool, joined: bool, occupied: bool, gatherings: bool) -> bool {
+            last.is_none_or(|at| at <= now.saturating_sub(RECENT)) && (!voice || (!joined && !occupied)) && !gatherings
+        }
+        /// A targeted sheet includes its space even when it would be hidden on the home screen.
+        pub fn live_select(cards: Vec<LiveCard>, sheet: bool, chosen: Option<&str>) -> Option<LiveSelection> {
+            let visible = |c:&LiveCard| sheet || (!c.snoozed && c.connected && (c.active || c.ready.is_some()));
+            let mut order: Vec<u32> = cards.iter().enumerate().filter(|(_,c)| visible(c)).map(|(i,_)|i as u32).collect();
+            order.sort_by_key(|i| {
+                let c = &cards[*i as usize];
+                let rank = if c.mine && c.ready==Some(true) {5} else if c.mentioned {4} else if c.voices>0 {3} else if c.active {2} else {1};
+                std::cmp::Reverse((rank, c.voices, c.latest))
+            });
+            let at=order.iter().position(|i| Some(cards[*i as usize].seed)==chosen).unwrap_or(0);
+            let current=*order.get(at)?;
+            let next=(order.len()>1).then(|| order[(at+1)%order.len()]);
+            Some(LiveSelection {order, index: at as u32, current, next})
+        }
+        pub fn live_join(supported: bool, voice: bool, busy: bool, call: bool, connected: bool, mine: bool, ready: bool) -> LiveJoin {
+            LiveJoin {
+                show: supported && voice && !busy && (call || mine && ready),
+                enter: connected && !busy && (call || ready),
+            }
+        }
+        /// Recheck the poll at the moment the person acts, including a vote changed on another device.
+        pub fn live_vote(connected: bool, ended: bool, mine: bool, reviewed: bool, present: bool, comment: bool) -> Option<Vec<i64>> {
+            (connected && !ended && mine==reviewed && present && comment).then(|| if mine {vec![]} else {vec![0]})
+        }
+        pub fn live_window(now: i64, slow: i64) -> LiveWindow {
+            LiveWindow {at_least: LOOK_BACK as u32, since: now.saturating_sub(RECENT.max(slow.saturating_mul(1000)))}
+        }
         /// Lines are in message order, gatherings in newest first order.
         pub fn live_chat(
             space: LiveSpace,

@@ -269,8 +269,89 @@ impl Vpn {
     }
 }
 
+names! {
+    pub enum VpnDeviceState { Off, Connecting, On, Error }
+    pub enum VpnOffer { Hidden, Channel, Library }
+    pub enum VpnPortError { Proxy, Address, Other }
+}
+wire! {
+    pub struct VpnRequest {
+        pub method: String,
+        pub headers: Vec<VpnHeader>,
+        pub body: Vec<u8>,
+        pub most: u32,
+        pub wait_ms: i64,
+    }
+    pub struct VpnHeader {
+        pub key: String,
+        pub value: String,
+    }
+    pub struct VpnTimers {
+        pub watch_ms: i64,
+        pub usage_ms: i64,
+        pub connect_ms: i64,
+    }
+}
+
 calls! {
     now {
+        pub fn vpn_timers() -> VpnTimers {
+            VpnTimers { watch_ms: 1000, usage_ms: MINUTE, connect_ms: 15_000 }
+        }
+        pub fn vpn_device_state(code: Option<i64>, state: Option<String>) -> VpnDeviceState {
+            use VpnDeviceState::*;
+            match (code, state.as_deref()) {
+                (Some(1), _) | (None, Some("connecting")) => Connecting,
+                (Some(2), _) | (None, Some("on")) => On,
+                (Some(3), _) | (None, Some("error")) => Error,
+                _ => Off,
+            }
+        }
+        pub fn vpn_offer(store: bool, page: bool, ios: bool) -> VpnOffer {
+            if store || page {
+                VpnOffer::Hidden
+            } else if ios {
+                VpnOffer::Channel
+            } else {
+                VpnOffer::Library
+            }
+        }
+        pub fn vpn_user() -> String {
+            hex(&random::<24>())
+        }
+        pub fn vpn_port_error(port: i64) -> Option<VpnPortError> {
+            match port {
+                1..=65535 => None,
+                -2 => Some(VpnPortError::Proxy),
+                -4 => Some(VpnPortError::Address),
+                _ => Some(VpnPortError::Other),
+            }
+        }
+        pub fn vpn_resume_check(offered: bool, wanted: bool) -> bool {
+            offered && wanted
+        }
+        pub fn vpn_follow(phase: VpnPhase) -> bool {
+            phase == VpnPhase::On
+        }
+        pub fn vpn_price(packs: Vec<VpnPack>, gb: i64) -> i64 {
+            packs.iter().find(|p| p.gb == gb).map_or(0, |p| p.price)
+        }
+        pub fn vpn_request(body: Option<String>, time: i64, signature: &[u8], key: &[u8]) -> VpnRequest {
+            let mut headers = vec![];
+            let mut header = |key: &str, value: String| headers.push(VpnHeader { key: key.into(), value });
+            let method = if body.is_some() {
+                header("content-type", "application/json; charset=utf-8".into());
+                "POST"
+            } else {
+                "GET"
+            };
+            if !signature.is_empty() {
+                for (name, value) in crate::relays::request::headers(key, time, signature) {
+                    header(name, value);
+                }
+            }
+            VpnRequest { method: method.into(), headers, body: body.unwrap_or_default().into_bytes(), most: 64 * 1024, wait_ms: 20_000 }
+        }
         pub fn vpn_key(key: &str) -> bool {
             key.len() == 44 && key.ends_with('=') && base64::exactly::<32>(key).is_some()
         }
@@ -381,6 +462,11 @@ calls! {
                 on(core);
             } else {
                 connect(core, attempt, true);
+            }
+        }
+        pub fn vpn_state_changed(core: &mut Core, state: VpnDeviceState) {
+            if matches!(state, VpnDeviceState::Off | VpnDeviceState::Error) {
+                vpn_dropped(core);
             }
         }
         pub fn vpn_dropped(core: &mut Core) {

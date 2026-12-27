@@ -28,9 +28,6 @@ class _Seat implements Host {
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
-
-  @override
-  Future<bool> sendMine({required String kind, required String body, required bool keep}) async => true;
 }
 
 void main() {

@@ -24,6 +24,10 @@ names! {
 wire! {
     /// The circles, or what changed of them.
     pub struct CirclesShown {
+        pub notify: bool,
+        pub channels_changed: bool,
+        pub relays_changed: bool,
+        pub opened: bool,
         /// Every circle's seed, in order; none where they are the same as before.
         pub order: Option<Vec<String>>,
         pub circles: Vec<CircleShown>,
@@ -45,9 +49,15 @@ wire! {
         pub people: Vec<CirclePerson>,
         /// Everyone who is in its room now but this device, and who came and went since.
         pub here: Option<Vec<String>>,
+        /// Includes this device while in the room. Zero means nobody is to be shown.
+        pub online: i64,
         pub moved: Vec<CircleMoved>,
         /// What happened in it, the oldest first. Who came in after `since` is to be greeted.
         pub notes: Option<Vec<CircleNote>>,
+        pub greetings: Option<Vec<u32>>,
+        pub offered: Option<CircleRelayState>,
+        pub waiting: Option<Vec<String>>,
+        pub serving: Option<Vec<String>>,
         pub relays: Option<Vec<CircleRelay>>,
     }
     /// What is so of a circle on this device.
@@ -87,6 +97,8 @@ wire! {
         pub said: String,
         /// Whether it has come: of a circle joined by a link only the name is known before.
         pub signed: bool,
+        pub awaiting: bool,
+        pub space_count: Option<u32>,
         pub version: i64,
         /// Its owner's key in hex.
         pub key: String,
@@ -141,6 +153,9 @@ wire! {
         pub odd: bool,
         pub grouping: Option<String>,
         pub writers: SpaceWriters,
+        pub texter: Option<String>,
+        pub admins_by: Option<String>,
+        pub previous: Vec<String>,
         pub read_only: bool,
         pub admins_only: bool,
         /// How many seconds lie between two messages of one person.
@@ -190,6 +205,7 @@ wire! {
         /// The less the higher.
         pub rank: i32,
         pub admin: bool,
+        pub moderates: bool,
         /// What they may do in the circle, and in each of its spaces in order.
         pub rights: u32,
         pub in_spaces: Vec<u32>,
@@ -332,6 +348,18 @@ impl Fresh {
         // Whether a relay is in use depends on whether whoever granted it may.
         it.relays |= was.signers() != now.signers();
     }
+    /// A live join shows the whole list of notes. Include the people already in that list
+    /// in the same update. A replayed record can still wait for the rest of its versions.
+    pub fn show_joins(&mut self, seed: &str) {
+        let Some(past) = self.late.get_mut(seed) else { return };
+        let now = self.now.entry(seed.into()).or_default();
+        now.notes |= std::mem::take(&mut past.notes);
+        now.people.append(&mut past.people);
+        if !past.record {
+            now.line |= past.line;
+            self.late.remove(seed);
+        }
+    }
     /// What came of the past is shown now.
     pub fn show(&mut self) {
         for (seed, late) in std::mem::take(&mut self.late) {
@@ -360,9 +388,26 @@ pub(super) fn shown(circles: &Circles, all: bool, now: i64) -> Option<CirclesSho
         let fresh = fresh.now.get(&circle.seed).unwrap_or(&none);
         (all || circles.fresh.rights || circles.fresh.now.contains_key(&circle.seed)).then(|| circles.shown(circle, fresh, all || fresh.whole, now))
     };
+    let circles_now: Vec<_> = circles.all.iter().filter_map(of).collect();
+    let channels_changed = all || fresh.order || circles_now.iter().any(|c| c.record.is_some() || c.pictures.is_some());
+    let relays_changed = circles_now.iter().any(|c| c.relays.is_some());
+    let mut notify = channels_changed || relays_changed || fresh.invites || fresh.asks || fresh.same || fresh.left;
+    let mut opened = false;
+    for c in &circles_now {
+        notify |= c.notes.is_some() || c.people.iter().any(|p| p.name.is_none());
+        if let Some(line) = &c.line {
+            let was = circles.visible.get(&c.seed);
+            opened |= line.open && (all || was.is_none_or(|it| !it.open));
+            notify |= was.is_none_or(|it| !it.matches(line));
+        }
+    }
     Some(CirclesShown {
+        notify,
+        channels_changed,
+        relays_changed,
+        opened,
         order: (all || fresh.order).then(|| circles.seeds()),
-        circles: circles.all.iter().filter_map(of).collect(),
+        circles: circles_now,
         invites: (all || fresh.invites || fresh.rights).then(|| circles.invites.iter().map(|invite| circles.invite_shown(invite, now)).collect()),
         asks: (all || fresh.asks || fresh.rights).then(|| circles.asks_shown()),
         same: (all || fresh.same).then(|| circles.was.keys().map(|old| CircleSame { old: old.clone(), now: circles.same(old).into() }).collect()),
@@ -382,6 +427,10 @@ pub(super) fn after(was: &Record, me: &str, change: Change) -> Option<CircleReco
     was.after(me, change).and_then(of)
 }
 
+pub(super) fn online(open: bool, others: usize) -> i64 {
+    if open { others as i64 + 1 } else { 0 }
+}
+
 impl Circles {
     fn shown(&self, circle: &Circle, fresh: &FreshIn, all: bool, now: i64) -> CircleShown {
         let seed = &circle.seed;
@@ -390,52 +439,77 @@ impl Circles {
         let person = |id: &String| CirclePerson { id: id.clone(), name: people.and_then(|people| people.seen.get(id)).cloned() };
         let everyone = || people.map(|people| people.seen.keys().map(person).collect()).unwrap_or_default();
         let room = self.rooms.get(seed);
+        let record = (all || rights || fresh.record).then(|| {
+            let mut it = record(&circle.record, circle, self.my_id());
+            if !self.reseeded.is_empty() {
+                for space in &mut it.spaces {
+                    space.previous = self.reseeded.iter().filter(|(_, dest)| **dest == space.seed).map(|(source, _)| source.clone()).collect();
+                }
+            }
+            it
+        });
+        let relays = (all || fresh.relays || rights).then(|| {
+            let relays = self.relays.get(seed).into_iter().flatten();
+            let mut rows: Vec<_> = relays.map(|(id, relay)| shown_relay(id, relay, &circle.record, now)).collect();
+            rows.sort_by_key(|r| match r.state {
+                CircleRelayState::Offered => r.offer.as_ref().map(|o| o.at),
+                _ => None,
+            });
+            rows
+        });
+        let notes: Option<Vec<_>> = (all || fresh.notes).then(|| people.map(|people| people.notes.iter().map(note).collect()).unwrap_or_default());
+        let since = people.and_then(|p| p.since).unwrap_or(0);
+        let greetings = notes
+            .as_ref()
+            .map(|items| items.iter().enumerate().filter(|(_, n)| n.news == CircleNews::Joined && n.at > since).map(|(i, _)| i as u32).collect());
         CircleShown {
             seed: seed.clone(),
             line: (all || rights || fresh.line).then(|| self.line(circle)),
-            record: (all || rights || fresh.record).then(|| record(&circle.record, circle, self.my_id())),
+            record,
             pictures: (all || fresh.pictures).then(|| pictures(&circle.record)),
             people: if all { everyone() } else { fresh.people.iter().map(person).collect() },
             here: (all || fresh.here).then(|| room.map(|room| room.present.iter().cloned().collect()).unwrap_or_default()),
+            online: online(room.and_then(|room| room.in_at).is_some(), room.map_or(0, |r| r.present.len())),
             moved: if all || fresh.here {
                 vec![]
             } else {
                 fresh.moved.iter().map(|(id, here)| CircleMoved { id: id.clone(), here: *here }).collect()
             },
-            notes: (all || fresh.notes).then(|| people.map(|people| people.notes.iter().map(note).collect()).unwrap_or_default()),
-            relays: (all || fresh.relays).then(|| {
-                let relays = self.relays.get(seed).into_iter().flatten();
-                let mut rows: Vec<_> = relays.map(|(id, relay)| shown_relay(id, relay, &circle.record, now)).collect();
-                rows.sort_by_key(|r| match r.state {
-                    CircleRelayState::Offered => r.offer.as_ref().map(|o| o.at),
-                    _ => None,
-                });
-                rows
-            }),
+            notes,
+            greetings,
+            offered: relays
+                .as_ref()
+                .and_then(|rows| rows.iter().rev().find(|r| r.offer.as_ref().is_some_and(|o| o.by == self.my_id())).map(|r| r.state)),
+            waiting: relays
+                .as_ref()
+                .map(|rows| rows.iter().filter(|r| r.state == CircleRelayState::Offered && r.offer.is_some()).map(|r| r.relay.clone()).collect()),
+            serving: relays
+                .as_ref()
+                .map(|rows| rows.iter().filter(|r| r.state == CircleRelayState::Accepted && r.grant.is_some()).map(|r| r.relay.clone()).collect()),
+            relays,
         }
     }
 
     fn line(&self, circle: &Circle) -> CircleLine {
-        let (seed, record) = (&circle.seed, &circle.record);
-        let room = self.rooms.get(seed);
-        let out: BTreeSet<&String> = record.banned.iter().chain(record.kicked.keys()).collect();
+        let seed = &circle.seed;
+        let visible = self.visible_line(circle);
         CircleLine {
-            owner: circle.owner.clone(),
+            owner: visible.owner,
             mine: circle.mine,
             room: circle.room(),
             link: circle.link(None),
-            loading: self.is_loading(circle),
+            loading: visible.loading,
             gathered: self.gathered.contains(seed),
-            joined: self.joined_at(seed),
+            joined: visible.joined,
             since: self.people.get(seed).and_then(|people| people.since).unwrap_or(0),
-            open: room.is_some_and(|room| room.in_at.is_some()),
+            open: visible.open,
             key: self.keys.as_ref().map_or(0, |keys| keys.known(seed)),
             lacking: self.keys.as_ref().is_none_or(|keys| keys.lacking(seed)),
             keys: self.keys.as_ref().map(|keys| keys.ring(seed).write()).unwrap_or_default(),
-            may_renew: self.keys.is_some() && self.i_sign(seed),
-            renewing: self.renewing.contains(seed),
-            claims: self.owner_claims(seed),
-            out: out.into_iter().filter(|id| self.is_out(seed, record, id)).cloned().collect(),
+            may_renew: visible.may_renew,
+            renewing: visible.renewing,
+            claims: visible.claims,
+            out: visible.out,
         }
     }
 
@@ -477,7 +551,7 @@ fn pictures(record: &Record) -> CirclePictures {
     }
 }
 
-fn note(note: &Note) -> CircleNote {
+pub(super) fn note(note: &Note) -> CircleNote {
     let Note { news, id, name, more, at } = note.clone();
     CircleNote { news, id, name, more, at }
 }
@@ -511,6 +585,8 @@ fn record(record: &Record, circle: &Circle, me: &str) -> CircleRecord {
     CircleRecord {
         said: record.write().to_string(),
         signed: record.signature.is_some(),
+        awaiting: circle.is_waiting(),
+        space_count: (record.signature.is_some() || !ordered.is_empty()).then_some(ordered.len() as u32),
         version: record.version,
         key: record.owner.clone(),
         owner: record.owner_id.clone(),
@@ -562,6 +638,9 @@ fn shown_space(record: &Record, circle: &Circle, space: &Space) -> CircleSpace {
         odd: space.odd_kind.is_some(),
         grouping: space.grouping.clone(),
         writers: space.writers(),
+        texter: space.rest.get("sms").and_then(|sms| sms.get_text("by")),
+        admins_by: channel.only_admins_of,
+        previous: vec![],
         read_only: space.read_only(),
         admins_only: space.admins_only(),
         slow: space.slow(),
@@ -602,11 +681,66 @@ fn stand(record: &Record, me: &str, id: &str, spaces: &[&Space], ids: Vec<String
         hue: record.hue_of(id).map(Into::into),
         rank: record.rank(id),
         admin: record.can_sign(id),
+        moderates: !id.is_empty() && (id == record.owner_id || record.rights_of(id).has(super::CircleRight::Circle)),
         rights: record.rights_of(id).bits(),
         in_spaces: spaces.iter().map(|space| record.rights_in(id, &space.seed).bits()).collect(),
         direct: spaces.iter().map(|space| record.direct(id, space).bits()).collect(),
         removable: record.may_remove(me, id),
         editable: record.may_edit(me, id),
         quickly: record.may_edit_quickly(me, id),
+    }
+}
+
+/// Only data affecting a visible row. A key refresh alone should not repaint a drawer.
+pub(super) struct Visible {
+    owner: String,
+    loading: bool,
+    joined: i64,
+    may_renew: bool,
+    renewing: bool,
+    claims: Vec<String>,
+    out: Vec<String>,
+    open: bool,
+}
+
+impl Visible {
+    fn matches(&self, line: &CircleLine) -> bool {
+        self.owner == line.owner
+            && self.loading == line.loading
+            && self.joined == line.joined
+            && self.may_renew == line.may_renew
+            && self.renewing == line.renewing
+            && self.claims == line.claims
+            && self.out == line.out
+    }
+}
+
+impl Circles {
+    pub(super) fn remember_lines(&mut self) {
+        if self.fresh.order {
+            self.visible.retain(|seed, _| self.all.iter().any(|c| c.seed == *seed));
+        }
+        if !self.fresh.rights && self.fresh.now.is_empty() {
+            return;
+        }
+        for circle in &self.all {
+            if self.fresh.rights || self.fresh.now.get(&circle.seed).is_some_and(|f| f.line || f.whole) {
+                self.visible.insert(circle.seed.clone(), self.visible_line(circle));
+            }
+        }
+    }
+    fn visible_line(&self, circle: &Circle) -> Visible {
+        let (seed, record) = (&circle.seed, &circle.record);
+        let out: BTreeSet<_> = record.banned.iter().chain(record.kicked.keys()).collect();
+        Visible {
+            owner: circle.owner.clone(),
+            loading: self.is_loading(circle),
+            joined: self.joined_at(seed),
+            may_renew: self.keys.is_some() && self.i_sign(seed),
+            renewing: self.renewing.contains(seed),
+            claims: self.owner_claims(seed),
+            out: out.into_iter().filter(|id| self.is_out(seed, record, id)).cloned().collect(),
+            open: self.rooms.get(seed).is_some_and(|room| room.in_at.is_some()),
+        }
     }
 }

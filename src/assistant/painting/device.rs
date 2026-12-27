@@ -1,0 +1,249 @@
+//! Device operations for the reviewed image service. No socket, credential
+//! store, native image codec or Codex subprocess is opened here.
+use super::{PictureKind, PictureService, pictures};
+use crate::{
+    calls, json,
+    json::{Json, Map},
+    names, wire,
+};
+
+const VIA_CODEX: &str = "via-codex";
+
+names! {pub enum PictureUse { Direct, Codex, Refresh, Reconnect }}
+names! {pub enum PictureFrameKind { Ignore, Reject, Login, Answer, Error, Close }}
+names! {pub enum PictureCommand { Initialize, Initialized, Thread, Status, Login, Call }}
+wire! {
+    pub struct PictureGrantData {pub access:String,pub refresh:Option<String>,pub expires:Option<i64>}
+    pub struct PictureAccess {pub grant:Option<PictureGrantData>,pub mode:PictureUse}
+    pub struct PictureSize {pub width:Option<u32>,pub height:Option<u32>,pub cutout:bool}
+    pub struct PictureFrame {pub kind:PictureFrameKind,pub id:Option<i64>,pub text:String}
+    pub struct PictureServer {pub ready:bool,pub authorize:bool,pub tools:String}
+    pub struct AssistantPictureLimits {
+        pub connect:i64,pub generate:i64,pub open:i64,pub callback:i64,pub exchange:i64,pub chunk:i64,
+        pub post:i64,pub fetch:i64,pub read:i64,pub rpc:i64,pub login:i64,pub max_bytes:i64,pub grant_bytes:i64,
+    }
+}
+
+fn limits() -> AssistantPictureLimits {
+    AssistantPictureLimits {
+        connect: 45,
+        generate: 240,
+        open: 15,
+        callback: 300,
+        exchange: 20,
+        chunk: 10,
+        post: 90,
+        fetch: 30,
+        read: 40,
+        rpc: 100,
+        login: 240,
+        max_bytes: pictures::MOST as i64,
+        grant_bytes: 65536,
+    }
+}
+fn grants(raw: &str) -> Option<Map> {
+    if raw.is_empty() {
+        return Some(Map::default());
+    }
+    let Json::Map(grants) = Json::read(raw)? else { return None };
+    grants.0.iter().all(|(_, s)| s.str().is_some()).then_some(grants)
+}
+
+fn frame(kind: PictureFrameKind, id: Option<i64>, body: Option<&Json>) -> PictureFrame {
+    PictureFrame { kind, id, text: body.map(ToString::to_string).unwrap_or_default() }
+}
+
+calls! {
+    now{
+        /// Timeouts in seconds, and byte ceilings before and after decoding.
+        pub fn picture_limits()->AssistantPictureLimits{limits()}
+        pub fn picture_callback_url(service:PictureService)->String{format!("http://{}/{}/callback",pictures::HERE,service.name)}
+        /// Size is bounded on both axes and by pixel count before a codec is instantiated.
+        pub fn picture_size(width:u32,height:u32,kind:PictureKind)->Option<PictureSize>{
+            let side=width.max(height);
+            if side>8192 || width*height>24_000_000{return None}
+            let resize=side>kind.side();
+            Some(PictureSize{width:(resize&&width>=height).then_some(kind.side()),height:(resize&&height>width).then_some(kind.side()),
+                cutout:kind==PictureKind::Sticker})
+        }
+        pub fn picture_enabled(web:bool,store:bool,active:bool)->bool{!web&&!store&&active}
+        pub fn picture_current(granted:bool,same_install:bool,owner:&str,current:&str)->bool{granted&&same_install&&owner==current}
+        /// A direct token must never select the companion process.
+        pub fn picture_direct(access:&str)->Option<String>{
+            let token=access.trim();
+            (token!=VIA_CODEX).then(||token.into())
+        }
+        pub fn picture_bridge_marker()->String{VIA_CODEX.into()}
+        pub fn picture_grant_text(grant:PictureGrantData)->String{
+            json!({"access":grant.access,"refresh":grant.refresh,"expires":grant.expires}).to_string()
+        }
+        pub fn picture_grant_data(raw:&str)->Option<PictureGrantData>{
+            let j=Json::read(raw)?;
+            let expires=match j.get("expires"){None|Some(Json::Null)=>None,Some(v)=>Some(v.int()?)};
+            Some(PictureGrantData{access:j.get_text("access")?,refresh:j.maybe_str("refresh")?,expires})
+        }
+        /// Distinguish a missing grant from a damaged vault and an expired grant without renewal.
+        pub fn picture_access(raw:&str,identity:&str,now:i64)->Option<PictureAccess>{
+            let grants=grants(raw)?;
+            let Some(text)=grants.get(identity).and_then(Json::str).filter(|s|!s.is_empty()) else{
+                return Some(PictureAccess{grant:None,mode:PictureUse::Reconnect})
+            };
+            let grant=picture_grant_data(text)?;
+            let mode=if pictures::is_stale(text,now){
+                if grant.refresh.is_some(){PictureUse::Refresh}else{PictureUse::Reconnect}
+            }else if grant.access==VIA_CODEX{PictureUse::Codex}else{PictureUse::Direct};
+            Some(PictureAccess{grant:Some(grant),mode})
+        }
+        /// Never discard another provider's grant after a failed read.
+        pub fn picture_save(raw:&str,identity:&str,grant:Option<PictureGrantData>)->Option<String>{
+            let mut saved=grants(raw)?;
+            if let Some(grant)=grant{saved.set(identity,picture_grant_text(grant));}else{saved.remove(identity);}
+            Some(if saved.0.is_empty(){String::new()}else{Json::Map(saved).to_string()})
+        }
+        pub fn picture_retire(owner:&str,other:&str,identity:Option<&str>,peer:Option<&str>)->bool{
+            pictures::vault_name(owner)==pictures::vault_name(other) && identity==peer
+        }
+        /// This process sees one isolated Codex home.
+        pub fn picture_home(service:PictureService,owner:&str)->String{
+            let name=service.codex_name(owner);
+            let scope=name.rsplit('_').next().unwrap_or_default();
+            format!("mcp-images/{}/{scope}",service.name)
+        }
+        /// Read a single JSON-RPC frame, refusing unsupported server requests.
+        pub fn picture_frame(line:&str,server:&str)->PictureFrame{
+            use PictureFrameKind::*;
+            let Some(data@Json::Map(_))=Json::read(line)else{return frame(Close,None,None)};
+            let id=data.get("id").filter(|v|**v!=Json::Null);
+            if data.get("method").is_some_and(|v|*v!=Json::Null){
+                if let Some(id)=id{
+                    let reply=json!({"id":id.clone(),"error":json!({"code":-32601,"message":"Unsupported request"})});
+                    return frame(Reject,None,Some(&reply))
+                }
+                if data.get_str("method")==Some("mcpServer/oauthLogin/completed")
+                    && let Some(params)=data.get("params").filter(|p|p.get_str("name")==Some(server)){
+                    return frame(Login,None,Some(params))
+                }
+                return frame(Ignore,None,None)
+            }
+            let Some(id)=id.and_then(Json::int)else{return frame(Ignore,None,None)};
+            match data.get("result"){
+                Some(body@Json::Map(_))=>frame(Answer,Some(id),Some(body)),
+                _=>frame(Error,Some(id),None)
+            }
+        }
+        /// Only operations and tools in the reviewed service are callable.
+        pub fn picture_command(command:PictureCommand,id:i64,service:PictureService,server:&str,thread:&str,dir:&str,tool:&str,args:&str)->Option<String>{
+            use PictureCommand::*;
+            let (method,params)=match command{
+                Initialize=>("initialize",json!({"clientInfo":json!({"name":"uplink","version":"1.0"}),"capabilities":json!({"experimentalApi":true,"requestAttestation":false})})),
+                Initialized=>("initialized",Json::Map(Map::default())),
+                Thread=>("thread/start",json!({"cwd":dir,"ephemeral":true,"sandbox":"read-only","approvalPolicy":"never"})),
+                Status=>("mcpServerStatus/list",json!({"serverName":server,"threadId":thread})),
+                Login=>("mcpServer/oauth/login",json!({"name":server,"threadId":thread,"timeoutSecs":limits().login})),
+                Call=>{
+                    if tool!=service.tool && !service.status_tools.iter().any(|s|s==tool){return None}
+                    ("mcpServer/tool/call",json!({"threadId":thread,"server":server,"tool":tool,"arguments":Json::read(args)?}))
+                }
+            };
+            let mut body=Map::default();
+            if command!=Initialized{body.set("id",id)}
+            body.set("method",method);
+            body.set("params",params);
+            Some(Json::Map(body).to_string())
+        }
+        pub fn picture_thread(raw:&str)->Option<String>{Json::read(raw)?.get("thread")?.get_text("id")}
+        pub fn picture_server(raw:&str,service:PictureService,server:&str,endpoint:&str)->Option<PictureServer>{
+            let status=Json::read(raw)?;
+            let found=status.get("data")?.list()?.iter().find(|s|s.get_str("name")==Some(server))?;
+            if found.get_str("httpUrl")!=Some(endpoint){return None}
+            let tools=found.get("tools");
+            let authorized=tools.is_some_and(|t|t.get(&service.tool).is_some_and(|v|*v!=Json::Null));
+            let ready=authorized && found.get_str("runtimeStatus")==Some("connected");
+            let authorize=found.get_str("authStatus")==Some("notLoggedIn") || found.get_str("runtimeStatus")==Some("authenticationRequired");
+            let mut filtered=Map::default();
+            for name in std::iter::once(&service.tool).chain(&service.status_tools){
+                if let Some(tool@Json::Map(_))=tools.and_then(|t|t.get(name)){filtered.set(name,tool.clone())}
+            }
+            Some(PictureServer{ready,authorize,tools:Json::Map(filtered).to_string()})
+        }
+        pub fn picture_login_page(service:PictureService,raw:&str)->Option<String>{
+            Json::read(raw)?.get_text("authorizationUrl").filter(|url|service.may_open(url))
+        }
+        pub fn picture_logged_in(request:&str,reply:&str)->bool{
+            let (Some(auth),Some(done))=(Json::read(request),Json::read(reply))else{return false};
+            done.get("success")==Some(&Json::Bool(true))&&auth.get("loginId")==done.get("loginId")
+        }
+    }
+}
+
+#[cfg(test)]
+mod second_pass_blends {
+    use super::*;
+    fn fixture() -> PictureService {
+        PictureService {
+            name: "mock".into(),
+            developer: None,
+            title: "Example".into(),
+            endpoint: "https://example.invalid".into(),
+            domain: "example.invalid".into(),
+            issuer: "".into(),
+            codex_client: "".into(),
+            client_id: "".into(),
+            tool: "paint".into(),
+            status_tools: vec!["status".into()],
+        }
+    }
+    #[test]
+    fn grant_storage_is_scoped_and_damaged_data_is_retained() {
+        let old = Json::read(include_str!("../../../vectors/blends_old_dart.json")).unwrap();
+        let mut raw = String::new();
+        for v in old.get("grants").unwrap().list().unwrap() {
+            let text = v.str().unwrap();
+            let grant = picture_grant_data(text).unwrap();
+            assert_eq!(picture_grant_text(grant.clone()), text);
+            let name = grant.access.clone();
+            raw = picture_save(&raw, &name, Some(grant)).unwrap();
+        }
+        assert_eq!(picture_access(&raw, "access", 50).unwrap().mode, PictureUse::Direct);
+        assert_eq!(picture_access(&raw, "a", 50).unwrap().mode, PictureUse::Refresh);
+        let left = picture_save(&raw, "a", None).unwrap();
+        assert_eq!(picture_access(&left, "a", 50).unwrap().mode, PictureUse::Reconnect);
+        assert_eq!(picture_save(&left, "access", None).as_deref(), Some(""));
+        assert!(picture_save("broken", "a", None).is_none());
+        assert!(picture_direct(" via-codex ").is_none());
+    }
+    #[test]
+    fn recorded_sizes_frames_and_tools_match_dart() {
+        let old = Json::read(include_str!("../../../vectors/mcp_old_dart.json")).unwrap();
+        for row in old.get("sizes").unwrap().list().unwrap() {
+            let side = |k| row.get(k).unwrap().int().unwrap() as u32;
+            let got = picture_size(side("width"), side("height"), PictureKind::Sticker);
+            let wanted = row.get("want").unwrap();
+            assert_eq!(got.is_none(), wanted.is_null());
+            if let Some(size) = got {
+                assert_eq!(size.width.map(i64::from), wanted.get("w").and_then(Json::int));
+                assert_eq!(size.height.map(i64::from), wanted.get("h").and_then(Json::int));
+                assert!(size.cutout);
+            }
+        }
+        for row in old.get("frames").unwrap().list().unwrap() {
+            let frame = picture_frame(&row.get("in").unwrap().to_string(), "uplink_mock");
+            for (k, kind) in [("reply", PictureFrameKind::Reject), ("login", PictureFrameKind::Login), ("answer", PictureFrameKind::Answer)] {
+                let wanted = row.get(k).unwrap();
+                assert_eq!(frame.kind == kind, !wanted.is_null());
+                if frame.kind == kind {
+                    assert_eq!(Json::read(&frame.text).as_ref(), Some(wanted));
+                }
+            }
+        }
+        for row in old.get("statuses").unwrap().list().unwrap() {
+            let status = picture_server(&row.get("in").unwrap().to_string(), fixture(), "uplink_mock", "https://example.invalid");
+            let result = match status {
+                None => Json::from("codex"),
+                Some(s) if s.authorize => Json::from("auth"),
+                Some(s) => Json::read(&s.tools).unwrap(),
+            };
+            assert_eq!(Some(&result), row.get("want"));
+        }
+    }
+}

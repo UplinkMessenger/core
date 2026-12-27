@@ -114,7 +114,14 @@ impl Face {
             had.record = new.record.or(had.record.take());
             had.pictures = new.pictures.or(had.pictures.take());
             had.notes = new.notes.or(had.notes.take());
-            had.relays = new.relays.or(had.relays.take());
+            had.greetings = new.greetings.or(had.greetings.take());
+            had.online = new.online;
+            if new.relays.is_some() {
+                had.relays = new.relays;
+                had.offered = new.offered;
+                had.waiting = new.waiting;
+                had.serving = new.serving;
+            }
             for person in new.people {
                 had.people.retain(|it| it.id != person.id);
                 had.people.extend(Some(person).filter(|it| it.name.is_some()));
@@ -127,7 +134,12 @@ impl Face {
         }
         let before = self.rest.take();
         let (invites, asks, same, left) = before.map_or((None, None, None, None), |it| (it.invites, it.asks, it.same, it.left));
+        // A full snapshot describes the entire list to a new reader.
         self.rest = Some(CirclesShown {
+            notify: true,
+            channels_changed: true,
+            relays_changed: !self.order.is_empty(),
+            opened: self.circles.values().any(|c| c.line.as_ref().is_some_and(|line| line.open)),
             order: Some(self.order.clone()),
             circles: vec![],
             invites: said.invites.or(invites),
@@ -216,6 +228,8 @@ impl Phone {
                 assert_eq!((&face.line, &face.here, &face.relays), (&one.line, &one.here, &one.relays), "{}", self.who);
                 assert_eq!((&face.people, &face.notes, &face.record), (&one.people, &one.notes, &one.record), "{}", self.who);
                 assert_eq!(face.pictures, one.pictures);
+                assert_eq!((face.online, &face.greetings), (one.online, &one.greetings));
+                assert_eq!((&face.offered, &face.waiting, &face.serving), (&one.offered, &one.waiting, &one.serving));
             }
             assert_eq!(self.face.rest, Some(CirclesShown { circles: vec![], ..all }));
             // And nothing is known that would not be known after a restart.

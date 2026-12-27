@@ -17,7 +17,7 @@ const LOOKED_AT: usize = 200;
 /// somebody opens it.
 pub const FIRST: i64 = 8_000;
 pub const EVERY: i64 = 6 * HOUR;
-const FRESH: i64 = 10 * MINUTE;
+pub(super) const FRESH: i64 = 10 * MINUTE;
 /// Why a pack that came with an account's list will never be added here.
 const FOR_GOOD: [&str; 4] = ["revoked", "not_here", "developer_changed", "id_installed"];
 
@@ -33,9 +33,9 @@ pub struct Entry {
 }
 
 impl Entry {
-    fn read(it: &Json) -> Option<Self> {
+    pub(super) fn read(it: &Json) -> Option<Self> {
         let text = |name| it.get(name).and_then(Json::str).map(str::to_owned);
-        let number = |name| it.get(name).and_then(Json::real).map(|it| it as i64);
+        let number = |name| it.get(name).and_then(Json::whole);
         Some(Self {
             id: text("id")?,
             version: text("version")?,

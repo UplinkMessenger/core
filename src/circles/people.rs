@@ -197,6 +197,9 @@ pub(super) fn heard_joined(core: &mut Core, seed: &str, from: &str, name: &str, 
     if circles.people.get(seed).is_some_and(|people| people.joins.contains_key(&id)) {
         return;
     }
+    if !late {
+        circles.fresh.show_joins(seed);
+    }
     circles.note(seed, vec![Note { news: CircleNews::Joined, id: id.clone(), name: name.into(), more: String::new(), at }], late, now);
     note_time(&mut circles.people.entry(seed.into()).or_default().joins, &id, at);
     circles.keep(Part::Joins, seed, late, now);

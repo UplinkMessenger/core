@@ -130,6 +130,8 @@ pub struct Circles {
     pub(crate) keys: Option<CircleKeys>,
     pub(super) people: BTreeMap<String, People>,
     pub(super) relays: BTreeMap<String, Relays>,
+    /// The last card this account made for each of its own relays. Never populated from a peer.
+    pub(super) keeper_cards: BTreeMap<String, Json>,
     /// An old id, and the one that person has now, as they said in a circle.
     pub(super) was: BTreeMap<String, String>,
     /// Accounts known everywhere to have gone on under another key, and those of them, as `seed|id`, a circle has followed.
@@ -166,10 +168,14 @@ pub struct Circles {
     /// Circles whose record changed in its looks alone while their first records come.
     pub(super) late_records: BTreeSet<String>,
     pub(super) fresh: Fresh,
+    pub(super) visible: BTreeMap<String, super::shown::Visible>,
+    /// Historical space seeds, for links already open on this device.
+    pub(super) reseeded: BTreeMap<String, String>,
 }
 
 impl Engine for Circles {
     fn settle(&mut self) {
+        self.remember_lines();
         self.fresh.clear();
     }
 }
@@ -463,6 +469,7 @@ pub(super) fn signed_in(core: &mut Core, me: Option<Signer>, name: &str) {
     }
     let circles = &mut *core.circles;
     circles.me = me;
+    circles.keeper_cards.clear();
     circles.fresh.rights = true;
     let rooms = std::mem::take(&mut circles.rooms);
     circles.due.retain(|due, _| !matches!(due, Due::Answer(..)));

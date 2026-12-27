@@ -210,8 +210,8 @@ calls! {
             (hex.len()==32&&hex.bytes().all(|b|b.is_ascii_hexdigit())).then_some(hex)
         }
         /// Next API request or the answer for the assistant. No credential travels with a question.
-        pub fn circle_board_turn(question:CircleBoardQuestion,first:Option<&str>,second:Option<&str>)->CircleBoardTurn{
-            turn(question,first.and_then(Json::read),second.and_then(Json::read))
+        pub fn circle_board_turn(question:CircleBoardQuestion,replies:Vec<String>)->CircleBoardTurn{
+            turn(question,replies.first().and_then(|s|Json::read(s)),replies.get(1).and_then(|s|Json::read(s)))
         }
     }
 }

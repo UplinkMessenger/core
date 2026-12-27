@@ -305,6 +305,12 @@ impl Phone {
                         None
                     }
                     Told::Sign(_, message) => Some(bytes(sign(&self.own, message).unwrap())),
+                    // This fixture never starts Direct, but leaving an account must
+                    // erase Direct's secrets even if the route was never started.
+                    Told::Secret(name, value) if matches!(name.as_str(), "p2p_node" | "p2p_where") => {
+                        assert!(value.is_empty());
+                        Some(bytes(self.keeps))
+                    }
                     Told::Secret(name, value) => {
                         assert_eq!(name, "fs_prekeys");
                         if self.keeps {
@@ -1229,6 +1235,26 @@ fn what_someone_was_reached_by_is_known_from_the_last_run() {
     assert!(none.whole && none.used.is_empty());
 }
 
+fn assert_erased_secrets(told: &[Told]) {
+    let mut erased: Vec<_> = told
+        .iter()
+        .filter_map(|it| match it {
+            Told::Secret(name, value) if value.is_empty() => Some(name.as_str()),
+            _ => None,
+        })
+        .collect();
+    erased.sort_unstable();
+    assert_eq!(erased, ["fs_prekeys", "p2p_node", "p2p_where"]);
+}
+
+#[test]
+fn forget_erases_all_network_secrets_before_any_route_starts() {
+    let mut it = Device::new([]);
+    it.turn(net_forget);
+    let asked: Vec<_> = it.asked.iter().map(|one| told(one.question, &one.given)).collect();
+    assert_erased_secrets(&asked);
+}
+
 #[test]
 fn nothing_goes_on_for_an_account_that_was_left() {
     let (mut phone, ben) = ann();
@@ -1251,6 +1277,7 @@ fn nothing_goes_on_for_an_account_that_was_left() {
     phone.told();
 
     phone.turn(net_forget);
+    assert_erased_secrets(&phone.told);
     assert_eq!((phone.secrets.as_str(), phone.sent(2)), ("", None));
     assert!(phone.sent(1).is_some_and(|it| !it.acked));
     // What people noted of a friend's devices is theirs to forget.

@@ -1,0 +1,208 @@
+//! The HTTP host owns its sockets, pack loader and agent records. Everything
+//! needed to decide what can run, and the replies on either transport, lives here.
+use super::{ApiAccess, ApiRoute, api_access, error};
+use crate::json::Json;
+use crate::text::units;
+use crate::{calls, json, wire};
+
+wire! {
+    pub struct ApiIndex {
+        pub methods: Vec<String>,
+        pub groups: Vec<String>,
+    }
+    pub struct ApiGate {
+        pub bearer: Option<String>,
+        /// Used unless the host finds an active record for the bearer.
+        pub refusal: Option<ApiRoute>,
+        pub via: String,
+        pub body: bool,
+    }
+
+}
+
+calls! {
+    now {
+        pub fn api_group(method: &str) -> String {
+            method.split_once('.').map_or(method, |(name, _)| name).into()
+        }
+        pub fn api_index(names: Vec<String>) -> ApiIndex {
+            let mut groups = vec![];
+            for name in &names {
+                let group = api_group(name);
+                if !groups.contains(&group) {
+                    groups.push(group);
+                }
+            }
+            let mut methods = names;
+            methods.sort_by(|a, b| units::order(a, b));
+            ApiIndex { methods, groups }
+        }
+        pub fn api_intro(path: &str) -> Option<String> {
+            (path.is_empty() || path == "/")
+                .then(|| "Uplink API. GET /api with \"Authorization: Bearer <token>\" (Settings › API) lists every method.\n".to_owned())
+        }
+        pub fn api_addresses(port: i64, lan: bool, addresses: Vec<String>) -> Vec<String> {
+            let mut values = vec![format!("127.0.0.1:{port}")];
+            if lan {
+                values.extend(
+                    addresses
+                        .into_iter()
+                        .filter_map(|text| text.parse::<std::net::Ipv4Addr>().ok())
+                        .filter(|a| !a.is_loopback())
+                        .map(|a| format!("{a}:{port}")),
+                );
+            }
+            values
+        }
+        pub fn api_gate(verb: &str, auth: &str, token: &str, local: bool, agents: bool, loopback: bool) -> ApiGate {
+            let mut gate = ApiGate { bearer: None, refusal: None, via: "http".into(), body: false };
+            let kind = api_access(auth, token, local, agents, loopback);
+            if kind == ApiAccess::Agent {
+                gate.bearer = auth.strip_prefix("Bearer ").map(|v| units::trim(v).to_owned());
+                gate.via = "agent-http".into();
+            }
+            gate.refusal = match kind {
+                ApiAccess::Master => None,
+                ApiAccess::LocalOnly => Some(error(None, "unauthorized", "Agent tokens are only accepted over local loopback (127.0.0.1).")),
+                _ => Some(ApiRoute {
+                    status: 401,
+                    ..error(None, "unauthorized", "A valid API token (Settings › API) or delegated agent token (Settings › Agents) is needed.")
+                }),
+            };
+            gate.body = verb == "POST" && matches!(kind, ApiAccess::Agent | ApiAccess::Master);
+            gate
+        }
+
+        pub fn api_check_agent(id: Option<&str>, active: bool) -> Option<ApiRoute> {
+            match id {
+                None | Some("") => Some(error(None, "bad_params", "Authenticate with an agent token or pass \"agentId\".")),
+                Some(id) if !active => Some(error(None, "unauthorized", &format!("No active delegated agent with id \"{id}\"."))),
+                _ => None,
+            }
+        }
+
+        pub fn api_check_plugin(id: &str, dev: bool, present: bool) -> Option<ApiRoute> {
+            if present {
+                return None;
+            }
+            let why = if dev {
+                format!("No plugin in development called \"{id}\". plugins.list gives them, without their x.")
+            } else {
+                format!("No plugin called \"{id}\". plugins.list gives them.")
+            };
+            Some(error(None, "not_found", &why))
+        }
+
+        /// An invalid pack is an answer containing issues. A refused operation is an error.
+        pub fn api_pack_error(ok: bool, code: &str, message: &str, remove: bool) -> Option<ApiRoute> {
+            (!ok && (remove || code != "invalid")).then(|| error(None, "failed", message))
+        }
+
+    }
+}
+
+pub(super) fn networks(data: Json) -> Json {
+    let Json::List(values) = data else { return data };
+    Json::List(
+        values
+            .into_iter()
+            .filter_map(|item| {
+                let mut value = item.into_map();
+                if value.remove("soon").and_then(|v| v.bool()).unwrap_or(false) {
+                    return None;
+                }
+                if value.get("chats").is_some() && value.get("state").and_then(Json::str) != Some("ready") {
+                    value.set("chats", 0i64);
+                }
+                Some(Json::Map(value))
+            })
+            .collect(),
+    )
+}
+
+pub(super) fn info(data: Json) -> Json {
+    if data.get("networks").is_none() {
+        return data;
+    }
+    let mut value = data.into_map();
+    let items = value.get("networks").cloned().unwrap();
+    value.set("networks", networks(items));
+    Json::Map(value)
+}
+
+pub(super) fn installed(params: &Json, data: Json) -> Json {
+    let Some(ok) = data.get("ok").and_then(Json::bool) else {
+        return data;
+    };
+    let pack = data.get_str("loaded").and_then(|id| id.strip_prefix('x'));
+    let id = pack.or_else(|| data.get_str("id"));
+    let on = pack.is_some() && data.get("on").and_then(Json::bool) == Some(true);
+    let mut value = json!({"ok":ok,"id":id,"plugin":id.map(crate::packs::listed),"on":on}).into_map();
+    if params.get("on").and_then(Json::bool) == Some(true) && pack.is_some() && !on {
+        value.set("needs", "consent on the phone");
+    }
+    value.set("issues", data.get("issues").cloned().unwrap_or_else(|| Json::List(vec![])));
+    Json::Map(value)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn registry_order_matches_settings() {
+        let cases = Json::read(include_str!("../../vectors/api_games_v1.json")).unwrap();
+        for row in cases.list().unwrap() {
+            let data = row.list().unwrap();
+            if data[0].str() != Some("registry") {
+                continue;
+            }
+            let names = data[1].list().unwrap().iter().map(|it| it.str().unwrap().to_owned()).collect();
+            let result = api_index(names);
+            assert_eq!(Json::from(result.methods), data[2]);
+            assert_eq!(Json::from(result.groups), data[3]);
+        }
+    }
+
+    #[test]
+    fn captured_http_bindings_and_device_results() {
+        // ApiServer.apply and the previous methods.dart handlers, recorded with local stand-ins.
+        let cases = Json::read(include_str!("../../vectors/api_device_v1.json")).unwrap();
+        for case in cases.get("bindings").unwrap().list().unwrap() {
+            let row = case.list().unwrap();
+            let settings = super::super::api_serving(false, row[0].bool().unwrap(), row[1].bool().unwrap(), row[2].bool().unwrap(), false, "8765");
+            assert_eq!(settings.binding.as_deref(), row[3].str());
+        }
+        let mut rows = vec![];
+        for state in ["ready", "gone"] {
+            for soon in [true, false] {
+                rows.push(json!({"id":"net","name":"Name","state":state,"account":"","soon":soon,"chats":2i64}));
+            }
+        }
+        assert_eq!(Some(&networks(Json::List(rows))), cases.get("networks"));
+        let mut rows = vec![];
+        for wanted in [false, true] {
+            for enabled in [true, false] {
+                for loaded in [false, true] {
+                    rows.push(installed(
+                        &json!({"on":wanted}),
+                        json!({"ok":loaded,"id":"example","loaded":loaded.then_some("xpresent"),"on":enabled}),
+                    ));
+                }
+            }
+        }
+        assert_eq!(Some(&Json::List(rows)), cases.get("plugins"));
+    }
+
+    #[test]
+    fn no_device_lookup_or_body_for_a_remote_agent() {
+        assert!(api_intro("/").is_some());
+        let gate = api_gate("POST", "Bearer agt_name", "", false, true, false);
+        assert!(gate.bearer.is_none() && !gate.body);
+        assert_eq!(gate.refusal.unwrap().status, 403);
+        let gate = api_gate("POST", "Bearer  agt_name ", "", false, true, true);
+        assert_eq!(gate.bearer.as_deref(), Some("agt_name"));
+        assert_eq!(gate.refusal.unwrap().status, 401);
+        assert_eq!(api_addresses(1, true, vec!["127.0.0.1".into(), "192.0.2.1".into()]), ["127.0.0.1:1", "192.0.2.1:1"]);
+    }
+}

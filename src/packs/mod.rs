@@ -22,12 +22,15 @@ pub mod installed;
 #[cfg(test)]
 mod installed_tests;
 pub mod market;
+pub mod market_device;
+pub mod models;
 #[cfg(test)]
 mod market_tests;
 pub mod messages;
 mod moderation;
 pub use moderation::CALLS as REVIEW;
 mod names;
+pub(crate) use names::listed;
 mod parts;
 mod phrases;
 mod png;

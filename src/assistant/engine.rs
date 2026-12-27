@@ -95,6 +95,7 @@ impl From<&Message> for AssistantMessage {
 pub struct Assistants {
     rooms: [Option<Room>; 3],
     blocks: Option<Vec<Block>>,
+    pub(super) fixes: super::circle::fixes::Fixes,
     pub(super) pictures: super::painting::Sessions,
 }
 

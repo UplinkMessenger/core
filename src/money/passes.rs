@@ -53,6 +53,9 @@ wire! {
         pub price: String,
         pub days: i64,
         pub post_price: String,
+        pub sells_access: bool,
+        pub forever: bool,
+        pub bills_posts: bool,
         /// This version can pay there.
         pub here: bool,
     }
@@ -124,6 +127,9 @@ calls! {
                 price: it.price.to_string(),
                 days: it.days,
                 post_price: it.post_price.to_string(),
+                sells_access: it.sells_access(),
+                forever: it.days == 0,
+                bills_posts: it.bills_posts(),
                 here: it.is_here(),
             })
         }
@@ -144,12 +150,19 @@ calls! {
         }
     }
     turn {
+        /// The device has attached the pass screen to this core, including after a restart.
+        pub fn pass_views_begin(core: &mut Core) {
+            core.money.passes.observed.clear();
+        }
         /// Looks up how far someone paid for a circle, and with their `wallet` what they have there to post with and what the
         /// chain says that it asks, unless that is known already. `fresh`: whatever is known. `money_did` says when all of it
         /// is known, or that it can't be.
         pub fn pass_look(core: &mut Core, number: u32, pay: &str, id: &str, wallet: Option<&str>, fresh: bool) {
             let terms = Json::read(pay).and_then(|it| Terms::read(&it));
             let Some(terms) = terms else { return to_app(number)(core, Err((MoneyNo::Refused, String::new()))) };
+            if number == 0 && !fresh && !core.money.passes.observe(core.now / SECOND, name_of(&terms), id, wallet) {
+                return;
+            }
             let until = terms.sells_access().then(|| Look::Until(id.into()));
             let price = (wallet.is_some() || terms.bills_posts()).then_some(Look::Terms);
             let account = wallet.filter(|_| terms.bills_posts()).map(|it| Look::Account(id.into(), it.to_lowercase()));
@@ -321,6 +334,8 @@ type Key = (String, Look);
 #[derive(Default)]
 pub struct Passes {
     known: BTreeMap<Key, Known>,
+    /// Last automatic view of each member, with wallet and read-only lookups kept separate.
+    observed: BTreeMap<(String, String, Option<String>), i64>,
     /// What the chain is asked now, and what it is to be asked after that.
     asking: usize,
     to_ask: VecDeque<(Key, Question)>,
@@ -335,6 +350,20 @@ pub struct Passes {
 }
 
 impl Passes {
+    fn observe(&mut self, now: i64, pass: String, id: &str, wallet: Option<&str>) -> bool {
+        const INTERVAL: i64 = MINUTE / SECOND;
+        let recent = |at: i64| now.saturating_sub(at) < INTERVAL;
+        if self.observed.len() >= MOST {
+            self.observed.retain(|_, at| recent(*at));
+        }
+        let key = (pass, id.to_owned(), wallet.map(str::to_ascii_lowercase));
+        if self.observed.get(&key).is_some_and(|at| recent(*at)) {
+            return false;
+        }
+        self.observed.insert(key, now);
+        true
+    }
+
     pub fn next(&self) -> Option<i64> {
         self.paying.iter().map(|it| it.0).chain(self.keep_at).min()
     }
@@ -681,5 +710,32 @@ fn paid(core: &mut Core, terms: &Terms, from: String, who: String, post: &str, r
     if all.get(&who).is_none_or(|(_, had)| (had.epoch, had.total) < (receipt.epoch, receipt.total)) {
         all.insert(who, (from, receipt));
         keep_receipts(core, &terms.tag);
+    }
+}
+
+#[cfg(test)]
+mod pass_views {
+    use super::*;
+
+    #[test]
+    fn automatic_readers_share_a_minute_only_for_the_same_member_pass_and_wallet() {
+        // Captured from PaidAccess._ask with a recording port, in seconds.
+        let mut state = Passes::default();
+        let calls = [
+            (0, "id", None),
+            (0, "id", None),
+            (1, "other", None),
+            (1, "id", Some("wallet")),
+            (59, "id", None),
+            (60, "id", None),
+            (60, "other", None),
+            (61, "other", None),
+            (61, "id", Some("wallet")),
+            (120, "id", None),
+        ];
+        let asked = calls.map(|(now, id, wallet)| state.observe(now, "circle".into(), id, wallet));
+        assert_eq!(asked, [true, false, true, true, false, true, false, true, true, true]);
+        assert!(!state.observe(120, "circle".into(), "id", Some("WALLET")));
+        assert!(state.observe(120, "elsewhere".into(), "id", Some("wallet")));
     }
 }

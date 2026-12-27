@@ -1,28 +1,102 @@
 //! Program names from the device. A library folder names the game unless the person named the program themselves.
-use crate::{calls, wire};
-use crate::time::{SECOND, HOUR, DAY};
+use crate::json::{Json, Map};
 use crate::text::units;
+use crate::time::{DAY, HOUR, SECOND};
+use crate::{calls, wire};
 use std::collections::{HashMap, HashSet};
 
 const LIBRARIES: &[&str] = &[
-    "/steamapps/common/", "/epic games/", "/gog games/", "/gog galaxy/games/", "/xboxgames/",
-    "/riot games/", "/ubisoft game launcher/games/", "/ea games/", "/origin games/",
+    "/steamapps/common/",
+    "/epic games/",
+    "/gog games/",
+    "/gog galaxy/games/",
+    "/xboxgames/",
+    "/riot games/",
+    "/ubisoft game launcher/games/",
+    "/ea games/",
+    "/origin games/",
 ];
 const SKIP: &[&str] = &[
-    "steamworks shared", "steamvr", "steam controller configs", "launcher", "epic online services", "directxredist",
-    "riot client", "proton", "steamlinuxruntime", "wallpaper_engine", "wallpaper engine", "lively wallpaper", "desktop mate",
-    "bongo cat", "banana", "lossless scaling", "fpsmonitor", "fps monitor", "displayfusion", "duet display", "spacedesk",
-    "soundpad", "voicemod", "voicemeeter", "mixitup", "virtual desktop streamer", "ovr toolkit", "ovr advanced settings",
-    "fpsvr", "xsoverlay", "vr performance toolkit", "blender", "aseprite", "krita", "obs studio", "pixel composer",
-    "rpg maker mv", "rpg maker mz", "gamemaker studio 2", "source filmmaker", "substance painter", "mouse jiggler",
+    "steamworks shared",
+    "steamvr",
+    "steam controller configs",
+    "launcher",
+    "epic online services",
+    "directxredist",
+    "riot client",
+    "proton",
+    "steamlinuxruntime",
+    "wallpaper_engine",
+    "wallpaper engine",
+    "lively wallpaper",
+    "desktop mate",
+    "bongo cat",
+    "banana",
+    "lossless scaling",
+    "fpsmonitor",
+    "fps monitor",
+    "displayfusion",
+    "duet display",
+    "spacedesk",
+    "soundpad",
+    "voicemod",
+    "voicemeeter",
+    "mixitup",
+    "virtual desktop streamer",
+    "ovr toolkit",
+    "ovr advanced settings",
+    "fpsvr",
+    "xsoverlay",
+    "vr performance toolkit",
+    "blender",
+    "aseprite",
+    "krita",
+    "obs studio",
+    "pixel composer",
+    "rpg maker mv",
+    "rpg maker mz",
+    "gamemaker studio 2",
+    "source filmmaker",
+    "substance painter",
+    "mouse jiggler",
 ];
 const HELPERS: &[&str] = &[
-    "crash", "report", "helper", "updater", "unins", "install", "setup", "redist", "easyanticheat", "anticheat",
-    "battleye", "launcher", "webhelper", "cefprocess", "overlay", "service",
+    "crash",
+    "report",
+    "helper",
+    "updater",
+    "unins",
+    "install",
+    "setup",
+    "redist",
+    "easyanticheat",
+    "anticheat",
+    "battleye",
+    "launcher",
+    "webhelper",
+    "cefprocess",
+    "overlay",
+    "service",
 ];
 const PLAYERS: &[&str] = &[
-    "spotify", "deezer", "applemusic", "tidal", "amazon music", "amazonmusic", "zunemusic", "foobar2000", "musicbee",
-    "aimp", "winamp", "itunes", "cider", "qobuz", "soundcloud", "pandora", "youtubemusic", "youtube music",
+    "spotify",
+    "deezer",
+    "applemusic",
+    "tidal",
+    "amazon music",
+    "amazonmusic",
+    "zunemusic",
+    "foobar2000",
+    "musicbee",
+    "aimp",
+    "winamp",
+    "itunes",
+    "cider",
+    "qobuz",
+    "soundcloud",
+    "pandora",
+    "youtubemusic",
+    "youtube music",
 ];
 
 fn music_app(id: &str) -> bool {
@@ -94,7 +168,9 @@ fn game(path: &str, extra: &[&str]) -> Option<String> {
             continue;
         }
         let word = folder.to_lowercase();
-        if SKIP.contains(&word.as_str()) || word.starts_with("proton ") || word.starts_with("steamlinuxruntime")
+        if SKIP.contains(&word.as_str())
+            || word.starts_with("proton ")
+            || word.starts_with("steamlinuxruntime")
             || HELPERS.iter().any(|&part| stem.contains(part))
         {
             return None;
@@ -123,6 +199,37 @@ impl Running {
 }
 
 wire! {
+    pub struct GamePeer {
+        pub id: String,
+        pub game: GamePlaying,
+        pub heard: i64,
+    }
+    pub struct GameRoster {
+        pub members: Vec<GamePeer>,
+        pub changed: bool,
+    }
+    pub struct GameFacts {
+        pub game: bool,
+        pub name: String,
+    }
+    pub struct GamePrefs {
+        pub on: bool,
+        pub friends: bool,
+        pub spaces: bool,
+        pub also: String,
+        pub never: String,
+    }
+    pub struct GamePlan {
+        pub look: bool,
+        pub music: bool,
+        pub also: Vec<String>,
+        pub never: Vec<String>,
+        pub game_friends: bool,
+        pub game_spaces: bool,
+        pub music_friends: bool,
+        pub music_spaces: bool,
+        pub key: String,
+    }
     pub struct GameScan {
         pub games: Vec<String>,
         pub bundles: Vec<String>,
@@ -158,12 +265,161 @@ fn line(s: &str) -> String {
 }
 
 fn continues(game: &GamePlaying, was: &GamePlaying) -> bool {
-    game.name == was.name && game.music == was.music
+    game.name == was.name
+        && game.music == was.music
         && (!game.music || game.artist == was.artist && game.since.abs_diff(was.since) < (5 * SECOND) as u64)
+}
+
+fn received(data: &Json, now: i64) -> Option<GamePlaying> {
+    game_heard(
+        data.get_str("n")?,
+        data.get("s").and_then(Json::int),
+        data.get_str("k") == Some("m"),
+        data.get_str("a").unwrap_or_default(),
+        data.get("l").and_then(Json::int).unwrap_or_default(),
+        now,
+    )
+}
+fn activity(it: &GamePlaying) -> Json {
+    let mut out = Map::default();
+    out.set("n", it.name.as_str());
+    out.set("s", it.since);
+    if it.music {
+        out.set("k", "m");
+        if !it.artist.is_empty() {
+            out.set("a", it.artist.as_str());
+        }
+        if it.length > 0 {
+            out.set("l", it.length);
+        }
+    }
+    Json::Map(out)
+}
+
+fn words(text: &str) -> Vec<String> {
+    let mut seen = HashSet::new();
+    text.split([',', '\n']).map(units::trim).filter(|word| !word.is_empty() && seen.insert(*word)).map(String::from).collect()
 }
 
 calls! {
     now {
+        pub fn game_read(text: &str, now: i64) -> Option<GamePlaying> {
+            received(&Json::read(text)?, now)
+        }
+        pub fn game_write(game: GamePlaying) -> String {
+            activity(&game).to_string()
+        }
+        pub fn game_position(game: GamePlaying, now: i64) -> i64 {
+            if !game.music {
+                return 0;
+            }
+            now.saturating_sub(game.since).clamp(0, game.length.max(0))
+        }
+        pub fn game_roster(previous: Vec<GamePeer>, id: Option<&str>, text: &str, heard: i64, now: i64) -> GameRoster {
+            let data = Json::read(text).unwrap_or_default();
+            if let Some(id) = id {
+                let game = received(&data, now);
+                let mut members = previous;
+                if id.is_empty() {
+                    return GameRoster { members, changed: false };
+                }
+                let was = members.iter().position(|it| it.id == id);
+                let changed = was.map(|i| &members[i].game) != game.as_ref();
+                if let Some(game) = game {
+                    let member = GamePeer { id: id.into(), game, heard };
+                    if let Some(i) = was { members[i] = member } else { members.push(member) }
+                } else if let Some(i) = was {
+                    members.remove(i);
+                }
+                return GameRoster { members, changed };
+            }
+            if data.map().is_none() {
+                return GameRoster { members: previous, changed: false };
+            }
+            let members: Vec<_> = data
+                .members()
+                .iter()
+                .filter_map(|(id, said)| if id.is_empty() { None } else { Some(GamePeer { id: id.clone(), game: received(said, now)?, heard }) })
+                .collect();
+            let prior: HashMap<_, _> = previous.iter().map(|it| (&it.id, &it.game)).collect();
+            let changed = prior.len() != members.len() || members.iter().any(|it| prior.get(&it.id) != Some(&&it.game));
+            GameRoster { members, changed }
+        }
+        pub fn game_fresh(heard: i64, now: i64) -> bool {
+            now.saturating_sub(heard) <= 12 * 60 * SECOND
+        }
+        pub fn game_facts(text: &str, fallback: &str) -> GameFacts {
+            let info = Json::read(text).unwrap_or_default();
+            let name = ["CFBundleDisplayName", "CFBundleName"]
+                .into_iter()
+                .filter_map(|k| info.get_str(k))
+                .map(units::trim)
+                .find(|s| !s.is_empty())
+                .unwrap_or(fallback);
+            GameFacts { game: info.get_str("LSApplicationCategoryType").is_some_and(|it| it.contains("games")), name: name.into() }
+        }
+        pub fn game_app_name(bundle: &str) -> String {
+            let name = bundle.rsplit('/').next().unwrap_or_default();
+            if name.to_ascii_lowercase().ends_with(".app") { name[..name.len() - 4].into() } else { name.into() }
+        }
+        pub fn game_programs(output: &str) -> Vec<String> {
+            output.split(['\r', '\n']).map(units::trim).filter(|it| !it.is_empty()).map(String::from).collect()
+        }
+        pub fn game_plan(games: GamePrefs, music: GamePrefs) -> GamePlan {
+            let (also, never) = (words(&games.also), words(&games.never));
+            let key = crate::json!({"games":games.on,"gf":games.friends,"gs":games.spaces,"also":also.clone(),"never":never.clone(),
+                "music":music.on,"mf":music.friends,"ms":music.spaces})
+            .to_string();
+            GamePlan {
+                look: games.on,
+                music: music.on && (music.friends || music.spaces),
+                key,
+                also,
+                never,
+                game_friends: games.on && games.friends,
+                game_spaces: games.on && games.spaces,
+                music_friends: music.on && music.friends,
+                music_spaces: music.on && music.spaces,
+            }
+        }
+        pub fn game_activity_now(game: Option<&str>, title: Option<&str>, artist: &str, length: i64, position: i64, now: i64) -> Option<GamePlaying> {
+            if let Some(name) = game {
+                return Some(GamePlaying { name: name.into(), since: now, music: false, artist: String::new(), length: 0 });
+            }
+            Some(GamePlaying { name: title?.into(), since: now.saturating_sub(position), music: true, artist: artist.into(), length })
+        }
+        pub fn game_sharing(previous: Vec<GamePeer>, now: i64) -> String {
+            let mut out = Map::default();
+            for it in previous {
+                if !it.id.is_empty() && game_fresh(it.heard, now) {
+                    out.set(&it.id, activity(&it.game));
+                }
+            }
+            Json::Map(out).to_string()
+        }
+        pub fn game_detected(found: Vec<String>, facts: Vec<GameFacts>) -> Vec<String> {
+            found.into_iter().chain(facts.into_iter().filter(|it| it.game && !it.name.is_empty()).map(|it| it.name)).collect()
+        }
+        pub fn game_song(playing: bool, title: &str, ad: bool) -> bool {
+            playing && !title.is_empty() && !ad
+        }
+        pub fn game_session(sessions: &str) -> Option<String> {
+            let source = Json::read(sessions)?;
+            for entry in source.list()? {
+                if !entry.get_str("app").is_some_and(music_app) {
+                    continue;
+                }
+                let mut row = entry.clone().into_map();
+                row.set("id", Json::Null);
+                row.set("art", Json::Null);
+                let text = Json::Map(row).to_string();
+                let song = crate::talk::songs::song_load(&text);
+                if game_song(song.playing, &song.title, crate::talk::songs::song_ad(song.clone())) {
+                    return Some(text);
+                }
+            }
+            None
+        }
         pub fn game_program(path: &str, extra: Vec<&str>) -> Option<String> {
             game(path, &extra)
         }
@@ -259,5 +515,51 @@ mod tests {
         assert_eq!(running.newest(&["B", "A", "C"], &[], 20), Some("C"));
         assert_eq!(running.newest(&["B", "A", "C"], &["c"], 30), Some("A"));
         assert_eq!(running.newest(&[], &[], 40), None);
+    }
+}
+
+#[cfg(test)]
+mod activity_tests {
+    use super::*;
+    #[test]
+    fn recorded_plugin_words() {
+        let all = Json::read(include_str!("../vectors/api_games_v1.json")).unwrap();
+        for row in all.list().unwrap() {
+            let data = row.list().unwrap();
+            if data[0].str() == Some("words") {
+                assert_eq!(Json::from(words(data[1].str().unwrap())), data[2]);
+            }
+        }
+    }
+    #[test]
+    fn device_recordings() {
+        let all = Json::read(include_str!("../vectors/market_device_v1.json")).unwrap();
+        for row in all.list().unwrap() {
+            let r = row.list().unwrap();
+            match r[0].str().unwrap() {
+                "facts" => {
+                    let f = game_facts(r[1].str().unwrap(), "App");
+                    assert_eq!(Some(f.game), r[2].bool());
+                    assert_eq!(Some(f.name.as_str()), r[3].str());
+                }
+                "activity" => {
+                    let game = GamePlaying { name: "Title".into(), since: 1000, music: r[1].bool().unwrap(), artist: "Someone".into(), length: 2600 };
+                    assert_eq!(Json::read(&game_write(game.clone())).as_ref(), Some(&r[3]));
+                    assert_eq!(Some(game_position(game, 1000 + r[2].int().unwrap())), r[4].int());
+                }
+                _ => {}
+            }
+        }
+    }
+    #[test]
+    fn a_peer_tells_the_same_game_again() {
+        let first = game_roster(vec![], Some("one"), r#"{"n":"Game","s":50}"#, 100, 200);
+        assert!(first.changed);
+        let again = game_roster(first.members, None, r#"{"one":{"n":"Game","s":50}}"#, 300, 400);
+        assert!(!again.changed);
+        assert_eq!(again.members[0].heard, 300);
+        assert!(game_fresh(300, 720300));
+        assert!(!game_fresh(300, 720301));
+        assert!(game_roster(again.members, Some("one"), "null", 500, 600).members.is_empty());
     }
 }

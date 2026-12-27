@@ -1,10 +1,14 @@
 //! Circles: a group of people with spaces of its own, held together by one signed record that every member keeps the
 //! newest of. The rules are what a record says, who may change it and how, what goes round beside it, and the keys its
 //! members share. The engine is all the circles of this device, each with its room on the relay (engine.rs).
+pub(crate) mod artwork;
 #[allow(dead_code)] // until the spaces ask it
-mod blend;
+pub(crate) mod blend;
 mod blends;
 mod change;
+pub(crate) mod choices;
+pub(crate) mod forms;
+pub(crate) mod offers;
 mod doing;
 mod engine;
 #[cfg(test)]
@@ -17,6 +21,8 @@ pub mod keys;
 pub(crate) mod links;
 mod outside;
 mod owner;
+#[cfg(test)]
+mod pass_two;
 pub(crate) mod pages;
 mod paired;
 pub mod pay;
@@ -27,7 +33,9 @@ pub mod record_tests;
 mod relays;
 mod rights;
 mod room;
+pub(crate) mod settings;
 pub(crate) mod sharing;
+pub(crate) mod space_views;
 mod shown;
 #[cfg(test)]
 mod tests;

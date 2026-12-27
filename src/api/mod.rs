@@ -1,5 +1,6 @@
 //! The version-one API. The same methods are offered on the device, over HTTP and inside a sealed relay link.
 //! A call carries only the arguments a client can supply. The identity of an agent comes from the connection.
+pub mod device;
 pub mod export;
 pub mod link;
 pub mod settings;
@@ -45,6 +46,7 @@ wire! {
         pub lan: bool,
         pub remote: bool,
         pub port: i64,
+        pub binding: Option<String>,
     }
     /// Only a call without an answer has work for the device.
     pub struct ApiRoute {
@@ -71,8 +73,10 @@ wire! {
 calls! {
     now {
         pub fn api_serving(store: bool, local: bool, agents: bool, lan: bool, remote: bool, port: &str) -> ApiServing {
-            ApiServing { local: !store && local, agents: !store && agents, lan: !store && local && lan, remote: !store && remote,
-                port: units::trim(port).parse().unwrap_or(8765) }
+            let port = units::trim(port).parse().unwrap_or(8765);
+            let lan = !store && local && lan;
+            ApiServing { local: !store && local, agents: !store && agents, lan, remote: !store && remote, port,
+                binding: (!store && (local || agents)).then(|| format!("{lan}:{port}")) }
         }
         pub fn api_token(kept: &str) -> String {
             if units::length(kept) >= 32 { kept.into() } else { hex(&random::<24>()) }
@@ -107,6 +111,9 @@ calls! {
             let data = Json::read(raw).unwrap_or_default();
             let number = |k: &str| params.get(k).and_then(Json::int);
             match method {
+                "networks.list" => device::networks(data),
+                "app.info" => device::info(data),
+                "plugins.devInstall" => device::installed(&params,data),
                 "app.log" | "networks.chats" => {
                     let limit = number("limit").unwrap_or(if method == "app.log" {100} else {50}).max(0) as usize;
                     let items = data.list().unwrap_or_default();

@@ -8,6 +8,7 @@
 //!
 //! A blend's keys come with its host's own record. All of these are kept in the system's secret store by whoever runs the
 //! core: the text is read from there and handed back whenever it changed.
+pub(crate) mod updates;
 use super::inboxes::{Inbox, SaidInbox};
 use super::record::signed_by;
 use crate::crypto::{BOUND, BoxTo, box_for, hkdf, hmac, kem_public, key_fits, name_of, new_key, public_key, random, seal, unbox, unseal, verify};

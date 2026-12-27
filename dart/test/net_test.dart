@@ -83,9 +83,6 @@ class _Seat implements Host {
   @override
   void netSent(int number, NetWent how) => sent.add(how);
 
-  @override
-  void netHanded({required String to, required String id, required String kind, required String route, required bool held}) {}
-
   /// Nothing else is asked here.
   @override
   dynamic noSuchMethod(Invocation asked) => throw UnsupportedError('${asked.memberName}');

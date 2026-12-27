@@ -183,6 +183,10 @@ calls! {
             }
             CircleLayout { groups, unread, live, open }
         }
+        /// A badge only needs counts. Do not pull every voice roster just to show it.
+        pub fn circle_unread(counts: Vec<i64>) -> i64 {
+            counts.into_iter().fold(0, i64::saturating_add)
+        }
         /// Counts a person in two calls only once, at their first place.
         pub fn circle_activity(rooms: Vec<CircleRoom>) -> CircleActivity {
             let mut known = BTreeSet::new();
@@ -350,8 +354,13 @@ calls! {
             me: &str,
         ) {
             let pages = &mut *core.circle_pages;
-            pages.company = spaces.into_iter().map(|it| (it.space.clone(), it)).collect();
-            pages.names = names.into_iter().map(|it| (it.id, it.name)).collect();
+            let company = spaces.into_iter().map(|it| (it.space.clone(), it)).collect();
+            let names = names.into_iter().map(|it| (it.id, it.name)).collect();
+            if pages.company == company && pages.names == names && pages.status == status && pages.plate == plate && pages.me == me {
+                return;
+            }
+            pages.company = company;
+            pages.names = names;
             pages.status = status.into();
             pages.plate = plate.into();
             pages.me = me.into();
@@ -443,7 +452,10 @@ pub(crate) struct Roll {
     pub people: BTreeMap<String, RoomPerson>,
     lines: BTreeMap<String, Writer>,
     files: Option<BTreeMap<String, String>>,
-    writers: BTreeMap<(String, Option<String>), usize>,
+    // The first remaining byline orders namesakes. Keep the order per writer
+    // so an edit or a deletion never has to re-read the rest of a room.
+    writers: BTreeMap<(String, Option<String>), BTreeSet<(i64, Vec<u16>)>>,
+    present: Vec<String>,
     names: BTreeMap<String, BTreeSet<Name>>,
 }
 
@@ -467,6 +479,18 @@ impl Writer {
     }
 }
 impl Roll {
+    fn update_present(&mut self) {
+        self.present.retain(|id| self.people.get(id).is_some_and(|p| p.here));
+        let previous: BTreeSet<_> = self.present.iter().cloned().collect();
+        self.present.extend(self.people.iter().filter(|(id, p)| p.here && !previous.contains(*id)).map(|(id, _)| id.clone()));
+    }
+
+    fn by_first_message(&self) -> impl Iterator<Item = &(String, Option<String>)> {
+        let mut writers: Vec<_> = self.writers.iter().collect();
+        writers.sort_unstable_by(|a, b| a.1.first().cmp(&b.1.first()));
+        writers.into_iter().map(|(key, _)| key)
+    }
+
     pub fn clear(&mut self) {
         self.lines.clear();
         self.writers.clear();
@@ -475,9 +499,9 @@ impl Roll {
     pub fn remove(&mut self, id: &str) {
         let Some(old) = self.lines.remove(id) else { return };
         let key = (old.from.clone(), old.tag.clone());
-        if let Some(count) = self.writers.get_mut(&key) {
-            *count -= 1;
-            if *count == 0 {
+        if let Some(lines) = self.writers.get_mut(&key) {
+            lines.remove(&(old.at, id.encode_utf16().collect()));
+            if lines.is_empty() {
                 self.writers.remove(&key);
             }
         }
@@ -490,7 +514,7 @@ impl Roll {
     }
     pub fn insert(&mut self, id: String, it: Writer) {
         self.remove(&id);
-        *self.writers.entry((it.from.clone(), it.tag.clone())).or_default() += 1;
+        self.writers.entry((it.from.clone(), it.tag.clone())).or_default().insert((it.at, id.encode_utf16().collect()));
         if !it.name.is_empty() {
             self.names.entry(it.from.clone()).or_default().insert(it.byline(&id));
         }
@@ -540,6 +564,8 @@ struct Gathered {
     seen: BTreeMap<String, String>,
     forget: Vec<String>,
     complete: bool,
+    observed: bool,
+    replaying: bool,
 }
 
 fn gather(circles: &Circles, pages: &Pages, circle: &Circle) -> Gathered {
@@ -547,17 +573,22 @@ fn gather(circles: &Circles, pages: &Pages, circle: &Circle) -> Gathered {
     let me = circles.my_id();
     let me = if me.is_empty() { &pages.me } else { me };
     let same = |id: &str| if id == m.owner_id { id.to_owned() } else { circles.same(id).to_owned() };
-    let mut ids: BTreeSet<_> = m.signers().iter().chain(m.given.keys()).map(|id| same(id)).collect();
+    let mut first: Vec<_> = m.signers().iter().map(|id| same(id)).collect();
+    let mut ids: BTreeSet<_> = first.iter().cloned().chain(m.given.keys().map(|id| same(id))).collect();
     let mut here = BTreeSet::new();
     if let Some(room) = circles.rooms.get(seed).filter(|r| r.in_at.is_some()) {
         here.extend(room.present.iter().map(|id| same(id)));
     }
+    let mut arrived: Vec<_> = here.iter().cloned().collect();
+    let mut visiting = vec![];
     let mut facts: BTreeMap<String, Facts> = BTreeMap::new();
     let mut calls = BTreeMap::new();
     let mut guests = BTreeSet::new();
     let mut strangers = BTreeSet::new();
     let mut visiting_here = BTreeSet::new();
-    let mut complete = !circles.is_loading(circle);
+    let mut replaying = circles.is_loading(circle);
+    let mut complete = !replaying;
+    let mut observed = false;
     for space in &m.spaces {
         let key = &space.seed;
         if let Some(company) = pages.company.get(key).filter(|_| space.kind.has_voice()) {
@@ -578,12 +609,21 @@ fn gather(circles: &Circles, pages: &Pages, circle: &Circle) -> Gathered {
             continue;
         };
         complete &= roll.number.is_some() && !roll.receiving;
+        observed |= roll.number.is_some() || roll.files.is_some();
+        replaying |= roll.receiving;
         let tag = space.tag(m);
         let own = tag.as_ref().map_or(HOST, |t| &t.id);
         let other = |id: &str, said: Option<&str>| {
             let last = || roll.people.get(id)?.circle.as_ref().filter(|_| tag.is_some()).map(|it| it.id.as_str());
             said.or_else(last).is_some_and(|by| by != own)
         };
+        for id in &roll.present {
+            if other(id, None) {
+                visiting.push(same(id));
+            } else {
+                arrived.push(same(id));
+            }
+        }
         for (id, p) in &roll.people {
             let f = facts.entry(id.clone()).or_default();
             if p.here {
@@ -609,14 +649,16 @@ fn gather(circles: &Circles, pages: &Pages, circle: &Circle) -> Gathered {
                 f.plate = p.worn.as_deref().and_then(Json::read).and_then(|j| j.get_text("np")).unwrap_or_default();
             }
         }
-        for (id, said) in roll.writers.keys() {
+        for (id, said) in roll.by_first_message() {
             if other(id, said.as_deref()) {
                 if tag.is_some() {
+                    visiting.push(same(id));
                     guests.insert(id.clone());
                 } else {
                     strangers.insert(id.clone());
                 }
             } else {
+                first.push(same(id));
                 ids.insert(same(id));
             }
         }
@@ -635,8 +677,10 @@ fn gather(circles: &Circles, pages: &Pages, circle: &Circle) -> Gathered {
         for (id, name) in roll.files.iter().flatten() {
             let by = roll.people.get(id).and_then(|p| p.circle.as_ref());
             if tag.as_ref().zip(by).is_some_and(|(a, b)| a.id != b.id) {
+                visiting.push(same(id));
                 guests.insert(id.clone());
             } else {
+                first.push(same(id));
                 ids.insert(same(id));
             }
             let row = facts.entry(id.clone()).or_default();
@@ -653,6 +697,8 @@ fn gather(circles: &Circles, pages: &Pages, circle: &Circle) -> Gathered {
             facts.entry(into).or_default().fill(f);
         }
     }
+    first.extend(arrived);
+    first.extend(m.given.keys().map(|id| same(id)));
     ids.extend(here.iter().cloned());
     ids.remove("");
     let visitors: BTreeSet<_> = guests.iter().map(|id| same(id)).filter(|id| !ids.contains(id)).collect();
@@ -665,6 +711,7 @@ fn gather(circles: &Circles, pages: &Pages, circle: &Circle) -> Gathered {
             if forgotten.contains(&id) && !known.joins.contains_key(&id) && !known.last_join.contains_key(&id) {
                 continue;
             }
+            first.push(id.clone());
             ids.insert(id.clone());
             let f = facts.entry(id).or_default();
             if f.name.is_empty() {
@@ -672,6 +719,7 @@ fn gather(circles: &Circles, pages: &Pages, circle: &Circle) -> Gathered {
             }
         }
     }
+    first.extend(visiting);
     ids.extend(visitors.iter().cloned());
     here.extend(visiting_here);
     if !me.is_empty() {
@@ -679,7 +727,12 @@ fn gather(circles: &Circles, pages: &Pages, circle: &Circle) -> Gathered {
     }
     let mut rows = Rows::default();
     let mut order = vec![];
-    for id in ids.into_iter().filter(|id| !id.is_empty() && (id == me || !circles.is_out(seed, m, id))) {
+    // The stable sort below keeps people of equal rank and name in the
+    // same order as the exhaustive roster: writers, arrivals, roles, guests.
+    let mut listed = Vec::with_capacity(ids.len());
+    listed.extend(first.into_iter().filter(|id| ids.remove(id)));
+    listed.extend(ids);
+    for id in listed.into_iter().filter(|id| !id.is_empty() && (id == me || !circles.is_out(seed, m, id))) {
         let mine = id == me;
         let f = facts.remove(&id).unwrap_or_default();
         let name = if mine {
@@ -726,7 +779,7 @@ fn gather(circles: &Circles, pages: &Pages, circle: &Circle) -> Gathered {
     }
     order.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| units::order(&a.1, &b.1)));
     rows.order = order.into_iter().map(|(_, _, id)| id).collect();
-    Gathered { rows, seen, forget, complete }
+    Gathered { rows, seen, forget, complete, observed, replaying }
 }
 
 pub(super) fn room_name(seed: &str) -> String {
@@ -756,6 +809,7 @@ pub(crate) fn follow(core: &mut Core) {
                     *name = read_only_room(&circle.record, s).filter(|_| !s.is_blend()).map_or_else(|| room_name(&s.seed), |g| g.room);
                 }
                 if core.rooms.circle_roll(name, places.get(name.as_str()).copied(), roll) {
+                    roll.update_present();
                     changed.insert(s.seed.clone());
                 }
                 if s.kind == SpaceKind::Files
@@ -778,11 +832,26 @@ pub(crate) fn follow(core: &mut Core) {
     for seed in &dirty {
         let circles = &mut *core.circles;
         let Some(circle) = circles.held(seed) else { continue };
-        let Gathered { rows, seen, forget, complete } = gather(circles, pages, circle);
+        let Gathered { rows, seen, forget, complete, observed, replaying } = gather(circles, pages, circle);
         if !forget.is_empty() {
             circles.forget(seed, forget.iter().map(String::as_str).collect());
         }
-        circles.remember(seed, seen.iter().map(|(id, n)| (id.as_str(), n.as_str())), !complete, core.now);
+        // Listing a role or owner isn't a sighting. A file shelf can be open without its chat.
+        // Only an actual replay defers sightings, not an unopened room.
+        if observed {
+            // A deliberate forget takes precedence over this turn's snapshot.
+            // A later sighting can add the member back.
+            let mut seen = seen;
+            if let Some(delta) = circles.fresh.now.get(seed) {
+                let kept = circles.people.get(seed);
+                for id in &delta.people {
+                    if !kept.is_some_and(|p| p.seen.contains_key(id)) {
+                        seen.remove(id);
+                    }
+                }
+            }
+            circles.remember(seed, seen.iter().map(|(id, n)| (id.as_str(), n.as_str())), replaying, core.now);
+        }
         if complete && circles.gathered.insert(seed.clone()) {
             circles.fresh.of(seed, false).line = true;
         }
@@ -900,6 +969,9 @@ mod tests {
     fn calls_are_listed_in_space_order() {
         let room = |name: &str, voice| CircleRoom { live: true, voice, mentions: 1, people: vec![name.into(), "common".into()] };
         let it = circle_activity(vec![room("first", true), room("chat", false), room("last", true)]);
+        assert_eq!(circle_unread(vec![3, 3, 3]), 9);
+        assert_eq!(circle_unread(vec![1, 3, 0]), 4);
+        assert_eq!(circle_unread(Vec::new()), 0);
         assert_eq!(it.mentions, 3);
         assert_eq!(it.live, vec![0, 2]);
         assert_eq!(it.voices, ["first", "common", "last"]);
@@ -932,6 +1004,67 @@ mod tests {
         assert_eq!(roll.names["a"].last().unwrap().name, "one");
         roll.remove("1");
         assert!(roll.writers.is_empty() && roll.names.is_empty());
+    }
+
+    #[test]
+    fn second_pass_blends_namesakes_keep_first_appearance_order() {
+        let mut m = Record::blank("", "Example", "blue");
+        let mut space = Space::new("room", "Talk", SpaceKind::Text, 0);
+        space.rest.set("bl", super::super::blend::Host::new(&[1; 32]).write());
+        m.spaces.push(space);
+        let c = Circle { seed: "seed".into(), record: m, owner: String::new(), mine: false };
+        let circles = Circles::default();
+        let mut pages = Pages::default();
+        let (_, room) = pages.rooms.entry("room".into()).or_default();
+        for (i, id) in ["v", "t", "z", "y", "x", "z"].iter().enumerate() {
+            room.insert(
+                i.to_string(),
+                Writer {
+                    from: (*id).into(),
+                    name: if *id == "x" { "ANA".into() } else { "Ana".into() },
+                    tag: (i < 2).then(|| "guest".into()),
+                    at: i as i64,
+                    own: true,
+                },
+            );
+        }
+        let mut cases = vec![gather(&circles, &pages, &c).rows.order];
+        for line in ["3", "2"] {
+            pages.rooms.get_mut("room").unwrap().1.remove(line);
+            cases.push(gather(&circles, &pages, &c).rows.order);
+        }
+        let old = Json::read(include_str!("../../vectors/circle_namesakes_old_dart.json")).unwrap();
+        assert_eq!(Json::from(cases), old);
+    }
+
+    #[test]
+    fn second_pass_blends_files_can_be_seen_before_chat_opens() {
+        let mut core = Core::default();
+        let mut m = Record::blank("", "Example", "blue");
+        m.owner_id = "owner".into();
+        let space = "be".repeat(32);
+        let seed = "ab".repeat(32);
+        m.spaces.push(Space::new(&space, "Drop", SpaceKind::Files, 0));
+        core.circles.all.push(Circle { seed: seed.clone(), record: m, owner: String::new(), mine: false });
+        circle_pages_begin(&mut core);
+        core.circle_pages.dirty = true;
+        follow(&mut core);
+        assert!(core.circles.people.get(&seed).is_none_or(|p| p.seen.is_empty()));
+        assert!(core.circle_pages.shown[&seed].members.contains_key("owner"));
+        core.circles.settle();
+        core.circle_pages.settle();
+        core.circle_pages.rooms.get_mut(&space).unwrap().1.files = Some(BTreeMap::from([("kevin".into(), "Kevin".into())]));
+        core.circle_pages.dirty = true;
+        follow(&mut core);
+        assert_eq!(core.circles.people[&seed].seen["kevin"], "Kevin");
+        assert!(core.circles.fresh.now[&seed].people.contains("kevin"));
+        assert!(!core.circles.gathered.contains(&seed));
+        core.circles.settle();
+        core.circle_pages.settle();
+        core.circle_pages.rooms.get_mut(&space).unwrap().1.files = None;
+        core.circle_pages.dirty = true;
+        follow(&mut core);
+        assert_eq!(core.circle_pages.shown[&seed].members["kevin"].name, "Kevin");
     }
 
     #[test]

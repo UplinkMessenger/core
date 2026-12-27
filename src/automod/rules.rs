@@ -10,8 +10,8 @@ use crate::text::is_gap;
 use std::collections::BTreeSet;
 
 /// How many words of its own a list may have, and how long one may be, in letters.
-const WORDS: usize = 200;
-const LETTERS: usize = 64;
+pub(crate) const WORDS: usize = 200;
+pub(crate) const LETTERS: usize = 64;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Rules {

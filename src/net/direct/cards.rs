@@ -5,22 +5,15 @@ use crate::text::base64;
 use std::net::{IpAddr, SocketAddr};
 use zeroize::Zeroizing;
 
-const VALID: i64 = 30 * DAY;
-const RENEW: i64 = 7 * DAY;
+pub(super) const FIELDS: usize = 16;
+pub(super) const VALID: i64 = 30 * DAY;
+pub(super) const RENEW: i64 = 7 * DAY;
 const DEVICES: usize = 8;
 const DUE: &str = "direct: renew";
 
 pub const KEPT: [&str; 6] = ["p2p_id", "p2p_card", "p2p_cards", "p2p_checked", "p2p_told", "p2p_helpers"];
 
-struct Card {
-    account: String,
-    key: Vec<u8>,
-    device: String,
-    node: String,
-    made: i64,
-    until: i64,
-    signature: Vec<u8>,
-}
+type Card = DirectCard;
 
 pub(super) fn words(account: &str, device: &str, node: &str, made: i64, until: i64) -> Option<Vec<u8>> {
     Some(
@@ -40,8 +33,8 @@ pub(super) fn validated(raw: &str, now: i64, known: bool) -> Option<String> {
     Some(Card::read(&Json::read(raw)?, now, known)?.write().to_string())
 }
 impl Card {
-    fn read(j: &Json, now: i64, known: bool) -> Option<Self> {
-        if j.map()?.0.len() > 16 || j.get("v")?.int()? != 1 {
+    pub(super) fn read(j: &Json, now: i64, known: bool) -> Option<Self> {
+        if j.map()?.0.len() > FIELDS || j.get("v")?.int()? != 1 {
             return None;
         }
         let account = j.get_str("a")?;
@@ -68,11 +61,11 @@ impl Card {
         }
         Some(Self { account: account.into(), key, device: device.into(), node: node.into(), made, until, signature })
     }
-    fn write(&self) -> Json {
+    pub(super) fn write(&self) -> Json {
         json!({"v":1,"a":self.account.as_str(),"k":base64::encode(&self.key),"d":self.device.as_str(),"n":self.node.as_str(),"t":self.made,"x":self.until,"s":base64::encode(&self.signature)})
     }
     fn tag(&self) -> String {
-        hex(&sha256(&self.signature)[..8])
+        direct_card_tag(&self.signature)
     }
 }
 

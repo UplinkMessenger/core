@@ -25,6 +25,12 @@ wire! {
         pub issues:String,
     }
 
+    pub struct MarketResponse {
+        pub said: Option<String>,
+        pub same: bool,
+        pub failure: Option<MarketFailure>,
+    }
+
     pub struct MarketPlan {
         pub hashes: Vec<String>,
         pub omitted: Vec<MarketOmitted>,
@@ -133,10 +139,16 @@ calls! {
                 wait: got.wait,
             })
         }
-        /// A successful reply may be drawn directly from the bytes. Keep the relay's reasons for a refusal.
-        pub fn market_answer(op: MarketOp, status: u32, body: Vec<u8>, review: bool) -> Option<MarketFailure> {
-            let no = op.read(status.try_into().unwrap_or_default(), body, review).err()?;
-            Some(MarketFailure { code: no.code, words: no.words, issues: Json::List(no.issues).to_string() })
+        /// A file stays on the host. JSON answers cross once, after applying the operation's limits.
+        pub fn market_response(op: MarketOp, status: u32, body: Vec<u8>, review: bool) -> MarketResponse {
+            let mut response = MarketResponse { said: None, same: false, failure: None };
+            match op.read(status.try_into().unwrap_or_default(), body, review) {
+                Ok(asks::Answer::Same) => response.same = true,
+                Ok(asks::Answer::File(_)) => (),
+                Ok(asks::Answer::Said(data)) => response.said = Some(super::models::response(op,data).to_string()),
+                Err(no) => response.failure = Some(MarketFailure { code: no.code, words: no.words, issues: Json::List(no.issues).to_string() }),
+            }
+            response
         }
     }
     turn {
@@ -177,6 +189,8 @@ calls! {
                 |entry, code| omitted.push(MarketOmitted { id: entry.id.clone(), reason: code.into() }),
             );
             let problem = market.problem.map(Into::into);
+            packs.store.pending = hashes.len() as u32;
+            packs.store.fetching = hashes.iter().cloned().collect();
             packs.market = market;
             MarketPlan { hashes, omitted, verified, checked, problem }
         }

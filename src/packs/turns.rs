@@ -10,6 +10,7 @@ use crate::{calls, wire};
 pub struct Packs {
     pub installed: Installed,
     pub(super) market: super::market::Market,
+    pub(super) store: super::market_device::Store,
     ready: Option<Ready>,
     started: bool,
     pub(super) changed: bool,

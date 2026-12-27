@@ -158,11 +158,20 @@ pub(super) fn make(core: &mut Core, work: u32, seed: String, blank: Record) {
 pub(super) fn open_to_web(core: &mut Core, work: u32, seed: &str, space: &str) {
     let (of, space, fresh) = (seed.to_owned(), space.to_owned(), hex(&random::<32>()));
     let open = move |core: &mut Core, ready: bool| {
-        let change_to = Change::OpenToWeb { space, fresh: fresh.clone(), at: core.now };
+        let change_to = Change::OpenToWeb { space: space.clone(), fresh: fresh.clone(), at: core.now };
         if !ready {
             return circle_done(core, work, CircleDid::Refused, "");
         }
-        change(core, &of, change_to, move |core, did| circle_done(core, work, did, &fresh));
+        change(core, &of, change_to, move |core, did| {
+            if did == CircleDid::Done {
+                let aliases = &mut core.circles.reseeded;
+                for destination in aliases.values_mut().filter(|s| **s == space) {
+                    destination.clone_from(&fresh);
+                }
+                aliases.insert(space, fresh.clone());
+            }
+            circle_done(core, work, did, &fresh);
+        });
     };
     match &core.circles.keys {
         Some(keys) if keys.known(seed) == 0 && core.circles.i_sign(seed) => new_key(core, seed, Box::new(open)),
@@ -368,14 +377,29 @@ pub(super) fn answer_relay(core: &mut Core, work: u32, seed: &str, relay: &str, 
 pub(super) fn keeper_card(core: &mut Core, work: u32, relay: &str, had: Option<&Json>) {
     let now = core.now;
     let Some(me) = core.circles.me.clone() else { return circle_done(core, work, CircleDid::Refused, "") };
-    let Some(card) = relays::keeper_card(relay, had, &me.key, now) else { return circle_done(core, work, CircleDid::Same, "") };
+    let previous = had.or_else(|| core.circles.keeper_cards.get(relay));
+    let Some(card) = relays::keeper_card(relay, previous, &me.key, now) else {
+        // A caller that supplied the old card already has it. The host adapter now asks without one.
+        if had.is_none() && let Some(saved) = previous {
+            let saved = saved.to_string();
+            return circle_done(core, work, CircleDid::Done, &saved);
+        }
+        return circle_done(core, work, CircleDid::Same, "");
+    };
+    let relay = relay.to_owned();
+    let owner = me.id.clone();
     signed(
         core,
         &me.id,
         card.words().as_bytes(),
         Box::new(move |core, signature| match signature {
-            Some(signature) => circle_done(core, work, CircleDid::Done, &card.signed(&signature).to_string()),
-            None => circle_done(core, work, CircleDid::Refused, ""),
+            Some(signature) if core.circles.my_id() == owner => {
+                let signed = card.signed(&signature);
+                let text = signed.to_string();
+                core.circles.keeper_cards.insert(relay, signed);
+                circle_done(core, work, CircleDid::Done, &text);
+            }
+            _ => circle_done(core, work, CircleDid::Refused, ""),
         }),
     );
 }

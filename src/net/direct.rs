@@ -14,13 +14,15 @@ use crate::packets::{
 use crate::relays::link::{Link, LinkPhase};
 use crate::running::{self, Core};
 use crate::time::{DAY, HOUR, MINUTE, SECOND};
-use crate::{calls, json, wire};
+use crate::{calls, json, names, wire};
 use cards::{Cards, Hint, device, devices};
 use std::collections::{BTreeMap, BTreeSet};
 use zeroize::Zeroizing;
 
 pub const ID: &str = "p2p";
 pub const KEPT: [&str; 6] = cards::KEPT;
+const ACK: i64 = 4 * SECOND;
+const SECRETS: [&str; 2] = ["p2p_node", "p2p_where"];
 const DIAL: i64 = 5 * SECOND;
 const QUIET: i64 = 90 * SECOND;
 const WAKE: &str = "direct: wake";
@@ -28,7 +30,19 @@ const IDLE: &str = "direct: idle";
 const RELAY_GONE: &str = "direct: relay";
 const RETRY: &str = "direct: retry";
 
+names! {
+    pub enum DirectStatus { Off, Connecting, Down, Up }
+}
 wire! {
+    pub struct DirectRules {
+        pub card_ms: i64, pub renew_ms: i64, pub ahead_ms: i64, pub fields: u32,
+        pub wait_ms: i64, pub ack_ms: i64, pub kept: Vec<String>, pub secret: Vec<String>,
+    }
+    pub struct DirectCard {
+        pub account: String, pub key: Vec<u8>, pub device: String, pub node: String,
+        pub made: i64, pub until: i64, pub signature: Vec<u8>,
+    }
+
     /// The account's own device and the system's answers about what it kept. None where the key store could not be read.
     pub struct DirectStart<'a> {
         pub device: &'a str,
@@ -63,6 +77,39 @@ wire! {
 }
 calls! {
     now {
+        pub fn direct_rules() -> DirectRules {
+            DirectRules {
+                card_ms: cards::VALID, renew_ms: cards::RENEW, ahead_ms: DAY, fields: cards::FIELDS as u32,
+                wait_ms: DIAL, ack_ms: ACK, kept: KEPT.map(String::from).into(), secret: SECRETS.map(String::from).into(),
+            }
+        }
+        pub fn direct_status(wanted: bool, loaded: bool, failed: bool) -> DirectStatus {
+            if !wanted { DirectStatus::Off } else if !loaded { DirectStatus::Connecting }
+            else if failed { DirectStatus::Down } else { DirectStatus::Up }
+        }
+        pub fn direct_settled(up: bool, failed: bool, on: bool) -> bool {
+            up || failed || !on
+        }
+        pub fn direct_device(id: &str) -> bool {
+            is_hex(id, 32)
+        }
+        pub fn direct_card_text(card: DirectCard) -> String {
+            card.write().to_string()
+        }
+        pub fn direct_card(raw: &str, now: i64, known: bool) -> Option<DirectCard> {
+            DirectCard::read(&Json::read(raw)?, now, known)
+        }
+        pub fn direct_card_due(card: DirectCard, now: i64, node: &str, device: Option<&str>, account: Option<&str>) -> bool {
+            card.node != node || device.is_some_and(|id| id != card.device) || account.is_some_and(|id| id != card.account)
+                || card.until.saturating_sub(now) <= cards::RENEW
+        }
+        pub fn direct_card_expired(until: i64, now: i64) -> bool {
+            until <= now
+        }
+        pub fn direct_card_tag(signature: &[u8]) -> String {
+            hex(&crypto::sha256(signature)[..8])
+        }
+
         /// Node identity used by each transport, including an in-memory one.
         pub fn direct_node_id(secret: &[u8]) -> Option<String> {
             Some(hex(&crypto::curve25519::signer_public(secret.try_into().ok()?)))
@@ -408,7 +455,7 @@ pub fn forget(core: &mut Core) {
     for name in KEPT {
         core.keep(name, String::new());
     }
-    for name in ["p2p_node", "p2p_where"] {
+    for name in SECRETS {
         running::keep_secret(core, name, "", |_, _| {});
     }
 }
@@ -437,7 +484,7 @@ fn update(core: &mut Core) {
         max_parts: 1,
         metered: false,
         live: true,
-        answer_within: 4 * SECOND,
+        answer_within: ACK,
         links: true,
         wakes: false,
         named: false,

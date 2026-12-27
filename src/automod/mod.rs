@@ -17,6 +17,7 @@ use crate::{names, wire};
 use lexicon::LEXICON;
 use reading::{RIGHT_TO_LEFT, Reading, spelled};
 pub use rules::Rules;
+pub(crate) use rules::{LETTERS, WORDS};
 pub use second_look::{Opinion, QUESTION, Review, prompt, review};
 pub use signed::{Approval, Epoch, SignedRules, epoch_words, next_epoch};
 use std::collections::HashMap;

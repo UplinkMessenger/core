@@ -20,6 +20,7 @@ use std::collections::BTreeMap;
 
 /// The most circles in one blend, the host with them.
 pub const MOST_CIRCLES: usize = 8;
+pub(crate) mod display;
 /// What the host is called in a blend, where a guest has an id.
 pub const HOST: &str = "h";
 const MOST_MODERATORS: usize = 40;
@@ -345,6 +346,13 @@ pub struct Roster {
     signature: Option<String>,
 }
 
+fn roster_envelope(raw: &str, by: Option<&str>, key: Option<&str>, grant: Option<&str>, sig: Option<&str>) -> Json {
+    let mut all = vec![("b".into(), raw.into()), ("by".into(), by.into()), ("k".into(), key.into())];
+    all.extend(grant.map(|grant| ("g".into(), grant.into())));
+    all.push(("s".into(), sig.into()));
+    Json::Map(Map(all))
+}
+
 impl Roster {
     /// The list for a space `record` hosts a blend in, to be signed with the private one of `key`. `nonce`: 12 fresh random
     /// bytes for each box.
@@ -402,11 +410,7 @@ impl Roster {
         })
     }
     pub fn write(&self) -> Json {
-        let mut all =
-            vec![("b".into(), self.text.as_str().into()), ("by".into(), self.by.as_deref().into()), ("k".into(), self.key.as_deref().into())];
-        all.extend(self.grant.as_deref().map(|grant| ("g".into(), grant.into())));
-        all.push(("s".into(), self.signature.as_deref().into()));
-        Json::Map(Map(all))
+        roster_envelope(&self.text, self.by.as_deref(), self.key.as_deref(), self.grant.as_deref(), self.signature.as_deref())
     }
 
     /// Whether it is the word of the host whose owner has this key.

@@ -1,5 +1,7 @@
 //! What an assistant hears in a circle and what a named computer may answer.
+pub mod answering;
 pub mod driver;
+pub mod fixes;
 pub mod notion;
 pub mod tools;
 use super::{Assistant, jobs};
@@ -8,6 +10,10 @@ use crate::text::units;
 use crate::time::{HOUR, MINUTE};
 use crate::{calls, json, patterns, wire};
 use std::collections::HashSet;
+
+const FRESH:i64=5*MINUTE;
+const PER_HOUR:usize=15;
+const HISTORY:usize=60000;
 
 patterns! {
     CLAUDE=r"(?i)(^|[^\w@.])@claude\b";
@@ -164,14 +170,14 @@ calls! {
         /// The first sighting counts even if it is not a circle member's message.
         pub fn circle_candidates(now:i64,host:bool,agents:bool,store:bool,items:Vec<CircleCandidate>)->Vec<CircleAdmission>{
             items.into_iter().map(|it|{
-                let mark=host && agents && !store && it.asks && !it.answered && !it.replied && now.saturating_sub(it.at)<=5*MINUTE;
+                let mark=host && agents && !store && it.asks && !it.answered && !it.replied && now.saturating_sub(it.at)<=FRESH;
                 CircleAdmission{mark,answer:mark && it.from_circle}
             }).collect()
         }
         /// A person's rolling hour. A refused question uses none of it.
         pub fn circle_quota(times:Vec<i64>,now:i64,permitted:bool)->CircleQuota {
-            let mut times:Vec<_>=times.into_iter().filter(|t|now.saturating_sub(*t)<=HOUR).take(15).collect();
-            let allowed=permitted && times.len()<15;
+            let mut times:Vec<_>=times.into_iter().filter(|t|now.saturating_sub(*t)<=HOUR).take(PER_HOUR).collect();
+            let allowed=permitted && times.len()<PER_HOUR;
             if allowed {times.push(now);}
             CircleQuota{allowed,times}
         }
@@ -187,7 +193,7 @@ calls! {
                 let suffix=if it.thread.is_some() {" (in the thread)"} else {""};
                 let line=format!("[{}] {name}{suffix}: {}",it.date,cut(&it.text,1500));
                 size+=units::length(&line);
-                if size>60_000 {break;}
+                if size>HISTORY {break;}
                 size+=1;
                 out.push(line);
             }

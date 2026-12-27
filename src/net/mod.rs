@@ -13,6 +13,7 @@ pub mod ledger;
 pub mod links;
 pub mod lora;
 pub mod moves;
+pub mod node;
 pub mod outside;
 pub mod own;
 pub mod start;

@@ -13,6 +13,7 @@ pub mod holders;
 pub mod names;
 pub mod outside;
 pub mod pages;
+pub mod pass_page;
 pub mod passes;
 pub mod payments;
 pub mod shop;

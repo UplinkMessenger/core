@@ -376,7 +376,10 @@ wire! {
         pub here: Vec<String>,
         pub blended: bool,
         pub newest_at: i64,
-        pub members: String,
+        pub members: Vec<super::blend::display::BlendPlace>,
+        pub host: Option<String>,
+        pub owner: String,
+        pub guests: Vec<String>,
     }
     pub struct BlendLink {
         pub seed: String,
@@ -433,7 +436,10 @@ fn view(core: &Core, first: bool) -> BlendView {
                 circle: chosen.or(host).unwrap_or(c).seed.clone(),
                 here,
                 blended,
-                members: Json::List(members.iter().map(Place::write).collect()).to_string(),
+                members: members.into_iter().map(Into::into).collect(),
+                host: host.map(|h| h.seed.clone()),
+                owner: host.map(|h| h.record.owner.clone()).or_else(|| space.guest().map(|g| g.owner)).unwrap_or_default(),
+                guests: core.circles.all.iter().filter(|c| c.record.space(seed).and_then(|s| s.guest()).is_some()).map(|c| c.seed.clone()).collect(),
             });
             if host.is_none()
                 && let Some(list) = s.rosters.get(seed)
@@ -546,6 +552,20 @@ calls! {
         }
     }
     turn {
+        /// A room owned by a different running core reports its packet here.
+        pub fn blend_packet(core: &mut Core, seed: &str, packet: &str) {
+            let Some(body) = Json::read(packet) else {return};
+            match body.get_str("t") {
+                Some("blend") => if let Some(list) = body.get("r") {read_list(core, seed, list);},
+                Some(kind @ ("blend-hi" | "blend-bye")) => {
+                    if let (Some(id), Some(sealed)) = (body.get_str("i"), body.get_str("b")) {
+                        blends::heard(core, seed, id, &kind[6..], sealed);
+                        finish(core);
+                    }
+                }
+                _ => {}
+            }
+        }
         /// A list handed over by a room running on a separate core.
         pub fn blend_list(core: &mut Core, seed: &str, list: &str) {
             if let Some(value) = Json::read(list) {
