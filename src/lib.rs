@@ -12,24 +12,29 @@ pub mod wire;
 
 mod account;
 mod agents;
+mod analytics;
 mod api;
 mod assistant;
 mod automod;
 mod blocks;
 mod chats;
 mod circles;
+mod clone;
 mod crypto;
 #[cfg(not(target_family = "wasm"))]
 mod database;
 mod files;
 mod friends;
+mod games;
 mod helpers;
+mod hosting;
 mod json;
 mod linked;
 mod list;
 mod locks;
 mod money;
 mod net;
+mod notes;
 mod open_chat;
 mod packets;
 mod packs;
@@ -48,11 +53,19 @@ mod spaces;
 mod strangers;
 mod talk;
 mod text;
+mod themes;
 mod time;
 pub mod update;
+mod work;
 
 /// Every part's calls. A new part is added here, and nowhere else.
 static PARTS: &[&[&[calls::Call]]] = &[
+    work::CALLS,
+    work::accounts::CALLS,
+    work::github::CALLS,
+    work::notion::CALLS,
+    work::notion::personal::CALLS,
+    work::services::CALLS,
     search::ROWS,
     search::PEOPLE,
     search::SETTINGS,
@@ -78,6 +91,13 @@ static PARTS: &[&[&[calls::Call]]] = &[
     crypto::BOXES,
     crypto::TUNNEL,
     update::CALLS,
+    update::plan::CALLS,
+    hosting::CALLS,
+    hosting::manage::CALLS,
+    hosting::device::CALLS,
+    hosting::kept::CALLS,
+    hosting::runtime::CALLS,
+    hosting::screen::CALLS,
     running::CALLS,
     rail::CALLS,
     api::CALLS,
@@ -101,6 +121,13 @@ static PARTS: &[&[&[calls::Call]]] = &[
     talk::devices::CALLS,
     talk::phones::CALLS,
     talk::songs::CALLS,
+    talk::captions::CALLS,
+    talk::mix::CALLS,
+    talk::media::CALLS,
+    talk::lossless::CALLS,
+    talk::screen::CALLS,
+    talk::floor::CALLS,
+    talk::studio::CALLS,
     talk::sound::CALLS,
     friends::CALLS,
     helpers::CALLS,
@@ -169,4 +196,15 @@ static PARTS: &[&[&[calls::Call]]] = &[
     recaps::pages::CALLS,
     recaps::launcher::CALLS,
     recaps::day::CALLS,
+    clone::CALLS,
+    analytics::CALLS,
+    games::CALLS,
+    notes::CALLS,
+    themes::CALLS,
+    sign_ins::help::CALLS,
+    sign_ins::screens::CALLS,
+    sign_ins::connections::CALLS,
+    sign_ins::page::CALLS,
+    sign_ins::discord::CALLS,
+    shared_files::stream::CALLS,
 ];

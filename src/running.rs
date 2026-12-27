@@ -206,6 +206,8 @@ questions! {
     pub fn agent_forget(agent: &str);
     pub fn agent_tell(notice: &str);
 
+    /// A Discord helper or file operation. Its number comes back in clone_result.
+    pub fn clone_job(run: u32, task: crate::clone::CloneTask);
     /// A task for a local model. None ends the pending request.
     pub fn assistant_local(number: u32, body: Option<&str>);
     /// Work for a task on this computer. A command's answer carries its number, even where it took minutes.
@@ -680,6 +682,7 @@ macro_rules! engines {
 }
 
 engines! {
+    clones: crate::clone::Copies,
     /// The chats with assistants and the tasks taken here.
     assistants: Assistants,
     /// The files of spaces, and what nearby devices exchange.
@@ -693,6 +696,8 @@ engines! {
     agents: Agents,
     /// The lists of chats that are being looked at.
     lists: crate::list::Lists,
+    /// The connected work accounts and card refreshes on this device.
+    work: crate::work::accounts::WorkSeats,
     /// The order of the rail.
     rail: rail::Order,
     /// Conversations with friends.

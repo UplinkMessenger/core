@@ -12,6 +12,11 @@
 pub mod checks;
 #[allow(dead_code)] // until the app asks it
 pub mod exchanges;
+pub mod help;
+pub mod screens;
+pub mod connections;
+pub mod discord;
+pub mod page;
 pub mod kept;
 pub mod rules;
 pub mod switches;

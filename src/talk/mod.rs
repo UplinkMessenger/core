@@ -4,6 +4,13 @@
 //! [`names`] is what a call's rooms, keys and links are. [`session`] is the call this device is in, with its [`whispers`],
 //! how it asks for [`sound`] and the [`music`] played to it; [`ringing`] what there is to answer; and [`elsewhere`] a call
 //! on another of the account's devices.
+pub mod captions;
+pub mod media;
+pub mod lossless;
+pub mod screen;
+pub mod floor;
+pub mod studio;
+pub mod mix;
 pub mod devices;
 mod elsewhere;
 #[cfg(test)]

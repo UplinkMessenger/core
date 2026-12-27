@@ -1,5 +1,7 @@
 //! An update put together from the package already here, of which only the changed pieces are fetched. A map (UCMAP01)
-//! says what pieces a package has. The face reads the feed, fetches, and checks the whole package before it is used.
+//! says what pieces a package has. The core checks the feed and plans the transfer. The host fetches the bytes and
+//! performs platform verification on the assembled package before installing it.
+pub(crate) mod plan;
 use crate::calls;
 use crate::calls::Refusal;
 use sha2::{Digest, Sha256};

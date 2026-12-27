@@ -7,6 +7,7 @@ use super::{MINUTE, SECOND, whole};
 use crate::json::Json;
 use crate::text::units;
 use std::mem::take;
+use serde::{Deserialize, Serialize};
 
 /// How often a network is asked while the app can be seen, and while it can't. One that is down is asked at every look.
 const EVERY: [i64; 2] = [5 * MINUTE, 15 * MINUTE];
@@ -23,11 +24,23 @@ const LONGER: i64 = 3 * MINUTE;
 
 /// How long a connection is down before it is begun afresh, once its own tries have had their time. Services mind an app
 /// that keeps knocking.
-fn begin_after(begins: u32) -> i64 {
+pub(super) fn begin_after(begins: u32) -> i64 {
     match begins {
         0 => 10 * MINUTE,
         1 => 30 * MINUTE,
         _ => 60 * MINUTE,
+    }
+}
+
+#[test]
+fn check_deadlines() {
+    let times = Json::read(include_str!("../../vectors/signin_timing_v1.json")).unwrap();
+    assert_eq!(times.get("slow").and_then(Json::int), Some(LONGER));
+    assert_eq!(times.get("visible").and_then(Json::int), Some(EVERY[0]));
+    assert_eq!(times.get("away").and_then(Json::int), Some(EVERY[1]));
+    for case in times.get("again").unwrap().list().unwrap() {
+        let row = case.list().unwrap();
+        assert_eq!(begin_after(row[0].int().unwrap() as u32), row[1].int().unwrap());
     }
 }
 
@@ -51,7 +64,7 @@ pub enum Stands {
 }
 
 /// What a network said of its connection.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Answer {
     pub connected: bool,
     /// The service answered lately, by any road, and when, and how long it took.
@@ -103,7 +116,7 @@ pub enum Do {
 }
 
 /// What is known of one network's connection.
-#[derive(Default)]
+#[derive(Default, Serialize, Deserialize)]
 struct Link {
     id: String,
     up: Option<bool>,
@@ -130,7 +143,7 @@ impl Link {
 }
 
 /// The networks signed in to on this device that can say how they are.
-#[derive(Default)]
+#[derive(Default, Serialize, Deserialize)]
 pub struct Checks {
     links: Vec<Link>,
     /// This device has a network of its own ([`is_network`]). It is to be right whenever an answer is told.
@@ -142,6 +155,7 @@ pub struct Checks {
     was_away: bool,
     looked: Option<i64>,
     number: u32,
+    #[serde(skip)]
     out: Vec<Do>,
 }
 
@@ -175,19 +189,43 @@ impl Checks {
     /// Which networks are signed in to. A new one is asked at once, and what was known of one that is gone was that
     /// account's.
     pub fn signed_in(&mut self, ids: &[String], now: i64) {
+        self.follow(ids, now, true);
+    }
+    pub(super) fn follow(&mut self, ids: &[String], now: i64, newly_signed_in: bool) {
+        let before = self.links.len();
         self.links.retain(|it| ids.contains(&it.id));
+        let mut changed = before != self.links.len();
         for id in ids {
             if self.link(id).is_none() {
                 self.links.push(Link { id: id.clone(), ..Link::default() });
+                changed = true;
+            }
+            if newly_signed_in && self.link(id).is_some_and(|l| l.checked.is_none()) {
                 self.check(id, false, now);
             }
         }
         self.looked = if ids.is_empty() { None } else { self.looked.or(Some(now)) };
-        self.out.push(Do::Changed);
+        if changed { self.out.push(Do::Changed); }
+    }
+    pub(super) fn ids(&self) -> impl Iterator<Item = &str> {
+        self.links.iter().map(|link| link.id.as_str())
+    }
+    // A network can report a connection before the app begins following the full list.
+    pub(super) fn ensure(&mut self, id: &str) {
+        if self.link(id).is_none() {
+            self.links.push(Link { id: id.into(), ..Link::default() });
+        }
+    }
+    pub(super) fn forget(&mut self, id: &str) {
+        let had = self.links.len();
+        self.links.retain(|l| l.id != id);
+        if self.links.is_empty() { self.looked = None; }
+        if had != self.links.len() { self.out.push(Do::Changed); }
     }
 
     /// Looks at every network, asks those that are due and begins afresh those that have been down too long.
     pub fn look(&mut self, now: i64) {
+        if self.links.is_empty() { self.looked = None; return; }
         let gap = now - self.looked.replace(now).unwrap_or(now);
         let slept = gap > LOOK[usize::from(self.away || self.was_away)] + SLEPT;
         self.was_away = self.away;
@@ -272,7 +310,7 @@ impl Checks {
         let link = &self.links[i];
         let held = link.answer.as_ref().is_some_and(|it| it.held.is_some());
         let since = link.begun.or(link.lost).filter(|_| link.up == Some(false) && !held);
-        if since.is_some_and(|since| now - since >= begin_after(link.begins)) {
+        if !self.offline && since.is_some_and(|since| now - since >= begin_after(link.begins)) {
             self.out.push(Do::Begin(link.id.clone()));
         }
     }

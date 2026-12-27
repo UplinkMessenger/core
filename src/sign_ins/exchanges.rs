@@ -12,6 +12,7 @@ use crate::json;
 use crate::json::Json;
 use crate::text::units;
 use std::mem::take;
+use serde::{Deserialize, Serialize};
 
 /// A name for this run of the app, or for one linking, that nobody else has.
 fn new_name() -> String {
@@ -67,7 +68,7 @@ pub enum LetIn {
     Keep(&'static str, String),
 }
 
-#[derive(Default, PartialEq)]
+#[derive(Default, PartialEq, Serialize, Deserialize)]
 enum Stage {
     #[default]
     Idle,
@@ -83,8 +84,10 @@ enum Stage {
 ///
 /// A phone does so by itself where the last the person did with Telegram's switch was to turn it on, and until it was
 /// signed in once. Signed out of after that, it stays so until they sign in to Telegram somewhere again.
+#[derive(Serialize, Deserialize)]
 pub struct Approval {
     /// How Telegram is here. It is to be right whenever something is told.
+    #[serde(skip)]
     pub telegram: Telegram,
     me: String,
     was_in: bool,
@@ -97,6 +100,7 @@ pub struct Approval {
     /// The device that is to let this one in, and how far that is.
     by: String,
     stage: Stage,
+    #[serde(skip)]
     out: Vec<LetIn>,
 }
 
@@ -126,6 +130,16 @@ impl Approval {
             stage: Stage::Idle,
             out: vec![],
         }
+    }
+    /// The app may see a newer switch record while the person is signing in.
+    pub(super) fn context(&mut self, me: Option<&str>, telegram: Telegram, was_in: bool) {
+        if let Some(name) = me { self.me = name.into(); }
+        self.telegram = telegram;
+        self.was_in = was_in;
+        self.in_on = if was_in { telegram.on } else { None };
+    }
+    pub(super) fn interrupted(&mut self) {
+        self.stage = Stage::Idle;
     }
     pub fn todo(&mut self) -> Vec<LetIn> {
         take(&mut self.out)
@@ -268,8 +282,19 @@ const PATIENCE: i64 = 6 * SECOND;
 /// How many linkings whose code was closed are remembered.
 const CLOSED: usize = 32;
 
+#[test]
+fn sign_in_deadlines() {
+    let times = Json::read(include_str!("../../vectors/signin_timing_v1.json")).unwrap();
+    let ms = |key| times.get(key).unwrap().int().unwrap();
+    assert_eq!(PATIENCE, ms("codeWait"));
+    assert_eq!(FORGOTTEN, ms("codeForget"));
+    assert_eq!(Approval::AGAIN, ms("approvalRetry"));
+    assert_eq!(i64::from(Approval::TRIES), ms("approvalTries"));
+    assert_eq!(Approval::PATIENCE, ms("approvalWait"));
+}
+
 /// A phone's code, for this computer to draw.
-#[derive(Clone, PartialEq)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct Code {
     /// The linking it is of. The service renews the code meanwhile.
     pub id: String,
@@ -280,6 +305,7 @@ pub struct Code {
 }
 
 /// The linking under way on this phone.
+#[derive(Serialize, Deserialize)]
 struct Mine {
     id: String,
     service: String,
@@ -302,13 +328,14 @@ pub enum Show {
 /// The person presses for the code on the phone, and it is on their computer. The phone shows it and again each time it is
 /// renewed (`show`), a computer says that it has it (`shown`) or that the person closed it there (`closed`), and the phone
 /// takes it off (`end`).
-#[derive(Default)]
+#[derive(Default, Serialize, Deserialize)]
 pub struct Codes {
     draws: bool,
     name: String,
     shown: Option<(Code, i64)>,
     closed: Vec<String>,
     mine: Option<Mine>,
+    #[serde(skip)]
     out: Vec<Show>,
 }
 
@@ -319,6 +346,15 @@ impl Codes {
     /// `draws` is whether this device draws the codes of the account's phones, as a computer does. `name` is what it is called.
     pub fn new(draws: bool, name: &str) -> Self {
         Self { draws, name: name.into(), ..Self::default() }
+    }
+    pub(super) fn device(&mut self, draws: bool, name: &str) {
+        self.draws = draws;
+        self.name = name.into();
+    }
+    pub(super) fn confirmed(&mut self, id: &str, went: bool) {
+        if self.mine.as_ref().is_some_and(|request| request.id == id) {
+            self.sent(went);
+        }
     }
     pub fn todo(&mut self) -> Vec<Show> {
         take(&mut self.out)

@@ -54,12 +54,14 @@ The engines in a running core include: the order of the app's rail ([src/rail.rs
 | [src/signed](src/signed/) | What an account signs for others to believe: where it lives, that it moved, whom it vouches for |
 | [src/people](src/people/) | Friends by username: who asked whom, what they say of themselves, who is vouched for and introduced, and whether each username still leads to them |
 | [src/chats](src/chats/) | Conversations with friends |
+| [src/clone](src/clone/) | Copying a Discord server, from the channel picker and first circle page through message pages, attachments, progress, cancellation and reading the v1 archive |
 | [src/friends](src/friends/) | Who is a friend, what goes to them and to groups of them until they have it, and how the account's devices come to hold the same |
 | [src/open_chat](src/open_chat/) | One chat as it is read and written in, of any kind: the rows its messages make, where a message goes and what a failure does, and what waits for later |
 | [src/spaces](src/spaces/) | What is said in a space and who may say it, what a device keeps of it, and in `room` all that happens in its chat |
 | [src/circles](src/circles/) | A circle's signed record, every change to it, and the keys its members share |
 | [src/linked](src/linked/) | The chats of accounts at other apps: what is held, shown and kept of them, and which of them deserve an alert |
 | [src/helpers](src/helpers/) | How the programs that talk to those apps are spoken with, one for each: their lines, signing in and out, what each says and is asked for, and which program is fetched |
+| [src/work](src/work/) | Links in a chat, the selection of work accounts, refreshes and retries, service actions, GitHub previews and Notion boards |
 | [src/assistant](src/assistant/) | The chats with Claude, Codex and a model on the computer: their messages and tasks, what is asked of a model's service, and how a computer works on a task |
 | [src/talk](src/talk/) | Calls: who is in one and connected to whom, what rings, whispers, and the music played to it |
 | [src/shared_files](src/shared_files/) | The running core keeps the lists for spaces and My files, orders uploads and downloads, plans each folder sync pass and runs Drop. The host carries out HTTP and disk requests and keeps the list, transfer queue and folder journal. |
@@ -71,7 +73,7 @@ The engines in a running core include: the order of the app's rail ([src/rail.rs
 | [src/search](src/search/) | What someone looks for: messages among all that a device holds, people, settings and emoji, what a search is narrowed to, and the searches they saved |
 | [src/list](src/list/) | The list of all of a person's chats, whatever they came by: its order, its tabs, what is counted, and which chats are one person's |
 | [src/automod](src/automod/) | What in a text or a name breaks the rules of the space it is said in, however it is hidden |
-| [src/sign_ins](src/sign_ins/) | What a person has signed in to and switched on, the same on each of their devices, and whether each network still answers |
+| [src/sign_ins](src/sign_ins/) | Sign-in methods and prompts, the pages to open, approval and pairing, which networks are switched on, and how their connections stand |
 | [src/crypto](src/crypto/) | Keys, signatures, hashes and seals, for all of these |
 | [src/database.rs](src/database.rs) | One file on a device, in which each of these has tables of its own. What a turn changes is kept together or not at all |
 
@@ -84,6 +86,17 @@ The engines in a running core include: the order of the app's rail ([src/rail.rs
 The files in [vectors](vectors/) are what other implementations made, for the core to be held to. A comment that names a file under `lib/` means the app's.
 
 [Recap requests](src/recaps/requests.rs) prepare the input and lookup name for a summary. Each batch of a long message gives its original length in UTF-16 units, so the app can show the source even where the prompt has shorter spaces.
+[Work addresses](vectors/work_v1.json) are hand-written examples for the Dart and Rust readers. Each row gives an address and its service, kind, identifier, account, part, uncertainty and lookup key, or null. Message rows give the text, limit and ordered keys.
+
+[Work accounts and replies](vectors/work_reads_v1.json) cover the vault's field order, HTTP status and retry counts, and how a GraphQL answer is read. These examples also await replay.
+
+[Work cards](vectors/work_cards_v1.json) pair a post from a helper with the item a chat can show before the service answers. A null result keeps the original card.
+The [usage recording](vectors/analytics_v1.json) covers queued events while the device is offline, the saved and sent forms, and the timing of each batch. Its [replay](src/analytics/tests.rs) uses a clock and replies from the recording.
+
+[Game names, music players, note paragraphs and look codes](vectors/small_v1.json) have hand-written cases shared with the app. Look codes are recorded as their prefix and decoded bytes.
+[Sign-in timing](vectors/signin_timing_v1.json) gives hand-written deadlines in milliseconds and the manual checks accepted at each time. The app and core use the same cases.
+The [stream examples](vectors/stream_v1.json) cover ranges, seeking and incomplete writes. Their held intervals are half open. The wire sends inclusive first and last byte positions. The device writes the bytes before the little-endian slot numbers and acknowledges both with `stream_stored`.
+The hand-written [call media examples](vectors/call_media_v1.json) cover the gains at each edit of a recording's mix and the frame chosen when two clocks drift.
 
 ## In a browser
 

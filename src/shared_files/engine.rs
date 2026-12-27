@@ -9,6 +9,7 @@ use std::collections::HashMap;
 
 #[derive(Default)]
 pub struct SharedFiles {
+    pub(super) streams: HashMap<u32, super::stream::Player>,
     pub(super) restoring: HashMap<u32, (String, Vec<super::list::Entry>)>,
     pub(super) books: HashMap<u32, super::book::Book>,
     pub(super) queues: HashMap<u32, super::send::Queue>,

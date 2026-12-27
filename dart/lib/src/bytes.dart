@@ -124,11 +124,17 @@ abstract class Out {
     _data.setUint32(from - 4, length - from, Endian.little);
   }
 
+  void i16s(List<int> v) => _numbers(v, (sample) {
+    final at = _next(2);
+    _data.setInt16(at, sample, Endian.little);
+  });
+
   void u32s(List<int> v) => _numbers(v, u32);
   void i64s(List<int> v) => _numbers(v, i64);
+  void f64s(List<double> v) => _numbers(v, f64);
 
   /// Many numbers begin on an eight-byte boundary.
-  void _numbers(List<int> v, void Function(int) put) {
+  void _numbers<T>(List<T> v, void Function(T) put) {
     u32(v.length);
     while (length % 8 != 0) {
       u8(0);
@@ -228,6 +234,7 @@ class In {
 
   bool _isMark(int at) => _bytes[at] == 0xef && _bytes[at + 1] == 0xbb && _bytes[at + 2] == 0xbf;
 
+  Int16List i16s() => Int16List.sublistView(_numbers(2));
   Uint32List u32s() => Uint32List.sublistView(_numbers(4));
   /// A browser has no list of these.
   List<int> i64s() {
