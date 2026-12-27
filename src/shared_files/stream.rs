@@ -644,10 +644,11 @@ calls! {
                 }
             } else {
                 // Straight-through playback already wrote the right order.
-                let file = File::options().write(true).open(path)?;
-                if file.metadata()?.len() < size as u64 { return Ok(Short) }
-                file.set_len(size as u64)?;
-                drop(file);
+                {
+                    let file = File::options().write(true).open(path)?;
+                    if file.metadata()?.len() < size as u64 { return Ok(Short) }
+                    file.set_len(size as u64)?;
+                }
                 fs::rename(path, destination)?;
             }
             if !sha.is_empty() && crate::files::checksum(destination, None, i64::MAX)?.sha.as_deref() != Some(sha) {

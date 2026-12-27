@@ -618,7 +618,10 @@ mod tests {
         let begin = |core: &mut Core| assistant_begin(core, CLAUDE, "one");
         it.turn(open);
         ROOM.set(Some(0));
-        let result = Refusal::of(|| Ok(it.turn(begin)));
+        let result = Refusal::of(|| {
+            it.turn(begin);
+            Ok(())
+        });
         ROOM.set(None);
         assert!(result.is_err());
         assert_eq!(it.kept("claude_dm"), old);
