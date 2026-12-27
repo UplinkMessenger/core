@@ -2,7 +2,7 @@
 // ignore_for_file: type=lint
 part of '../uplink_core.dart';
 
-const _contract = 0x93c1b6bc;
+const _contract = 0xbf4c3632;
 
 enum AccessPrice { free, once, period }
 
@@ -26522,10 +26522,12 @@ typedef RegistryFill = ({
 RegistryFill _readRegistryFill(In i) => (entry: i.u32(), slot: i.u32());
 
 typedef RegistryHeader = ({
-  String text,
+  bool contact,
+  bool group,
+  bool useHeard,
   bool? outgoing,
 });
-RegistryHeader _readRegistryHeader(In i) => (text: i.text(), outgoing: i.maybe(() => i.flag()));
+RegistryHeader _readRegistryHeader(In i) => (contact: i.flag(), group: i.flag(), useHeard: i.flag(), outgoing: i.maybe(() => i.flag()));
 
 enum RegistryHint { unavailable, requirement, circle, scoped, network, none }
 
@@ -26586,6 +26588,17 @@ void _putRegistrySetting(Out o, RegistrySetting v) {
 }
 
 enum RegistrySource { connections, choices, reminders, packs, empty }
+
+typedef RegistryThread = ({
+  List<PluginPerson> people,
+  bool grouped,
+  bool heard,
+});
+void _putRegistryThread(Out o, RegistryThread v) {
+  o.list(v.people, (v) => _putPluginPerson(o, v));
+  o.flag(v.grouped);
+  o.flag(v.heard);
+}
 
 typedef RegistryTimer = ({
   String name,
@@ -42109,10 +42122,9 @@ RegistryKinds registryKinds(String? level, List<bool> enabled) => _door.call(794
       o.list(enabled, (v) => o.flag(v));
     }, (i) => _readRegistryKinds(i));
 
-RegistryHeader registryHeader(String? heard, String snippet) => _door.call(795, (o) {
-      o.maybe(heard, (v) => o.text(v));
-      o.text(snippet);
-    }, (i) => _readRegistryHeader(i));
+/// One call for the visible list and backlog. The host keeps both preview strings.
+/// Even a blank incoming message takes precedence over an outgoing reply.
+List<RegistryHeader> registryHeaders(List<RegistryThread> rows) => _door.call(795, (o) => o.list(rows, (v) => _putRegistryThread(o, v)), (i) => i.list(() => _readRegistryHeader(i)));
 
 /// Incoming contacts belong to the actual sender. The single-person
 /// fallback also covers an outgoing reply and a missing sender address.

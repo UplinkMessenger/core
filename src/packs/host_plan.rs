@@ -261,7 +261,7 @@ calls! {
         pub fn pack_host_preview(before:PackPreviewState,press:PackPreviewPress,track:Option<String>,limit:u32)->PackPreviewState{
             let mut state=before;
             match press{
-                PackPreviewPress::Toggle=>state.playing=!state.playing,
+                PackPreviewPress::Toggle => state.playing = !state.playing,
                 PackPreviewPress::Skip if !state.queue.is_empty()=>{state.queue.remove(0);}
                 PackPreviewPress::Add if state.queue.len()<limit as usize=>state.queue.extend(track),
                 _=>{}

@@ -64,8 +64,28 @@ fn actual_sender_and_single_contact_fallback() {
         }
     }
     assert_eq!(json!(cases), old()["sender"]);
-    assert_eq!(registry_header(Some("".into()), "other".into()), RegistryHeader { text: "".into(), outgoing: Some(false) });
-    assert_eq!(registry_header(None, "other".into()), RegistryHeader { text: "other".into(), outgoing: None });
+}
+
+#[test]
+fn batch_retains_order_and_matches_sms_caption_groups() {
+    let member =
+        |name: &str, group: Option<&str>| PluginPerson { address: "sender".into(), name: Some(name.into()), group: group.map(str::to_owned) };
+    let headers = registry_headers(vec![
+        RegistryThread { people: vec![member("", None), member("Jo", None)], grouped: false, heard: true },
+        RegistryThread { people: vec![member("", None)], grouped: false, heard: false },
+        RegistryThread { people: vec![], grouped: true, heard: true },
+        RegistryThread { people: vec![member("Jo", Some("room"))], grouped: false, heard: false },
+    ]);
+    assert_eq!(
+        headers,
+        [
+            RegistryHeader { contact: true, group: true, use_heard: true, outgoing: Some(false) },
+            RegistryHeader { contact: false, group: false, use_heard: false, outgoing: None },
+            RegistryHeader { contact: false, group: true, use_heard: true, outgoing: Some(false) },
+            RegistryHeader { contact: true, group: true, use_heard: false, outgoing: None },
+        ]
+    );
+    assert!(registry_headers(vec![]).is_empty());
 }
 
 #[test]

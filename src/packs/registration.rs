@@ -62,8 +62,15 @@ wire! {
         pub selected: Option<u32>,
         pub checked: Vec<bool>,
     }
+    pub struct RegistryThread {
+        pub people: Vec<PluginPerson>,
+        pub grouped: bool,
+        pub heard: bool,
+    }
     pub struct RegistryHeader {
-        pub text: String,
+        pub contact: bool,
+        pub group: bool,
+        pub use_heard: bool,
         pub outgoing: Option<bool>,
     }
 }
@@ -185,8 +192,18 @@ calls! {
                 lesser,
             }
         }
-        pub fn registry_header(heard: Option<String>, snippet: String) -> RegistryHeader {
-            RegistryHeader { outgoing: heard.is_some().then_some(false), text: heard.unwrap_or(snippet) }
+        /// One call for the visible list and backlog. The host keeps both preview strings.
+        /// Even a blank incoming message takes precedence over an outgoing reply.
+        pub fn registry_headers(rows: Vec<RegistryThread>) -> Vec<RegistryHeader> {
+            rows.into_iter().map(|row| {
+                let audience = plugin_people(row.people);
+                RegistryHeader {
+                    contact: audience.contact,
+                    group: row.grouped || audience.group,
+                    use_heard: row.heard,
+                    outgoing: row.heard.then_some(false),
+                }
+            }).collect()
         }
         /// Incoming contacts belong to the actual sender. The single-person
         /// fallback also covers an outgoing reply and a missing sender address.
