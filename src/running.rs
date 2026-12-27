@@ -128,6 +128,7 @@ calls! {
         }
         /// Whose account is signed in to.
         pub fn signed_in(core: &mut Core, me: &str) {
+            if core.me != me { crate::start::account_changed(core); }
             core.me = me.into();
         }
     }
@@ -698,6 +699,7 @@ engines! {
     lists: crate::list::Lists,
     /// The connected work accounts and card refreshes on this device.
     work: crate::work::accounts::WorkSeats,
+    start: crate::start::Start,
     /// The order of the rail.
     rail: rail::Order,
     /// A linked account’s saved references and single-use plugin grants.

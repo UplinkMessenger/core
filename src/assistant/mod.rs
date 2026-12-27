@@ -14,7 +14,7 @@ mod engine;
 pub mod jobs;
 mod outside;
 pub use dm::TaskWay;
-pub use engine::{Assistants, CALLS};
+pub use engine::{Assistants, CALLS, assistants_store};
 #[cfg(not(target_family = "wasm"))]
 mod editor;
 mod local;

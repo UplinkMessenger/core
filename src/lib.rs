@@ -39,6 +39,7 @@ mod money;
 mod net;
 mod notes;
 mod open_chat;
+mod open_text;
 mod packets;
 mod packs;
 mod pair;
@@ -55,6 +56,7 @@ mod shared_files;
 mod sign_ins;
 mod signed;
 mod spaces;
+mod start;
 mod strangers;
 mod talk;
 mod text;
@@ -147,6 +149,10 @@ static PARTS: &[&[&[calls::Call]]] = &[
     hosting::runtime::CALLS,
     hosting::screen::CALLS,
     running::CALLS,
+    start::CALLS,
+    start::CHOICES,
+    start::HANDOVER,
+    open_text::CALLS,
     rail::CALLS,
     api::CALLS,
     api::link::CALLS,

@@ -42,6 +42,6 @@ pub use rights::CircleRight;
 pub(crate) use rights::{EVERYONE, Exception, MOST_ROLES, Rights, Role};
 pub use room::was_words;
 pub use shown::CircleDid;
-pub use turns::{CALLS, CircleLeftAt, CircleStands, circle_ask_key, circles_stand};
+pub use turns::{CALLS, CircleLeftAt, CircleStands, circle_ask_key, circle_word_in, circle_word_tidy, circles_begin, circles_stand};
 #[cfg(test)]
-pub use turns::{circles_begin, circles_sign_in};
+pub use turns::circles_sign_in;

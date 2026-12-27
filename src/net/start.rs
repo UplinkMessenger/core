@@ -85,11 +85,11 @@ calls! {
             }
         }
         pub fn former_hub(url: &str) -> bool {
-            let lower = url.trim().to_ascii_lowercase();
-            lower
-                .strip_prefix("wss://")
-                .and_then(|s| s.strip_suffix("/hub"))
-                .is_some_and(|host| host != "deepspaceshipping.co" && !host.contains([':', '/', '?']) && is_home(&lower))
+            let Some((scheme, rest)) = crate::text::units::trim(url).split_once("://") else { return false };
+            let (authority, path) = rest.split_once('#').map_or(rest, |(head, _)| head).split_once('/').unwrap_or_default();
+            let host = authority.rsplit('@').next().unwrap_or_default().to_ascii_lowercase();
+            scheme.eq_ignore_ascii_case("wss") && path == "hub" && !host.contains([':', '?'])
+                && host != "deepspaceshipping.co" && is_home(&format!("wss://{host}/hub"))
         }
         pub fn network_online(mode: &str, away: bool) -> bool {
             !away && matches!(mode, "online" | "busy")
@@ -161,21 +161,18 @@ calls! {
 
         /// A saved node id without its local key marks a restore. None for a store that could not be read.
         pub fn network_device(core: &mut Core, node_key: Option<&str>) -> DeviceName {
-            let mut device = core.kept("hub_device").to_owned();
-            if is_hex(&device, 32) && !core.kept("p2p_id").is_empty() && node_key == Some("") {
-                core.keep("hub_device_was", format!("{device}:{}", core.now));
-                for key in ["p2p_id", "p2p_card", "p2p_told"] {
-                    core.keep(key, String::new());
-                }
-                device.clear();
+            let device = core.kept("hub_device");
+            let node = core.kept("p2p_id");
+            let fresh = if !is_hex(device, 32) || (!node.is_empty() && node_key == Some("")) {
+                hex(&random::<16>())
+            } else { String::new() };
+            let install = crate::start::installation(device, core.kept("hub_device_was"), node,
+                node_key.map(|key| !key.is_empty()), &fresh, core.now);
+            for change in install.changes { core.keep(&change.name, change.value); }
+            DeviceName {
+                device: install.device, at: install.replaced.as_ref().map_or(0, |was| was.at),
+                replaced: install.replaced.map(|was| was.device),
             }
-            if !is_hex(&device, 32) {
-                device = hex(&random::<16>());
-                core.keep("hub_device", device.clone());
-            }
-            let was =
-                core.kept("hub_device_was").split_once(':').and_then(|(id, at)| Some((id, at.parse::<i64>().ok()?))).filter(|(id, _)| is_hex(id, 32));
-            DeviceName { device, replaced: was.map(|(id, _)| id.into()), at: was.map_or(0, |(_, at)| at) }
         }
         /// Whether another part needs the relay while there are no peers.
         pub fn network_want(core: &mut Core, who: &str, yes: bool) -> bool {
