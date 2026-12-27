@@ -3,7 +3,7 @@
 //! relay the change, and re-read the running state after a credential write.
 use super::HostingLimits;
 use super::kept::HostDrive;
-use super::runtime::{hosting_hub, hosting_port};
+use super::runtime::{DEFAULTS, TIMINGS, hosting_hub, hosting_port};
 use crate::json::Json;
 use crate::text::units;
 use crate::{calls, json, names, wire};
@@ -21,6 +21,17 @@ wire! {
     pub struct HostBytes {pub key:String,pub bytes:i64}
     pub struct HostStorage {pub local:Vec<HostBytes>,pub copies:Vec<HostBytes>,pub total:i64}
     pub struct HostInspection {pub tick:i64,pub addresses:bool,pub direct:bool,pub handover:bool}
+    pub struct HostDoorReply {
+        pub endpoint:HostEndpoint,
+        pub code:Option<i64>,
+        pub reason:Option<String>,
+        pub body:Option<String>,
+    }
+    pub struct HostViaWrite {
+        pub waiting:Option<i64>,
+        pub code:Option<i64>,
+        pub reason:Option<String>,
+    }
     pub struct HostSeatRecord {pub home:String,pub at:Option<i64>,pub runner:Option<String>}
     pub struct HostEdit {
         pub setting:HostSetting,
@@ -46,6 +57,9 @@ wire! {
     pub struct HostStartPlan {
         pub watch:bool,
         pub data:Option<String>,
+        pub held:i64,
+        pub history:i64,
+        pub files:Option<i64>,
     }
     pub struct HostSharing {
         pub shared:bool,
@@ -61,6 +75,29 @@ wire! {
         pub total:i64,
         pub free:i64,
     }
+}
+
+fn start_plan(limits: Option<HostingLimits>, folder: Option<String>, phone: bool) -> HostStartPlan {
+    let Some(limits) = limits else {
+        return HostStartPlan { watch: false, data: None, held: DEFAULTS.held, history: DEFAULTS.history, files: None };
+    };
+    let data = if limits.drive.is_empty() { folder } else { Some(limits.drive) };
+    let budget = super::budget(limits.disk, &[]);
+    HostStartPlan { watch: limits.wifi_only || phone, data, held: budget.held, history: budget.history, files: Some(budget.files) }
+}
+
+fn door_reply(endpoint: HostEndpoint, full: &str) -> HostDoorReply {
+    use HostEndpoint::*;
+    let (code, reason, body) = match endpoint {
+        Hub | Files => (None, None, None),
+        Busy => (Some(429), None, None),
+        BusySocket => (Some(4429), Some("full".into()), Some(hosting_full(full))),
+        Welcome | Missing => {
+            let status = if endpoint == Missing { 404 } else { 200 };
+            (Some(status), None, Some("Ghost Messaging relay, hosted from an app\n".into()))
+        }
+    };
+    HostDoorReply { endpoint, code, reason, body }
 }
 
 fn edit(s: HostEdit) -> HostCommand {
@@ -199,6 +236,17 @@ calls! {
         pub fn hosting_enqueue(waiting:i64,size:i64,limit:i64)->Option<i64>{
             waiting.checked_add(size).filter(|n|*n<=limit)
         }
+        pub fn hosting_via_write(waiting:i64,size:i64)->HostViaWrite {
+            match hosting_enqueue(waiting,size,DEFAULTS.via_queue) {
+                Some(next)=>HostViaWrite{waiting:Some(next),code:None,reason:None},
+                None=>HostViaWrite{waiting:None,code:Some(1008),reason:Some("backlog".into())},
+            }
+        }
+        /// No reflection to the incoming peer. After dial, a new or revoked grant closes both legs.
+        pub fn hosting_bridge_peer(source:&str,resolved:Option<&str>,connected:Option<&str>)->Option<String> {
+            let node=resolved?;
+            (node!=source && connected.is_none_or(|old|old==node)).then(||node.to_owned())
+        }
         pub fn hosting_direct_dial(node:bool,built:bool,on:bool)->HostDial {
             if !node {HostDial::Missing} else if !built{HostDial::Unavailable} else if !on{HostDial::Disabled}else{HostDial::Open}
         }
@@ -207,10 +255,10 @@ calls! {
             let public=if shared>0 {vec![HostBytes{key:"public".into(),bytes:shared}]} else {vec![]};
             HostStorage{local:merge_bytes(rooms,files),copies:merge_bytes(copies,public),total:uploaded.wrapping_add(replicas).wrapping_add(shared)}
         }
-        pub fn hosting_inspect(tick:i64,running:bool,direct:bool,handover:bool,every:i64,addresses:i64)->Option<HostInspection>{
+        pub fn hosting_inspect(tick:i64,running:bool,direct:bool,handover:bool)->Option<HostInspection>{
             if !running{return None}
             let tick=tick.wrapping_add(1);
-            Some(HostInspection{tick,addresses:tick%(addresses/every.max(1)).max(1)==0,direct,handover})
+            Some(HostInspection{tick,addresses:tick%(TIMINGS.addresses/TIMINGS.look)==0,direct,handover})
         }
         pub fn hosting_seat(raw:&str)->HostSeatRecord{
             let j=Json::read(raw).filter(|j|j.get("v").is_some_and(Json::is_one)).unwrap_or_default();
@@ -224,8 +272,9 @@ calls! {
         pub fn hosting_write_runner(side:&str,pid:i64,at:i64)->String{
             json!({"v":1,"by":side,"pid":pid,"at":at}).to_string()
         }
-        pub fn hosting_lock_retry(deadline:i64,at:i64,interval:i64)->Option<i64>{
-            (at<deadline).then_some(interval)
+        /// Microseconds. One last whole interval can straddle the deadline.
+        pub fn hosting_lock_retry(deadline:i64,at:i64,interval:Option<i64>)->Option<i64>{
+            (at<deadline).then_some(interval.unwrap_or(250_000))
         }
         pub fn hosting_edit(input:HostEdit)->HostCommand {edit(input)}
         pub fn hosting_enabled(setting:HostSetting,text:&str)->bool {
@@ -243,9 +292,7 @@ calls! {
             HostHelpers{names:live,save:(text!=saved).then_some(text)}
         }
         pub fn hosting_start_plan(limits:Option<HostingLimits>,folder:Option<String>,phone:bool)->HostStartPlan {
-            let watch=limits.as_ref().is_some_and(|l|l.wifi_only||phone);
-            let data=limits.and_then(|l| if l.drive.is_empty(){folder}else{Some(l.drive)});
-            HostStartPlan{watch,data}
+            start_plan(limits,folder,phone)
         }
         pub fn hosting_public_settings(raw:&str)->HostSharing {
             let j=Json::read(raw).unwrap_or_default();
@@ -277,6 +324,9 @@ calls! {
             }
         }
         pub fn hosting_full(message:&str)->String {json!({"ok":false,"err":message,"door":"full"}).to_string()}
+        pub fn hosting_door(admitted:bool,upgrade:bool,hub:bool,files:bool,path:&str,first:Option<&str>,full:&str)->HostDoorReply {
+            door_reply(hosting_endpoint(admitted,upgrade,hub,files,path,first),full)
+        }
         pub fn hosting_grant_record(grants:&str,keeper:Option<&str>)->String {
             json!({"grants":Json::read(grants).unwrap_or(Json::List(vec![]))}).and("keeper",keeper.and_then(Json::read)).to_string()
         }
@@ -285,8 +335,90 @@ calls! {
 
 #[cfg(test)]
 mod tests {
+    use super::super::runtime::*;
     use super::*;
     use HostEffect::*;
+
+    fn observations() -> Json {
+        Json::read(include_str!("../../vectors/host_runtime_v1.json")).unwrap()
+    }
+
+    fn rows<'a>(data: &'a Json, key: &str) -> impl Iterator<Item = &'a [Json]> {
+        data.get(key).unwrap().list().unwrap().iter().map(|row| row.list().unwrap())
+    }
+
+    #[test]
+    fn host_startup_and_inspection_follow_the_device_clock() {
+        let data = observations();
+        let t = hosting_timings();
+        assert_eq!(&json!([t.handover, t.away, t.look, t.addresses, t.door, t.dial, t.hop, t.recheck, t.write]), data.get("timings").unwrap());
+        let d = hosting_defaults();
+        let all = json!([
+            d.port, d.connections, d.held, d.history, d.wire_most, d.wire_each, d.signs, d.new_signs, d.homes_own, d.homes_others,
+            d.door_most, d.door_each, d.door_through, d.via_queue, d.links, d.peers, d.addresses
+        ]);
+        assert_eq!(&all, data.get("limits").unwrap());
+        for r in rows(&data, "boot") {
+            let limits = r[0].str().map(|drive| {
+                let mut l = super::super::limits(r#"{"v":1,"disk":1000000000,"up":0,"down":0,"month":0,"resetDay":1}"#).unwrap();
+                l.drive = drive.into();
+                l
+            });
+            let start = hosting_start_plan(limits, r[1].str().map(str::to_owned), r[2].bool().unwrap());
+            assert_eq!(json!([start.watch, start.data, start.held, start.history, start.files]), Json::List(r[3..].to_vec()));
+        }
+        for r in rows(&data, "inspection") {
+            let got = hosting_inspect(r[0].int().unwrap(), r[1].bool().unwrap(), r[2].bool().unwrap(), r[3].bool().unwrap());
+            assert_eq!(Json::from(got.map(|g| json!([g.tick, g.addresses, g.direct, g.handover]))), r[4]);
+        }
+    }
+
+    #[test]
+    fn host_transfer_waits_and_handover_follow_the_saved_choices() {
+        let data = observations();
+        assert_eq!(&Json::from(hosting_moved_keys()), data.get("moved").unwrap());
+        for r in rows(&data, "locks") {
+            assert_eq!(hosting_lock_retry(r[0].int().unwrap(), r[1].int().unwrap(), r[2].int()), r[3].int());
+        }
+        for r in rows(&data, "restart") {
+            assert_eq!(hosting_retry_after(r[0].bool().unwrap(), r[1].bool().unwrap()), r[2].int());
+        }
+        for r in rows(&data, "handover") {
+            let next = hosting_resumed(r[0].bool().unwrap(), r[1].bool().unwrap(), r[2].bool().unwrap());
+            assert_eq!(Some(next), HostMove::named(r[3].str().unwrap()));
+        }
+    }
+
+    #[test]
+    fn host_connections_keep_direct_and_lan_distinct() {
+        let data = observations();
+        for r in rows(&data, "ports") {
+            assert_eq!(hosting_port_taken(r[0].int()), r[1].bool().unwrap());
+        }
+        for r in rows(&data, "channel") {
+            let b = |i: usize| r[i].bool().unwrap();
+            let next = hosting_channel(b(0), b(1), b(2), b(3));
+            assert_eq!(Some(next), HostChannel::named(r[4].str().unwrap()));
+        }
+        for r in rows(&data, "forward") {
+            let b = |i: usize| r[i].bool().unwrap();
+            assert_eq!(hosting_can_forward(b(0), b(1), b(2), b(3), b(4)), b(5));
+        }
+        for r in rows(&data, "door") {
+            let b = |i: usize| r[i].bool().unwrap();
+            let reply = hosting_door(b(0), b(1), b(2), b(3), r[4].str().unwrap(), r[5].str(), "too many");
+            assert_eq!(Some(reply.endpoint), HostEndpoint::named(r[6].str().unwrap()));
+            assert_eq!(json!([reply.code, reply.reason, reply.body]), Json::List(r[7..].to_vec()));
+        }
+        for r in rows(&data, "peer") {
+            let peer = hosting_bridge_peer(r[0].str().unwrap(), r[1].str(), r[2].str());
+            assert_eq!(peer.as_deref(), r[3].str());
+        }
+        for r in rows(&data, "via") {
+            let next = hosting_via_write(r[0].int().unwrap(), r[1].int().unwrap());
+            assert_eq!(json!([next.waiting, next.code, next.reason]), Json::List(r[2..].to_vec()));
+        }
+    }
 
     fn input(setting: HostSetting) -> HostEdit {
         HostEdit {

@@ -367,6 +367,8 @@ pub struct Session {
     key_wanted: bool,
     arriving: bool,
     look: i64,
+    /// When the current round of link readings was requested from the device.
+    checking: Option<i64>,
     lines: u32,
     /// Who went, while others stayed, and when. When someone coming was last heard, and the end.
     went: Vec<(String, i64)>,
@@ -400,10 +402,8 @@ impl Session {
         crossed.chain(stage).chain(self.whispers.wake()).min()
     }
 
-    pub(super) fn checks(&self, now: i64) -> bool {
-        self.stage == Stage::In && self.look <= now
-    }
-    pub fn tick(&mut self, now: i64) {
+    /// True when this wake needs a fresh reading of the connections before deciding which to mend.
+    pub(super) fn advance(&mut self, now: i64) -> bool {
         self.now = now;
         if matches!(self.stage, Stage::Relay(until) if until <= now) {
             self.over(Why::Unanswered);
@@ -413,11 +413,23 @@ impl Session {
                 self.give_way(at, it);
             }
         }
-        if self.stage == Stage::In && self.look <= now {
+        let check = self.stage == Stage::In && self.look <= now;
+        if check {
             self.look = now + self.times.as_ref().map_or(LOOK, |it| it.every.max(1));
-            self.mend();
+            // A late answer may itself wake the next timer. Keep the start of the
+            // outstanding check so its reading cannot be aged by an extra interval.
+            self.checking.get_or_insert(now);
         }
         self.tick_whispers();
+        check
+    }
+
+    /// In a recorded session the readings themselves have already been supplied.
+    #[cfg(test)]
+    pub fn tick(&mut self, now: i64) {
+        if self.advance(now) {
+            self.mend(now);
+        }
     }
 
     // Coming in and leaving.
@@ -492,6 +504,7 @@ impl Session {
             self.hang_up(at);
         }
         self.people.clear();
+        self.checking = None;
         (self.lost, self.key_wanted) = (false, false);
         self.out.push(Do::Media(false));
         self.end_whispers();
@@ -901,10 +914,14 @@ impl Session {
         }
     }
 
-    fn mend(&mut self) {
-        if self.lost {
+    /// Finish the round even if no link changed. Count from the check itself so the time the
+    /// host takes to send the readings back cannot add another full interval to a repair.
+    pub(super) fn mend(&mut self, now: i64) {
+        let Some(checked) = self.checking.take() else { return };
+        if self.stage != Stage::In || self.lost {
             return;
         }
+        self.now = now;
         for at in 0..self.people.len() {
             let apart = self.are_apart(at);
             let it = &mut self.people[at];
@@ -919,13 +936,13 @@ impl Session {
             let (lower, higher, finding) = self.times.as_ref().map_or((LOWER, HIGHER, FINDING), |it| (it.first, it.second, it.finding));
             let turn = (if self.me < it.id { lower } else { higher }) << it.tries.min(3);
             let patience = if it.way() == Some(Way::Finding) { finding + turn } else { turn };
-            if self.now - *it.unwell.get_or_insert(self.now) < patience {
+            if checked - *it.unwell.get_or_insert(checked) < patience {
                 continue;
             }
             // Through the relay alone and by any way, in turn.
             let relay = self.relay && it.tries.is_multiple_of(2);
             it.tries += 1;
-            it.unwell = Some(self.now);
+            it.unwell = Some(checked);
             self.offer(at, relay, true);
         }
     }

@@ -17,11 +17,11 @@ use crate::text::units;
 use std::collections::BTreeMap;
 
 /// The longest a computer waits before it takes a task.
-const CLAIM: i64 = 1500;
+pub(super) const CLAIM: i64 = 1500;
 /// How often it says that it works on a task still, how often at most it says what it does, and how often that it is ready.
-const BEAT: i64 = 20_000;
-const DOING: i64 = 2_500;
-const READY: i64 = 30_000;
+pub(super) const BEAT: i64 = 20_000;
+pub(super) const DOING: i64 = 2_500;
+pub(super) const READY: i64 = 30_000;
 
 /// Something the host is to do for a task.
 #[derive(Clone, Debug, PartialEq)]

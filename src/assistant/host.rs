@@ -14,6 +14,13 @@ names! {
     pub enum AssistantMedium { Plain, Picture, Pdf }
 }
 wire! {
+    /// Host limits in milliseconds. The task driver and the network adapter use the same values.
+    pub struct AssistantLimits {
+        pub claim: i64, pub beat: i64, pub doing: i64, pub ready: i64,
+        pub connect: i64, pub receive: i64, pub transfer: i64, pub finish: i64,
+        pub shell: i64, pub interrupt: i64, pub interval: i64, pub slack: i64,
+    }
+    pub struct AssistantPoll { pub code: Option<i64>, pub wait_us: Option<i64>, pub restart: bool }
     pub struct AssistantRoute {pub room:String,pub relay:bool,pub straight:bool}
     pub struct AssistantLink {pub action:AssistantControl,pub task:String}
     pub struct AssistantCard {pub url:String,pub action:AssistantControl,pub text:String}
@@ -61,6 +68,33 @@ fn name(action: AssistantControl) -> &'static str {
 
 calls! {
     now {
+        pub fn assistant_limits() -> AssistantLimits {
+            use super::desk::{CLAIM, BEAT, DOING, READY};
+            AssistantLimits {
+                claim: CLAIM, beat: BEAT, doing: DOING, ready: READY,
+                connect: 20_000, receive: 600_000, transfer: 300_000, finish: 30_000,
+                shell: 1_200_000, interrupt: 3_000, interval: 5_000, slack: 90_000,
+            }
+        }
+        pub fn assistant_slept(gap_us: i64) -> bool {
+            let limits = assistant_limits();
+            gap_us > (limits.interval + limits.slack) * 1_000
+        }
+        /// Only the small trailer following the command's marker crosses the bridge.
+        /// A complete reply wins over an interrupt, and an interrupt wins over timeout.
+        pub fn assistant_poll(trailer: Option<&str>, ended: bool, left_us: i64) -> AssistantPoll {
+            if let Some(tail) = trailer {
+                let first = units::trim(tail).split(crate::text::is_gap).next().unwrap_or_default();
+                let code = units::integer(first).unwrap_or(0);
+                AssistantPoll {code: Some(code), wait_us: None, restart: false}
+            } else if ended {
+                AssistantPoll {code: Some(130), wait_us: None, restart: false}
+            } else if left_us < 0 {
+                AssistantPoll {code: Some(124), wait_us: None, restart: true}
+            } else {
+                AssistantPoll {code: None, wait_us: Some(left_us.min(1_000_000)), restart: false}
+            }
+        }
         /// Keep starter prompts and the text sent to the model on the same project rules.
         pub fn assistant_project_mentioned(text:&str)->bool {super::told::is_about_uplink(text)}
         pub fn assistant_project_guide(push:bool,prs:bool)->String {super::told::uplink_guide(push,prs)}
@@ -276,6 +310,26 @@ fn project_notes(who: Assistant, folder: &str, home: &str, most: usize) -> Strin
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn task_deadlines_preserve_the_marker_and_wake_boundaries() {
+        assert!(!assistant_slept(95_000_000));
+        assert!(assistant_slept(95_000_001));
+        for (trailer, ended, left, code, wait, restart) in [
+            (Some(" 17\n"), true, -1, Some(17), None, false),
+            (Some("\t-3 output"), false, 99, Some(-3), None, false),
+            (Some("bogus"), false, 0, Some(0), None, false),
+            (Some(""), false, -1, Some(0), None, false),
+            (None, true, -1, Some(130), None, false),
+            (None, false, -1, Some(124), None, true),
+            (None, false, 0, None, Some(0), false),
+            (None, false, 987, None, Some(987), false),
+            (None, false, 1_500_000, None, Some(1_000_000), false),
+        ] {
+            let poll = assistant_poll(trailer, ended, left);
+            assert_eq!((poll.code, poll.wait_us, poll.restart), (code, wait, restart));
+        }
+    }
 
     #[test]
     fn routes_keep_offline_and_local_chats_separate() {

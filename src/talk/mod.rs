@@ -9,6 +9,8 @@ pub mod controls;
 pub mod preview;
 pub mod media;
 pub mod lossless;
+pub mod playout;
+pub mod receiver;
 pub mod screen;
 pub mod floor;
 pub mod studio;
@@ -282,10 +284,9 @@ fn sleep(core: &mut Core) {
 fn wake(core: &mut Core) {
     let due: Vec<_> = core.talk.calls.iter().filter(|(_, it)| it.session.wake().is_some_and(|at| at <= core.now)).map(|(id, _)| *id).collect();
     for call in due {
-        if core.talk.calls[&call].session.checks(core.now) {
+        if at(core, call, Session::advance) == Some(true) {
             crate::running::call_media(core, call, MediaStep::Check);
         }
-        at(core, call, Session::tick);
     }
 }
 
@@ -409,9 +410,12 @@ calls! {
         pub fn call_candidate(core: &mut Core, call: u32, line: u32, candidate: &str) {
             if let Some(way) = Json::read(candidate) { at(core, call, |s, _| s.found(line, way)); }
         }
-        pub fn call_paths(core: &mut Core, call: u32, paths: Vec<CallPath>) {
+        /// A scheduled check also answers when none of the paths changed. An update from
+        /// an individual connection in the meantime does not complete that check.
+        pub fn call_paths(core: &mut Core, call: u32, paths: Vec<CallPath>, checked: bool) {
             at(core, call, |s, now| {
                 for path in paths { s.way(path.line, path.way, now); }
+                if checked { s.mend(now); }
             });
         }
         pub fn call_change(core: &mut Core, call: u32, action: CallAction, on: bool) {

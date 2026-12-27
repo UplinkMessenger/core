@@ -1,4 +1,5 @@
 //! The on-device model catalogue and the decisions between disk, network and inference operations.
+#![expect(clippy::too_many_arguments, reason = "local_provider accepts independent named capabilities from existing device hosts")]
 use super::{Assistant, dm::TaskStatus, setup::Setup};
 use crate::json::Json;
 use crate::text::units;

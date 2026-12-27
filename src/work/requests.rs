@@ -1,5 +1,8 @@
 //! Service request scheduling. Handles for timers, HTTP and pending futures
 //! live on the device. A grant passes directly to the oldest waiting handle.
+mod flow;
+
+use flow::{WorkCursor, WorkPlan, WorkReceived, WorkTarget};
 use crate::text::units;
 use crate::time::{MINUTE, SECOND};
 use crate::{calls, wire};
@@ -9,7 +12,7 @@ wire! {
     pub struct WorkGate {pub occupied:u32,pub first:u32,pub next:u32}
     pub struct WorkPermit {pub gate:WorkGate,pub wait:Option<u32>,pub wake:Option<u32>}
     pub struct WorkMemo {pub reuse:bool,pub discard:Option<String>,pub until:i64}
-    pub struct WorkNetwork {pub timeout:i64,pub socket:i64,pub maximum:i64,pub accept:String,pub agent:String}
+    pub struct WorkNetwork {pub timeout:i64,pub socket:i64,pub maximum:i64,pub accept:String,pub agent:String,pub refresh:i64,pub services:Vec<String>}
 }
 
 fn permit(gate: Option<WorkGate>, limit: u32, finished: bool) -> WorkPermit {
@@ -56,7 +59,14 @@ calls! {
             Some(WorkEndpoint{host:host.into(),header:header.into(),prefix:prefix.into(),version})
         }
         pub fn work_network()->WorkNetwork {
-            WorkNetwork{timeout:20*SECOND,socket:15*SECOND,maximum:4<<20,accept:"application/json".into(),agent:"Uplink".into()}
+            WorkNetwork{
+                timeout:20*SECOND,socket:15*SECOND,maximum:4<<20,accept:"application/json".into(),agent:"Uplink".into(),
+                refresh:20*SECOND,services:["notion","sentry","vercel","expo","linear","figma"].into_iter().map(str::to_owned).collect(),
+            }
+        }
+        /// One service operation. Run each batch together, returning the answers in request order.
+        pub fn work_request_plan(target: WorkTarget, cursor: Option<WorkCursor>, received: Vec<WorkReceived>) -> WorkPlan {
+            flow::plan(target, cursor, &received)
         }
         pub fn work_retry_seconds(value:&str)->Option<i64>{
             units::integer(value)

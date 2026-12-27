@@ -1,4 +1,5 @@
 //! One account's sign-in helpers and connection checks. Only the earliest of the three wakes needs a device timer.
+#![expect(clippy::too_many_arguments, reason = "sign_in_step preserves the generated named arguments used by several account adapters")]
 use super::checks::{self, Answer, Checks, Do};
 use super::switches::Switches;
 use crate::{calls, names, wire};

@@ -231,7 +231,7 @@ impl History {
             let merge = Version {
                 id, parents, text: Some(text), depth: mine.depth.max(v.depth).saturating_add(1), at: mine.at.max(v.at),
             };
-            if !self.get(&merge.id).is_some_and(|v| v.text.is_some()) { result.tell = Some(self.message(&merge)); }
+            if self.get(&merge.id).is_none_or(|v| v.text.is_none()) { result.tell = Some(self.message(&merge)); }
             self.head = Some(merge.id.clone());
             self.put(merge);
         }

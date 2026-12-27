@@ -1,5 +1,6 @@
 //! The recent and visible chats to prepare. All ids are local adapter handles.
 //! Screen changes invalidate a generation before an outstanding read can finish.
+#![expect(clippy::too_many_arguments, reason = "map_warm_read passes a cache state, a stamp and independent observations from the reader")]
 use super::ahead::{self, AGAIN, APART, EACH, FEWEST, JOINED, LINKED, PHONE, SPACES, THREADS, VIEW};
 use super::asked;
 use crate::{calls, names, wire};

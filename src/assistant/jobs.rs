@@ -388,10 +388,10 @@ calls! {
                 let is_new = it.desk.is_none();
                 let desk = &mut it.desk.get_or_insert_with(|| Device::new(Desk::new(device, setup.clone()))).desk;
                 desk.setup = setup;
-                desk.claim_wait = times.claim.clamp(0, 1500);
-                desk.beat = times.beat.clamp(1, 20_000);
-                desk.doing_every = times.doing.clamp(0, 2500);
-                desk.ready_every = times.ready.map(|it| it.clamp(1, 30_000));
+                desk.claim_wait = times.claim.clamp(0, super::desk::CLAIM);
+                desk.beat = times.beat.clamp(1, super::desk::BEAT);
+                desk.doing_every = times.doing.clamp(0, super::desk::DOING);
+                desk.ready_every = times.ready.map(|it| it.clamp(1, super::desk::READY));
                 desk.ready(has_key, now);
                 if is_new || !desk.is_on {
                     desk.start(&mut it.chat, now);

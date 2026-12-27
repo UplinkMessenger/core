@@ -55,6 +55,40 @@ fn the_discord_helper_has_one_link_per_person_and_a_wait_of_its_own() {
 }
 
 #[test]
+fn mending_uses_the_current_check_even_when_a_link_recovers_at_the_deadline() {
+    // From the first failed reading at 2 s, the lower id waits 3 s and the higher 10 s.
+    // With a check every 2 s, their first eligible checks are at 6 s and 12 s respectively.
+    for (other, due) in [("discord:11", 6_000usize), ("discord:09", 12_000)] {
+        for recovered in [false, true] {
+            let mut d = Device::new([]);
+            d.turn(begin);
+            d.turn(|c| call_enter(c, 1, false, false));
+            d.turn(|c| call_started(c, 1));
+            d.turn(|c| call_entered(c, 1, vec![other.into()]));
+            let through = || CallPath { line: 1, way: CallLink::Through };
+            d.turn(|c| call_paths(c, 1, vec![through()], false));
+            d.asked.clear();
+            d.wait(2_000, |_| {});
+            assert_eq!(asked(&d, "call_media"), 1);
+            // The host's answer may arrive a moment after the check.
+            d.wait(1, |_| {});
+            d.turn(|c| call_paths(c, 1, vec![CallPath { line: 1, way: CallLink::Failed }], true));
+            d.wait(1_999, |_| {});
+            for _ in (4_000..due).step_by(2_000) {
+                d.turn(|c| call_paths(c, 1, vec![], true));
+                d.wait(2_000, |_| {});
+            }
+            assert_eq!(asked(&d, "call_media"), due / 2_000);
+            assert_eq!(asked(&d, "call_peer"), 0);
+            d.turn(|c| call_paths(c, 1, vec![], false));
+            assert_eq!(asked(&d, "call_peer"), 0, "an unsolicited update cannot complete the check");
+            d.turn(|c| call_paths(c, 1, if recovered { vec![through()] } else { vec![] }, true));
+            assert_eq!(asked(&d, "call_peer"), if recovered { 0 } else { 3 }, "close, connect and offer only for a broken path");
+        }
+    }
+}
+
+#[test]
 fn when_the_ring_did_not_reach_a_friend_the_host_leaves_the_call() {
     let mut d = Device::new([]);
     d.turn(|c| rings_begin(c, "ann", vec![]));

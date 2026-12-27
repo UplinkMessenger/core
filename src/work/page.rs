@@ -1,4 +1,5 @@
 //! Choosing a reader and a place for a link before anyone is asked for it.
+#![expect(clippy::too_many_arguments, reason = "work_translation accepts borrowed source text and the named state of the card controls")]
 use crate::{calls, text::units, wire};
 use std::collections::BTreeSet;
 
@@ -119,10 +120,10 @@ calls! {
             let mut oldest=None;
             let mut day=0;
             for (i,r) in rows.iter().enumerate().rev(){
-                if !r.post||r.boundary||r.day!=day {
-                    if let Some(start)=oldest.take().filter(|&s|s>i+1){
-                        runs.push(WorkPostRun{oldest:start as u32,newest:(i+1) as u32});
-                    }
+                if (!r.post || r.boundary || r.day != day)
+                    && let Some(start) = oldest.take().filter(|&s| s > i + 1)
+                {
+                    runs.push(WorkPostRun { oldest: start as u32, newest: (i + 1) as u32 });
                 }
                 if r.post {oldest.get_or_insert(i);day=r.day;}
             }

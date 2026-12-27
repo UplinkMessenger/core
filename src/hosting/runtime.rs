@@ -6,9 +6,42 @@ use crate::{calls, names, wire};
 
 names! {
     pub enum HostingAction { Idle, Start, Pause, PauseLater, StopWatching, CheckAddress }
-    pub enum HostMove { Wait, HandOver, SendSettings, TakeBack, CheckSettings }
+    pub enum HostMove { Wait, HandOver, SendSettings, TakeBack, CheckSettings, Start }
+    pub enum HostChannel { Idle, Open, Close, CheckNode }
 }
 wire! {
+    /// Milliseconds. The host owns each clock and reports when it fires.
+    pub struct HostTimings {
+        pub handover:i64,
+        pub away:i64,
+        pub look:i64,
+        pub addresses:i64,
+        pub door:i64,
+        pub dial:i64,
+        pub hop:i64,
+        pub recheck:i64,
+        pub write:i64,
+    }
+    /// Bounds for the device relay, including its federation and local door.
+    pub struct HostDefaults {
+        pub port:i64,
+        pub connections:i64,
+        pub held:i64,
+        pub history:i64,
+        pub wire_most:i64,
+        pub wire_each:i64,
+        pub signs:i64,
+        pub new_signs:i64,
+        pub homes_own:i64,
+        pub homes_others:i64,
+        pub door_most:i64,
+        pub door_each:i64,
+        pub door_through:i64,
+        pub via_queue:i64,
+        pub links:i64,
+        pub peers:i64,
+        pub addresses:i64,
+    }
     pub struct HostObservation {
         pub configured:bool,
         pub phone:bool,
@@ -36,6 +69,38 @@ wire! {
     }
 }
 
+pub(super) const TIMINGS: HostTimings = HostTimings {
+    handover: 15_000,
+    away: 60_000,
+    look: 2_000,
+    addresses: 30_000,
+    door: 5_000,
+    dial: 10_000,
+    hop: 5_000,
+    recheck: 5_000,
+    write: 30_000,
+};
+
+pub(super) const DEFAULTS: HostDefaults = HostDefaults {
+    port: 7787,
+    connections: 200,
+    held: 24 << 20,
+    history: 8 << 20,
+    wire_most: 16 << 20,
+    wire_each: 4 << 20,
+    signs: 2000,
+    new_signs: 200,
+    homes_own: 1000,
+    homes_others: 1000,
+    door_most: 64,
+    door_each: 8,
+    door_through: 3,
+    via_queue: 8 << 20,
+    links: 4,
+    peers: 16,
+    addresses: 4,
+};
+
 fn network(s: HostObservation) -> HostingAction {
     use HostingAction::*;
     if !s.on || !s.configured || !(s.wifi_only || s.phone) {
@@ -50,16 +115,20 @@ fn network(s: HostObservation) -> HostingAction {
     }
 }
 
+fn resumed(enabled: bool, running: bool, holding: bool) -> HostMove {
+    if enabled && !running {
+        HostMove::Start
+    } else if running && holding {
+        HostMove::CheckSettings
+    } else {
+        HostMove::Wait
+    }
+}
+
 fn movement(s: HostPosition) -> HostMove {
     use HostMove::*;
     if s.home {
-        if s.away {
-            TakeBack
-        } else if s.running && s.holding {
-            CheckSettings
-        } else {
-            Wait
-        }
+        if s.away { TakeBack } else { resumed(false, s.running, s.holding) }
     } else if s.running {
         HandOver
     } else if !s.starting && s.at != 0 && s.used && s.sent != s.at.to_string() {
@@ -98,10 +167,36 @@ fn remembered(raw: &str, nonce: &str, now: i64) -> Option<String> {
 
 calls! {
     now {
+        pub fn hosting_timings()->HostTimings {TIMINGS}
+        pub fn hosting_defaults()->HostDefaults {DEFAULTS}
+        pub fn hosting_moved_keys()->Vec<String>{
+            ["relay_host_lan","relay_host_port","relay_host_via","relay_host_helpers","relay_host_id"].into_iter().map(String::from).collect()
+        }
+        /// A failed start can recover automatically from an incoming transfer only on a shared seat.
+        pub fn hosting_retry_after(seat:bool,pass_unavailable:bool)->Option<i64>{
+            (seat && pass_unavailable).then_some(TIMINGS.look)
+        }
+        /// Re-sample the hub and lock after notifying listeners that the relay has moved back.
+        pub fn hosting_resumed(enabled:bool,running:bool,holding:bool)->HostMove {resumed(enabled,running,holding)}
+        /// Opening the channel can synchronously change the node. Ask again after opening it.
+        pub fn hosting_channel(wanted:bool,open:bool,on:bool,upping:bool)->HostChannel {
+            use HostChannel::*;
+            match (wanted,open) {
+                (true,false)=>Open,
+                (false,true)=>Close,
+                (true,true) if on && !upping=>CheckNode,
+                _=>Idle,
+            }
+        }
+        pub fn hosting_can_forward(open:bool,running:bool,on:bool,helpers_only:bool,direct_when_down:bool)->bool {
+            open && running && on && !helpers_only && direct_when_down
+        }
+        pub fn hosting_port_taken(error:Option<i64>)->bool {matches!(error, Some(48|98|10048))}
         pub fn hosting_port(port:i64)->bool {(1024..=65535).contains(&port)}
         pub fn hosting_hub(typed:&str,default_via:&str,plain:bool)->Option<String>{
             let url=tidy(typed)?;
-            if is_ghost_relay(&url)||(!url.is_empty() && !url.starts_with("wss://") && !(plain&&url.starts_with("ws://"))){return None}
+            let allowed = url.is_empty() || url.starts_with("wss://") || plain && url.starts_with("ws://");
+            if is_ghost_relay(&url) || !allowed { return None; }
             Some(if url==default_via{String::new()}else{url})
         }
         pub fn hosting_saved_hub(text:&str,default_via:&str)->String{

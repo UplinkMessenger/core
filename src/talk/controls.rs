@@ -1,4 +1,5 @@
 //! Control traffic beside a call's music. The host holds platform handles, which are asynchronous.
+#![expect(clippy::too_many_arguments, reason = "music_control and music_listen preserve the named audio and device readings of the player interface")]
 use super::music::State;
 use crate::crypto::random;
 use crate::files::hex;
@@ -70,6 +71,23 @@ fn candidate(m: &Json) -> Option<String> {
 
 fn clear(word: &str) -> &str {
     if matches!(word, "closed" | "denied" | "failed") { "" } else { word }
+}
+
+pub(super) fn music_bar(enabled: bool, output: &str, headphones: bool, rate: i64) -> Option<String> {
+    if !enabled { return Some("off".into()); }
+    match output {
+        "none" => Some("sink".into()),
+        "callHeadset" | "speakers" => Some(output.into()),
+        "unknown" if !headphones => Some("unknown".into()),
+        _ if (1..44100).contains(&rate) => Some("callHeadset".into()),
+        _ => None,
+    }
+}
+
+pub(super) fn music_ask(dj: &str, tries: u32, player: bool, take: bool) -> MusicPlayRequest {
+    let lossless = player.then_some(u32::from(take));
+    let packet = json!({"k":"ask","to":dj,"n":i64::from(tries)}).and("ll", lossless.map(i64::from)).to_string();
+    MusicPlayRequest { packet, wait: [4, 8, 16, 30][tries.min(3) as usize], lossless }
 }
 
 calls! {
@@ -197,16 +215,6 @@ calls! {
             } else { text.parse::<i64>().ok() };
             value.unwrap_or(60).clamp(0, 100)
         }
-        pub fn music_bar(enabled: bool, output: &str, headphones: bool, rate: i64) -> Option<String> {
-            if !enabled { return Some("off".into()); }
-            match output {
-                "none" => Some("sink".into()),
-                "callHeadset" | "speakers" => Some(output.into()),
-                "unknown" if !headphones => Some("unknown".into()),
-                _ if (1..44100).contains(&rate) => Some("callHeadset".into()),
-                _ => None,
-            }
-        }
         pub fn music_listen(
             in_call: bool, mine: bool, dj: bool, song: bool, volume: i64, on: bool,
             ear: bool, pending: bool, player: bool, output_known: bool, output: i64,
@@ -216,11 +224,6 @@ calls! {
             let begin = wants && !ear && !pending;
             let check = begin && player && !output_known;
             MusicEarPlan { wants, drop_link: ear && drop_link, ask: begin && !check, check, volume: (volume as f64 / 100.0 * output as f64) / 100.0 }
-        }
-        pub fn music_ask(dj: &str, tries: u32, player: bool, take: bool) -> MusicPlayRequest {
-            let lossless = player.then_some(u32::from(take));
-            let packet = json!({"k":"ask","to":dj,"n":i64::from(tries)}).and("ll", lossless.map(i64::from)).to_string();
-            MusicPlayRequest { packet, wait: [4, 8, 16, 30][tries.min(3) as usize], lossless }
         }
         pub fn music_say(
             forced: bool, changed: bool, previous: Option<i64>, position: i64, now: i64, playing: bool, fresh: i64,

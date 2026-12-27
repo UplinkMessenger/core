@@ -49,7 +49,7 @@ fn list<'a>(r: &'a Json, k: &str) -> &'a [Json] { get(r, k).list().unwrap_or_def
 fn word(r: &Json, k: &str, n: u32) -> String { api::work_words(r.get_str(k).unwrap_or_default(), n) }
 fn fallback(a: String, b: &str) -> String { if a.is_empty() { b.into() } else { a } }
 
-fn who(service: &str, me: &Json, extra: &Json) -> Option<WorkIdentity> {
+pub(super) fn who(service: &str, me: &Json, extra: &Json) -> Option<WorkIdentity> {
     let mut out = WorkIdentity {
         id: word(me, "id", 300), name: String::new(), more: 0, who: word(me, "name", 60),
         who_id: word(me, "id", 300), places: String::new(),
@@ -131,6 +131,10 @@ fn who(service: &str, me: &Json, extra: &Json) -> Option<WorkIdentity> {
     }
     out.places = Json::from(places).to_string();
     Some(out)
+}
+
+pub(super) fn sentry_host(name: &str) -> &str {
+    if REGION.is_in(name) { name } else { "sentry.io" }
 }
 
 fn version(row:&Json)->String {

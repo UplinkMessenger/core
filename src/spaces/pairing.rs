@@ -1,5 +1,6 @@
 //! The small exchange keeping the phone's channels in step with its computer.
 //! The host holds the last full response (including the circles' pictures) until it is replaced.
+#![expect(clippy::too_many_arguments, reason = "space_pair_answer keeps the original request and independent local sync markers separate")]
 use crate::circles::SpaceKind;
 use crate::json::{Json, Map};
 use crate::net::start::former_hub;

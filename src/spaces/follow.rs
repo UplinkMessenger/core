@@ -1,4 +1,5 @@
 //! What to hold while the channels change, and when a call can start.
+#![expect(clippy::too_many_arguments, reason = "space_join preserves the named checks in the existing invitation adapter")]
 use crate::talk::Channel;
 use crate::{calls, names, wire};
 use std::collections::BTreeSet;

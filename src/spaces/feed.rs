@@ -1,5 +1,6 @@
 //! Updating a screen of messages. Only the rows touched by a change cross back from the screen.
 //! If a late message came in, the host asks for the order once, without the message bodies.
+#![expect(clippy::too_many_arguments, reason = "space_feed accepts independent filters and source rows from the existing feed adapter")]
 use crate::text::units;
 use crate::{calls, wire};
 use std::collections::{BTreeMap, BTreeSet};

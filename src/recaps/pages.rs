@@ -1,4 +1,5 @@
 //! Chat maps and dashboard requests. Indices point into the original rows held by the screen.
+#![expect(clippy::too_many_arguments, reason = "recap_open_chat and recap_edit_topics preserve the named inputs used by the recap and topic screens")]
 use super::layout::{Layout, Options};
 use super::sections::{self, Mark, Section};
 use super::topics::{Ref, Topics};

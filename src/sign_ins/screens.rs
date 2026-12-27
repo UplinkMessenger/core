@@ -1,4 +1,5 @@
 //! Decisions a sign-in window makes. The host owns text controllers, navigation and opening other apps.
+#![expect(clippy::too_many_arguments, reason = "login_offer keeps the login screen inputs separate from the current device capabilities")]
 use crate::{calls, names, wire};
 use crate::text::units;
 

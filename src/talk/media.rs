@@ -25,11 +25,14 @@ fn subtitle(ms:i64) -> String {
     format!("{:02}:{:02}:{:02},{:03}",ms/3_600_000,ms/60_000%60,ms/1000%60,ms%1000)
 }
 
+pub(super) const DRIFT_MOST: i64 = 48_000 / 12;
+pub(super) const DRIFT_NEAR: i64 = 48_000 / 50;
+
 // The smoothed buffer level retains fractional frames at both thresholds.
-fn correction(direction: i32, offset: f64) -> i32 {
+pub(super) fn correction(direction: i32, offset: f64) -> i32 {
     if direction == 0 {
-        if offset.abs() > 48_000.0 / 12.0 { offset.signum() as i32 } else { 0 }
-    } else if offset * f64::from(direction) < 48_000.0 / 50.0 {
+        if offset.abs() > DRIFT_MOST as f64 { offset.signum() as i32 } else { 0 }
+    } else if offset * f64::from(direction) < DRIFT_NEAR as f64 {
         0
     } else {
         direction
@@ -81,9 +84,6 @@ calls! {
             if flags>1 || !(16..=most).contains(&frames) || len==0 || bytes.len()!=12+len ||
                 len>most as usize*4+64 || flags==0 && len!=frames as usize*4 {return None;}
             Some(MusicHeader{at:i64::from_le_bytes([c,d,e,f,g,h,0,0]),frames,flac:flags==1})
-        }
-        pub fn music_adjust(direction: i32, offset: f64) -> i32 {
-            correction(direction,offset)
         }
     }
 }

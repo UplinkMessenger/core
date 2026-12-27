@@ -1,5 +1,6 @@
 //! Choices, actions and measurements for a hosted relay, local or managed from another device.
 //! The face provides device capabilities and live readings, and supplies the words for each result.
+#![expect(clippy::too_many_arguments, reason = "hosting_dashboard and hosting_reach expose named live storage and route readings to the settings screen")]
 use super::kept::HostDrive;
 use super::{GB, HostingLimits, budget, divide};
 use crate::{calls, names, wire};
@@ -352,7 +353,7 @@ calls! {
             let (unit, count) = match minutes {
                 ..60 if waiting => (Minutes, minutes.max(1)),
                 ..1 => (Seconds, 0),
-                ..60 => (Minutes, minutes),
+                1..60 => (Minutes, minutes),
                 _ if waiting || minutes < 1440 => (Hours, minutes / 60),
                 _ => (Days, minutes / 1440),
             };

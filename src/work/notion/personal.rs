@@ -31,7 +31,7 @@ fn dates(value: &Json) -> String {
     } else { start }
 }
 
-fn show(row: &Json, columns: &Json, blocks: &Json, who: &str) -> WorkPage {
+pub(crate) fn show(row: &Json, columns: &Json, blocks: &Json, who: &str) -> WorkPage {
     let mut out = WorkPage {
         title: title(row), url: work_url(row.get_str("url").unwrap_or_default()), note: String::new(),
         source: work_words(&plain(columns, "title"), 60), words: String::new(), fields: vec![], pictures: vec![], state: None,
@@ -117,7 +117,7 @@ fn show(row: &Json, columns: &Json, blocks: &Json, who: &str) -> WorkPage {
     out
 }
 
-fn board(db: &Json, source: &Json, result: &Json) -> WorkBoard {
+pub(crate) fn board(db: &Json, source: &Json, result: &Json) -> WorkBoard {
     let by = ["status", "select"].into_iter().find_map(|kind| properties(source).iter().find(|(_, p)| p.get_str("type") == Some(kind)));
     let mut lanes = by.map(|(k, p)| options(p, k)).unwrap_or_default().into_iter()
         .map(|o| WorkLane { name: o.name.clone(), choice: Some(o), rows: vec![], count: 0 }).collect::<Vec<_>>();

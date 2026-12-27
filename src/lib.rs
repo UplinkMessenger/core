@@ -235,6 +235,8 @@ static PARTS: &[&[&[calls::Call]]] = &[
     talk::mix::CALLS,
     talk::media::CALLS,
     talk::lossless::CALLS,
+    talk::playout::CALLS,
+    talk::receiver::CALLS,
     talk::screen::CALLS,
     talk::floor::CALLS,
     talk::studio::CALLS,

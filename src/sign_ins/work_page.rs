@@ -9,11 +9,16 @@ calls! {
             let action=if busy||!active {"stop"}
             else if service=="github"&&browser {"browser"}
             else if token.is_empty() {"empty"}
-            else if service=="github"&&!token.starts_with("github_pat_") {"refused"}
-            else if service=="notion"&&!token.strip_prefix("ntn_").or_else(||token.strip_prefix("secret_")).is_some_and(|t|{
-                t.len()>=20 && t.bytes().all(|c|c.is_ascii_alphanumeric()||c==b'_')
-            }) {"refused"}
-            else {"connect"};
+            else {
+                let accepted = match service {
+                    "github" => token.starts_with("github_pat_"),
+                    "notion" => token.strip_prefix("ntn_").or_else(|| token.strip_prefix("secret_")).is_some_and(|t| {
+                        t.len() >= 20 && t.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')
+                    }),
+                    _ => true,
+                };
+                if accepted { "connect" } else { "refused" }
+            };
             action.into()
         }
         /// A change may be applied only while it still names the same integration.

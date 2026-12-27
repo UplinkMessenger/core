@@ -1,4 +1,5 @@
 //! The durable format of a followed quote and the live facts needed before it can be named.
+#![expect(clippy::too_many_arguments, reason = "topic_linked_message and topic_space_visible receive named values from separate network and space adapters")]
 use super::topics::{Place, Ref, Said, Topic, Topics, may_be_in};
 use crate::json::Json;
 use crate::{calls, wire};

@@ -1,4 +1,5 @@
 //! Importing the old Notes to self conversation and keeping saves that have not reached another device.
+#![expect(clippy::too_many_arguments, reason = "note_incoming takes borrowed envelope fields and the independent account and sender checks")]
 mod history;
 mod lines;
 
@@ -279,12 +280,14 @@ wire! {
     }
 }
 
+#[expect(clippy::derivable_impls, reason = "wire! generates the struct and does not accept derive attributes")]
 impl Default for NoteRequests {
     fn default() -> Self {
         Self { asked: None, failed: 0, greeted: vec![], waiting: false }
     }
 }
 
+#[expect(clippy::derivable_impls, reason = "wire! generates the struct and does not accept derive attributes")]
 impl Default for NoteActions {
     fn default() -> Self {
         Self { writes: vec![], alarms: vec![], posts: vec![], notify: 0 }

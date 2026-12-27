@@ -1,4 +1,5 @@
 //! What goes into a draft before a receipt is spent, and where to draw each message.
+#![expect(clippy::too_many_arguments, reason = "space_draft_part and space_actions keep the existing named parameters shared with the composer")]
 use super::{file, message, polls, room::say};
 use crate::json::{Json, Map};
 use crate::text::units;
