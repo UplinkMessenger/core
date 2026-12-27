@@ -101,7 +101,7 @@ calls! {
             kept != "off"
         }
         /// A phone number the data text route can reach.
-        pub fn sms_number(address: &str) -> bool {
+        pub fn is_sms_number(address: &str) -> bool {
             let s = address.trim();
             let s = s.strip_prefix('+').unwrap_or(s);
             s.bytes().all(|b| b.is_ascii_digit() || b" ().-".contains(&b)) && s.bytes().filter(u8::is_ascii_digit).count() >= 7
@@ -552,7 +552,7 @@ mod tests {
         assert!(used_in(&j, "other", 3 * DAY).is_empty());
         assert!(used_in(&j, "me", 10 * DAY).is_empty());
         assert_eq!(used_in(&j, "me", 9 * DAY)[0].who, id);
-        assert!(sms_number("+1 (415) 555-1212"));
-        assert!(!sms_number("a1234567"));
+        assert!(is_sms_number("+1 (415) 555-1212"));
+        assert!(!is_sms_number("a1234567"));
     }
 }

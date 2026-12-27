@@ -32,6 +32,8 @@ Future<void> main(List<String> args) => build(args, (input, output) async {
   await for (final file in Directory.fromUri(crate.resolve('src/')).list(recursive: true)) {
     if (file is File && file.path.endsWith('.rs')) output.dependencies.add(file.uri);
   }
+  // Flutter links only what it packs to ship. Tests and debug builds take the profile that builds quickly.
+  final profile = input.config.linkingEnabled ? 'release' : 'quick';
   final out = input.outputDirectory.resolve('cargo/');
   final env = <String, String>{'CARGO_TARGET_DIR': out.toFilePath(), 'CARGO_PROFILE_RELEASE_STRIP': 'false'};
   final flags = <String>[];
@@ -57,7 +59,7 @@ Future<void> main(List<String> args) => build(args, (input, output) async {
 
   final proc = await Process.run(
     'cargo',
-    ['rustc', '--quiet', '--release', '--locked', '--lib', '--target', target, '--', ...flags],
+    ['rustc', '--quiet', '--profile', profile, '--locked', '--lib', '--target', target, '--', ...flags],
     workingDirectory: crate.toFilePath(),
     environment: env,
   );
@@ -69,7 +71,7 @@ Future<void> main(List<String> args) => build(args, (input, output) async {
     CodeAsset(
       package: input.packageName,
       name: 'src/door_io.dart',
-      file: out.resolve('$target/release/$library'),
+      file: out.resolve('$target/$profile/$library'),
       linkMode: DynamicLoadingBundled(),
     ),
   );

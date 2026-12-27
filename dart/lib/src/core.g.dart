@@ -2,7 +2,7 @@
 // ignore_for_file: type=lint
 part of '../uplink_core.dart';
 
-const _contract = 0xa8815414;
+const _contract = 0x5dd5332f;
 
 enum AccessPrice { free, once, period }
 
@@ -2167,7 +2167,7 @@ void _putCleanThread(Out o, CleanThread v) {
 
 enum ClearDraft { now, onAcceptance, never }
 
-enum CloneAction { layout, icon, make, page, download, chunk, topic, index, publish }
+enum CloneAction { layout, icon, make, page, download, chunk, topic, contents, publish }
 
 typedef CloneChannel = ({
   String id,
@@ -21420,7 +21420,7 @@ bool networkCallDirect({required bool chosen, required bool helpersOnly, require
 bool networkPostQuantum(String kept) => _door.call(1890, (o) => o.text(kept), (i) => i.flag());
 
 /// A phone number the data text route can reach.
-bool smsNumber(String address) => _door.call(1891, (o) => o.text(address), (i) => i.flag());
+bool isSmsNumber(String address) => _door.call(1891, (o) => o.text(address), (i) => i.flag());
 
 /// Which route choice changes, and what to put there.
 Kept networkSetRoute({required String id, required bool on, required List<String> disabled}) => _door.call(1892, (o) {

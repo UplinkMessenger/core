@@ -201,8 +201,33 @@ fn put(shape: &Shape, what: &str) -> String {
     }
 }
 
+/// What Dart would refuse in what was written: two functions of one name, or a value named as something every enum has.
+/// `dart analyze` in the app never looks in here, so nothing else would say it before a test or the app is built.
+pub fn refused(dart: &str) -> Vec<String> {
+    let mut names = BTreeSet::new();
+    let mut found = Vec::new();
+    for line in dart.lines().filter(|l| !l.starts_with([' ', '/', '}'])) {
+        if let Some((name, values)) = line.strip_prefix("enum ").and_then(|l| l.split_once('{')) {
+            let has = |v: &&str| matches!(*v, "index" | "values" | "name" | "hashCode" | "runtimeType");
+            found.extend(values.split([',', '}']).map(str::trim).filter(has).map(|v| format!("{}.{v}", name.trim())));
+        } else if let Some(name) = line.split_once('(').and_then(|(before, _)| before.split(' ').next_back()) {
+            if line.contains("=>") && !names.insert(name) {
+                found.push(format!("{name}()"));
+            }
+        }
+    }
+    found
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn what_dart_would_refuse_is_named() {
+        let twice = "bool one(String a) => _door.call(1);\nString one() => _door.call(2);\nenum Kind { text, index }";
+        assert_eq!(super::refused(twice), ["one()", "Kind.index"]);
+        assert_eq!(super::refused(&super::dart()), [""; 0]);
+    }
+
     #[test]
     fn the_dart_side_is_the_one_written_from_this() {
         let there = std::fs::read_to_string(super::DART).unwrap_or_default();

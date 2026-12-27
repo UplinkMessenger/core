@@ -13,7 +13,7 @@ use std::collections::{HashMap, VecDeque};
 names! {
     pub enum CloneStage { Reading, Making, Messages, Finishing, Done, Cancelled, Failed }
     pub enum CloneState { Waiting, Running, Done, Failed, Cancelled }
-    pub enum CloneAction { Layout, Icon, Make, Page, Download, Chunk, Topic, Index, Publish }
+    pub enum CloneAction { Layout, Icon, Make, Page, Download, Chunk, Topic, Contents, Publish }
     pub enum CloneFault { Offline, Empty, Make, Publish }
 }
 
@@ -287,7 +287,7 @@ impl Run {
             spaces.set(&channel.seed, part.and("tp", (!room.topic.is_empty()).then_some(room.topic.as_str())));
         }
         let index = self.people.index(&self.name, self.choice.after, self.choice.before, self.at, spaces);
-        self.job(CloneAction::Index, "discord-index.json".into(), index.to_string())
+        self.job(CloneAction::Contents, "discord-index.json".into(), index.to_string())
     }
 
     fn result(&mut self, value: Option<&str>, error: Option<&str>, at: i64) -> Option<CloneTask> {
@@ -351,7 +351,7 @@ impl Run {
                 if value.is_none() { self.status.missed += 1; }
                 self.finish_files()
             }
-            CloneAction::Index => {
+            CloneAction::Contents => {
                 if value.is_none() { return self.finish(None, Some(why.into())); }
                 let n = self.status.channels.iter().map(|r| i64::from(r.messages)).sum::<i64>();
                 let choices = json!({"s": self.store.as_str(), "g": self.name.as_str(), "ix": data(), "n": n});
