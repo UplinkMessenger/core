@@ -2,7 +2,7 @@
 use super::desktop::PairHosts;
 use crate::json::{Json, Map};
 use crate::running::Core;
-use crate::{calls, json, wire};
+use crate::{calls, json, names, wire};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 
 const WINDOW: usize = 40;
@@ -63,7 +63,30 @@ impl Waiting {
     }
 }
 
+names! {
+    pub enum PairDeskSource { Phone, Own, Skip }
+    pub enum PairDeskFinish { Append, AppendPeers, Page, Count, Divide, AlsoPhone, Status, Answer }
+    pub enum PairReconnect { Capabilities, Sends, Reads, Invalidate, Notify }
+    pub enum PairReplayStatus { Accepted, Offline, Refused }
+}
+
 wire! {
+    pub struct PairDeskPlan {
+        pub first: PairDeskSource,
+        pub finish: PairDeskFinish,
+        pub value: String,
+    }
+    pub struct PairReplayPlan {
+        pub advance: bool,
+        pub failed: bool,
+    }
+    pub struct PairFetched {
+        pub retry_limit: Option<u32>,
+        pub accepted: bool,
+        pub notify: bool,
+        pub record: Option<String>,
+        pub revision: u32,
+    }
     /// Connection progress in milliseconds for the single-step route lookup.
     pub struct PairSearch<'a> {
         pub ready: bool,
@@ -86,6 +109,12 @@ wire! {
     pub struct PairReadMark {
         pub changed: bool,
         pub record: String,
+    }
+    pub struct PairLookup {
+        pub answer: Option<String>,
+        pub offline: String,
+        pub remember: bool,
+        pub no_args: bool,
     }
     pub struct PairOpenRead {
         pub wait_for: Option<u32>,
@@ -338,6 +367,12 @@ impl Texts {
 }
 
 fn route(core: &Core, method: &str, a: &Json) -> &'static str {
+    if let Some(plan) = pair_desk_plan(method) {
+        return match plan.finish {
+            PairDeskFinish::Status | PairDeskFinish::Answer => "own",
+            _ => "both",
+        };
+    }
     let mine = |thread| core.chats.address_of(thread).is_some();
     let own = matches!(
         method,
@@ -381,8 +416,6 @@ fn route(core: &Core, method: &str, a: &Json) -> &'static str {
             | "wipeHere"
     );
     match method {
-        "conversations" | "conversationsPage" | "archivedCount" | "searchContacts" | "e2eList" | "deleteThreads" | "setOpenThread" => "both",
-        "status" | "netSmsAvailable" | "netSmsDrain" => "own",
         "groups" | "blockedNumbers" | "ownNumber" => "phone",
         _ => {
             let name = |it: &str| it.starts_with('@');
@@ -404,6 +437,38 @@ fn route(core: &Core, method: &str, a: &Json) -> &'static str {
 
 calls! {
     now {
+        /// Composite calls for a computer with its own account and a phone
+        /// linked just for texts. Only the name enters this decision, never
+        /// keys or attachments. A missing phone contributes the empty value.
+        pub fn pair_desk_plan(method: &str) -> Option<PairDeskPlan> {
+            use PairDeskFinish::*;
+            use PairDeskSource::*;
+            let (first, finish, value) = match method {
+                "conversations" | "searchContacts" => (Phone, Append, "[]"),
+                "e2eList" => (Phone, AppendPeers, "[]"),
+                "conversationsPage" => (Phone, Page, r#"{"items":[],"next":null}"#),
+                "archivedCount" => (Phone, Count, "0"),
+                "deleteThreads" => (Skip, Divide, "null"),
+                "setOpenThread" => (Own, AlsoPhone, "null"),
+                "status" => (Own, Status, r#"{"phone":true,"sms":true}"#),
+                // A phone linked this way cannot take over username delivery.
+                "netSmsAvailable" => (Skip, Answer, "false"),
+                "netSmsDrain" => (Skip, Answer, "[]"),
+                _ => return None,
+            };
+            Some(PairDeskPlan { first, finish, value: value.into() })
+        }
+        /// Replay pending work before asking screens to refresh from the mirror.
+        pub fn pair_reconnect() -> Vec<PairReconnect> {
+            use PairReconnect::*;
+            vec![Capabilities, Sends, Reads, Invalidate, Notify]
+        }
+        /// An interrupted replay keeps the same key or receipt for next time.
+        /// A refusal settles a receipt and leaves a failed send visible.
+        pub fn pair_replay(status: PairReplayStatus) -> PairReplayPlan {
+            use PairReplayStatus::*;
+            PairReplayPlan { advance: status != Offline, failed: status == Refused }
+        }
         /// Equality ignores map insertion order while retaining list order.
         pub fn pair_same(left: &str, right: &str) -> bool {
             match (Json::read(left), Json::read(right)) {
@@ -484,6 +549,20 @@ calls! {
         }
         pub fn pair_cached(core: &mut Core, thread: i64) -> Option<String> {
             core.pair.texts.list.get(&thread).map(Json::to_string)
+        }
+        /// A local-only conversation can be absent. Missing people must
+        /// still be requested, and an empty people list is a cache hit.
+        pub fn pair_lookup(core:&mut Core,method:&str,thread:Option<i64>,local:bool) -> PairLookup {
+            let row=thread.and_then(|id|core.pair.texts.list.get(&id));
+            let (answer,offline)=match method {
+                "people"=>(row.and_then(|r|r.get("people")).filter(|v|!v.is_null()).map(Json::to_string),"[]"),
+                "archivedCount"=>{
+                    let index=pair_index(core);
+                    (index.loaded.then(||index.archived.to_string()),"0")
+                },
+                _=>(row.map(Json::to_string).or_else(||local.then(||"null".into())),"null"),
+            };
+            PairLookup {answer,offline:offline.into(),remember:method=="conversation",no_args:method=="archivedCount"}
         }
         /// Start a whole-list refresh with None. Do not publish a partial list as a complete one.
         pub fn pair_page(core: &mut Core, response: Option<&str>) -> Option<PairTextPage> {
@@ -570,6 +649,8 @@ calls! {
                 return "all".into();
             }
             let Some(row) = row else {
+                // A missing row is only evidence of deletion once the list is loaded.
+                if !it.loaded { return String::new() }
                 it.remove(thread);
                 it.order.retain(|v| *v != thread);
                 return "gone".into();
@@ -660,6 +741,18 @@ calls! {
             let revision = m.revision;
             let record = if before == Some(revision) { None } else { pair_keep_rows(core,thread) };
             PairArrival {retry:false, record, revision}
+        }
+        /// Fall back once to the full requested history. Keep the original
+        /// request revision so a newer notification stays pending across retries.
+        pub fn pair_fetched(core: &mut Core, thread: i64, read: PairRead, items: &str, retried: bool, quiet: bool) -> PairFetched {
+            let got = pair_arrival(core, thread, items, read.want, read.window && !retried, read.revision);
+            PairFetched {
+                retry_limit: (got.retry && !retried).then_some(read.want),
+                accepted: !got.retry,
+                notify: !quiet && got.record.is_some(),
+                record: got.record,
+                revision: got.revision,
+            }
         }
         /// Ignore a stale disk acknowledgement when a later response replaced those rows.
         pub fn pair_saved(core: &mut Core, thread: i64, revision: u32) -> bool {
@@ -764,7 +857,7 @@ calls! {
                 }
             }
             let next = it.waiting.iter().find(|w| !w.failed)?;
-            Some(json!({"key":next.key.as_str(),"addresses":next.addresses.clone(),"body":next.body.as_str(),"thread":next.thread}).to_string())
+            Some(super::services::text_request(&next.key,next.addresses.clone(),&next.body,Some(Json::Int(next.thread))))
         }
     }
     feed {

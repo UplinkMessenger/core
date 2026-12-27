@@ -10,6 +10,11 @@ names! {
     pub enum SmsPartResult { Leave, Retry, Weigh }
 }
 wire! {
+    pub struct SmsCall {
+        pub allowed: bool,
+        pub optional: bool,
+        pub fallback: Option<String>,
+    }
     pub struct SmsMethod {
         pub allowed: bool,
         pub missing: SmsFallback,
@@ -31,6 +36,43 @@ fn label<'a>(address: &'a str, name: Option<&'a str>, business: Option<&'a str>)
     name.filter(|s| !s.is_empty()).or_else(|| business.filter(|s| !s.is_empty())).unwrap_or(address)
 }
 
+fn optional(method: &str, host: &SmsHost) -> Option<SmsMethod> {
+    use SmsFallback::*;
+    let (allowed, missing) = match method {
+        "callStarted" | "callEnded" | "dial" => (host.local, Nothing),
+        "ringIncoming" | "ringEnded" | "notifyInbox" | "cancelInbox" | "keepNetworks" | "askBattery" => (host.android, Nothing),
+        "screen" => (host.screen, Yes),
+        "identityForget" => (host.network, No),
+        "rcsGroup" => (true, No),
+        "addEvent" | "remind" | "addContact" | "openMap" | "addHiddenLists" => (host.local, No),
+        "hiddenLists" => (host.local, NoFlags),
+        "summaryStatus" | "summaryPrepare" => (host.local, NoModel),
+        "summarize" => (host.local, Nothing),
+        "smartReplies" => (host.local, NoRows),
+        "translate" => (host.texts, if host.texts { TranslationFailed } else { NoLanguage }),
+        "translateLanguages" => (host.texts, NoRows),
+        "translateModel" => (host.texts, No),
+        _ => return None,
+    };
+    Some(SmsMethod { allowed, missing })
+}
+
+fn fallback(missing: SmsFallback) -> Option<&'static str> {
+    use SmsFallback::*;
+    Some(match missing {
+        Nothing => return None,
+        Yes => "true",
+        No => "false",
+        NoModel => r#""unavailable""#,
+        NoLanguage => r#"{"state":"unavailable"}"#,
+        TranslationFailed => r#"{"state":"failed"}"#,
+        NoRows => "[]",
+        NoFlags => "{}",
+        NoBuddies => r#""[]""#,
+        Zero => "0",
+    })
+}
+
 calls! {
     now {
         /// Required calls must propagate exceptions. Only a successful call
@@ -46,7 +88,7 @@ calls! {
                 "archivedCount"|"mmsRetry"|"voiceLength"|"voiceLevel"=>(true,Zero),
                 "netPeers"|"groups"|"netSmsDrain"|"searchContacts"|"pickFiles"|"pickImages"|"sharedFiles"|"deskList"|"deskAddresses"=>(true,NoRows),
                 "gmWebState"|"gmWebPair"|"gmWebPairGoogle"|"gmWebUnpair"|"requestSms"|"conversationsPage"|
-                "devLogRead"|"mmsStatus"|"telegram"|"signins"|"rcs"|"voice"|"handover"|"buddies"|"me"|"prefs"=>(true,NoFlags),
+                "videoPreview"|"devLogRead"|"mmsStatus"|"telegram"|"signins"|"rcs"|"voice"|"handover"|"buddies"|"me"|"prefs"=>(true,NoFlags),
                 _=>(true,Nothing),
             };
             SmsMethod{allowed,missing}
@@ -54,24 +96,17 @@ calls! {
         /// Optional methods alone may swallow a refusal, exception or missing plugin.
         /// A linked phone can translate even when this device has no model of its own.
         pub fn sms_optional(method: &str, host: SmsHost) -> SmsMethod {
-            use SmsFallback::*;
-            let (allowed, missing) = match method {
-                "callStarted" | "callEnded" | "dial" => (host.local, Nothing),
-                "ringIncoming" | "ringEnded" | "notifyInbox" | "cancelInbox" | "keepNetworks" | "askBattery" => (host.android, Nothing),
-                "screen" => (host.screen, Yes),
-                "identityForget" => (host.network, No),
-                "rcsGroup" => (true, No),
-                "addEvent" | "remind" | "addContact" | "openMap" | "addHiddenLists" => (host.local, No),
-                "hiddenLists" => (host.local, NoFlags),
-                "summaryStatus" | "summaryPrepare" => (host.local, NoModel),
-                "summarize" => (host.local, Nothing),
-                "smartReplies" => (host.local, NoRows),
-                "translate" => (host.texts, if host.texts { TranslationFailed } else { NoLanguage }),
-                "translateLanguages" => (host.texts, NoRows),
-                "translateModel" => (host.texts, No),
-                _ => (false, Nothing),
-            };
-            SmsMethod { allowed, missing }
+            optional(method, &host).unwrap_or(SmsMethod { allowed: false, missing: SmsFallback::Nothing })
+        }
+        /// A missing result and a refused call have distinct meanings. Older
+        /// providers can omit a successful answer even on required operations.
+        pub fn sms_call(method: &str, host: SmsHost, store: bool) -> SmsCall {
+            let choice = optional(method, &host);
+            // Media probes are available on all providers. A failed or
+            // malformed probe has the same value as a missing answer.
+            let optional = choice.is_some() || matches!(method, "voiceLength" | "videoPreview");
+            let plan = choice.unwrap_or_else(|| sms_provider(method, host.network, store));
+            SmsCall { allowed: plan.allowed, optional, fallback: fallback(plan.missing).map(str::to_owned) }
         }
         pub fn sms_capability(host: SmsHost, listed: bool) -> bool {
             host.local || listed
@@ -168,6 +203,49 @@ mod tests {
             [("openApp", No), ("saveFile", No), ("voiceLength", Zero), ("deskList", NoRows), ("voice", NoFlags), ("status", Nothing)]
         {
             assert_eq!(sms_provider(op, false, true), SmsMethod { allowed: true, missing: fallback });
+        }
+    }
+
+    #[test]
+    fn sms_fallbacks_distinguish_strings_from_lists_and_required_errors() {
+        let call = |op| sms_call(op, host(true, true), false);
+        for (op, optional, answer) in [
+            ("buddiesKept", false, Some(r#""[]""#)),
+            ("voiceLength", true, Some("0")),
+            ("voiceLevel", false, Some("0")),
+            ("callStarted", true, None),
+            ("screen", true, Some("true")),
+            ("rcsGroup", true, Some("false")),
+            ("summaryStatus", true, Some(r#""unavailable""#)),
+            ("translate", true, Some(r#"{"state":"failed"}"#)),
+            ("smartReplies", true, Some("[]")),
+            ("hiddenLists", true, Some("{}")),
+        ] {
+            let plan = call(op);
+            assert_eq!(plan.optional, optional, "{op}");
+            assert_eq!(plan.fallback.as_deref(), answer, "{op}");
+        }
+        assert!(!call("buddiesKept").allowed);
+        assert!(call("translate").allowed);
+        let disabled = sms_call("translate", host(true, false), false);
+        assert!(!disabled.allowed);
+        assert_eq!(disabled.fallback.as_deref(), Some(r#"{"state":"unavailable"}"#));
+        assert!(!sms_call("updateCheck", host(false, true), true).allowed);
+        assert_eq!(call("unknown"), SmsCall { allowed: true, optional: false, fallback: None });
+    }
+
+    #[test]
+    fn missing_media_and_malformed_language_rows_take_optional_defaults() {
+        for remote in [false, true] {
+            for (method, json) in [("voiceLength", "0"), ("videoPreview", "{}"), ("translateLanguages", "[]")] {
+                assert_eq!(sms_call(method, host(remote, true), false), SmsCall { allowed: true, optional: true, fallback: Some(json.into()) });
+            }
+            assert!(!sms_call("voiceLevel", host(remote, true), false).optional);
+        }
+        for current in [false, true] {
+            for empty in [false, true] {
+                assert_eq!(sms_part_result(-1, current, !empty) == SmsPartResult::Retry, current && empty);
+            }
         }
     }
 

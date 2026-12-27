@@ -1,10 +1,24 @@
 //! The disk limits stay in cache-limits.json. Only the host may open the directory, inspect without
 //! following links, recheck busy entries and subtract bytes actually removed.
 use crate::json::Json;
+use crate::time::{DAY, MINUTE};
 use crate::{calls, json, wire};
 use std::collections::HashSet;
 
 wire! {
+    pub struct FileCachePaths {
+        pub directory: String,
+        pub whole: String,
+        pub part: String,
+        pub data: String,
+        pub index: String,
+    }
+    pub struct FileCacheSchedule {
+        pub bytes: Option<i64>,
+        pub age: Option<i64>,
+        pub quiet: Option<i64>,
+        pub every: Option<i64>,
+    }
     pub struct FilesLimits {
         pub mib:Option<i64>,
         pub days:Option<i64>,
@@ -77,6 +91,27 @@ impl FilesCacheEntry {
 
 calls! {
     now {
+        /// A playback, a fetch and an explicit removal must agree on every sibling.
+        pub fn files_cache_paths(root: &str, id: &str, name: &str) -> FileCachePaths {
+            let directory = format!("{root}/{id}");
+            let whole = format!("{directory}/{}", super::super::store::files_cached_name(name));
+            FileCachePaths {
+                part: format!("{directory}.part"), data: format!("{directory}.stream"),
+                index: format!("{directory}.chunks"), directory, whole,
+            }
+        }
+        /// User limits apply only after opting in. Partial streams have their own
+        /// bounds, even when no automatic maintenance timer is running.
+        pub fn files_cache_schedule(limits: FilesLimits, running: bool, streams: bool) -> FileCacheSchedule {
+            let active = running && (limits.mib.is_some() || limits.days.is_some());
+            FileCacheSchedule {
+                bytes: if streams {Some(1 << 30)} else {limits.mib.map(|n|n << 20)},
+                age: if streams {Some(14 * DAY)} else {limits.days.map(|n|n.saturating_mul(DAY))},
+                quiet: active.then_some(MINUTE),
+                every: active.then_some(DAY),
+            }
+        }
+
         /// A trailing separator can make an lstat follow a link. An initially empty root means no cache.
         pub fn files_cache_root(path: &str, windows: bool, clear: Option<bool>, limit: Option<i64>, age: Option<i64>) -> FileCacheRoot {
             let clean = path.trim_end_matches(|c| c == '/' || windows && c == '\\');

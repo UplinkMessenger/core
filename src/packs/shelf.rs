@@ -14,6 +14,7 @@ names! {
     pub enum PluginChange { BuiltIn, Install, Replace, Remove }
     pub enum PluginPrefWrite { Skip, Store, Retune }
     pub enum PluginWrite { Refuse, Preference, Network }
+    pub enum PluginToggle { Invalidate, Leave, Switched, Network, On, Off, Notify }
 }
 
 wire! {
@@ -94,9 +95,14 @@ wire! {
         pub dev_mode: bool,
         pub calls_here: bool,
     }
+    pub struct PluginSettingsSwitch {
+        pub area: PluginArea,
+        pub circle_only: bool,
+    }
     pub struct PluginPageRule {
         pub listed: bool,
         pub shown: bool,
+        pub show_inline: bool,
     }
 }
 
@@ -328,6 +334,37 @@ calls! {
             let circle = in_circle.then_some(circle_on.unwrap_or(false));
             switches.iter().map(|it| it.access(dev_mode, app_store, circle)).collect()
         }
+        /// Revocation precedes listeners. A network reports its own change and
+        /// must never write a device preference or notify call listeners here.
+        pub fn plugin_toggle(access: PluginAccess, on: bool) -> Vec<PluginToggle> {
+            use PluginToggle::*;
+            let write = if on { access.enable } else { access.disable };
+            if write == PluginWrite::Refuse {
+                return vec![];
+            }
+            let mut tasks = Vec::new();
+            if !on {
+                tasks.push(Invalidate);
+                if access.leave_github {
+                    tasks.push(Leave);
+                }
+            }
+            tasks.push(Switched);
+            if write == PluginWrite::Network {
+                tasks.push(Network);
+            } else {
+                tasks.push(if on { On } else { Off });
+                if access.notify_calls {
+                    tasks.push(Notify);
+                }
+            }
+            tasks
+        }
+        /// Notes have no key. A plugin with notes alone is configurable only
+        /// when it also supplies a widget for the settings slot.
+        pub fn plugin_configurable(keyed: Vec<bool>, widgets: Vec<String>, slot: &str) -> bool {
+            keyed.into_iter().any(|has_key| has_key) || widgets.iter().any(|name| name == slot)
+        }
         /// The conversations filed by hand. An empty section means the main list.
         pub fn plugin_filing(kept: &str) -> Vec<PluginFiling> {
             Filed::read(kept).entries().map(|(thread, section)| PluginFiling { thread, section: section.into() }).collect()
@@ -361,6 +398,10 @@ calls! {
         pub fn plugin_circle_grant(on: bool, digest: Option<&str>, installed: &str) -> bool {
             on && digest == Some(installed)
         }
+        /// The same switches feed the summary and the searchable settings list.
+        pub fn plugin_settings_switches(rows: Vec<PluginSettingsSwitch>) -> Vec<u32> {
+            rows.iter().enumerate().filter_map(|(i, row)| (!row.area.in_settings() && !row.circle_only).then_some(i as u32)).collect()
+        }
         /// Which settings pages exist and when to show each.
         pub fn plugin_page_rule(page: PluginPage) -> PluginPageRule {
             let PluginPage { id, area, circle_only, network_soon, settings, on, dev_mode, calls_here } = page;
@@ -370,7 +411,7 @@ calls! {
                 Area::Calls => calls_here,
                 _ => area.in_settings() || on,
             };
-            PluginPageRule { listed, shown }
+            PluginPageRule { listed, shown, show_inline: on && !listed }
         }
     }
 }

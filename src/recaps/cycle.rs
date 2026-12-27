@@ -3,10 +3,14 @@
 use crate::{calls, names, wire};
 use std::collections::BTreeMap;
 names! {
+    pub enum RecapScanEvent { Start, Disabled, Checked, Collected, Offline, Stop, Invalidate, Finish }
     pub enum RecapRefresh { Keep, Compare, Work, Show }
     pub enum RecapRun { Stop, Probe, Work }
 }
 wire! {
+    pub struct RecapScanState {
+        pub running:bool,pub collecting:bool,pub stopped:bool,pub unavailable:bool,pub checked:u32,
+    }
     pub struct RecapTargets {
         pub key:String,pub circle:Option<String>,pub room:Option<String>,pub seed:Option<String>,
         pub chat:Option<String>,pub provider:Option<String>,pub network:Option<String>,
@@ -30,6 +34,32 @@ wire! {
 
 calls! {
     now {
+        /// A finished scan stays visible until invalidated. Neither an
+        /// overlapping start nor a stop after completion changes that view.
+        pub fn recap_scan(previous:RecapScanState,event:RecapScanEvent)->Option<RecapScanState>{
+            use RecapScanEvent::*;
+            let mut state=previous;
+            match event {
+                Start | Disabled => {
+                    if state.running {return None}
+                    state.checked=0;
+                    state.stopped=false;
+                    state.unavailable=event==Disabled;
+                    if event==Start {state.running=true;state.collecting=true;}
+                }
+                Checked=>state.checked=state.checked.saturating_add(1),
+                Collected=>state.collecting=false,
+                Offline=>state.unavailable=true,
+                Stop if !state.running=>return None,
+                Invalidate | Stop | Finish => {
+                    state.running=false;
+                    state.collecting=false;
+                    if event!=Finish {state.stopped=true;}
+                }
+            }
+            Some(state)
+        }
+
         /// Only a public room id belongs in a source preference. The seed
         /// identifies the private reply target and never enters that id.
         pub fn recap_card_ids(input:RecapTargets)->RecapCardIds{
@@ -96,6 +126,22 @@ calls! {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn explicit_week_scan_transitions() {
+        let rows = include_str!("../../vectors/recap_scan_v1.txt");
+        assert_eq!(rows.lines().count(), 128);
+        for line in rows.lines() {
+            let row: Vec<_> = line.split_whitespace().collect();
+            let mask: u8 = row[0].parse().unwrap();
+            let before =
+                RecapScanState { running: mask & 1 != 0, collecting: mask & 2 != 0, stopped: mask & 4 != 0, unavailable: mask & 8 != 0, checked: 7 };
+            let next = recap_scan(before.clone(), RecapScanEvent::named(row[1]).unwrap());
+            assert_eq!(next.is_some(), row[2] == "true", "{line}");
+            let state = next.unwrap_or(before);
+            assert_eq!([state.running, state.collecting, state.stopped, state.unavailable], [3, 4, 5, 6].map(|i: usize| row[i] == "true"), "{line}");
+            assert_eq!(state.checked, row[7].parse::<u32>().unwrap(), "{line}");
+        }
+    }
     fn origin(at: i64, id: &str, name: &str, mine: bool, mentions: &[&str]) -> RecapOrigin {
         RecapOrigin { at, mine, sender: id.into(), name: name.into(), mentions: mentions.iter().map(|s| s.to_string()).collect() }
     }

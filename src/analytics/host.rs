@@ -6,6 +6,10 @@ use crate::json::Json;
 use crate::{calls, json, names, patterns, wire};
 
 names! {
+    pub enum UsageConsent {Keep, Revoke, Resume}
+    pub enum UsageOwnerAction {SignOut, Reset, Flush}
+    pub enum UsageFocus {Stay, Launch, ReturnToApp, Leave, Send}
+
     pub enum UsageDelivery { Local, Skip, Sent, Failed }
 }
 wire! {
@@ -158,6 +162,33 @@ fn stamp(mut ms: i64, entropy: &[u8]) -> String {
 
 calls! {
     now{
+        /// An opt-in never backfills the interval without consent.
+        pub fn usage_consent(was:bool,sharing:bool,enabled:bool,opened:bool)->UsageConsent{
+            if was==sharing { UsageConsent::Keep }
+            else if !sharing { UsageConsent::Revoke }
+            else if enabled && opened { UsageConsent::Resume }
+            else { UsageConsent::Keep }
+        }
+        /// Send the sign-out event under the old id before retiring it.
+        /// Only the comparison crosses the bridge, never a username.
+        pub fn usage_owner_actions(same:bool,named:bool,enabled:bool,opened:bool)->Vec<UsageOwnerAction>{
+            if same {return vec![]}
+            let mut actions=vec![];
+            if !named {actions.push(UsageOwnerAction::SignOut)}
+            actions.push(UsageOwnerAction::Reset);
+            if enabled&&opened {actions.push(UsageOwnerAction::Flush)}
+            actions
+        }
+        pub fn usage_focus(front:bool,opened:bool,away:bool,failures:u32)->UsageFocus{
+            match (front,opened,away) {
+                (true,false,_)=>UsageFocus::Launch,
+                (true,true,true)=>UsageFocus::ReturnToApp,
+                (false,_,false) if failures==0=>UsageFocus::Send,
+                (false,_,false)=>UsageFocus::Leave,
+                _=>UsageFocus::Stay,
+            }
+        }
+
         /// The first route is the frame. Its visible page reports independently.
         pub fn usage_layers(routes:Vec<UsageRoute>)->UsageLayers {
             let mut page=None;
@@ -241,6 +272,34 @@ calls! {
 mod tests {
     use super::*;
     #[test]
+    fn lifecycle_uses_only_local_state_and_consent() {
+        let rows = include_str!("../../vectors/usage_state_v1.txt");
+        assert_eq!(rows.lines().count(), 256);
+        for (i, line) in rows.lines().enumerate() {
+            let bit = |n: usize| i & (1usize << n) != 0;
+            let enabled = bit(1) && bit(2);
+            let consent = usage_consent(bit(0), bit(1), enabled, !bit(3));
+            let actions = usage_owner_actions(bit(4), bit(5), enabled, !bit(3));
+            let actions = actions
+                .iter()
+                .map(|a| match a {
+                    UsageOwnerAction::SignOut => "out",
+                    UsageOwnerAction::Reset => "reset",
+                    UsageOwnerAction::Flush => "flush",
+                })
+                .collect::<Vec<_>>()
+                .join(",");
+            let focus = |front| match usage_focus(front, !bit(3), bit(6), u32::from(bit(7))) {
+                UsageFocus::Stay => "stay",
+                UsageFocus::Launch => "launch",
+                UsageFocus::ReturnToApp => "return",
+                UsageFocus::Leave => "leave",
+                UsageFocus::Send => "send",
+            };
+            assert_eq!(format!("{consent:?}|{actions}|{}|{}", focus(false), focus(true)).to_lowercase(), line, "{i}");
+        }
+    }
+    #[test]
     fn original_host() {
         let cases = Json::read(include_str!("../../vectors/usage_host_v1.json")).unwrap();
         for example in cases.get("traces").unwrap().list().unwrap() {
@@ -283,24 +342,24 @@ mod tests {
     fn navigation_and_consent_recordings() {
         let mut lines = include_str!("../../vectors/usage_routes_v1.txt").lines();
         for n in 0..256 {
-            let routes = [0,4].into_iter().map(|i|UsageRoute {
-                first: n & (1<<i) != 0, popup: n & (2<<i) != 0, transparent: n & (4<<i) != 0, active: n & (8<<i) != 0,
-            }).collect();
+            let routes = [0, 4]
+                .into_iter()
+                .map(|i| UsageRoute { first: n & (1 << i) != 0, popup: n & (2 << i) != 0, transparent: n & (4 << i) != 0, active: n & (8 << i) != 0 })
+                .collect();
             let plan = usage_layers(routes);
-            let index = |slot:Option<u32>| slot.map_or(-1,i64::from);
-            assert_eq!(format!("{} {}",index(plan.sheet),index(plan.page)),lines.next().unwrap());
+            let index = |slot: Option<u32>| slot.map_or(-1, i64::from);
+            assert_eq!(format!("{} {}", index(plan.sheet), index(plan.page)), lines.next().unwrap());
         }
         for n in 0..16 {
-            let action = usage_delivery(n&1!=0,n&2!=0,n&4!=0,n&8!=0);
-            assert_eq!(format!("{action:?}"),lines.next().unwrap());
+            let action = usage_delivery(n & 1 != 0, n & 2 != 0, n & 4 != 0, n & 8 != 0);
+            assert_eq!(format!("{action:?}"), lines.next().unwrap());
         }
-        for t in [-1,0,20,599999,600000] {
-            assert_eq!(usage_elapsed(t).to_string(),lines.next().unwrap());
+        for t in [-1, 0, 20, 599999, 600000] {
+            assert_eq!(usage_elapsed(t).to_string(), lines.next().unwrap());
         }
-        for widget in ["_ComposerBar","GlacierTile","_GlacierKey","minified:a","Home<String>","Builder","Home"] {
-            assert_eq!(usage_widget(widget).as_deref().unwrap_or("-"),lines.next().unwrap());
+        for widget in ["_ComposerBar", "GlacierTile", "_GlacierKey", "minified:a", "Home<String>", "Builder", "Home"] {
+            assert_eq!(usage_widget(widget).as_deref().unwrap_or("-"), lines.next().unwrap());
         }
         assert!(lines.next().is_none());
     }
-
 }

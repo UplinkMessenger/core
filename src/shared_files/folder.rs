@@ -11,6 +11,7 @@ use crate::text::units;
 use crate::{calls, names, wire};
 
 names! {
+    pub enum FolderRemoval { Gone, Denied, Send }
     pub enum FolderWatch { Idle, Opening, Retiring, Active }
     pub enum FolderWatchEvent { Need, Attached, Failed, Stop, Gone }
     pub enum FolderCopy { Check, Partial, Whole }
@@ -22,6 +23,22 @@ names! {
 }
 
 wire! {
+    pub struct FolderChannel<'a> {
+        pub seed: &'a str,
+        pub kind: &'a str,
+    }
+    pub struct FolderChoiceEntry {
+        pub index: u32,
+        pub space: Option<String>,
+    }
+    pub struct FolderListing {
+        pub id: String,
+        pub folder: Option<String>,
+        pub name: String,
+        pub size: i64,
+        pub sha: String,
+        pub at: i64,
+    }
     pub struct FolderSkipCount {
         pub why: String,
         pub count: u32,
@@ -278,6 +295,46 @@ calls! {
             FolderOutcome { wait, stop, error }
         }
 
+        /// With no current choice, find spaces to resume. When checking
+        /// conflicts include legacy reservations even for unknown space ids.
+        pub fn folder_choices(paths: Vec<&str>, mine: Option<&str>, separator: &str) -> Vec<FolderChoiceEntry> {
+            paths.iter().enumerate().filter_map(|(i,&path)| {
+                let name = path.rsplit_once(separator).map_or(path, |(_,name)| name);
+                let space = folder_choice_space(name);
+                let include = match mine {
+                    None => space.is_some(),
+                    Some(own) => path != own && folder_other_choice(name),
+                };
+                include.then_some(FolderChoiceEntry {index:i as u32, space})
+            }).collect()
+        }
+        /// A space can be watched by its room id even before its signer is ready.
+        /// A chat with the same seed is never a substitute for that Files space.
+        pub fn folder_selected(room: &str, channels: Vec<FolderChannel>) -> Option<u32> {
+            channels.into_iter().position(|channel| {
+                channel.kind == "files" && super::Place::of(channel.seed).is_some_and(|p| p.room == room)
+            }).map(|i| i as u32)
+        }
+        /// The local and relay views of a path always use slash-separated names,
+        /// including on Windows. A missing digest must instead be read locally.
+        pub fn folder_digest(sha: Option<&str>) -> Option<String> {
+            sha.filter(|sha|!sha.is_empty()).map(super::lower)
+        }
+        pub fn folder_listing(files: Vec<FolderListing>) -> Vec<DriveEntry> {
+            files.into_iter().map(|file| {
+                let path = if let Some(folder) = file.folder {format!("{folder}/{}",file.name)} else {file.name};
+                DriveEntry {id:file.id, path, size:file.size, sha:super::lower(&file.sha), at:file.at}
+            }).collect()
+        }
+        /// A stale cached row is no reason to ask the relay to delete anything.
+        pub fn folder_removal(present: bool, permitted: bool) -> FolderRemoval {
+            if !present {FolderRemoval::Gone}
+            else if !permitted {FolderRemoval::Denied}
+            else {FolderRemoval::Send}
+        }
+        pub fn folder_aside(was: Option<LocalStamp>, current: Option<LocalStamp>, absent: bool) -> bool {
+            absent && was == current
+        }
         /// Local choices are outside the account. Personal files predate spaces.
         pub fn folder_choice_file(space: Option<&str>) -> Option<String> {
             let Some(space) = space else { return Some("choice.json".into()) };
@@ -396,6 +453,11 @@ calls! {
                 FolderStep::Over => pass.stop(),
             }
             Some(next(pass))
+        }
+        /// The full state supersedes any remaining lines in this batch. A failure
+        /// of that replacement itself must stop the pass without another retry.
+        pub fn folder_recover(core: &mut Core, handle: u32, failed: RecordStep) -> Option<RecordWrite> {
+            if failed == RecordStep::Record {None} else {folder_whole(core,handle)}
         }
         /// A failed journal is replaced by the complete state, before continuing.
         pub fn folder_whole(core: &mut Core, handle: u32) -> Option<RecordWrite> {

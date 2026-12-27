@@ -218,6 +218,81 @@ fn the_list_is_whole_before_it_is_kept_and_the_same_send_waits_for_reconnection(
 }
 
 #[test]
+fn a_linked_phone_adds_texts_without_taking_over_username_delivery() {
+    use PairDeskFinish::*;
+    use PairDeskSource::{Own, Phone as Linked, Skip};
+    let d = &mut Core::default();
+    for (method, first, finish, value, side) in [
+        ("conversations", Linked, Append, "[]", "both"),
+        ("searchContacts", Linked, Append, "[]", "both"),
+        ("e2eList", Linked, AppendPeers, "[]", "both"),
+        ("conversationsPage", Linked, Page, r#"{"items":[],"next":null}"#, "both"),
+        ("archivedCount", Linked, Count, "0", "both"),
+        ("deleteThreads", Skip, Divide, "null", "both"),
+        ("setOpenThread", Own, AlsoPhone, "null", "both"),
+        ("status", Own, Status, r#"{"phone":true,"sms":true}"#, "own"),
+        ("netSmsAvailable", Skip, Answer, "false", "own"),
+        ("netSmsDrain", Skip, Answer, "[]", "own"),
+    ] {
+        assert_eq!(pair_desk_plan(method), Some(PairDeskPlan { first, finish, value: value.into() }), "{method}");
+        assert_eq!(pair_route(d, method, "{}"), side);
+    }
+    assert!(services::pair_own_page(None));
+    assert!(services::pair_own_page(Some(0)));
+    assert!(!services::pair_own_page(Some(2)));
+    assert!(pair_desk_plan("send").is_none());
+    assert_eq!(pair_route(d, "send", r#"{"addresses":["@ann"]}"#), "own");
+    assert_eq!(pair_route(d, "send", r#"{"addresses":["+15550100"]}"#), "phone");
+}
+
+#[test]
+fn missing_phone_rows_only_remove_messages_once_the_list_is_loaded() {
+    let d = &mut Core::default();
+    assert!(pair_rows(d, 1, "[1]", 120, false, None));
+    assert_eq!(pair_changed(d, 1, None), "");
+    assert_eq!(pair_messages(d, 1, None), "[1]");
+    assert_eq!(pair_changed(d, 1, Some(r#"{"id":1}"#)), "read");
+    assert_eq!(pair_changed(d, 1, None), "gone");
+    assert_eq!(pair_messages(d, 1, None), "[]");
+    assert!(pair_order(d).is_empty());
+}
+
+#[test]
+fn replay_retains_offline_work_and_advances_past_refusals() {
+    use PairReconnect::*;
+    use PairReplayStatus::*;
+    assert_eq!(pair_reconnect(), [Capabilities, Sends, Reads, Invalidate, Notify]);
+    assert_eq!(pair_replay(Offline), PairReplayPlan { advance: false, failed: false });
+    assert_eq!(pair_replay(Refused), PairReplayPlan { advance: true, failed: true });
+    assert_eq!(pair_replay(Accepted), PairReplayPlan { advance: true, failed: false });
+}
+
+#[test]
+fn one_full_retry_keeps_the_original_revision_and_respects_quiet_reads() {
+    let d = &mut Core::default();
+    let page = |n: i64| Json::List((n..n + 80).rev().map(|i| json!({"kind":"sms","id":i,"date":i})).collect()).to_string();
+    pair_rows(d, 1, &page(1), 120, false, None);
+    pair_stale(d, Some(1));
+    let read = pair_read(d, 1, 120, false);
+    assert!(read.window);
+    assert_eq!(read.limit, 40);
+    let first = pair_fetched(d, 1, read.clone(), &page(101), false, false);
+    assert!(!first.accepted && !first.notify && first.record.is_none());
+    assert_eq!(first.retry_limit, Some(120));
+    let bad = pair_fetched(d, 1, read.clone(), "null", true, false);
+    assert!(!bad.accepted && bad.retry_limit.is_none());
+    pair_stale(d, Some(1));
+    let full = pair_fetched(d, 1, read, &page(101), true, false);
+    assert!(full.accepted && full.notify && full.record.is_some() && full.retry_limit.is_none());
+    let newer = pair_read(d, 1, 120, false);
+    assert!(newer.limit > 0);
+    let quiet = pair_fetched(d, 1, newer.clone(), "[2]", true, true);
+    assert!(quiet.accepted && !quiet.notify && quiet.record.is_some());
+    let same = pair_fetched(d, 1, newer, "[2]", true, false);
+    assert!(same.accepted && !same.notify && same.record.is_none());
+}
+
+#[test]
 fn windows_only_join_at_an_overlap() {
     let d = &mut Core::default();
     let page = |n: i64| Json::List((n..n + 40).rev().map(|i| json!({"kind":"sms","id":i,"date":i})).collect()).to_string();
@@ -357,4 +432,22 @@ fn pressure_evicts_rows_but_does_not_repeat_a_complete_read() {
     pair_clear_cache(d);
     assert!(pair_rows(d, 5, &page, 120, false, Some(true)));
     assert_eq!(pair_read(d, 5, 120, false).limit, 120);
+}
+
+#[test]
+fn cached_conversation_and_people_have_different_miss_rules() {
+    let mut device = Device::new([]);
+    let d = &mut device.core;
+    pair_texts(d, "{}");
+    let first = pair_lookup(d, "archivedCount", None, false);
+    assert!(first.answer.is_none() && first.no_args && first.offline == "0");
+    pair_list(d, r#"[{"id":1,"archived":true,"people":["A"]},{"id":2,"people":[]}]"#, true);
+    assert_eq!(pair_lookup(d, "archivedCount", None, false).answer.as_deref(), Some("1"));
+    assert_eq!(pair_lookup(d, "people", Some(1), false).answer.as_deref(), Some(r#"["A"]"#));
+    assert_eq!(pair_lookup(d, "people", Some(2), false).answer.as_deref(), Some("[]"));
+    let missing = pair_lookup(d, "people", Some(3), true);
+    assert!(missing.answer.is_none() && !missing.remember && missing.offline == "[]");
+    assert_eq!(pair_lookup(d, "conversation", Some(3), true).answer.as_deref(), Some("null"));
+    let fetch = pair_lookup(d, "conversation", Some(3), false);
+    assert!(fetch.answer.is_none() && fetch.remember && fetch.offline == "null");
 }

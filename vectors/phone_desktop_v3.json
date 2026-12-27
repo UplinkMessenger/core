@@ -590,6 +590,34 @@
         "older_capabilities_and_read_events",
         "sidecar_stop_and_retry"
       ]
+    },
+    "envelope": {
+      "app": "036b9889",
+      "source": "lib/desktop/remote.dart _phoneCall, _send and _sendPictures",
+      "inputs": [
+        "Rows 1 archived with people A and 2 with an empty people list. Conversation 1, local 3, remote 3, archived count before and after load, people 1, 2 and local 3.",
+        "Text sends without thread and on 23, voice, sticker, one picture. Sample body hi, key k, upload id u and synthetic phone address."
+      ],
+      "observed": [
+        "({\"id\":1,\"archived\":true,\"people\":[\"A\"]}, null)",
+        "(null, null)",
+        "(ask, null)",
+        "(ask, 0)",
+        "(1, 0)",
+        "([\"A\"], [])",
+        "([], [])",
+        "(ask, [])",
+        "{\"key\":\"k\",\"addresses\":[\"+11234567\"],\"body\":\"hi\"}",
+        "{\"key\":\"k\",\"addresses\":[\"+11234567\"],\"body\":\"hi\",\"thread\":23}",
+        "{\"key\":\"k\",\"addresses\":[\"+11234567\"],\"name\":\"voice.m4a\",\"upload\":\"u\"}",
+        "{\"key\":\"k\",\"addresses\":[\"+11234567\"],\"name\":\"pic.webp\",\"upload\":\"u\"}",
+        "{\"key\":\"k\",\"addresses\":[\"+11234567\"],\"body\":\"hi\",\"files\":[{\"upload\":\"u\",\"name\":\"a.png\",\"type\":\"image/png\"}]}"
+      ],
+      "rust_checks": [
+        "cached_conversation_and_people_have_different_miss_rules",
+        "phone_submission_envelopes",
+        "desktop_routes_keep_live_group_replies_away_from_sms"
+      ]
     }
   }
 }

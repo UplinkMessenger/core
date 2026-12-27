@@ -294,6 +294,11 @@ wire! {
         pub start: f64,
         pub end: f64,
     }
+    pub struct StreamIndexFill {
+        pub block: Vec<u8>,
+        pub repeat: i64,
+        pub extra: i64,
+    }
     pub struct StreamShape {
         pub chunks: i64,
         pub index_size: i64,
@@ -320,6 +325,16 @@ wire! {
     pub struct StreamCache {
         pub discard: Vec<i64>,
         pub insert: Vec<StreamBlock>,
+        pub order: Vec<i64>,
+    }
+    pub struct StreamAccess {
+        pub hit: bool,
+        pub order: Vec<i64>,
+    }
+    pub struct StreamFailure {
+        pub status: u32,
+        pub length: i64,
+        pub message: String,
     }
     pub struct StreamBlock {
         pub index: i64,
@@ -469,6 +484,22 @@ calls! {
             let file = Partial::new(size, chunk)?;
             Some(StreamShape { chunks: file.count, index_size: file.count * 4 })
         }
+        /// The index contains one signed little-endian slot per chunk. New
+        /// entries start at -1. Keep the bridge allocation bounded even for
+        /// an unusually large file with very small chunks.
+        pub fn stream_index_fill(shape: StreamShape, length: Option<i64>) -> Option<StreamIndexFill> {
+            if shape.index_size <= 0 || length == Some(shape.index_size) {return None}
+            let size = shape.index_size.min(64 << 10);
+            Some(StreamIndexFill {
+                block: vec![0xff; size as usize],
+                repeat: shape.index_size / size,
+                extra: shape.index_size % size,
+            })
+        }
+        /// Both sidecars must be present before a partial stream can be resumed.
+        pub fn stream_restore(shape: StreamShape, index: Option<i64>, data: bool, whole: bool) -> bool {
+            !whole && data && index == Some(shape.index_size)
+        }
         /// The short final chunk can occupy any physical slot.
         pub fn stream_read_at(size: i64, chunk: i64, index: i64, slot: i32) -> Option<StreamReadAt> {
             if slot < 0 {return None}
@@ -530,12 +561,31 @@ calls! {
             reply
         }
 
+        /// A started body must end short so the player retries. No text can
+        /// be appended to the authenticated media once its headers were sent.
+        pub fn stream_failure(started: bool, message: Option<&str>) -> Option<StreamFailure> {
+            (!started).then(|| StreamFailure {
+                status: 502, length: -1, message: message.unwrap_or("unavailable").to_owned(),
+            })
+        }
+
+        /// RAM order is oldest first. A miss leaves every slot untouched.
+        pub fn stream_access(held: Vec<i64>, index: i64) -> StreamAccess {
+            let mut order = held;
+            let position = order.iter().position(|&i| i == index);
+            if let Some(i) = position {
+                order.remove(i);
+                order.push(index);
+            }
+            StreamAccess { hit: position.is_some(), order }
+        }
+
         /// Prefer chunks at and immediately ahead of the reader. A speculative
         /// fetch further out can fill empty slots but never displaces those bytes.
         pub fn stream_cache(held: Vec<i64>, cursor: Option<i64>, first: i64, last: i64, size: i64, chunk: i64) -> StreamCache {
             const MOST: usize = 8;
             let Some(file) = Partial::new(size,chunk).filter(|f| first >= 0 && first <= last && last < f.count) else {
-                return StreamCache {discard:vec![],insert:vec![]}
+                return StreamCache { discard: vec![], insert: vec![], order: held }
             };
             let far = cursor.is_some_and(|i| first > i.saturating_add(MOST as i64));
             let budget = if far { MOST.saturating_sub(held.len()) } else { MOST };
@@ -543,11 +593,13 @@ calls! {
             let insert: Vec<_> = (start..=last).take(budget).collect();
             let older: Vec<_> = held.into_iter().filter(|n| !insert.contains(n)).collect();
             let count = (older.len() + insert.len()).saturating_sub(MOST);
+            let mut order = older[count..].to_vec();
+            order.extend(insert.iter().rev().copied());
             let insert = insert.into_iter().rev().map(|index| {
                 let from = (index - first) * chunk;
                 StreamBlock { index, from, until: from + file.length(index), direct: first == last }
             }).collect();
-            StreamCache { discard: older.into_iter().take(count).collect(), insert }
+            StreamCache { discard: older.into_iter().take(count).collect(), insert, order }
         }
 
         /// First satisfiable interval requested by the local player. Both ends are inclusive.

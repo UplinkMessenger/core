@@ -11,6 +11,9 @@ use crate::{calls, names, wire};
 
 names! {
     pub enum DeskErase { Done, Verify, Failed }
+    pub enum PairStoreReason { Metadata, Key, Pairing, Mode, LocalClear, PeerClear }
+    pub enum PairStoreAction { Skip, Save, Clear }
+    pub enum PairRemoval { Ignore, Look, Refuse, Forget, SayGoodbye }
     pub enum PairGesture { Digits, Confirm, Confirmed, Lost, Expired, Failed, Saved }
     pub enum PairNotice { Pass, Ignore, Prompt, Confirmed, Cancel, OfferMode, ChangeMode, Forget }
     pub enum PairCommit { Close, Forget, Acknowledge, Material, Proceed }
@@ -46,6 +49,20 @@ wire! {
         pub calls: Vec<String>,
         pub clear: Vec<String>,
         pub digits: u32,
+    }
+    pub struct PairStorePlan {
+        pub action: PairStoreAction,
+        pub propagate: bool,
+    }
+    pub struct PairRemovalOrder {
+        pub close_first: bool,
+        pub reason: PairStoreReason,
+    }
+    pub struct PairRemovalState {
+        pub disposed: bool,
+        pub started: bool,
+        pub current: bool,
+        pub same_phone: bool,
     }
     pub struct PairPrompt {
         pub phase: String,
@@ -219,10 +236,43 @@ calls! {
                 (true,"cancel")=>Cancel,
                 (true,"mode") if how.is_some_and(mode)=>OfferMode,
                 (true,_)=>Prompt,
-                (false,"unpaired") if !unpairing=>Forget,
+                (false,"unpaired") if phone && !unpairing=>Forget,
                 (false,"mode") if phone && !unpairing && how.is_some_and(mode)=>ChangeMode,
                 (false,"mode"|"unpaired")=>Ignore,
                 _=>Pass,
+            }
+        }
+        /// Recheck at the head of the store queue. A clear addresses the whole
+        /// generation, a save also has to refer to the very same phone.
+        pub fn pair_persist(reason: PairStoreReason, current: bool, same_phone: bool) -> PairStorePlan {
+            use PairStoreReason::*;
+            let action = match reason {
+                _ if !current => PairStoreAction::Skip,
+                LocalClear | PeerClear => PairStoreAction::Clear,
+                _ if same_phone => PairStoreAction::Save,
+                _ => PairStoreAction::Skip,
+            };
+            PairStorePlan { action, propagate: matches!(reason, Key | Pairing | Mode | LocalClear) }
+        }
+        /// A peer that has already forgotten us must be disconnected immediately.
+        /// Local removal can still fail, so keep that connection until the key is gone.
+        pub fn pair_removal_order(peer: bool) -> PairRemovalOrder {
+            PairRemovalOrder {
+                close_first: peer,
+                reason: if peer { PairStoreReason::PeerClear } else { PairStoreReason::LocalClear },
+            }
+        }
+        pub fn pair_removed(peer: bool, cleared: bool, state: PairRemovalState) -> PairRemoval {
+            use PairRemoval::*;
+            if state.disposed || !state.same_phone { return Ignore }
+            if !peer && !cleared {
+                return if state.started { Look } else { Ignore }
+            }
+            if !state.current { return Ignore }
+            match (peer, cleared) {
+                (true, false) => Refuse,
+                (true, true) => Forget,
+                (false, _) => SayGoodbye,
             }
         }
         /// Temporary relay channels are disconnected after the confirmation.
@@ -272,6 +322,35 @@ calls! {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn queued_pairing_writes_and_the_two_removal_orders() {
+        use PairRemoval::*;
+        use PairStoreAction::*;
+        use PairStoreReason::*;
+        for reason in [Metadata, Key, Pairing, Mode, LocalClear, PeerClear] {
+            let clear = matches!(reason, LocalClear | PeerClear);
+            assert_eq!(pair_persist(reason, false, true).action, Skip);
+            assert_eq!(pair_persist(reason, true, false).action, if clear { Clear } else { Skip });
+            let plan = pair_persist(reason, true, true);
+            assert_eq!(plan.action, if clear { Clear } else { Save });
+            assert_eq!(plan.propagate, !matches!(reason, Metadata | PeerClear));
+        }
+        assert_eq!(pair_removal_order(true), PairRemovalOrder { close_first: true, reason: PeerClear });
+        assert_eq!(pair_removal_order(false), PairRemovalOrder { close_first: false, reason: LocalClear });
+        let live = || PairRemovalState { disposed: false, started: true, current: true, same_phone: true };
+        assert_eq!(pair_removed(false, true, live()), SayGoodbye);
+        assert_eq!(pair_removed(false, false, live()), Look);
+        assert_eq!(pair_removed(false, false, PairRemovalState { current: false, ..live() }), Look);
+        assert_eq!(pair_removed(false, false, PairRemovalState { started: false, ..live() }), Ignore);
+        assert_eq!(pair_removed(true, false, live()), Refuse);
+        assert_eq!(pair_removed(true, true, live()), Forget);
+        for peer in [false, true] {
+            assert_eq!(pair_removed(peer, true, PairRemovalState { current: false, ..live() }), Ignore);
+            assert_eq!(pair_removed(peer, false, PairRemovalState { disposed: true, ..live() }), Ignore);
+            assert_eq!(pair_removed(peer, true, PairRemovalState { same_phone: false, ..live() }), Ignore);
+        }
+    }
 
     #[test]
     fn system_and_link_choices() {
@@ -339,6 +418,8 @@ mod tests {
         assert_eq!(pair_notice(false, "mode", Some("bad"), true, false), PairNotice::Ignore);
         assert_eq!(pair_notice(true, "changed", None, true, false), PairNotice::Prompt);
         assert_eq!(pair_notice(false, "unpaired", None, true, true), PairNotice::Ignore);
+        assert_eq!(pair_notice(false, "unpaired", None, false, false), PairNotice::Ignore);
+        assert_eq!(pair_notice(false, "unpaired", None, true, false), PairNotice::Forget);
     }
 
     #[test]

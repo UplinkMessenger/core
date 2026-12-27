@@ -55,19 +55,54 @@ fn only_the_right_account_can_use_a_grant_and_only_once() {
     let core = &mut Core::default();
     workspace_session(core, "slack", Some("[]"));
     let grant = workspace_grant(core, "plugin".into(), target(), WorkspaceEffect::Draft).unwrap();
-    let apply = |core: &mut Core, state| workspace_use(core, grant, "plugin", WorkspaceEffect::Draft, target(), true, state, found());
+    let apply = |core: &mut Core, state| {
+        workspace_use(
+            core,
+            grant,
+            WorkspaceInvocation { caller: "plugin", operation: WorkspaceEffect::Draft, destination: target(), active: true },
+            state,
+            found(),
+        )
+    };
     assert_eq!(apply(core, WorkspaceAccess { account: "different".into(), ..access() }), Denied);
     assert_eq!(apply(core, WorkspaceAccess { archived: true, ..access() }), Denied);
     assert_eq!(apply(core, WorkspaceAccess { connected: false, ..access() }), Unavailable);
-    assert_eq!(workspace_use(core, grant, "other", WorkspaceEffect::Draft, target(), true, access(), found()), Denied);
+    assert_eq!(
+        workspace_use(
+            core,
+            grant,
+            WorkspaceInvocation { caller: "other", operation: WorkspaceEffect::Draft, destination: target(), active: true },
+            access(),
+            found()
+        ),
+        Denied
+    );
     assert_eq!(apply(core, access()), Completed);
     assert_eq!(apply(core, access()), Denied);
     let second = workspace_grant(core, "plugin".into(), target(), WorkspaceEffect::Save).unwrap();
     core.now = 15 * MINUTE;
-    assert_eq!(workspace_use(core, second, "plugin", WorkspaceEffect::Save, target(), true, access(), found()), Denied);
+    assert_eq!(
+        workspace_use(
+            core,
+            second,
+            WorkspaceInvocation { caller: "plugin", operation: WorkspaceEffect::Save, destination: target(), active: true },
+            access(),
+            found()
+        ),
+        Denied
+    );
     let third = workspace_grant(core, "plugin".into(), target(), WorkspaceEffect::Save).unwrap();
     workspace_session(core, "slack", None);
-    assert_eq!(workspace_use(core, third, "plugin", WorkspaceEffect::Save, target(), true, access(), found()), Denied);
+    assert_eq!(
+        workspace_use(
+            core,
+            third,
+            WorkspaceInvocation { caller: "plugin", operation: WorkspaceEffect::Save, destination: target(), active: true },
+            access(),
+            found()
+        ),
+        Denied
+    );
 }
 
 #[test]
@@ -90,7 +125,13 @@ fn capacity_is_per_tool_and_account_and_deletion_is_terminal() {
     }
     assert_eq!(workspace_save(core, "a", target(), "name", true), Full);
     assert_eq!(workspace_save(core, "b", target(), "name", true), Completed);
-    let observe = |core: &mut Core, change| workspace_observe(core, "slack", "U", "T", "C", "child", true, change, Some("1"));
+    let observe = |core: &mut Core, change| {
+        workspace_observe(
+            core,
+            "slack",
+            WorkspaceObservation { account: "U", team: "T", chat: "C", message: "child", allowed: true, change, revision: Some("1") },
+        )
+    };
     let state = |core: &Core| workspace_saved(core, "slack", "U", "T", Some("b"))[0].change;
     observe(core, WorkspaceChange::Edited);
     observe(core, WorkspaceChange::Reply);
@@ -188,45 +229,45 @@ fn group_members_are_not_allowed_to_edit_the_owner_or_themselves() {
 
 #[test]
 fn helper_projection_never_restores_a_watch_without_a_gap() {
-    let saved = workspace_projection(
-        "slack",
-        "[]",
-        10,
-        WorkspaceUpdate::Save,
-        Some("tool"),
-        None,
-        None,
-        None,
-        None,
-        None,
-        Some(target()),
-        Some("Label"),
-        true,
-        false,
-        None,
-        None,
-    );
+    let saved = workspace_projection(WorkspaceProjectionInput {
+        provider: "slack",
+        saved: "[]",
+        now: 10,
+        update: WorkspaceUpdate::Save,
+        plugin: Some("tool"),
+        account: None,
+        team: None,
+        chat: None,
+        message: None,
+        handle: None,
+        address: Some(target()),
+        label: Some("Label"),
+        follow: true,
+        allowed: false,
+        change: None,
+        revision: None,
+    });
     assert_eq!(saved.result, Completed);
     assert_eq!(saved.items[0].change, WorkspaceChange::Following);
     let list = |provider: &str, update| {
-        workspace_projection(
+        workspace_projection(WorkspaceProjectionInput {
             provider,
-            &saved.kept,
-            11,
+            saved: &saved.kept,
+            now: 11,
             update,
-            Some("tool"),
-            Some("U"),
-            Some("T"),
-            None,
-            None,
-            None,
-            None,
-            None,
-            false,
-            false,
-            None,
-            None,
-        )
+            plugin: Some("tool"),
+            account: Some("U"),
+            team: Some("T"),
+            chat: None,
+            message: None,
+            handle: None,
+            address: None,
+            label: None,
+            follow: false,
+            allowed: false,
+            change: None,
+            revision: None,
+        })
         .items
     };
     assert_eq!(list("slack", WorkspaceUpdate::List)[0].change, WorkspaceChange::Following);

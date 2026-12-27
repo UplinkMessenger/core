@@ -55,13 +55,29 @@ calls! {
         pub fn search_rows(rows: Vec<SearchRow>, matching: Matching, query: &str, words: Vec<&str>, limit: u32) -> SearchFound {
             let asked = Asked::new(query, words);
             let hits = rows.iter().enumerate().filter_map(|(place, row)| asked.hit(matching, place, row));
-            let (total, hits) = first(hits.collect(), matching, limit as usize);
-            SearchFound {
-                total: total as u32,
-                places: hits.iter().map(|hit| hit.place).collect(),
-                about: hits.iter().filter(|hit| hit.about).map(|hit| hit.place).collect(),
-            }
+            found(hits,matching,limit)
         }
+        /// Keep original row positions even when the visible category
+        /// removes rows before ranking and applying the display limit.
+        pub fn palette_ranked(rows: Vec<SearchRow>,kind:SearchKind,query:&str)->SearchFound {
+            let words=crate::start::host::find_terms(query);
+            let asked=Asked::new(query,words.iter().map(String::as_str));
+            let hits=rows.iter().enumerate().filter(|(_,row)|admitted(kind,row.group))
+                .filter_map(|(place,row)|asked.hit(Matching::Ranked,place,row));
+            found(hits,Matching::Ranked,super::controls::palette_limits().people)
+        }
+    }
+}
+
+fn admitted(kind: SearchKind, group: i32) -> bool {
+    kind == SearchKind::All || kind as i32 == group
+}
+fn found<'a>(hits: impl Iterator<Item = Hit<'a>>, matching: Matching, limit: u32) -> SearchFound {
+    let (total, hits) = first(hits.collect(), matching, limit as usize);
+    SearchFound {
+        total: total as u32,
+        places: hits.iter().map(|hit| hit.place).collect(),
+        about: hits.iter().filter(|hit| hit.about).map(|hit| hit.place).collect(),
     }
 }
 
@@ -210,6 +226,19 @@ mod tests {
         let words = query.split(' ').filter(|word| !word.is_empty()).collect();
         let found = search_rows(rows, matching, query, words, limit);
         (found.total, found.places)
+    }
+
+    #[test]
+    fn palette_kinds_retain_original_positions() {
+        let groups = [2, 1, 2, 6, 5, 3, 4, 1];
+        for (mask, line) in include_str!("../../vectors/palette_menu_v1.txt").lines().enumerate() {
+            let kind = SearchKind::ALL[mask % 7];
+            let ids = groups.iter().enumerate().filter(|(_, k)| admitted(kind, **k)).map(|(i, _)| i.to_string()).collect::<Vec<_>>();
+            assert_eq!(ids.join(","), line.split('|').nth(3).unwrap());
+        }
+        let rows = groups.into_iter().map(|group| SearchRow { group, text: "one", ..ROW }).collect();
+        let ranked = palette_ranked(rows, SearchKind::People, "one");
+        assert_eq!((ranked.total, ranked.places), (2, vec![1, 7]));
     }
 
     #[test]

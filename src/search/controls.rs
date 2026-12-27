@@ -1,10 +1,14 @@
 //! What a palette panel asks for and the actions that may be shown with it.
 use super::query::{Field, Filter, SearchField, SearchFilter, SearchKind, folded};
 use super::{SavedSearch, SearchTrigger};
-use crate::{calls, text::units, wire};
+use crate::{calls, names, text::units, wire};
 use std::collections::HashSet;
 
 const CONTACTS: usize = 8;
+
+names! {
+    pub enum PaletteSavedAction { Undo, Load, Manage, Reminders, Digest, Empty }
+}
 
 wire! {
     pub struct PaletteSection {
@@ -28,6 +32,9 @@ wire! {
         pub plugins: bool,
         pub actions: bool,
     }
+    pub struct PaletteSavedItem { pub action:PaletteSavedAction, pub index:u32 }
+    pub struct PaletteMenu { pub blocked:bool, pub unfiltered:bool }
+
     pub struct PaletteLimits {
         pub recent: u32,
         pub people: u32,
@@ -179,6 +186,22 @@ calls! {
             PalettePeople { friends, contacts }
         }
 
+        pub fn palette_menu(panel:&str,readable:bool,typed:bool)->PaletteMenu{
+            PaletteMenu{blocked:!readable&&panel!="filters",unfiltered:panel=="save"||!typed}
+        }
+        /// Undo is separate from the saved items. It can appear together
+        /// with the empty-library explanation after the last deletion.
+        pub fn palette_saved_items(undo:bool,count:u32,reminders:u32,digest:u32)->Vec<PaletteSavedItem>{
+            use PaletteSavedAction::*;
+            let mut items=vec![];
+            let mut add=|action,index|items.push(PaletteSavedItem{action,index});
+            if undo {add(Undo,0)}
+            for i in 0..count {add(Load,i);add(Manage,i)}
+            if reminders>0 {add(Reminders,0)}
+            if digest>0 {add(Digest,0)}
+            if count==0 && digest==0 && reminders==0 {add(Empty,0)}
+            items
+        }
         pub fn palette_prefixes() -> Vec<String> {
             Field::TYPED.iter().map(|(_, name)| (*name).into()).collect()
         }
@@ -278,6 +301,21 @@ calls! {
 mod tests {
     use super::*;
     use crate::json::Json;
+    #[test]
+    fn saved_items_and_filter_panels_follow_the_library() {
+        let rows = include_str!("../../vectors/palette_menu_v1.txt");
+        assert_eq!(rows.lines().count(), 128);
+        for (mask, line) in rows.lines().enumerate() {
+            let row: Vec<_> = line.split('|').collect();
+            let n = mask as u32;
+            let items = palette_saved_items(n & 1 != 0, n >> 3 & 3, n >> 1 & 1, n >> 2 & 1);
+            let names = items.iter().map(|it| format!("{:?}{}", it.action, it.index).to_lowercase()).collect::<Vec<_>>();
+            assert_eq!(names.join(","), row[0]);
+            let menu = palette_menu(["save", "filters", "preview", "saved"][mask >> 5], n & 1 != 0, n & 2 != 0);
+            assert_eq!(menu.blocked, row[1] == "true");
+            assert_eq!(menu.unfiltered, row[2] == "true");
+        }
+    }
     #[test]
     fn phone_contacts_and_friends_match_each_palette() {
         let data = Json::read(include_str!("../../vectors/plugin_mount_v1.json")).unwrap();

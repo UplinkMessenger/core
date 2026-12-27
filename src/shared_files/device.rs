@@ -21,10 +21,53 @@ pub(super) fn page_count(lengths: Vec<u32>, window: usize, page: u64) -> u32 {
 }
 
 names! {
+    pub enum FileJournalEvent { Add, Flush, Saved, Failed }
+    pub enum FileDelta { Same, Stage, Finish, Splice }
+    pub enum FileExitQueue { Skip, Leave, Scrub }
     pub enum FileThumbSource { Skip, Disk, Bytes }
     pub enum FileChatAction { Reuse, Retry, Queue }
 }
 wire! {
+    pub struct FileAuthorSearch {
+        pub next: Option<u32>,
+        pub name: Option<String>,
+    }
+    pub struct FileStoredCopy {
+        pub keep: bool,
+        pub rename: Option<u32>,
+    }
+    /// The large strings stay in the device's buffer. Only the generation and
+    /// these instructions need to cross for each new line or completion.
+    pub struct FileJournal {
+        pub mark: i64,
+        pub damaged: bool,
+        pub reset: bool,
+        pub rebuild: bool,
+        pub retry: bool,
+    }
+    pub struct FileBatch {
+        pub mark: i64,
+        pub whole: bool,
+        pub tail: bool,
+    }
+    pub struct FilePatch {
+        pub reset: bool,
+        pub apply: FileDelta,
+    }
+    pub struct FileWriterDelays {
+        pub quiet: u32,
+        pub limit: u32,
+        pub progress: u32,
+    }
+    pub struct FileChatProgress {
+        pub progress: f64,
+        pub waiting: Option<String>,
+        pub retryable: bool,
+    }
+    pub struct FileChatUpdate {
+        pub value: FileChatProgress,
+        pub notify: bool,
+    }
     pub struct FileDriveSeen<'a> {
         pub seed: &'a str,
         pub drive: bool,
@@ -64,6 +107,93 @@ wire! {
 
 calls! {
     now {
+        /// A lookup can open a chat and attach listeners. Request only one room
+        /// at a time. No next room and no match means use the profile.
+        pub fn files_author_search(count: u32, last: Option<u32>, name: Option<&str>) -> FileAuthorSearch {
+            let name = name.filter(|s| !s.is_empty()).map(str::to_owned);
+            let i = last.map_or(0, |index| index.saturating_add(1));
+            FileAuthorSearch {next: (name.is_none() && i < count).then_some(i),name}
+        }
+        /// Separate attempts at the same path have distinct keys. Downloads use
+        /// only the file id, so reopening them joins the original transfer.
+        pub fn files_transfer_key(seed: &str, item: &str, at: Option<i64>) -> String {
+            match at {
+                Some(at) => format!("{seed}:{at}:{item}"),
+                None => format!("{seed}:{item}"),
+            }
+        }
+        /// Existing transfers win. Restore just the first occurrence of every
+        /// remaining id, in queue order, in a single pass.
+        pub fn files_restore_order(existing: Vec<String>, incoming: Vec<String>) -> Vec<u32> {
+            let mut seen: HashSet<_> = existing.into_iter().collect();
+            incoming.into_iter().enumerate().filter_map(|(i,key)|seen.insert(key).then_some(i as u32)).collect()
+        }
+        /// Prefer the exact cached name. Otherwise use the first file, preserving
+        /// the directory's order even if more than one old copy is present.
+        pub fn files_stored_copy(exact: bool, files: Vec<bool>) -> FileStoredCopy {
+            let rename = if exact {None} else {files.into_iter().position(|file|file).map(|i|i as u32)};
+            FileStoredCopy {keep:exact,rename}
+        }
+
+        pub fn files_writer_delays() -> FileWriterDelays {
+            FileWriterDelays { quiet: 300, limit: 2000, progress: 120 }
+        }
+        /// The first write after a failed line must replace the whole log.
+        /// A failed whole alone waits for another change rather than looping.
+        pub fn files_journal(previous: Option<FileJournal>, event: FileJournalEvent, batch: Option<FileBatch>) -> FileJournal {
+            use FileJournalEvent::*;
+            let mut state = FileJournal {
+                mark: previous.as_ref().map_or(0, |p| p.mark),
+                damaged: previous.is_some_and(|p| p.damaged),
+                reset: false, rebuild: false, retry: false,
+            };
+            match (event, batch) {
+                (Add, Some(write)) => {
+                    state.mark = write.mark;
+                    state.reset = write.whole;
+                    state.damaged &= !write.whole;
+                }
+                (Failed, Some(write)) if write.mark == state.mark => {
+                    state.damaged = true;
+                    state.retry = !write.whole || write.tail;
+                }
+                (Flush, _) => {
+                    state.rebuild = state.damaged;
+                    state.damaged = false;
+                }
+                _ => {}
+            }
+            state
+        }
+        /// A replacement becomes visible only when its last contiguous part arrives.
+        /// A zero-length splice can still truncate the old list.
+        pub fn files_delta(part: Option<u32>, staged: u32, more: bool, entries: u32, after: i64, seq: i64) -> Option<FilePatch> {
+            let apply = match part {
+                Some(from) if from != 0 && from != staged => return None,
+                Some(_) if more => FileDelta::Stage,
+                Some(_) => FileDelta::Finish,
+                None if entries > 0 || after != seq => FileDelta::Splice,
+                None => FileDelta::Same,
+            };
+            Some(FilePatch { reset: part == Some(0), apply })
+        }
+        /// An unopened queue may still carry drive credentials. Only an unopened
+        /// native queue should be rewritten outside the live upload engine.
+        pub fn files_exit_queue(active: bool, transfers: bool, browser: bool) -> FileExitQueue {
+            match (active, transfers, browser) {
+                (true, true, _) => FileExitQueue::Leave,
+                (false, _, false) => FileExitQueue::Scrub,
+                _ => FileExitQueue::Skip,
+            }
+        }
+        /// Upload notifications cover the whole store. Only changes visible to this
+        /// attachment are forwarded, except a failure must always wake its sender.
+        pub fn files_chat_update(previous: Option<FileChatProgress>, row: UploadView, size: i64, failed: bool) -> FileChatUpdate {
+            let waiting = (row.state == UploadState::Waiting).then(|| row.error.unwrap_or_else(|| "Waiting for the relay".into()));
+            let value = FileChatProgress { progress: files_progress(row.done,size,row.state), waiting, retryable: row.retryable };
+            FileChatUpdate { notify: failed || previous.as_ref() != Some(&value), value }
+        }
+
         /// One drive may occur in the list and in several transfers, including a transfer with an old channel.
         pub fn files_exit(spaces: Vec<FileDriveSeen>, transfers: Vec<FileDriveSeen>) -> FileDriveExit {
             let mut seen = HashSet::new();

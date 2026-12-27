@@ -117,6 +117,7 @@ fn player_types_and_ram_placement_match_the_device() {
         held.retain(|i| !plan.discard.contains(i) && !plan.insert.iter().any(|b| b.index == *i));
         held.extend(plan.insert.iter().map(|b| b.index));
         assert_eq!(held, nums("result"));
+        assert_eq!(plan.order, held);
     }
 }
 
@@ -269,5 +270,28 @@ fn cache_slices_and_slot_offsets_match_short_and_full_chunks() {
         let [chunk, slot, expected] = row.list().unwrap() else { panic!() };
         let read = stream_read_at(41, 10, chunk.int().unwrap(), slot.int().unwrap() as i32);
         assert_eq!(Json::from(read.map(|r| json!([r.offset, r.length]))), *expected);
+    }
+}
+
+#[test]
+fn reads_promote_hits_and_failures_never_append_to_media() {
+    let data = Json::read(include_str!("../../../vectors/file_transfer_v1.json")).unwrap();
+    let keys = |j: &Json| j.list().unwrap().iter().map(|k| k.int().unwrap()).collect::<Vec<_>>();
+    for row in data.get("ram").unwrap().list().unwrap() {
+        let [held, index, hit, order] = row.list().unwrap() else { panic!() };
+        let result = stream_access(keys(held), index.int().unwrap());
+        assert_eq!(result.hit, hit.bool().unwrap());
+        assert_eq!(result.order, keys(order));
+    }
+    let read = stream_access((0..8).collect(), 0);
+    let add = stream_cache(read.order, None, 8, 8, 250, 10);
+    assert_eq!(add.discard, [1]);
+    assert_eq!(add.order, [2, 3, 4, 5, 6, 7, 0, 8]);
+    let invalid = stream_cache(add.order.clone(), None, 9, 8, 250, 10);
+    assert_eq!(invalid.order, add.order);
+    for row in data.get("errors").unwrap().list().unwrap() {
+        let [started, message, expected] = row.list().unwrap() else { panic!() };
+        let reply = stream_failure(started.bool().unwrap(), message.str());
+        assert_eq!(Json::from(reply.map(|r| json!([i64::from(r.status), r.length, r.message]))), *expected);
     }
 }

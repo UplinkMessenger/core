@@ -1,7 +1,7 @@
 //! The Runestone resource pack hub. Only the named pictures may leave an archive.
 //! The host opens the zip and draws the pixels. Re-check the choice after each
 //! await: a late download can be kept but must never override a newer choice.
-use crate::{calls, json, json::Json, text::units, wire};
+use crate::{calls, json, json::Json, names, text::units, wire};
 use std::collections::HashSet;
 
 const MIB: u32 = 1024 * 1024;
@@ -38,6 +38,10 @@ const WANTED: &[&str] = &[
     "other/minimap_orb_frame_small",
     "icon",
 ];
+
+names! {
+    pub enum ResourceJob { Watch, Read, Plain, Open, Fetch, Download, Draw, Select, Clear, Notify, Changed }
+}
 
 wire! {
     pub struct ResourceSample {
@@ -89,6 +93,19 @@ wire! {
     pub struct ResourceStep {
         pub state: ResourceState,
         pub action: String,
+        pub jobs: Vec<ResourceJob>,
+    }
+    pub struct ResourcePair {
+        pub archive: String,
+        pub metadata: String,
+    }
+    pub struct ResourceMember {
+        pub filename: String,
+        pub archive: bool,
+    }
+    pub struct ResourceLinks {
+        pub archive: String,
+        pub page: String,
     }
 }
 
@@ -127,51 +144,55 @@ fn sorted(mut packs: Vec<ResourceEntry>) -> Vec<ResourceEntry> {
 }
 
 fn step(mut state: ResourceState, event: &str, here: bool, pictures: bool, chosen: &str, current: Option<&str>, id: &str) -> ResourceStep {
-    let action = match event {
+    use ResourceJob::*;
+    // Publishing a change can wake the look listener immediately. Update the
+    // selection before publishing and leave an automatic fetch unselected.
+    let (action, jobs): (&str, &[ResourceJob]) = match event {
         "start" if here => {
             state.pictures = pictures;
-            "read"
+            ("read", &[Watch, Read])
         }
         "look" => {
             let start = pictures && !state.pictures;
             state.pictures = pictures;
-            if start { "read" } else { "" }
+            if start { ("read", &[Read]) } else { ("", &[]) }
         }
         "use" if here => {
             state.failed = None;
-            "read"
+            ("read", &[Select, Read])
         }
-        "remove" if chosen == id => "clear",
+        "remove" if chosen == id => ("clear", &[Clear, Notify]),
+        "remove" => ("", &[Notify]),
         "read" if Some(chosen) != current => {
             if chosen.is_empty() {
-                "plain"
+                ("plain", &[Plain, Notify, Changed])
             } else {
-                "open"
+                ("open", &[Open])
             }
         }
-        "missing" if chosen == id && pictures => "fetch",
-        "loaded" if chosen == id => "draw",
+        "missing" if chosen == id && pictures => ("fetch", &[Fetch]),
+        "loaded" if chosen == id => ("draw", &[Draw, Notify, Changed]),
         "fetch" if here && !id.is_empty() && state.fetching.is_none() => {
             state.fetching = Some(id.to_owned());
             state.failed = None;
-            "download"
+            ("download", &[Notify, Changed, Download])
         }
         "downloaded" => {
             state.fetching = None;
-            if chosen == id { "draw" } else { "" }
+            if chosen == id { ("draw", &[Draw, Notify, Changed]) } else { ("", &[Notify, Changed]) }
         }
         "failed" => {
             state.fetching = None;
             state.failed = Some(id.into());
-            ""
+            ("", &[Notify, Changed])
         }
         "installed" => {
             state.failed = None;
-            "draw"
+            ("draw", &[Draw, Select, Notify])
         }
-        _ => "",
+        _ => ("", &[]),
     };
-    ResourceStep { state, action: action.into() }
+    ResourceStep { state, action: action.into(), jobs: jobs.to_vec() }
 }
 
 const PARCHMENT: u32 = 0xffbebebe;
@@ -219,6 +240,24 @@ fn sample(name: &str, width: u32, height: u32, rgba: &[u8]) -> Option<ResourceSa
 
 calls! {
     now {
+        /// Archive names are stable across hub updates. Metadata identifies
+        /// which commit is currently paired with each local archive.
+        pub fn resource_pair(id: &str) -> ResourcePair {
+            ResourcePair { archive: format!("{id}.zip"), metadata: format!("{id}.json") }
+        }
+        /// Both installation and deletion change the archive first, then
+        /// the metadata by which the local list discovers that archive.
+        pub fn resource_changes(id: &str) -> Vec<ResourceMember> {
+            let pair = resource_pair(id);
+            vec![
+                ResourceMember { filename: pair.archive, archive: true },
+                ResourceMember { filename: pair.metadata, archive: false },
+            ]
+        }
+        pub fn resource_links(id: &str, commit: &str) -> ResourceLinks {
+            let base = "https://github.com/melkypie/resource-packs";
+            ResourceLinks { archive: format!("{base}/archive/{commit}.zip"), page: format!("{base}/tree/{id}") }
+        }
         pub fn resource_here(browser: bool, store: bool) -> bool {
             !browser && !store
         }
@@ -281,7 +320,7 @@ calls! {
         }
         pub fn resource_installed(records: Vec<String>, archives: Vec<String>) -> Vec<ResourceEntry> {
             let present = archives.into_iter().collect::<HashSet<_>>();
-            sorted(records.into_iter().filter_map(|raw| resource_entry(&raw)).filter(|entry| present.contains(&format!("{}.zip", entry.id))).collect())
+            sorted(records.into_iter().filter_map(|raw| resource_entry(&raw)).filter(|entry| present.contains(&resource_pair(&entry.id).archive)).collect())
         }
         pub fn resource_sprites(files: Vec<ResourceFile>) -> Vec<ResourceSprite> {
             files
@@ -306,6 +345,43 @@ calls! {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn archive_precedes_the_local_listing() {
+        let data = Json::read(include_str!("../../vectors/plugin_remaining_v6.json")).unwrap();
+        for row in data.get("writes").unwrap().list().unwrap() {
+            let [id, expected] = row.list().unwrap() else { panic!() };
+            let changes = resource_changes(id.str().unwrap());
+            assert!(changes[0].archive && !changes[1].archive);
+            assert_eq!(Json::from(changes.into_iter().map(|f| f.filename).collect::<Vec<_>>()), *expected);
+        }
+    }
+
+    #[test]
+    fn user_choices_and_downloads_publish_in_the_recorded_order() {
+        let data = Json::read(include_str!("../../vectors/resource_steps_v6.json")).unwrap();
+        for row in data.get("cases").unwrap().list().unwrap() {
+            let [i, event, jobs] = row.list().unwrap() else { panic!() };
+            let i = i.int().unwrap();
+            let chosen = if i & 8 != 0 { "" } else { "pack-1" };
+            let id = if i & 4 != 0 { chosen } else { "other" };
+            let current = (i & 16 != 0).then_some(chosen);
+            let busy = i & 32 != 0;
+            let state = ResourceState { pictures: busy, fetching: busy.then(|| "busy".into()), failed: None };
+            let result = resource_step(state, event.str().unwrap(), i & 1 != 0, i & 2 != 0, chosen, current, id);
+            let expected = jobs.list().unwrap().iter().map(|job| ResourceJob::named(job.str().unwrap()).unwrap()).collect::<Vec<_>>();
+            assert_eq!(result.jobs, expected, "{row}");
+        }
+        for row in data.get("targets").unwrap().list().unwrap() {
+            let [id, hash, zip, record, archive, page] = row.list().unwrap() else { panic!() };
+            let pair = resource_pair(id.str().unwrap());
+            let links = resource_links(id.str().unwrap(), hash.str().unwrap());
+            assert_eq!(pair.archive, zip.str().unwrap());
+            assert_eq!(pair.metadata, record.str().unwrap());
+            assert_eq!(links.archive, archive.str().unwrap());
+            assert_eq!(links.page, page.str().unwrap());
+        }
+    }
 
     #[test]
     fn samples_replay_the_flutter_colour_and_edge_loops() {

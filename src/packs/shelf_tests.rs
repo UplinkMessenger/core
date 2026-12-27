@@ -75,6 +75,35 @@ fn installed_tools_use_the_local_switch_and_the_circle_grant() {
 }
 
 #[test]
+fn switch_order_and_configurable_slots_replay_the_registry() {
+    let data = Json::read(include_str!("../../vectors/plugin_policies_v6.json")).unwrap();
+    for (i, row) in data.get("writes").unwrap().list().unwrap().iter().enumerate() {
+        let bit = |n: usize| i & (1usize << n) != 0;
+        let choice = PluginSwitch {
+            id: if bit(1) { "github" } else { "sample" }.into(),
+            area: if bit(3) { PluginArea::Developer } else { PluginArea::Optional },
+            device: true,
+            circle: false,
+            default_on: false,
+            choice: None,
+            own_switch: bit(4).then_some(false),
+            effects: false,
+            approved: false,
+            call_tool: bit(2),
+            music: false,
+        };
+        let access = plugin_access(vec![choice], false, false, false, None).remove(0);
+        let expected = row.list().unwrap().iter().map(|step| PluginToggle::named(step.str().unwrap()).unwrap()).collect::<Vec<_>>();
+        assert_eq!(plugin_toggle(access, bit(0)), expected);
+    }
+    for (i, row) in data.get("settings").unwrap().list().unwrap().iter().enumerate() {
+        let name = if i & 2 != 0 { "settings.plugin" } else { "other" };
+        let widgets = if i & 4 != 0 { vec![name.into()] } else { vec![] };
+        assert_eq!(Some(plugin_configurable(vec![false, i & 1 != 0], widgets, "settings.plugin")), row.bool());
+    }
+}
+
+#[test]
 fn registration_keeps_the_built_ins_and_existing_sections() {
     use PluginChange::*;
     let check = |change, id: &str, sections: &[&str]| {
@@ -234,6 +263,32 @@ fn shelf_details_replay() {
 }
 
 #[test]
+fn switch_rows_and_inline_settings_follow_the_dart_search_page() {
+    let data = Json::read(include_str!("../../vectors/plugin_composer_v3.json")).unwrap();
+    let rows = data.get("scope").unwrap().list().unwrap();
+    let switches = plugin_settings_switches(
+        (0..rows.len())
+            .map(|i| PluginSettingsSwitch { area: if i & 1 != 0 { PluginArea::Messages } else { PluginArea::Optional }, circle_only: i & 2 != 0 })
+            .collect(),
+    );
+    for (i, row) in rows.iter().enumerate() {
+        let [switch, inline] = row.list().unwrap() else { panic!() };
+        assert_eq!(Some(switches.contains(&(i as u32))), switch.bool());
+        let page = plugin_page_rule(PluginPage {
+            id: "sample",
+            area: PluginArea::Optional,
+            circle_only: false,
+            network_soon: None,
+            settings: i & 1 != 0,
+            on: i & 4 != 0,
+            dev_mode: false,
+            calls_here: true,
+        });
+        assert_eq!(Some(page.show_inline), inline.bool());
+    }
+}
+
+#[test]
 fn plugin_settings_visibility_follows_the_device_and_the_page() {
     let page = PluginPage {
         id: "performance",
@@ -245,7 +300,7 @@ fn plugin_settings_visibility_follows_the_device_and_the_page() {
         dev_mode: false,
         calls_here: true,
     };
-    assert_eq!(plugin_page_rule(page.clone()), PluginPageRule { listed: true, shown: false });
+    assert_eq!(plugin_page_rule(page.clone()), PluginPageRule { listed: true, shown: false, show_inline: false });
     assert!(plugin_page_rule(PluginPage { dev_mode: true, ..page }).shown);
     assert!(!plugin_page_rule(PluginPage { id: "calls", area: PluginArea::Calls, calls_here: false, ..page }).shown);
     assert!(!plugin_page_rule(PluginPage { area: PluginArea::Connections, network_soon: Some(true), ..page }).listed);

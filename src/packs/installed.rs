@@ -298,7 +298,7 @@ impl Installed {
         };
         // What nobody approved is not shown as the pack.
         one.pack = checked.pack.filter(|_| hash == approval.sha256);
-        one.developer = one.pack.as_ref().and_then(|pack| pack.developer.clone()).or(one.developer);
+        one.developer = super::device::plugin_developer(one.pack.as_ref().and_then(|pack| pack.developer.clone()), one.developer, None);
         one.is_paused = self.is_paused(&copy.id, &hash);
         one.sha256 = hash;
         one

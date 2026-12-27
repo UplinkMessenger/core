@@ -27,6 +27,24 @@ names! {
 use WorkspaceOutcome::*;
 
 wire! {
+    /// A single observation may only update the corresponding provider row.
+    pub struct WorkspaceObservation<'a> {
+        pub account:&'a str,pub team:&'a str,pub chat:&'a str,pub message:&'a str,
+        pub allowed:bool,pub change:WorkspaceChange,pub revision:Option<&'a str>,
+    }
+    pub struct WorkspaceInvocation<'a> {
+        pub caller:&'a str,pub operation:WorkspaceEffect,pub destination:WorkspaceAddress,pub active:bool,
+    }
+    pub struct WorkspacePermitCheck<'a> {
+        pub plugin:&'a str,pub address:WorkspaceAddress,pub effect:WorkspaceEffect,pub issued:i64,
+        pub caller:&'a str,pub destination:WorkspaceAddress,pub operation:WorkspaceEffect,pub now:i64,pub active:bool,
+    }
+    pub struct WorkspaceProjectionInput<'a> {
+        pub provider:&'a str,pub saved:&'a str,pub now:i64,pub update:WorkspaceUpdate,
+        pub plugin:Option<&'a str>,pub account:Option<&'a str>,pub team:Option<&'a str>,pub chat:Option<&'a str>,
+        pub message:Option<&'a str>,pub handle:Option<&'a str>,pub address:Option<WorkspaceAddress>,pub label:Option<&'a str>,
+        pub follow:bool,pub allowed:bool,pub change:Option<WorkspaceChange>,pub revision:Option<&'a str>,
+    }
     pub struct WorkspaceProjection {
         pub kept:String,
         pub items:Vec<WorkspaceSource>,
@@ -236,16 +254,8 @@ fn read_sources(text: &str, provider: &str, now: i64, restoring: bool) -> Vec<So
     entries
 }
 
-fn observed(
-    entries: &mut [Source],
-    account: &str,
-    team: &str,
-    chat: &str,
-    message: &str,
-    allowed: bool,
-    change: WorkspaceChange,
-    revision: Option<&str>,
-) {
+fn observed(entries: &mut [Source], input: WorkspaceObservation<'_>) {
+    let WorkspaceObservation { account, team, chat, message, allowed, change, revision } = input;
     let sig = revision.filter(|_| allowed).map(|text| hex(&sha256(text.as_bytes())));
     for source in entries {
         let r = &source.item.address;
@@ -294,39 +304,15 @@ calls! {
             !matches!(change, WorkspaceChange::Saved | WorkspaceChange::Deleted)
         }
         /// A local capability is spent synchronously with the final composer or plugin callback.
-        pub fn workspace_permit(
-            plugin: &str,
-            address: WorkspaceAddress,
-            effect: WorkspaceEffect,
-            issued: i64,
-            caller: &str,
-            destination: WorkspaceAddress,
-            operation: WorkspaceEffect,
-            now: i64,
-            active: bool,
-        ) -> bool {
+        pub fn workspace_permit(input:WorkspacePermitCheck<'_>)->bool {
+            let WorkspacePermitCheck { plugin, address, effect, issued, caller, destination, operation, now, active } = input;
             active && plugin == caller && address == destination && effect == operation && now < issued.saturating_add(GRANT_MS)
         }
         /// A helper's local cache is updated in the same call as the message that changed it.
         /// The cache is already open. Only a restore marks existing subscriptions as interrupted.
-        pub fn workspace_projection(
-            provider: &str,
-            saved: &str,
-            now: i64,
-            update: WorkspaceUpdate,
-            plugin: Option<&str>,
-            account: Option<&str>,
-            team: Option<&str>,
-            chat: Option<&str>,
-            message: Option<&str>,
-            handle: Option<&str>,
-            address: Option<WorkspaceAddress>,
-            label: Option<&str>,
-            follow: bool,
-            allowed: bool,
-            change: Option<WorkspaceChange>,
-            revision: Option<&str>,
-        ) -> WorkspaceProjection {
+        pub fn workspace_projection(input:WorkspaceProjectionInput<'_>)->WorkspaceProjection {
+            let WorkspaceProjectionInput { provider, saved, now, update, plugin, account, team, chat, message, handle,
+                address, label, follow, allowed, change, revision } = input;
             let mut entries = read_sources(saved, provider, now, update == WorkspaceUpdate::Restore);
             let mut result = Completed;
             let matches = |it: &WorkspaceSource| {
@@ -350,7 +336,7 @@ calls! {
                 WorkspaceUpdate::Purge => entries.retain(|s| !matches(&s.item)),
                 WorkspaceUpdate::Observe => {
                     if let (Some(account), Some(team), Some(chat), Some(message), Some(change)) = (account, team, chat, message, change) {
-                        observed(&mut entries, account, team, chat, message, allowed, change, revision)
+                        observed(&mut entries, WorkspaceObservation {account,team,chat,message,allowed,change,revision})
                     }
                 }
                 WorkspaceUpdate::Gap => {
@@ -434,16 +420,8 @@ calls! {
             core.workspace.grants.remove(&id);
         }
         /// Caller, operation and address are bound together. The last tap spends the grant even if the host cancels.
-        pub fn workspace_use(
-            core: &mut Core,
-            id: u32,
-            caller: &str,
-            operation: WorkspaceEffect,
-            destination: WorkspaceAddress,
-            active: bool,
-            state: WorkspaceAccess,
-            found: WorkspaceMessageState,
-        ) -> WorkspaceOutcome {
+        pub fn workspace_use(core:&mut Core,id:u32,invocation:WorkspaceInvocation<'_>,state:WorkspaceAccess,found:WorkspaceMessageState)->WorkspaceOutcome {
+            let WorkspaceInvocation { caller, operation, destination, active } = invocation;
             let Some(grant) = core.workspace.grants.get(&id) else { return Denied };
             if !active || grant.expires <= core.now || grant.plugin != caller || grant.effect != operation || grant.address != destination {
                 return Denied;
@@ -483,19 +461,9 @@ calls! {
             changed
         }
         /// An event on the helper's existing stream. A deletion is terminal. Remember only the last eight signatures.
-        pub fn workspace_observe(
-            core: &mut Core,
-            provider: &str,
-            account: &str,
-            team: &str,
-            chat: &str,
-            message: &str,
-            allowed: bool,
-            change: WorkspaceChange,
-            revision: Option<&str>,
-        ) {
+        pub fn workspace_observe(core:&mut Core,provider:&str,input:WorkspaceObservation<'_>) {
             let Some(entries) = core.workspace.sources.get_mut(provider) else { return };
-            observed(entries, account, team, chat, message, allowed, change, revision);
+            observed(entries, input);
         }
         /// A lost connection leaves a gap in what is known of a watched source.
         pub fn workspace_gap(core: &mut Core, provider: &str, team: Option<&str>) {

@@ -154,7 +154,7 @@ wire! {
 names! {
     pub enum GmRoute {
         Phone, PhoneGroup, DesktopGroup, Unverified, GroupFiles, DirectFiles, Direct, ListAll, Page, PageEnd, Row,
-        Messages, Empty, People, Read, Part, Ignore
+        Messages, Empty, People, Read, Part, Ignore, PhonePictures
     }
 }
 
@@ -345,7 +345,8 @@ calls! {
                 objects(&row,"people").iter().any(|p|p.get("gmGroup").is_some_and(|v|!v.is_null())))) {
                 return Unverified
             }
-            if !request.paired || request.inactive {return Phone}
+            let phone=if method=="send" && request.files {PhonePictures} else {Phone};
+            if !request.paired || request.inactive {return phone}
             match method {
                 "conversations"=>ListAll,
                 "conversationsPage" if request.offset>0=>PageEnd,
@@ -359,7 +360,7 @@ calls! {
                 "send" if request.direct && request.files=>DirectFiles,
                 "send" if request.direct=>Direct,
                 "threadFlag"|"threadName"|"archive"|"draft"|"setDraft"|"deleteThread" if request.owns=>Ignore,
-                _=>Phone,
+                _=>phone,
             }
         }
         /// The RCS state returned to a linked desktop. Only a paired web session carries the phone's RCS here.

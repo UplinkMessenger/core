@@ -1,6 +1,7 @@
 //! File sources, opening the two plugin folders, and the steps of a development download.
 use super::{drafts::developer_problem, format::MOST};
 use crate::json::{Json, Map};
+use crate::running::Kept;
 use crate::text::units;
 use crate::{calls, json, names, wire};
 
@@ -13,6 +14,19 @@ names! {
 }
 
 wire! {
+    pub struct PluginAvailability {
+        pub store: bool,
+        pub drafts: bool,
+        pub services: bool,
+    }
+    pub struct PluginDisclosure {
+        pub label: String,
+        pub hint: Option<String>,
+    }
+    pub struct PluginPause {
+        pub pause: bool,
+        pub record: bool,
+    }
     pub struct PluginDraftCandidate {
         pub id: Option<String>,
         pub problem: Option<String>,
@@ -131,6 +145,45 @@ fn draft_problem(id: Option<&str>, size: usize, expected: Option<&str>) -> Optio
 
 calls! {
     now {
+        /// A readable package identifies its developer. A saved identity
+        /// remains authoritative over an older listing if parsing fails.
+        pub fn plugin_developer(parsed: Option<String>, installed: Option<String>, listed: Option<String>) -> Option<String> {
+            parsed.or(installed).or(listed)
+        }
+        /// The combined view keeps pinned keys first, in their configured
+        /// order. Signature checks still use the separate versioned rosters.
+        pub fn plugin_reviewers(pinned: Vec<String>, team: Vec<String>) -> Vec<String> {
+            pinned.into_iter().chain(team).collect()
+        }
+        /// Store and development overrides never change a build's service support.
+        pub fn plugin_availability(ios: bool, app_store: bool, browser: bool, store: Option<bool>, drafts: Option<bool>) -> PluginAvailability {
+            PluginAvailability {
+                store: store.unwrap_or(!ios),
+                drafts: drafts.unwrap_or(!app_store),
+                services: super::resources::resource_here(browser, app_store),
+            }
+        }
+        /// Fields have already been restricted to the plugin's own preference prefix.
+        /// With no manifest only explicit on switches are cleared. Forgetting a
+        /// plugin removes the other values too. Avoid writing already empty fields.
+        pub fn plugin_clear_keys(fields: Vec<Kept>, only_on: bool) -> Vec<String> {
+            fields.into_iter().filter_map(|field| {
+                let clear = if only_on { field.value == "on" } else { !field.value.is_empty() };
+                clear.then_some(field.name)
+            }).collect()
+        }
+        /// Persist exactly the displayed lines in order, including duplicates.
+        pub fn plugin_disclosed(reaches: Vec<PluginDisclosure>, adds: Vec<String>) -> Vec<String> {
+            reaches.into_iter().map(|line| match line.hint {
+                Some(hint) => format!("{}: {hint}", line.label),
+                None => line.label,
+            }).chain(adds).collect()
+        }
+        /// Late diagnostics from a replaced copy must not stop the new one.
+        pub fn plugin_pause(what: &str, stored: bool, draft: bool, have_draft: bool) -> PluginPause {
+            let pause = what == "paused" && (stored || draft);
+            PluginPause { pause, record: pause && have_draft }
+        }
         /// Run on a developer-mode transition. Revoke live sessions immediately,
         /// before the asynchronous pack_develop turn can deliver its view.
         pub fn plugin_developer_change(allowed: bool, on: bool, running: Vec<bool>) -> Option<Vec<u32>> {
@@ -262,6 +315,50 @@ calls! {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn developer_fallback_and_review_roster_match_the_installed_view() {
+        let data = Json::read(include_str!("../../vectors/plugin_remaining_v6.json")).unwrap();
+        for row in records(&data, "developer") {
+            let [parsed, installed, listed, expected] = row.list().unwrap() else { panic!() };
+            let text = |j: &Json| j.str().map(str::to_owned);
+            assert_eq!(plugin_developer(text(parsed), text(installed), text(listed)).as_deref(), expected.str());
+        }
+        for row in records(&data, "reviewers") {
+            let [pinned, team, expected] = row.list().unwrap() else { panic!() };
+            let keys = |j: &Json| j.list().unwrap().iter().map(|key| key.str().unwrap().to_owned()).collect();
+            assert_eq!(Json::from(plugin_reviewers(keys(pinned), keys(team))), *expected);
+        }
+    }
+
+    #[test]
+    fn device_availability_and_stale_diagnostics_match_the_host() {
+        let data = Json::read(include_str!("../../vectors/plugin_policies_v6.json")).unwrap();
+        for (i, row) in records(&data, "device").iter().enumerate() {
+            let bit = |n: usize| i & (1usize << n) != 0;
+            let result = plugin_availability(bit(0), bit(1), bit(2), bit(3).then_some(bit(4)), bit(5).then_some(bit(6)));
+            assert_eq!(Json::from(vec![result.store, result.drafts, result.services]), *row);
+        }
+        for (i, row) in records(&data, "reported").iter().enumerate() {
+            let result = plugin_pause(if i & 1 != 0 { "paused" } else { "slow" }, i & 2 != 0, i & 4 != 0, i & 8 != 0);
+            assert_eq!(Json::from(vec![result.pause, result.record]), *row);
+        }
+    }
+
+    #[test]
+    fn removals_and_consent_preserve_the_device_records() {
+        let data = Json::read(include_str!("../../vectors/plugin_policies_v6.json")).unwrap();
+        for (i, row) in records(&data, "clear").iter().enumerate() {
+            let fields = ('a'..='f').zip(["on", "off", "ON", "on", "", "any"]).map(|(k, v)| Kept { name: k.to_string(), value: v.into() }).collect();
+            assert_eq!(Json::from(plugin_clear_keys(fields, i == 1)), *row);
+        }
+        let reaches = [("Reads", None), ("Says", Some("")), ("Names", Some("Ann\nBob")), ("Says", Some(""))]
+            .into_iter()
+            .map(|(label, hint)| PluginDisclosure { label: label.into(), hint: hint.map(Into::into) })
+            .collect();
+        let lines = plugin_disclosed(reaches, vec!["extra".into(), "Reads".into()]);
+        assert_eq!(Json::from(lines), *data.get("consent").unwrap());
+    }
+
     #[test]
     fn disabled_drafts_and_reloads_follow_the_original_device() {
         let data = Json::read(include_str!("../../vectors/plugin_developer_v3.json")).unwrap();

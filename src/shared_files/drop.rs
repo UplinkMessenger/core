@@ -23,8 +23,8 @@ const SESSIONS_MOST: usize = 32;
 const SEEN_MOST: usize = 256;
 /// How many of the devices of one person may take what they were offered.
 const TAKERS_MOST: usize = 16;
-const TEXT_MOST: usize = 16_384;
-const FILE_MOST: i64 = 512 << 20;
+pub(super) const TEXT_MOST: usize = 16_384;
+pub(super) const FILE_MOST: i64 = 512 << 20;
 /// The most of what is sealed, and of a sealed box in base64.
 const CLEAR_MOST: usize = 32_000;
 const BOX_MOST: usize = 43_000;

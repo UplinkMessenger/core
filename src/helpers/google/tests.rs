@@ -231,6 +231,9 @@ fn desktop_routes_keep_live_group_replies_away_from_sms() {
     assert_eq!(gm_route("sendGmGroup", request.clone()), GmRoute::DesktopGroup);
     request.files = true;
     assert_eq!(gm_route("sendGmGroup", request.clone()), GmRoute::GroupFiles);
+    assert_eq!(gm_route("send", request.clone()), GmRoute::Unverified);
+    request.cached = None;
+    assert_eq!(gm_route("send", request.clone()), GmRoute::PhonePictures);
     request.owns = true;
     request.paired = true;
     request.local = true;

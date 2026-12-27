@@ -5,6 +5,16 @@ use super::pages::{RecapChatState, recap_open_chat};
 use crate::{calls, wire};
 use std::collections::HashSet;
 wire! {
+    pub struct RecapCircleTarget {pub key:String,pub rooms:Vec<RecapChatState>}
+    pub struct RecapTextTarget {pub key:String,pub state:RecapChatState}
+    pub struct RecapDestinations {
+        pub home:bool,pub cards:Vec<String>,pub linked:Vec<String>,pub spaces:Vec<String>,
+        pub circles:Vec<RecapCircleTarget>,pub texts:Vec<RecapTextTarget>,
+    }
+    pub struct RecapCircleChoice {pub circle:u32,pub room:u32}
+    pub struct RecapDestinationPlan {
+        pub linked:Vec<u32>,pub spaces:Vec<u32>,pub circles:Vec<RecapCircleChoice>,pub texts:Vec<u32>,
+    }
     pub struct RecapProvider {
         pub community: bool, pub available: bool, pub dms: bool, pub destinations: bool, pub since: i64,
     }
@@ -32,6 +42,32 @@ wire! {
 }
 calls! {
     now {
+        /// Keep the original cards, including duplicates. Only destinations
+        /// added afterwards are deduplicated, in provider order. The first
+        /// circle reserves its key even if it has no accessible channel.
+        pub fn recap_destinations(input:RecapDestinations)->RecapDestinationPlan{
+            let mut seen:HashSet<_>=input.cards.into_iter().collect();
+            let mut append=|keys:Vec<String>|keys.into_iter().enumerate()
+                .filter_map(|(i,key)|seen.insert(key).then_some(i as u32)).collect();
+            let linked=append(input.linked);
+            let spaces=append(input.spaces);
+            let mut plan=RecapDestinationPlan{linked,spaces,circles:vec![],texts:vec![]};
+            if !input.home{return plan}
+            for (i,circle) in input.circles.into_iter().enumerate(){
+                if seen.insert(circle.key) && let Some(room)=circle.rooms.into_iter().position(recap_open_chat){
+                    plan.circles.push(RecapCircleChoice{circle:i as u32,room:room as u32});
+                }
+            }
+            plan.texts=input.texts.into_iter().enumerate().filter_map(|(i,t)|
+                (!seen.contains(&t.key)&&recap_open_chat(t.state)).then_some(i as u32)).collect();
+            plan
+        }
+        pub fn recap_include_schedule(home:bool,shown:Option<bool>)->bool{
+            home || shown==Some(true)
+        }
+        pub fn recap_offer_replies(last_mine:Option<bool>)->bool{
+            last_mine==Some(false)
+        }
         pub fn recap_day_access(scoped:bool,circle:bool)->RecapDayAccess{
             RecapDayAccess{home:!scoped,networks:!circle,spaces:!scoped||circle}
         }
@@ -116,6 +152,40 @@ mod tests {
         selected.first().map_or(0, |p| i64::from(p.list) + 2 * i64::from(p.read) + 4 * i64::from(p.direct))
     }
     #[test]
+    fn saved_targets_never_displace_day_cards() {
+        let data = include_str!("../../vectors/recap_destinations_v1.txt");
+        assert_eq!(data.lines().count(), 256);
+        for (mask, expected) in data.lines().enumerate() {
+            let has = |n: usize| mask & (1usize << n) != 0;
+            let mut cards = vec!["card".into()];
+            for (i, key) in ["net:1", "space:1", "circle:1", "text:1"].into_iter().enumerate() {
+                if has(i + 1) {
+                    cards.push(key.into());
+                }
+            }
+            let state = |visible: bool| RecapChatState { hidden: !visible, ..open() };
+            let circle = |key: &str, active: Vec<bool>| RecapCircleTarget { key: key.into(), rooms: active.into_iter().map(state).collect() };
+            let result = recap_destinations(RecapDestinations {
+                home: !has(0),
+                cards,
+                linked: ["net:1", "net:2", "net:1"].map(String::from).to_vec(),
+                spaces: ["space:1", "space:1", "space:2"].map(String::from).to_vec(),
+                circles: vec![circle("circle:1", vec![has(5), has(6)]), circle("circle:1", vec![true]), circle("circle:2", vec![false, true])],
+                texts: vec![
+                    RecapTextTarget { key: "text:1".into(), state: state(has(7)) },
+                    RecapTextTarget { key: "text:2".into(), state: state(true) },
+                ],
+            });
+            let mut chosen: Vec<_> = result.linked.iter().map(|i| format!("n{i}")).collect();
+            chosen.extend(result.spaces.iter().map(|i| format!("s{i}")));
+            chosen.extend(result.circles.iter().map(|c| format!("c{}/{}", c.circle, c.room)));
+            chosen.extend(result.texts.iter().map(|i| format!("t{i}")));
+            let include = recap_include_schedule(!has(0), has(1).then(|| !has(2)));
+            let replies = recap_offer_replies(has(3).then(|| has(4)));
+            assert_eq!(format!("{}|{include}|{replies}", chosen.join(",")), expected, "{mask}");
+        }
+    }
+    #[test]
     fn access_and_listing_are_separate() {
         let data = Json::read(include_str!("../../vectors/recap_sources_v1.json")).unwrap();
         let rows = |key: &str| data.get(key).unwrap().list().unwrap();
@@ -169,10 +239,10 @@ mod tests {
     }
     #[test]
     fn hidden_direct_destination_is_classified_but_never_listed_or_read() {
-        let source = RecapProvider {community:true,destinations:true,available:true,dms:true,since:15};
-        let row = RecapCandidate {state:open(),unread:true,at:20,same:true,group:true,kind:"dm".into(),hidden:true};
-        let plans = recap_candidates(source,vec![row]);
-        assert_eq!(plans, [RecapRoomPlan{index:0,list:false,read:false,direct:true}]);
+        let source = RecapProvider { community: true, destinations: true, available: true, dms: true, since: 15 };
+        let row = RecapCandidate { state: open(), unread: true, at: 20, same: true, group: true, kind: "dm".into(), hidden: true };
+        let plans = recap_candidates(source, vec![row]);
+        assert_eq!(plans, [RecapRoomPlan { index: 0, list: false, read: false, direct: true }]);
     }
     #[test]
     fn a_blocked_room_cannot_reappear_as_a_duplicate() {

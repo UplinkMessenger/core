@@ -9,6 +9,11 @@ use crate::{calls, json, wire};
 use std::collections::{HashMap, HashSet};
 
 wire! {
+    pub struct PluginFilterChoice {
+        pub key: String,
+        pub fallback: bool,
+        pub tab_shown: bool,
+    }
     pub struct ClassificationRules {
         pub codes: bool,
         pub kinds: bool,
@@ -52,6 +57,10 @@ wire! {
     }
 }
 
+fn words(raw: &str) -> Vec<&str> {
+    raw.split([',', '\n']).map(units::trim).filter(|s| !s.is_empty()).collect()
+}
+
 struct Choices<'a>(HashMap<&'a str, &'a str>);
 
 impl<'a> Choices<'a> {
@@ -64,7 +73,7 @@ impl<'a> Choices<'a> {
     }
 
     fn words(&self, key: &str) -> Vec<&'a str> {
-        self.0.get(key).into_iter().flat_map(|s| s.split([',', '\n'])).map(units::trim).filter(|s| !s.is_empty()).collect()
+        words(self.0.get(key).copied().unwrap_or_default())
     }
 
     fn kinds(&self) -> KindChoices<'a> {
@@ -96,7 +105,11 @@ impl<'a> Choices<'a> {
     }
 
     fn hidden(&self, section: &TextSection) -> bool {
-        section.filter && self.0.get(format!("filter_{}", section.id).as_str()).map_or(section.hidden, |v| *v != "on")
+        if !section.filter {
+            return false;
+        }
+        let choice = plugin_filter(Some(&section.id), section.hidden, false);
+        self.0.get(choice.key.as_str()).map_or(!choice.fallback, |v| *v != "on")
     }
 }
 
@@ -150,6 +163,24 @@ fn notification(rules: &ClassificationRules, sections: &[TextSection], filed: &[
 
 calls! {
     now {
+        /// The phone's notification filter and the list use the same preference
+        /// and default. Conversations without a kind are initially visible.
+        pub fn plugin_filter(id: Option<&str>, hidden: bool, leaves: bool) -> PluginFilterChoice {
+            PluginFilterChoice {
+                key: format!("filter_{}", id.unwrap_or("other")),
+                fallback: id.is_none() || !hidden,
+                tab_shown: !leaves,
+            }
+        }
+        /// Use the same separators and whitespace as the notification classifier.
+        pub fn plugin_word_display(raw: Option<&str>) -> String {
+            words(raw.unwrap_or_default()).join(", ")
+        }
+        /// None leaves the preference alone. An empty string clears an old list.
+        pub fn plugin_word_edit(typed: &str, previous: Option<&str>) -> Option<String> {
+            let kept = words(typed).join("\n");
+            (kept != previous.unwrap_or_default()).then_some(kept)
+        }
         /// The SDK and batched classification share eligibility and strictness.
         pub fn text_filter_network(thread:i64)->bool { thread <= -(1 << 40) }
         pub fn text_filter_applies(contact:bool,outgoing:Option<bool>,group:bool,thread:i64,groups:bool,networks:bool)->bool {
@@ -193,6 +224,29 @@ calls! {
 mod tests {
     use super::*;
     use crate::strangers::hushes_text;
+
+    #[test]
+    fn list_filter_preferences_match_the_phone() {
+        let data = Json::read(include_str!("../../vectors/plugin_remaining_v6.json")).unwrap();
+        for row in data.get("filters").unwrap().list().unwrap() {
+            let [id, hidden, leaves, key, fallback, shown] = row.list().unwrap() else { panic!() };
+            let filter = plugin_filter(id.str(), hidden.bool().unwrap(), leaves.bool().unwrap());
+            assert_eq!(filter.key, key.str().unwrap());
+            assert_eq!(Some(filter.fallback), fallback.bool());
+            assert_eq!(Some(filter.tab_shown), shown.bool());
+        }
+    }
+
+    #[test]
+    fn custom_words_use_the_same_separators_as_the_settings_field() {
+        let data = Json::read(include_str!("../../vectors/plugin_composer_v3.json")).unwrap();
+        for row in data.get("settings").unwrap().list().unwrap() {
+            let [typed, prior, kept] = row.list().unwrap() else { panic!() };
+            assert_eq!(plugin_word_edit(typed.str().unwrap(), prior.str()).as_deref(), kept.str());
+            let normalized = kept.str().or_else(|| prior.str()).unwrap_or_default();
+            assert_eq!(plugin_word_display(typed.str()), normalized.replace('\n', ", "));
+        }
+    }
 
     #[test]
     fn direct_kind_choices_match_the_notification_classifier() {

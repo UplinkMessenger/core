@@ -33,11 +33,60 @@ struct Review {
 }
 
 crate::names! {
+    pub enum DropPayload { Remote, Pin, Files, Text }
+    pub enum DropPaste { Picture, Overflow, Text }
+    pub enum DropStage { Discard, Many, Review }
+    pub enum FilePickResult { Denied, Changed, Send }
+    pub enum FileSyncOption { Ignore, Inspect, Offer }
     pub enum FilesOpenRoute { Page, Play, Inspect, Mixer }
     pub enum FilesViewSource { Device, Blocked, Audio, Fetch, Words, Picture }
 }
 
 wire! {
+    pub struct DropBuddy<'a> {
+        pub id: &'a str,
+        pub state: &'a str,
+    }
+    pub struct DropRecipients {
+        pub mine: bool,
+        pub buddies: Vec<u32>,
+    }
+    pub struct DropPicker {
+        pub photos: u32,
+        pub files: u32,
+        pub content: bool,
+        pub owned: bool,
+    }
+    pub struct StreetView {
+        pub allowed: bool,
+        pub zoom: f64,
+        pub refocus: bool,
+    }
+    pub struct FilePaneState<'a> {
+        pub preference: Option<&'a str>,
+        pub local: &'a str,
+        pub sort: &'a str,
+        pub query: &'a str,
+        pub ready: bool,
+        pub empty: bool,
+        pub loading: bool,
+        pub offline: bool,
+    }
+    pub struct FilesPane {
+        pub view: String,
+        pub sort: u32,
+        pub words: String,
+        pub unread: bool,
+    }
+    pub struct FilePaneUpload<'a> {
+        pub seed: &'a str,
+        pub up: bool,
+        pub chat: bool,
+    }
+    pub struct FilePickGroup {
+        pub owned: bool,
+        pub indices: Vec<u32>,
+    }
     pub struct FilesViewText {
         pub text: String,
         pub more: bool,
@@ -165,6 +214,29 @@ wire! {
         pub lon: f64,
         pub area: bool,
     }
+    pub struct DropTransport {
+        pub kind: String,
+        pub hub_only: bool,
+        pub ack: bool,
+    }
+    pub struct DropAccess<'a> {
+        pub peer: &'a str,
+        pub location: bool,
+        pub allowed: bool,
+    }
+    pub struct DropReview {
+        pub peers: Vec<String>,
+        pub pins: Vec<String>,
+        pub remove: Vec<u32>,
+    }
+    pub struct DropExisting {
+        pub location: bool,
+        pub token: Option<u32>,
+    }
+    pub struct DropRow {
+        pub previous: Option<u32>,
+        pub incoming: Option<u32>,
+    }
     pub struct DropItem {
         pub until:i64,
         pub peer:String,
@@ -205,14 +277,22 @@ fn folder(list: &List, path: &str, rules: &Rules, me: &str, denied: &HashSet<&st
     }
 }
 
-fn page(list: &List, rules: &Rules, me: &str, own: bool, look: FilesLook) -> FilesPage {
-    let view = match look.view.as_str() {
+fn browser_view(name: &str) -> &'static str {
+    match name {
         "grid" => "grid",
         "activity" => "activity",
         _ => "columns",
-    };
+    }
+}
+
+fn browser_sort(view: &str, sort: &str) -> Sort {
+    if view == "activity" { Sort::Newest } else { Sort::named(sort) }
+}
+
+fn page(list: &List, rules: &Rules, me: &str, own: bool, look: FilesLook) -> FilesPage {
+    let view = browser_view(&look.view);
     let here = std::iter::successors(look.folder.as_deref(), |p| list::parent(p)).find(|p| list.folders.contains(*p));
-    let sort = if view == "activity" { Sort::Newest } else { Sort::named(&look.sort) };
+    let sort = browser_sort(view,&look.sort);
     let kind = look.kind.and_then(|n| Kind::ALL.get(n as usize).copied());
     let deep = view == "activity" || (here.is_none() && (own || view == "grid"));
     let (files, folders) = list.look(&Look { folder: here, kind, words: &look.words, deep, sort });
@@ -305,23 +385,25 @@ fn menu(list: &List, rules: &Rules, me: &str, own: bool, target: &str, is_folder
     Some(FilesMenu { actions: actions.into_iter().map(str::to_owned).collect(), top: change && parent.is_some(), destinations, share, contents })
 }
 
+const CARD_FILES: usize = crate::signed::FileCard::LIMIT;
+
 fn picks(paths: Vec<String>, sizes: Vec<i64>, windows: bool, assistant: bool, drop: bool) -> FilesPicks {
     let problem = |why: &str| FilesPicks { picks: vec![], thumb: 0, problem: Some(why.into()) };
     if paths.is_empty() {
         return problem("empty");
     }
-    if paths.len() > crate::signed::FileCard::LIMIT && (!assistant || drop) {
+    if paths.len() > CARD_FILES && (!assistant || drop) {
         return problem("many");
     }
     if drop && paths.len() != sizes.len() {
         return problem("size");
     }
     let mut picks = vec![];
-    for (i, path) in paths.into_iter().take(crate::signed::FileCard::LIMIT).enumerate() {
+    for (i, path) in paths.into_iter().take(CARD_FILES).enumerate() {
         let copy = !drop && path.starts_with("content:");
         let name = path.rsplit(|c| c == '/' || windows && c == '\\').next().unwrap_or_default();
         let mut name = file::clean_name(name);
-        if drop && (name.is_empty() || !(0..=512 << 20).contains(&sizes[i])) {
+        if drop && (name.is_empty() || !(0..=super::drop::FILE_MOST).contains(&sizes[i])) {
             return problem("size");
         }
         if name.is_empty() {
@@ -347,6 +429,42 @@ fn tile(url: &str) -> Option<String> {
 
 calls! {
     now {
+        /// The old list preference becomes columns. An empty first read must not claim an empty space.
+        pub fn files_pane(input: FilePaneState) -> FilesPane {
+            let view = browser_view(input.preference.unwrap_or(input.local));
+            FilesPane {
+                view: view.into(), sort: browser_sort(view,input.sort) as u32,
+                words: super::lower(units::trim(input.query)),
+                unread: !input.ready && input.empty && (input.loading || input.offline),
+            }
+        }
+        pub fn files_visible_uploads(seed: &str, rows: Vec<FilePaneUpload>) -> Vec<u32> {
+            rows.iter().enumerate().filter_map(|(i,row)| (row.seed == seed && row.up && !row.chat).then_some(i as u32)).collect()
+        }
+        /// A selection taken before a permission or folder change cannot follow it.
+        pub fn files_pick_result(chosen: Option<&str>, current: Option<&str>, allowed: bool, present: bool) -> FilePickResult {
+            if !allowed {FilePickResult::Denied}
+            else if chosen == current && (chosen.is_none() || present) {FilePickResult::Send}
+            else {FilePickResult::Changed}
+        }
+        /// Temporary copies are first, and are the only ones the caller may discard.
+        pub fn files_pick_groups(copies: Vec<bool>, discard: bool) -> Vec<FilePickGroup> {
+            [true,false].into_iter().filter(|&owned| owned || !discard).filter_map(|owned| {
+                let indices = copies.iter().enumerate().filter_map(|(i,&copy)| (copy == owned).then_some(i as u32)).collect::<Vec<_>>();
+                (!indices.is_empty()).then_some(FilePickGroup {owned,indices})
+            }).collect()
+        }
+        /// Never load a folder choice for an unrelated space. A previous choice stays stoppable after demotion.
+        pub fn files_sync_option(mine: bool, custom: bool, supported: bool, kind: &str, allowed: bool, chosen: Option<bool>) -> FileSyncOption {
+            if mine || custom || !supported || kind != "files" {FileSyncOption::Ignore}
+            else if chosen.is_none() {FileSyncOption::Inspect}
+            else if allowed || chosen == Some(true) {FileSyncOption::Offer}
+            else {FileSyncOption::Ignore}
+        }
+        pub fn files_can_nest(folder: Option<&str>) -> bool {
+            super::model::file_folder_names(folder).len() < list::DEEPEST
+        }
+
         /// Which text renderer to use, in the order Markdown, plain, source.
         /// Contact and calendar attachments keep their structured actions.
         pub fn files_text_kind(name: &str, mime: &str) -> Option<u32> {
@@ -525,6 +643,66 @@ calls! {
             };
             sync::counts_before(name, found, deep as usize, latest).err().map(|why| why.map_or_else(|| "hidden".into(), |why| format!("{why:?}")))
         }
+        /// A pin must have an explicit recipient. Text and files default to this account.
+        pub fn drop_target(fixed: Option<&str>, location: bool, account: Option<&str>) -> Option<String> {
+            fixed.or(if location { None } else { account }).map(str::to_owned)
+        }
+        /// Keep the original order and identity of every visible friend, including duplicate rows.
+        pub fn drop_recipients(fixed: Option<&str>, location: bool, signed_in: bool, friends: Vec<DropBuddy>) -> DropRecipients {
+            let buddies = friends.iter().enumerate().filter_map(|(i,b)| {
+                (b.state == "yes" && fixed.is_none_or(|id| id == b.id)).then_some(i as u32)
+            }).collect();
+            DropRecipients { mine: !location && fixed.is_none() && signed_in, buddies }
+        }
+        /// The inbox is already newest first and filtered by live grants.
+        pub fn drop_recent(peer: Option<&str>, from: Vec<&str>) -> Vec<u32> {
+            from.iter().enumerate().filter_map(|(i,id)| peer.is_none_or(|p| p == *id).then_some(i as u32)).collect()
+        }
+        pub fn drop_minutes(until: i64, now: i64) -> i64 {
+            (until.saturating_sub(now).saturating_add(MINUTE - 1) / MINUTE).clamp(1, Arrived::LASTS / MINUTE)
+        }
+        /// Ask the file picker for an extra result so a truncated selection cannot slip through.
+        pub fn drop_picker(platform: &str) -> DropPicker {
+            DropPicker { photos: CARD_FILES as u32, files: CARD_FILES as u32 + 1, content: platform == "android", owned: platform == "ios" }
+        }
+        pub fn drop_stage(active: bool, count: u32) -> DropStage {
+            if !active || count == 0 { DropStage::Discard }
+            else if count as usize > CARD_FILES { DropStage::Many }
+            else { DropStage::Review }
+        }
+        /// Look for an image only if the clipboard does not contain any text.
+        pub fn drop_paste(value: Option<&str>) -> DropPaste {
+            match value {
+                None | Some("") => DropPaste::Picture,
+                Some(s) if s.len() > super::drop::TEXT_MOST => DropPaste::Overflow,
+                _ => DropPaste::Text,
+            }
+        }
+        pub fn drop_input_limit(location: bool) -> u32 {
+            if location {64} else {super::drop::TEXT_MOST as u32}
+        }
+        /// An edited coordinate must be accepted again before sending its pin.
+        pub fn drop_submit(chosen: bool, location: bool, point: Option<&str>, entry: &str, words: bool, files: bool) -> bool {
+            chosen && if location { point == Some(entry) } else { words || files }
+        }
+        pub fn drop_payload(location: bool, files: bool, remote: bool) -> DropPayload {
+            if files && remote { DropPayload::Remote }
+            else if location { DropPayload::Pin }
+            else if files { DropPayload::Files }
+            else { DropPayload::Text }
+        }
+        /// A small adjustment within the same precision should preserve the selected zoom.
+        pub fn drop_street_view(point: Option<DropPoint>, previous: Option<DropPoint>) -> StreetView {
+            let Some(p) = point else { return StreetView { allowed: true, zoom: 2.0, refocus: false } };
+            StreetView {
+                allowed: p.lat.abs() <= 85.0,
+                zoom: if p.area {13.0} else {16.0},
+                refocus: previous.is_none_or(|old| old.area != p.area || (old.lat - p.lat).abs() > 0.2 || (old.lon - p.lon).abs() > 0.2),
+            }
+        }
+        pub fn drop_longitude(lon: f64) -> f64 {
+            (lon + 180.0).rem_euclid(360.0) - 180.0
+        }
         /// Use the packet reader for the panel too, including the precision
         /// allowed on a shared area and the rejection of extra fields.
         pub fn drop_read_point(text: &str) -> Option<DropPoint> {
@@ -569,6 +747,44 @@ calls! {
         /// Both ends check again when a device call comes back.
         pub fn drop_allowed(own: bool, location: bool, signed_in: bool, verified: bool, has_key: bool) -> bool {
             if own { !location && signed_in } else { verified && has_key }
+        }
+        /// The account route may travel only through a hub. The exchange supplies
+        /// its own authenticated receipt, never a transport acknowledgement.
+        pub fn drop_transport(own: bool, location: bool, signed_in: bool, verified: bool, has_key: bool) -> Option<DropTransport> {
+            drop_allowed(own, location, signed_in, verified, has_key).then(|| DropTransport {
+                kind: super::engine::drop_kind(location), hub_only: own, ack:false,
+            })
+        }
+        pub fn drop_sweep_millis() -> u32 { 5_000 }
+        /// A friend may still be permitted on one feature after losing the other.
+        pub fn drop_review(grants: Vec<DropAccess>) -> DropReview {
+            let mut review = DropReview { peers:vec![], pins:vec![], remove:vec![] };
+            for (i, grant) in grants.into_iter().enumerate() {
+                if !grant.allowed { review.remove.push(i as u32); }
+                else if grant.location { review.pins.push(grant.peer.to_owned()); }
+                else { review.peers.push(grant.peer.to_owned()); }
+            }
+            review
+        }
+        /// Reconcile only one feature's feed. Equal values are distinct deliveries.
+        /// Consume each previous callback once, in order. The host assigns tokens
+        /// for equal records so no clipboard contents need to cross again.
+        pub fn drop_merge(location: bool, previous: Vec<DropExisting>, incoming: Vec<Option<u32>>) -> Vec<DropRow> {
+            let mut available = HashMap::<u32, std::collections::VecDeque<u32>>::new();
+            let mut rows = Vec::new();
+            for (i, item) in previous.into_iter().enumerate() {
+                if location != item.location {
+                    rows.push(DropRow { previous: Some(i as u32), incoming: None });
+                } else if let Some(token) = item.token {
+                    available.entry(token).or_default().push_back(i as u32);
+                }
+            }
+            for (i, token) in incoming.into_iter().enumerate() {
+                let Some(token) = token else { continue };
+                let previous = available.get_mut(&token).and_then(|queue| queue.pop_front());
+                rows.push(DropRow { previous, incoming: previous.is_none().then_some(i as u32) });
+            }
+            rows
         }
         /// Friends by name, or spaces in circle order. Equal names remain in their original order.
         pub fn files_targets(targets: Vec<FilesDestination>, friends: bool) -> Vec<String> {

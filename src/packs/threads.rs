@@ -5,14 +5,59 @@ use super::words::may_hold_code;
 use crate::linked::workspace::{WorkspaceMessageState, WorkspaceUpdate};
 use crate::list::sections::chat_number;
 use crate::strangers::sign_in_code;
+use crate::text::{shown::shown_incoming, units};
+use crate::texts::adapter::{SmsMember, sms_google_group};
 use crate::{calls, names, wire};
 use std::collections::{HashMap, HashSet};
 
 names! {
+    pub enum PluginReplyChoice { None, Quick, Smart, Promise }
+    pub enum PluginIncomingOp { Fetch, Check, Read, Cancel, Mute, Move, Skip }
     pub enum PluginDispatchMode { Codes, Kinds, Spam, Batch, Other }
 }
 
 wire! {
+    pub struct PluginContacts {
+        pub recorded: Option<bool>,
+        pub readable: bool,
+        pub inspect: bool,
+    }
+    pub struct PluginPerson {
+        pub address: String,
+        pub name: Option<String>,
+        pub group: Option<String>,
+    }
+    pub struct PluginPeople {
+        pub senders: Vec<String>,
+        pub contact: bool,
+        pub group: bool,
+    }
+    pub struct PluginReplyMessage {
+        pub mine: bool,
+        pub notice: bool,
+        pub address: String,
+        pub body: String,
+        pub at: i64,
+    }
+    pub struct PluginReplyLine {
+        pub mine: bool,
+        pub who: String,
+        pub text: String,
+        pub at: i64,
+    }
+    pub struct PluginReplyWindow {
+        pub lines: Vec<PluginReplyLine>,
+        pub more: u32,
+    }
+    pub struct PluginReplyInput<'a> {
+        pub typed: bool,
+        pub incoming: Option<&'a str>,
+        pub outgoing: bool,
+        pub suggest: bool,
+        pub smart: bool,
+        pub nudge: bool,
+        pub remote: bool,
+    }
     pub struct PluginClassifier {
         pub codes: bool,
         pub kinds: bool,
@@ -44,6 +89,11 @@ wire! {
         pub classify: bool,
         pub tabs: Vec<u32>,
     }
+    pub struct PluginLinkedRow<'a> {
+        pub key: &'a str,
+        pub text: &'a str,
+        pub previous: Option<&'a str>,
+    }
     pub struct PluginGroupRow {
         pub thread: i64,
         pub section: Option<String>,
@@ -70,6 +120,25 @@ wire! {
         pub index: u32,
         pub clear: bool,
         pub protect: bool,
+    }
+    pub struct PluginDelivery {
+        pub consider: bool,
+        pub ask: bool,
+        pub settle: bool,
+    }
+    pub struct PluginEffect<'a> {
+        pub action: &'a str,
+        pub builtin: bool,
+        pub waiting: bool,
+        pub already: bool,
+        pub raw: &'a str,
+        pub thread: i64,
+    }
+    pub struct PluginIncomingTask {
+        pub step: PluginIncomingOp,
+        pub index: u32,
+        pub fetched: bool,
+        pub refresh: bool,
     }
     pub struct PluginRequested {
         pub same: bool,
@@ -283,8 +352,68 @@ fn tabs(tabs: &[PluginTab], primary: &str, plugin: &str, hidden: bool, filed: bo
     tabs.iter().enumerate().filter_map(|(i, tab)| (tab.id != primary && !tab.builtin && !tab.filter && !tab.leaves).then_some(i as u32)).collect()
 }
 
+fn reply_name(people: &[PluginPerson], address: &str) -> String {
+    let name = |person: &PluginPerson| person.name.as_deref().map(units::trim).filter(|s| !s.is_empty()).map(str::to_owned);
+    people
+        .iter()
+        .filter(|p| p.address == address)
+        .find_map(name)
+        .or_else(|| if let [person] = people { name(person) } else { None })
+        .unwrap_or_else(|| address.to_owned())
+}
+
 calls! {
     now {
+        /// A linked computer cannot grant access on behalf of the phone.
+        /// A nonempty contact name on a linked SMS thread is evidence that
+        /// the phone can read contacts. No names need to cross this boundary.
+        pub fn plugin_contacts(remote: bool, previous: Option<bool>, permission: Option<bool>, lengths: Vec<u32>) -> PluginContacts {
+            let recorded = if remote {
+                lengths.into_iter().any(|len| len != 0).then_some(true).or(previous)
+            } else {
+                permission.or(previous)
+            };
+            // Keep an unknown answer distinct from the platform's startup default.
+            let readable = recorded.unwrap_or(!remote);
+            PluginContacts { recorded, readable, inspect: remote && !readable }
+        }
+        /// A header concerns everyone in a thread, not just the latest sender.
+        pub fn plugin_people(people: Vec<PluginPerson>) -> PluginPeople {
+            let contact = people.iter().any(|p| p.name.as_ref().is_some_and(|n| !n.is_empty()));
+            let group = people.len() > 1 || sms_google_group(people.iter().map(|p| SmsMember {
+                address: p.address.clone(), group: p.group.clone()
+            }).collect()).is_some();
+            let senders = people.into_iter().map(|p| p.address).collect();
+            PluginPeople { contact, group, senders }
+        }
+        pub fn plugin_thread_words(outgoing: bool, notice: bool, kind: &str, state: &str, text: &str) -> bool {
+            !notice && kind != "pending" && !matches!(state, "sending" | "waiting") && shown_incoming(Some(outgoing), text)
+        }
+        pub fn plugin_tag_limit() -> u32 { 500 }
+        pub fn plugin_reply_limit() -> u32 { 12 }
+        /// Take no more conversation history than needed. The host supplies
+        /// successive batches newest first and prepends each resulting slice.
+        pub fn plugin_reply_window(people: Vec<PluginPerson>, messages: Vec<PluginReplyMessage>, have: u32) -> PluginReplyWindow {
+            let need = plugin_reply_limit().saturating_sub(have);
+            let mut lines = messages.into_iter().filter_map(|message| {
+                let text = units::trim(&message.body);
+                if message.notice || text.is_empty() { return None; }
+                let who = if message.mine { String::new() } else { reply_name(&people, &message.address) };
+                Some(PluginReplyLine { mine: message.mine, who, text: text.into(), at: message.at })
+            }).take(need as usize).collect::<Vec<_>>();
+            lines.reverse();
+            PluginReplyWindow { more: need - lines.len() as u32, lines }
+        }
+        pub fn plugin_reminders(nudge: bool, remote: bool) -> bool { nudge && !remote }
+        pub fn plugin_reply_choice(input: PluginReplyInput) -> PluginReplyChoice {
+            use PluginReplyChoice::*;
+            match () {
+                _ if input.typed => None,
+                _ if input.suggest && input.incoming.is_some_and(|s| !units::trim(s).is_empty()) => if input.smart { Smart } else { Quick },
+                _ if input.outgoing && plugin_reminders(input.nudge, input.remote) => Promise,
+                _ => None,
+            }
+        }
         /// Dispatch in registry order. Built-ins share a single classification
         /// pass, then interleave their tags with the host's SDK callbacks.
         pub fn plugin_classifiers(plugins: Vec<PluginClassifier>) -> PluginClassifiers {
@@ -343,6 +472,25 @@ calls! {
         /// effect for each unread message, even after a reload with the same id.
         pub fn plugin_requested(action: &str, attempts: Vec<PluginRequested>) -> bool {
             matches!(action, "read" | "mute") && attempts.iter().any(|attempt| attempt.same && attempt.action == action)
+        }
+        /// Return a new stamp only where the linked chat must be classified.
+        /// Later occurrences of the same key see the result of earlier rows.
+        pub fn plugin_linked_marks(switches: &str, rows: Vec<PluginLinkedRow>) -> Vec<Option<String>> {
+            let mut seen = HashMap::new();
+            rows.into_iter().map(|row| {
+                let previous = seen.insert(row.key, row.text).or_else(|| {
+                    row.previous?.strip_prefix(switches)?.strip_prefix('\0')
+                });
+                (previous != Some(row.text)).then(|| format!("{switches}\0{}", row.text))
+            }).collect()
+        }
+        /// With no classified texts or configured kinds even the Personal
+        /// filter is absent. The main list then uses the original host list.
+        pub fn plugin_unclassified(kinds: bool, selected: Option<&str>) -> Option<bool> {
+            (!kinds).then_some(selected.is_none())
+        }
+        pub fn plugin_chat_key(keys: Vec<String>, thread: i64) -> String {
+            keys.into_iter().find(|key| chat_number(key) == thread).unwrap_or_default()
         }
         pub fn plugin_chat_thread(key: &str) -> i64 {
             chat_number(key)
@@ -449,6 +597,52 @@ calls! {
         pub fn plugin_muted(raw: &str, entry: PluginMute) -> String {
             kept(muted(raw).chain(std::iter::once(entry)))
         }
+        /// A linked computer still checks for protected messages, but leaves
+        /// both the incoming rules and undoing a persistent mute to the phone.
+        pub fn plugin_delivery(remote: bool, unread: bool, muted: bool) -> PluginDelivery {
+            PluginDelivery { consider: unread, ask: unread && !remote, settle: muted && !remote }
+        }
+        /// One sequence per thread arrival. Fetch the unread batch at most once,
+        /// but check every request against its own plugin, in message order.
+        /// A missing batch is not an empty batch. Stop at the first mismatch.
+        pub fn plugin_incoming_task(previous: Option<PluginIncomingTask>, effect: PluginEffect, count: Option<u32>, attempts: Vec<PluginRequested>) -> PluginIncomingTask {
+            use PluginIncomingOp::*;
+            let mut task = previous.unwrap_or(PluginIncomingTask { step: Skip, index: 0, fetched: false, refresh: false });
+            let decide = |checked| plugin_incoming_step(effect.action, effect.builtin, effect.waiting, checked, effect.already, effect.raw, effect.thread);
+            let mut inspect = matches!(task.step, Fetch | Check);
+            if task.step == Check {
+                if count.is_none_or(|total| task.index >= total) || !plugin_requested(effect.action, attempts) {
+                    task.step = Skip;
+                    return task;
+                }
+                task.index += 1;
+            } else {
+                task.index = 0;
+            }
+            let mut next = String::new();
+            if !inspect {
+                next = decide(None);
+                inspect = next == "inspect";
+            }
+            if inspect {
+                if !task.fetched {
+                    task.fetched = true;
+                    task.step = Fetch;
+                    return task;
+                }
+                if count.is_some_and(|total| task.index < total) {
+                    task.step = Check;
+                    return task;
+                }
+                // Recheck code protection after the asynchronous read.
+                next = decide(Some(count == Some(task.index)));
+            }
+            task.step = match next.as_str() {
+                "read" => Read, "cancel" => Cancel, "mute" => Mute, "move" => Move, _ => Skip,
+            };
+            task.refresh |= matches!(task.step, Read | Mute);
+            task
+        }
         pub fn plugin_incoming_step(action: &str, builtin: bool, waiting: bool, checked: Option<bool>, already: bool, raw: &str, thread: i64) -> String {
             if !builtin && matches!(action, "read" | "mute") {
                 if waiting || checked == Some(false) {
@@ -473,6 +667,123 @@ calls! {
 mod tests {
     use super::*;
     use crate::json::Json;
+    #[test]
+    fn linked_cache_observes_switches_and_earlier_rows_with_the_same_key() {
+        let data = Json::read(include_str!("../../vectors/plugin_remaining_v6.json")).unwrap();
+        for row in data.get("linked").unwrap().list().unwrap() {
+            let [switches, rows] = row.list().unwrap() else { panic!() };
+            let rows = rows.list().unwrap();
+            let batch = rows
+                .iter()
+                .map(|it| {
+                    let [key, text, previous, _] = it.list().unwrap() else { panic!() };
+                    PluginLinkedRow { key: key.str().unwrap(), text: text.str().unwrap(), previous: previous.str() }
+                })
+                .collect();
+            for (mark, entry) in plugin_linked_marks(switches.str().unwrap(), batch).iter().zip(rows) {
+                assert_eq!(mark.as_deref(), entry.list().unwrap()[3].str());
+            }
+        }
+        for row in data.get("plain").unwrap().list().unwrap() {
+            let [kinds, selected, expected] = row.list().unwrap() else { panic!() };
+            assert_eq!(plugin_unclassified(kinds.bool().unwrap(), selected.str()), expected.bool());
+        }
+        let keys = vec!["a".into(), "b".into()];
+        assert_eq!(plugin_chat_key(keys.clone(), plugin_chat_thread("b")), "b");
+        assert_eq!(plugin_chat_key(keys, 7), "");
+    }
+
+    #[test]
+    fn linked_contact_evidence_never_uses_the_computers_own_permission() {
+        let data = Json::read(include_str!("../../vectors/plugin_contacts_v6.json")).unwrap();
+        for row in data.list().unwrap() {
+            let [remote, previous, status, names, inspect, value, readable, switched] = row.list().unwrap() else { panic!() };
+            let remote = remote.bool().unwrap();
+            let before = plugin_contacts(remote, previous.bool(), status.bool(), vec![]);
+            assert_eq!(Some(before.inspect), inspect.bool());
+            let lengths = names.list().unwrap().iter().filter_map(Json::str).map(|s| s.encode_utf16().count() as u32).collect();
+            let result = plugin_contacts(remote, before.recorded, None, lengths);
+            assert_eq!(result.recorded, value.bool());
+            assert_eq!(Some(result.readable), readable.bool());
+            let moved = plugin_contacts(!remote, result.recorded, None, vec![]);
+            assert_eq!(Some(moved.readable), switched.bool());
+        }
+    }
+
+    #[test]
+    fn eligible_words_contacts_and_composer_choices_follow_the_host() {
+        let data = Json::read(include_str!("../../vectors/plugin_composer_v3.json")).unwrap();
+        for (i, expected) in data.get("eligible").unwrap().list().unwrap().iter().enumerate() {
+            let kind = if i & 4 != 0 { "pending" } else { "sms" };
+            let state = if i & 8 != 0 { "waiting" } else { "sent" };
+            let text = if i & 16 != 0 { " hi " } else { " \n " };
+            assert_eq!(Some(plugin_thread_words(i & 1 != 0, i & 2 != 0, kind, state, text)), expected.bool());
+        }
+        assert!(!plugin_thread_words(false, false, "sms", "sending", "body"));
+        for row in data.get("contacts").unwrap().list().unwrap() {
+            let [names, group, known, multiple] = row.list().unwrap() else { panic!() };
+            let people = names
+                .list()
+                .unwrap()
+                .iter()
+                .enumerate()
+                .map(|(i, name)| PluginPerson {
+                    name: name.str().map(Into::into),
+                    address: i.to_string(),
+                    group: group.bool().unwrap().then(|| "g".into()),
+                })
+                .collect();
+            let result = plugin_people(people);
+            assert_eq!((Some(result.contact), Some(result.group)), (known.bool(), multiple.bool()));
+        }
+        for (i, expected) in data.get("choices").unwrap().list().unwrap().iter().enumerate() {
+            let bit = |n: usize| i & (1usize << n) != 0;
+            let input = PluginReplyInput {
+                typed: bit(0),
+                incoming: bit(1).then_some(if bit(2) { "Hi" } else { " \t " }),
+                outgoing: true,
+                suggest: bit(3),
+                smart: bit(4),
+                nudge: bit(5),
+                remote: bit(6),
+            };
+            assert_eq!(Some(plugin_reply_choice(input)), PluginReplyChoice::named(expected.str().unwrap()));
+        }
+    }
+
+    #[test]
+    fn newest_reply_lines_are_bounded_and_chronological() {
+        let data = Json::read(include_str!("../../vectors/plugin_composer_v3.json")).unwrap();
+        for row in data.get("recent").unwrap().list().unwrap() {
+            let [names, expected] = row.list().unwrap() else { panic!() };
+            let people = names
+                .list()
+                .unwrap()
+                .iter()
+                .enumerate()
+                .map(|(i, name)| PluginPerson { name: name.str().map(Into::into), address: i.to_string(), group: None })
+                .collect::<Vec<_>>();
+            let mut source = (0..19).map(|i| PluginReplyMessage {
+                mine: i % 4 == 0,
+                notice: i % 5 == 0,
+                address: (i % 3).to_string(),
+                body: if i == 8 { " ".into() } else { format!(" {i} ") },
+                at: 30 - i,
+            });
+            let mut need = plugin_reply_limit();
+            let mut lines = Vec::new();
+            while need > 0 {
+                let next = source.by_ref().take(need as usize).collect::<Vec<_>>();
+                assert!(!next.is_empty());
+                let batch = plugin_reply_window(people.clone(), next, lines.len() as u32);
+                need = batch.more;
+                lines.splice(..0, batch.lines);
+            }
+            let result = lines.into_iter().map(|s| crate::json!([s.mine, s.who, s.text, s.at])).collect::<Vec<_>>();
+            assert_eq!(Json::List(result), *expected);
+        }
+    }
+
     #[test]
     fn classifier_order_sort_reuse_and_archives_match_the_device() {
         let data = Json::read(include_str!("../../vectors/plugin_sort_v3.json")).unwrap();
@@ -666,6 +977,66 @@ mod tests {
             }
         }
     }
+    #[test]
+    fn incoming_sequence_matches_the_device_with_partial_and_missing_batches() {
+        use PluginIncomingOp::*;
+        let data = Json::read(include_str!("../../vectors/plugin_policies_v6.json")).unwrap();
+        for (i, row) in data.get("accepted").unwrap().list().unwrap().iter().enumerate() {
+            let route = plugin_delivery(i & 2 != 0, i & 1 != 0, i & 12 == 12);
+            assert_eq!(Json::from(vec![route.consider, route.ask, route.settle]), *row);
+        }
+        for row in data.get("incoming").unwrap().list().unwrap() {
+            let [words, waiting, builtin, actions, expected] = row.list().unwrap() else { panic!() };
+            let mut events = Vec::new();
+            let mut previous = None;
+            let mut raw = "";
+            let mut count = None;
+            for action in actions.str().unwrap().split(',') {
+                let mut attempts = vec![];
+                loop {
+                    let effect =
+                        PluginEffect { action, builtin: builtin.bool().unwrap(), waiting: waiting.bool().unwrap(), already: false, raw, thread: 3 };
+                    let task = plugin_incoming_task(previous.take(), effect, count, std::mem::take(&mut attempts));
+                    let index = task.index;
+                    let step = task.step;
+                    previous = Some(task);
+                    match step {
+                        Fetch => {
+                            events.push("fetch".into());
+                            count = words.list().map(|w| w.len() as u32);
+                            continue;
+                        }
+                        Check => {
+                            events.push(format!("check:{index}"));
+                            let same = words.list().unwrap()[index as usize].bool().unwrap();
+                            attempts.push(PluginRequested { same, action: action.into() });
+                            continue;
+                        }
+                        Mute => raw = "3:quiet:spam",
+                        Skip => break,
+                        _ => {}
+                    }
+                    events.push(format!("{step:?}").to_lowercase());
+                    break;
+                }
+            }
+            if previous.unwrap().refresh {
+                events.push("refresh".into());
+            }
+            assert_eq!(Json::from(events), *expected, "{row}");
+        }
+    }
+
+    #[test]
+    fn code_check_finishing_during_unread_fetch_prevents_marking_read() {
+        let effect = PluginEffect { action: "read", builtin: false, waiting: false, already: false, raw: "", thread: 3 };
+        let start = plugin_incoming_task(None, effect.clone(), None, vec![]);
+        assert_eq!(start.step, PluginIncomingOp::Fetch);
+        let rechecked = plugin_incoming_task(Some(start), PluginEffect { waiting: true, ..effect }, Some(0), vec![]);
+        assert_eq!(rechecked.step, PluginIncomingOp::Skip);
+        assert!(!rechecked.refresh);
+    }
+
     #[test]
     fn unread_actions_use_the_entire_batch_and_the_actual_plugin() {
         let unread = PluginUnread { outgoing: false, read: false, body: "Code: 482912".into() };

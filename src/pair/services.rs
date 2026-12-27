@@ -3,15 +3,31 @@
 use super::texts::PairIndex;
 use crate::json::Json;
 use crate::linked::{said, whole, word};
-use crate::{calls, names, wire};
+use crate::{calls, json, names, wire};
 use std::collections::HashSet;
 
 names! {
+    pub enum PairInitialAction { Propagate, Queue, KeepRead, LocalDraft, Address, Empty }
     pub enum PairListFetch { Cache, Page, All, Refresh }
     pub enum PairUpdateTask { Skip, Check, Restart }
 }
 
 wire! {
+    pub struct PairInitialError {
+        pub action: PairInitialAction,
+        pub state: Option<String>,
+    }
+    pub struct PairPartSlot {
+        pub active: u32,
+        pub wait: bool,
+        pub wake: Option<u32>,
+    }
+    pub struct PairSentFile {
+        pub upload: String,
+        pub name: String,
+        pub mime: String,
+    }
+
     pub struct PairListPlan {
         pub fetch: PairListFetch,
         pub paged: bool,
@@ -51,8 +67,64 @@ wire! {
     }
 }
 
+pub(super) fn text_request(key: &str, addresses: Vec<String>, body: &str, thread: Option<Json>) -> String {
+    json!({"key":key,"addresses":addresses,"body":body}).and("thread", thread).to_string()
+}
+
 calls! {
     now {
+        /// Initial sends and receipts queue only after loss of the link.
+        /// Refusals propagate here even though replay settles refused work.
+        pub fn pair_initial_error(method: &str, offline: bool) -> PairInitialError {
+            use PairInitialAction::*;
+            let (action, state) = match method {
+                "send" if offline => (Queue, None),
+                "markRead" if offline => (KeepRead, None),
+                "draft" if offline => (LocalDraft, None),
+                "contact" if offline => (Address, None),
+                "e2e" => (Address, Some("none".into())),
+                "setDraft" | "photo" => (Empty, None),
+                _ => (Propagate, None),
+            };
+            PairInitialError { action, state }
+        }
+        /// A released slot wakes the oldest waiter. A woken task checks
+        /// capacity again because another transfer may already have started.
+        pub fn pair_part_slot(active: u32, queued: u32, release: bool) -> PairPartSlot {
+            if release {
+                return PairPartSlot { active: active.saturating_sub(1), wait: false, wake: (active > 0 && queued > 0).then_some(0) }
+            }
+            let wait = !super::phone::pair_part_free(active);
+            PairPartSlot { active: active + u32::from(!wait), wait, wake: None }
+        }
+        pub fn pair_part_again(attempt: u32, offline: bool) -> bool {
+            !offline && super::phone::pair_part_retry(attempt)
+        }
+        /// Use the same text envelope on first send and on every reconnect.
+        /// Attachment bytes are already on the phone under their upload ids.
+        pub fn pair_submission(method:&str,key:&str,fields:&str,upload:Option<&str>,files:Vec<PairSentFile>) -> Option<String> {
+            let value=Json::read(fields)?;
+            let addresses=value.get("addresses").cloned().unwrap_or_default();
+            let body=word(value.get("body"));
+            match method {
+                "send"=>{
+                    let addresses=addresses.list().unwrap_or_default().iter().map(said).collect();
+                    let thread=value.get("thread").filter(|v|!v.is_null()).cloned();
+                    Some(text_request(key,addresses,&body,thread))
+                }
+                "sendPictures"=>{
+                    let files=files.into_iter().map(|file|json!({"upload":file.upload,"name":file.name,"type":file.mime})).collect::<Vec<_>>();
+                    Some(json!({"key":key,"addresses":addresses,"body":body,"files":files}).to_string())
+                }
+                "sendVoice"|"sendSticker"=>{
+                    let name=if method=="sendVoice" {Json::from("voice.m4a")} else {value.get("name").cloned().unwrap_or_default()};
+                    let upload=upload?;
+                    Some(json!({"key":key,"addresses":addresses,"name":name,"upload":upload}).to_string())
+                }
+                _=>None,
+            }
+        }
+
         /// Older phones with no capability list advertise nothing. Ignore
         /// reordering and duplicate entries without losing first-seen order.
         pub fn pair_capabilities(previous:Vec<&str>,reply:&str) -> Option<Vec<String>> {
@@ -195,6 +267,55 @@ calls! {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn phone_submission_envelopes() {
+        let fields = r#"{"addresses":["+11234567"],"body":"hi","thread":23,"name":"pic.webp"}"#;
+        let post = |method, files| pair_submission(method, "k", fields, Some("u"), files).unwrap();
+        assert_eq!(post("send", vec![]), r#"{"key":"k","addresses":["+11234567"],"body":"hi","thread":23}"#);
+        assert_eq!(text_request("k", vec!["+11234567".into()], "hi", None), r#"{"key":"k","addresses":["+11234567"],"body":"hi"}"#);
+        assert_eq!(post("sendVoice", vec![]), r#"{"key":"k","addresses":["+11234567"],"name":"voice.m4a","upload":"u"}"#);
+        assert_eq!(post("sendSticker", vec![]), r#"{"key":"k","addresses":["+11234567"],"name":"pic.webp","upload":"u"}"#);
+        let file = PairSentFile { upload: "u".into(), name: "a.png".into(), mime: "image/png".into() };
+        assert_eq!(
+            post("sendPictures", vec![file]),
+            r#"{"key":"k","addresses":["+11234567"],"body":"hi","files":[{"upload":"u","name":"a.png","type":"image/png"}]}"#
+        );
+    }
+
+    #[test]
+    fn an_initial_refusal_never_queues_a_send_or_acknowledges_a_read() {
+        use PairInitialAction::*;
+        for (method, offline) in [("send", Queue), ("markRead", KeepRead), ("draft", LocalDraft), ("contact", Address)] {
+            assert_eq!(pair_initial_error(method, true), PairInitialError { action: offline, state: None });
+            assert_eq!(pair_initial_error(method, false).action, Propagate);
+        }
+        for offline in [true, false] {
+            assert_eq!(pair_initial_error("sendPictures", offline).action, Propagate);
+            assert_eq!(pair_initial_error("photo", offline).action, Empty);
+            assert_eq!(pair_initial_error("setDraft", offline).action, Empty);
+            assert_eq!(pair_initial_error("e2e", offline), PairInitialError { action: Address, state: Some("none".into()) });
+        }
+    }
+
+    #[test]
+    fn attachment_slots_wake_one_waiter_and_failed_reads_stop_when_offline() {
+        for queued in 0..=2 {
+            for active in 0..=2 {
+                let slot = pair_part_slot(active, queued, false);
+                assert_eq!(slot.wait, active == 2);
+                assert_eq!(slot.active, (active + 1).min(2));
+                assert_eq!(slot.wake, None);
+                if active > 0 {
+                    let release = pair_part_slot(active, queued, true);
+                    assert_eq!(release.active, active - 1);
+                    assert_eq!(release.wake, (queued > 0).then_some(0));
+                }
+            }
+        }
+        assert!(pair_part_again(0, false) && pair_part_again(1, false));
+        assert!(!pair_part_again(2, false) && !pair_part_again(0, true));
+    }
 
     #[test]
     fn older_capabilities_and_read_events() {
