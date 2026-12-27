@@ -262,6 +262,8 @@ fn an_account_is_kept_and_carried_over_and_what_is_deleted_leaves_both_forms() {
     for key in ["chats", "messages"] {
         assert_eq!(cleared.get(key), Some(&json!({})), "a version before finds none of it either");
     }
+    // Windows deletes no folder with an open database in it.
+    drop(it);
     std::fs::remove_dir_all(folder).unwrap();
 }
 
