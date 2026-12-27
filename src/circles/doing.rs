@@ -57,7 +57,7 @@ pub(super) fn change_as(core: &mut Core, seed: &str, by: Signer, change: Change,
 /// A change reviewed against this exact record. Never reapply it to a newer one.
 pub(super) fn reviewed(core: &mut Core, seed: &str, record: &str, change: Change, then: impl FnOnce(&mut Core, CircleDid) + Send + 'static) {
     let Some(by) = core.circles.me.clone() else { return then(core, CircleDid::Refused) };
-    if !core.circles.held(seed).is_some_and(|c| c.record.write().to_string() == record) {
+    if core.circles.held(seed).is_none_or(|c| c.record.write().to_string() != record) {
         return then(core, CircleDid::Refused);
     }
     let make = move |_: &Circle| Some(change.clone());
@@ -380,7 +380,9 @@ pub(super) fn keeper_card(core: &mut Core, work: u32, relay: &str, had: Option<&
     let previous = had.or_else(|| core.circles.keeper_cards.get(relay));
     let Some(card) = relays::keeper_card(relay, previous, &me.key, now) else {
         // A caller that supplied the old card already has it. The host adapter now asks without one.
-        if had.is_none() && let Some(saved) = previous {
+        if had.is_none()
+            && let Some(saved) = previous
+        {
             let saved = saved.to_string();
             return circle_done(core, work, CircleDid::Done, &saved);
         }

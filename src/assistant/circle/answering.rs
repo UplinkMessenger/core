@@ -18,6 +18,16 @@ names! {
     pub enum CircleCheck { Accepted, Refused, Failed }
 }
 wire! {
+    pub struct CircleInboxInput<'a> {
+        pub now: i64,
+        pub config: CircleAnswerer,
+        pub me: Option<&'a str>,
+        pub agents: bool,
+        pub store: bool,
+        pub seen: Vec<String>,
+        pub replied: Vec<String>,
+        pub items: Vec<CircleIncoming>,
+    }
     pub struct CircleAsked {pub by:String,pub times:Vec<i64>}
     pub struct CircleAllowance {pub decision:CircleAsk,pub asked:Vec<CircleAsked>}
     pub struct CircleInbox {pub seen:Vec<String>,pub answer:Vec<u32>}
@@ -77,7 +87,8 @@ calls! {
             json!({"h":host,"hd":device,"ci":speaker,"hn":name,"m":model}).to_string()
         }
         pub fn circle_plugin_clear()->String{json!({"h":"","hd":"","hn":""}).to_string()}
-        pub fn circle_inbox(now:i64,config:CircleAnswerer,me:Option<&str>,agents:bool,store:bool,seen:Vec<String>,replied:Vec<String>,items:Vec<CircleIncoming>)->CircleInbox{
+        pub fn circle_inbox(input: CircleInboxInput) -> CircleInbox {
+            let CircleInboxInput { now, config, me, agents, store, seen, replied, items } = input;
             if !agents || store || me.is_none() || config.host.as_deref()!=me{return CircleInbox{seen,answer:vec![]}}
             let replies:HashSet<_>=replied.into_iter().collect();
             let mut marked:HashSet<_>=seen.into_iter().collect();

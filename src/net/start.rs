@@ -27,6 +27,15 @@ const DIRECT: &str = "net_direct";
 const LAN: &str = "net_lan";
 
 wire! {
+    pub struct NetworkPlanInput {
+        pub on: bool,
+        pub hosting: bool,
+        pub direct: bool,
+        pub routes: Vec<String>,
+        pub disabled: Vec<String>,
+        pub peers: Vec<String>,
+        pub watch: Vec<String>,
+    }
     pub struct DeviceName {
         pub device: String,
         pub replaced: Option<String>,
@@ -180,16 +189,8 @@ calls! {
             if yes { wants.insert(who.into()) } else { wants.remove(who) }
         }
         /// Routes to run, in order, after the keys are available.
-        pub fn network_plan(
-            core: &mut Core,
-            on: bool,
-            hosting: bool,
-            direct: bool,
-            routes: Vec<String>,
-            disabled: Vec<String>,
-            peers: Vec<String>,
-            watch: Vec<String>,
-        ) -> RoutePlan {
+        pub fn network_plan(core: &mut Core, input: NetworkPlanInput) -> RoutePlan {
+            let NetworkPlanInput { on, hosting, direct, routes, disabled, peers, watch } = input;
             let all = on && !peers.is_empty();
             let hub = !core.net.start.wants.is_empty() || core.net.start.pair.is_some();
             let (start, stop) = routes.into_iter().partition(|id| {
@@ -574,7 +575,18 @@ mod tests {
     fn only_the_relay_with_no_peers() {
         let mut core = Core::default();
         network_want(&mut core, "test", true);
-        let plan = network_plan(&mut core, false, false, true, vec!["hub".into(), "p2p".into()], vec![], vec![], vec![]);
+        let plan = network_plan(
+            &mut core,
+            NetworkPlanInput {
+                on: false,
+                hosting: false,
+                direct: true,
+                routes: vec!["hub".into(), "p2p".into()],
+                disabled: vec![],
+                peers: vec![],
+                watch: vec![],
+            },
+        );
         assert_eq!(plan.start, ["hub"]);
         assert_eq!(plan.stop, ["p2p"]);
         let kept = vec![Kept { name: "net_off".into(), value: "p2p,sms,lan".into() }, Kept { name: "net_direct".into(), value: "on".into() }];

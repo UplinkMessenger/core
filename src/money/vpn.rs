@@ -175,6 +175,7 @@ impl Lease {
     }
 }
 
+#[allow(clippy::derivable_impls, reason = "names! defines the wire enum and has no default variant annotation")]
 impl Default for VpnPhase {
     fn default() -> Self {
         Self::Off
@@ -901,7 +902,8 @@ impl Order {
                     core.vpn.usage(&body);
                     let left = body.get("stardust").and_then(Json::int);
                     if let Some(count) = left
-                        && core.money.shop.started && core.money.shop.me == account
+                        && core.money.shop.started
+                        && core.money.shop.me == account
                     {
                         super::shop::count(core, count);
                     }

@@ -194,6 +194,23 @@ fn the_wardrobe_subscribed_before_start_gets_kept_purchases_and_later_badges() {
 }
 
 #[test]
+fn shop_ownership_reaches_the_profile_after_the_initial_snapshot() {
+    let mut d = Device::new([]);
+    d.feed(92, |core, first, _, out| {
+        if let Some(held) = profile_held(core, first) {
+            held.put(out);
+        }
+        crate::calls::Outcome::Done
+    });
+    d.turn(start);
+    d.turn(|c| profile_holdings(c, r#"{"owned":["d:orbit"]}"#));
+    d.turn(|_| {});
+    d.turn(|c| profile_holdings(c, r#"{"owned":[]}"#));
+    let seen: Vec<_> = d.seen.iter().map(|it| badges::ProfileHeld::take(&mut In::new(&it.what)).unwrap().owned).collect();
+    assert_eq!(seen, [vec![], vec![], vec!["d:orbit".to_owned()], vec![]]);
+}
+
+#[test]
 fn badges_and_items_have_their_own_orders() {
     let mut d = Device::new([("me_packs", "wings"), ("me_owned", "old")]);
     observe(&mut d);

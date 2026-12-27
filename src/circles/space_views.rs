@@ -9,6 +9,19 @@ names! {
     pub enum CircleLineKind { Unshared, Alone, Counting, Talking, Files, Message }
 }
 wire! {
+    pub struct CirclePreviewInput<'a> {
+        pub voice: bool,
+        pub joined: Option<Vec<String>>,
+        pub nearby: Vec<String>,
+        pub stage_me: Option<&'a str>,
+        pub gathering: bool,
+        pub history_loading: bool,
+        pub kind: super::SpaceKind,
+        pub file_loading: bool,
+        pub files: Option<i64>,
+        pub blend: bool,
+        pub removed: bool,
+    }
     pub struct CircleHistory {pub at:Option<i64>,pub unread:i64,pub mentions:i64}
     pub struct CircleSummary {pub newest:Option<u32>,pub pending:bool,pub mentioned:bool,pub unread:i64,pub speakers:Vec<String>,pub live:Option<u32>}
     pub struct CircleSpaceActions {pub settings:bool,pub invite:bool,pub share:bool,pub leave:bool,pub discard:bool,pub edit:bool}
@@ -123,11 +136,8 @@ calls! {
         }
         pub fn circle_spaces_loading(waiting:bool,replaying:bool)->bool{waiting||replaying}
         /// A local call lists this device first. For stage roles look up its actual key.
-        pub fn circle_space_preview(
-            voice:bool,joined:Option<Vec<String>>,nearby:Vec<String>,stage_me:Option<&str>,
-            gathering:bool,history_loading:bool,kind:super::SpaceKind,file_loading:bool,files:Option<i64>,
-            blend:bool,removed:bool
-        )->CircleSpacePreview{
+        pub fn circle_space_preview(input: CirclePreviewInput) -> CircleSpacePreview {
+            let CirclePreviewInput { voice, joined, nearby, stage_me, gathering, history_loading, kind, file_loading, files, blend, removed } = input;
             let here=joined.is_some();
             let ids=if !voice{vec![]}else if let Some(members)=joined{
                 std::iter::once("me".to_owned()).chain(members).collect()
@@ -167,8 +177,8 @@ calls! {
         }
         /// No target means the heading. At the list's very top the old first row stays the anchor.
         pub fn circle_space_drop(rows:Vec<String>,source:Option<&str>,target:Option<u32>,after:bool)->Option<String>{
-            if let Some(i)=target {
-                if !after {return rows.get(i as usize).cloned()}
+            if let Some(i) = target && !after {
+                return rows.get(i as usize).cloned();
             }
             rows.into_iter().skip(target.map_or(0,|i|(i as usize).saturating_add(1))).find(|n|Some(n.as_str())!=source)
         }
@@ -531,19 +541,19 @@ mod second_pass_blends {
         for voice in [false, true] {
             for here in [false, true] {
                 let joined = here.then(|| vec!["a".to_owned(), "b".into()]);
-                let p = circle_space_preview(
+                let p = circle_space_preview(CirclePreviewInput {
                     voice,
                     joined,
-                    vec!["b".into(), "c".into()],
-                    Some("x"),
-                    false,
-                    false,
-                    crate::circles::SpaceKind::Voice,
-                    true,
-                    Some(2),
-                    false,
-                    true,
-                );
+                    nearby: vec!["b".into(), "c".into()],
+                    stage_me: Some("x"),
+                    gathering: false,
+                    history_loading: false,
+                    kind: crate::circles::SpaceKind::Voice,
+                    file_loading: true,
+                    files: Some(2),
+                    blend: false,
+                    removed: true,
+                });
                 let listening =
                     circle_listeners(p.people.iter().filter_map(|slot| slot.listener.as_ref()).map(|id| id == "x" || id == "b").collect());
                 speakers.push(Json::List(vec![p.people.into_iter().map(|slot| slot.id).collect::<Vec<_>>().into(), listening.map(i64::from).into()]));
@@ -553,7 +563,19 @@ mod second_pass_blends {
             }
         }
         assert_eq!(old_screen().get("speakers"), Some(&Json::List(speakers)));
-        let p = circle_space_preview(false, None, vec![], None, true, false, crate::circles::SpaceKind::Files, false, Some(2), true, true);
+        let p = circle_space_preview(CirclePreviewInput {
+            voice: false,
+            joined: None,
+            nearby: vec![],
+            stage_me: None,
+            gathering: true,
+            history_loading: false,
+            kind: crate::circles::SpaceKind::Files,
+            file_loading: false,
+            files: Some(2),
+            blend: true,
+            removed: true,
+        });
         assert!(p.loading && !p.history && p.outside);
         assert_eq!(p.files, Some(2));
         assert_eq!(circle_music(true, true), CircleMusic::Local);

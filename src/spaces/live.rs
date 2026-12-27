@@ -1,16 +1,53 @@
 //! Live chats. Compare people, not device ids, both to count writers and to exclude people already invited.
 use super::message::Mention;
 use super::room::{RoomMention, RoomPoll, RoomTally, RoomVote, poll_tally};
-use crate::json::{Json, Map};
+use crate::json::Json;
 use crate::text::units;
-use crate::{calls, wire};
+use crate::{calls, names, wire};
 use std::collections::{HashMap, HashSet};
 
 const RECENT: i64 = 300_000;
 const LOOK_BACK: usize = 250;
 const GUESTS: usize = 5;
 
+names! {
+    pub enum LiveGoal { Waiting, Ready, Ended }
+}
+
 wire! {
+    pub struct GatheringAlertsInput<'a> {
+        pub now: i64,
+        pub kept: &'a str,
+        pub room: &'a str,
+        pub space: &'a str,
+        pub circle: &'a str,
+        pub voice: bool,
+        pub on: bool,
+        pub showing: bool,
+        pub snoozed: bool,
+        pub in_call: bool,
+        pub goals: Vec<LiveGathering>,
+    }
+    pub struct MentionAlertInput<'a> {
+        pub on: bool,
+        pub showing: bool,
+        pub room: &'a str,
+        pub space: &'a str,
+        pub circle: Option<&'a str>,
+        pub me: &'a str,
+        pub read_at: i64,
+        pub fresh: Vec<MentionLine<'a>>,
+    }
+    pub struct LiveChatInput<'a> {
+        pub space: LiveSpace<'a>,
+        pub now: i64,
+        pub people: Vec<LivePerson<'a>>,
+        pub present: Vec<&'a str>,
+        pub friends: Vec<&'a str>,
+        pub speaking: Vec<&'a str>,
+        pub lines: Vec<LiveLine<'a>>,
+        pub polls: Vec<LivePoll<'a>>,
+    }
     pub struct LiveSpace<'a> {
         pub joined: bool,
         pub blend: bool,
@@ -178,16 +215,8 @@ impl LivePerson<'_> {
         self.invite && self.may_invite
     }
 }
-fn view(
-    space: LiveSpace,
-    now: i64,
-    people: Vec<LivePerson>,
-    present: Vec<&str>,
-    friends: Vec<&str>,
-    speaking: Vec<&str>,
-    lines: Vec<LiveLine>,
-    polls: Vec<LivePoll>,
-) -> Option<LiveChatView> {
+fn view(input: LiveChatInput) -> Option<LiveChatView> {
+    let LiveChatInput { space, now, people, present, friends, speaking, lines, polls } = input;
     if !space.allows() {
         return None;
     }
@@ -277,8 +306,9 @@ fn view(
         let votes = p.votes.into_iter().filter(|v| v.at >= p.at && v.at <= now && v.at < until && allowed(&v.voter)).collect();
         let tally = poll_tally(p.poll, votes, space.me, space.person);
         let mine = tally.mine.contains(&0);
-        let ended = until <= now;
-        let ready = !ended && tally.answers.first().is_some_and(|a| a.people.len() as i64 >= needed);
+        let goal = live_goal(now, until, needed, tally.answers.first().map(|a| a.people.len() as i64));
+        let ended = goal == LiveGoal::Ended;
+        let ready = goal == LiveGoal::Ready;
         let priority = if mine && ready {
             3
         } else if mine {
@@ -313,6 +343,16 @@ fn view(
 
 calls! {
     now {
+        /// A poster can already show the new deadline while the room still holds the previous message.
+        pub fn live_goal(now: i64, until: i64, needed: i64, count: Option<i64>) -> LiveGoal {
+            if now >= until {
+                LiveGoal::Ended
+            } else if count.is_some_and(|n| n >= needed) {
+                LiveGoal::Ready
+            } else {
+                LiveGoal::Waiting
+            }
+        }
         /// Do not build a complete roster for a room without a call, recent message or gathering.
         pub fn live_quiet(now: i64, last: Option<i64>, voice: bool, joined: bool, occupied: bool, gatherings: bool) -> bool {
             last.is_none_or(|at| at <= now.saturating_sub(RECENT)) && (!voice || (!joined && !occupied)) && !gatherings
@@ -345,17 +385,8 @@ calls! {
             LiveWindow {at_least: LOOK_BACK as u32, since: now.saturating_sub(RECENT.max(slow.saturating_mul(1000)))}
         }
         /// Lines are in message order, gatherings in newest first order.
-        pub fn live_chat(
-            space: LiveSpace,
-            now: i64,
-            people: Vec<LivePerson>,
-            present: Vec<&str>,
-            friends: Vec<&str>,
-            speaking: Vec<&str>,
-            lines: Vec<LiveLine>,
-            polls: Vec<LivePoll>,
-        ) -> Option<LiveChatView> {
-            view(space, now, people, present, friends, speaking, lines, polls)
+        pub fn live_chat(input: LiveChatInput) -> Option<LiveChatView> {
+            view(input)
         }
         /// Rebuild on the latest view before sending; nobody may be added, removed or renamed after review.
         pub fn live_preview(
@@ -386,16 +417,8 @@ calls! {
             }
             Some(LivePreview { text, mentions: mentions.into_iter().map(|m| RoomMention { id: m.id, start: m.start, length: m.length }).collect() })
         }
-        pub fn space_mention_alert(
-            on: bool,
-            showing: bool,
-            room: &str,
-            space: &str,
-            circle: Option<&str>,
-            me: &str,
-            read_at: i64,
-            fresh: Vec<MentionLine>,
-        ) -> Option<SpaceAlert> {
+        pub fn space_mention_alert(input: MentionAlertInput) -> Option<SpaceAlert> {
+            let MentionAlertInput { on, showing, room, space, circle, me, read_at, fresh } = input;
             if !on || showing {
                 return None;
             }
@@ -417,20 +440,9 @@ calls! {
             })
         }
         /// Mark a gathering seen even when its notification is suppressed.
-        pub fn space_gathering_alerts(
-            now: i64,
-            kept: &str,
-            room: &str,
-            space: &str,
-            circle: &str,
-            voice: bool,
-            on: bool,
-            showing: bool,
-            snoozed: bool,
-            in_call: bool,
-            goals: Vec<LiveGathering>,
-        ) -> SpaceAlerts {
-            let mut seen = Json::read(kept).map(Json::into_map).filter(|m| m.0.iter().all(|(_, v)| v.int().is_some())).unwrap_or_else(Map::default);
+        pub fn space_gathering_alerts(input: GatheringAlertsInput) -> SpaceAlerts {
+            let GatheringAlertsInput { now, kept, room, space, circle, voice, on, showing, snoozed, in_call, goals } = input;
+            let mut seen = Json::read(kept).map(Json::into_map).filter(|m| m.0.iter().all(|(_, v)| v.int().is_some())).unwrap_or_default();
             let mut alerts = vec![];
             let mut changed = false;
             for g in goals {

@@ -19,7 +19,20 @@ fn commands_match_dart() {
     let node = "01".repeat(32);
     let secret: Vec<u8> = (0..32).collect();
     for row in dart["starts"].as_array().unwrap() {
-        let plan = node_start(&secret, strings(&row[0]), row[1].as_bool().unwrap(), None, false, false, false, false, false, false, false, false);
+        let plan = node_start(NodeStartInput {
+            secret: &secret,
+            helpers: strings(&row[0]),
+            only: row[1].as_bool().unwrap(),
+            problem: None,
+            gone: false,
+            wanted: false,
+            up: false,
+            starting: false,
+            waiting: false,
+            configured: false,
+            same: false,
+            last: false,
+        });
         assert_eq!(plan.wrong.as_deref(), row[2].as_str());
         assert_eq!(plan.wrong.is_none().then(|| base64::encode(&plan.command)).as_deref(), row[3].as_str());
     }

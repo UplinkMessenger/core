@@ -8,6 +8,17 @@ names! {
     pub enum BlendEdit { Take, Forget, Settled, Show, Load }
 }
 wire! {
+    pub struct BlendKeyEdit<'a> {
+        pub kept: &'a str,
+        pub learned: Vec<BlendLearned>,
+        pub edit: BlendEdit,
+        pub seed: &'a str,
+        pub epoch: i64,
+        pub key: &'a [u8],
+        pub settle: bool,
+        pub now: i64,
+        pub incoming: Option<&'a str>,
+    }
     pub struct BlendLearned {pub seed:String,pub at:i64}
     pub struct BlendRing {
         pub seed:String,pub newest:u32,pub newest_at:i64,pub epochs:Vec<u32>,pub keys:Vec<Vec<u8>>,pub text:String,
@@ -33,7 +44,8 @@ fn row(keys: &BlendKeys, seed: &str, json: &Json) -> BlendRing {
 calls! {
     now{
         /// The host swaps the snapshot before notifying anyone of the two kinds of changes.
-        pub fn blend_edit_keys(kept:&str,learned:Vec<BlendLearned>,edit:BlendEdit,seed:&str,epoch:i64,key:&[u8],settle:bool,now:i64,incoming:Option<&str>)->BlendUpdated{
+        pub fn blend_edit_keys(input: BlendKeyEdit) -> BlendUpdated {
+            let BlendKeyEdit { kept, learned, edit, seed, epoch, key, settle, now, incoming } = input;
             let mut keys=BlendKeys::read(&Json::read(kept).unwrap_or_default());
             let mut taken=vec![];
             let mut replaced=vec![];
@@ -97,9 +109,19 @@ mod second_pass_blends {
         let mut learned = vec![];
         let mut changes = vec![];
         for i in [0, 1, 2, 2, 3, 4, 5, 6, 7, 8] {
-            let next = blend_edit_keys(&raw, learned, BlendEdit::Take, &seed, i.min(7), &[i as u8; 32], i == 8, 20, None);
+            let next = blend_edit_keys(BlendKeyEdit {
+                kept: &raw,
+                learned,
+                edit: BlendEdit::Take,
+                seed: &seed,
+                epoch: i.min(7),
+                key: &[i as u8; 32],
+                settle: i == 8,
+                now: 20,
+                incoming: None,
+            });
             if i == 8 {
-                assert_eq!(next.replaced, [seed.clone()]);
+                assert_eq!(next.replaced, std::slice::from_ref(&seed));
             }
             learned = next.rows.iter().map(|r| BlendLearned { seed: r.seed.clone(), at: r.newest_at }).collect();
             raw = next.text;
@@ -111,7 +133,17 @@ mod second_pass_blends {
             assert_eq!(Some(blend_epoch_stale(&raw, &seed, 6, now, learned[0].at)), old.get(name).and_then(Json::bool));
         }
         for item in old.get("settled").unwrap().list().unwrap() {
-            let next = blend_edit_keys(&raw, vec![], BlendEdit::Settled, &seed, 0, &[], false, 0, None);
+            let next = blend_edit_keys(BlendKeyEdit {
+                kept: &raw,
+                learned: vec![],
+                edit: BlendEdit::Settled,
+                seed: &seed,
+                epoch: 0,
+                key: &[],
+                settle: false,
+                now: 0,
+                incoming: None,
+            });
             assert_eq!(item.bool(), Some(next.changed));
             raw = next.text;
         }

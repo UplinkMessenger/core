@@ -199,6 +199,19 @@ impl Running {
 }
 
 wire! {
+    pub struct GameNoticeInput {
+        pub found: Option<GamePlaying>,
+        pub previous: Option<GamePlaying>,
+        pub game_friends: bool,
+        pub game_spaces: bool,
+        pub music_friends: bool,
+        pub music_spaces: bool,
+        pub was_friends: bool,
+        pub was_spaces: bool,
+        pub told: Option<i64>,
+        pub again: i64,
+        pub now: i64,
+    }
     pub struct GamePeer {
         pub id: String,
         pub game: GamePlaying,
@@ -460,10 +473,8 @@ calls! {
             song.music && continues(&song, &previous)
         }
         /// A change of audience also clears the old audience's last announcement.
-        pub fn game_notice(
-            found: Option<GamePlaying>, previous: Option<GamePlaying>, game_friends: bool, game_spaces: bool,
-            music_friends: bool, music_spaces: bool, was_friends: bool, was_spaces: bool, told: Option<i64>, again: i64, now: i64,
-        ) -> GameNotice {
+        pub fn game_notice(input: GameNoticeInput) -> GameNotice {
+            let GameNoticeInput { found, previous, game_friends, game_spaces, music_friends, music_spaces, was_friends, was_spaces, told, again, now } = input;
             let same = match (&found, &previous) {
                 (Some(new), Some(old)) => continues(new, old),
                 (None, None) => true,

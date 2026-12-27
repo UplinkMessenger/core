@@ -22,6 +22,16 @@ names! {
     pub enum ShopButton { Buy, PutOn, LevelUp, Worn, None }
 }
 wire! {
+    pub struct ShopLevelInput<'a> {
+        pub item: &'a str,
+        pub held: Vec<String>,
+        pub worn: &'a str,
+        pub choices: &'a str,
+        pub store: bool,
+        pub spends: bool,
+        pub key: Option<&'a str>,
+        pub value: Option<&'a str>,
+    }
     pub struct ShopGift {
         pub id: Option<String>,
         pub count: i64,
@@ -158,7 +168,8 @@ calls! {
             balance
         }
         /// What is unlocked at this level, and the result of making one of those choices.
-        pub fn shop_level(item: &str, held: Vec<String>, worn: &str, choices: &str, store: bool, spends: bool, key: Option<&str>, value: Option<&str>) -> Option<ShopLevel> {
+        pub fn shop_level(input: ShopLevelInput) -> Option<ShopLevel> {
+            let ShopLevelInput { item, held, worn, choices, store, spends, key, value } = input;
             let (kind,id) = item.split_once(':')?;
             let piece = worn::find(Kind::ALL.into_iter().find(|it|it.key()==kind)?,id)?;
             let profile = profile(worn,choices);

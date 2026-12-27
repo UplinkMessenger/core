@@ -51,6 +51,16 @@ impl Store {
 }
 
 wire! {
+    pub struct MarketAccessInput<'a> {
+        pub address: &'a str,
+        pub wallet: Option<&'a str>,
+        pub admins: Vec<&'a str>,
+        pub device: Option<&'a str>,
+        pub key: &'a str,
+        pub issued: Option<i64>,
+        pub now: i64,
+        pub lifetime: i64,
+    }
     pub struct MarketRead {
         pub catalog: Option<String>,
         pub mark: Option<String>,
@@ -117,7 +127,9 @@ pub(super) fn draft_fields(input: &Json, dir: Option<&str>, separator: &str, fre
             shot.set("keep", keep);
             // A formerly saved draft may carry both fields. A kept shot
             // never causes a file to be written when saving again.
-            if dir.is_none() && let Some(path) = one.get_str("path") {
+            if dir.is_none()
+                && let Some(path) = one.get_str("path")
+            {
                 shot.set("path", path);
             }
             None
@@ -262,16 +274,8 @@ calls! {
         pub fn market_team_plan(age: Option<i64>, force: bool) -> MarketAdmin {
             MarketAdmin { visible: age.is_some_and(|n| n < 60_000), refresh: force || age.is_none_or(|n| n >= 30_000), wait: 6 }
         }
-        pub fn market_access(
-            address: &str,
-            wallet: Option<&str>,
-            admins: Vec<&str>,
-            device: Option<&str>,
-            key: &str,
-            issued: Option<i64>,
-            now: i64,
-            lifetime: i64,
-        ) -> MarketAccess {
+        pub fn market_access(input: MarketAccessInput) -> MarketAccess {
+            let MarketAccessInput { address, wallet, admins, device, key, issued, now, lifetime } = input;
             MarketAccess {
                 active: wallet == Some(address) && admins.contains(&address),
                 changed: device.is_some_and(|k| k != key),

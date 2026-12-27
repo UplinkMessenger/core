@@ -10,6 +10,27 @@ names! {
     pub enum AssignmentBlock { Protected, Rank, Owner }
 }
 wire! {
+    pub struct MatrixControlInput {
+        pub rights: u32,
+        pub mine: u32,
+        pub owner: bool,
+        pub everyone: bool,
+        pub below: bool,
+        pub fixed: bool,
+        pub index: i64,
+        pub top: i64,
+        pub count: i64,
+    }
+    pub struct RoleMatrixInput<'a> {
+        pub roles: Vec<MatrixRole>,
+        pub columns: Vec<MatrixColumn>,
+        pub people: Vec<MatrixPerson>,
+        pub selected: Option<&'a str>,
+        pub group: &'a str,
+        pub query: &'a str,
+        pub manage: bool,
+        pub owner: bool,
+    }
     pub struct MatrixColumn {
         pub right: CircleRight,
         pub text: String,
@@ -137,16 +158,8 @@ calls! {
         pub fn circle_signing_changes(previous: u32, next: u32) -> bool {
             Rights::of_bits(previous).signs() != Rights::of_bits(next).signs()
         }
-        pub fn circle_matrix(
-            roles: Vec<MatrixRole>,
-            columns: Vec<MatrixColumn>,
-            people: Vec<MatrixPerson>,
-            selected: Option<&str>,
-            group: &str,
-            query: &str,
-            manage: bool,
-            owner: bool,
-        ) -> RoleMatrix {
+        pub fn circle_matrix(input: RoleMatrixInput) -> RoleMatrix {
+            let RoleMatrixInput { roles, columns, people, selected, group, query, manage, owner } = input;
             let query = units::trim(query).to_lowercase();
             let columns = columns
                 .iter()
@@ -181,17 +194,8 @@ calls! {
             let edit = manage && role.is_some_and(|r| r.below && (owner || !Rights::of_bits(r.rights).signs()));
             RoleMatrix { columns, selected: index.map(|i| i as u32), holders, fixed, check, create: manage && roles.len() < MOST_ROLES, edit }
         }
-        pub fn circle_matrix_controls(
-            rights: u32,
-            mine: u32,
-            owner: bool,
-            everyone: bool,
-            below: bool,
-            fixed: bool,
-            index: i64,
-            top: i64,
-            count: i64,
-        ) -> MatrixControls {
+        pub fn circle_matrix_controls(input: MatrixControlInput) -> MatrixControls {
+            let MatrixControlInput { rights, mine, owner, everyone, below, fixed, index, top, count } = input;
             let controls = circle_controls(rights, mine, owner, everyone, below);
             let editable = !fixed && controls.reason.is_none();
             MatrixControls {
@@ -279,8 +283,17 @@ mod tests {
             assert_eq!(row[5], choice.grants);
         }
         for row in dart["moves"].as_array().unwrap() {
-            let controls =
-                circle_matrix_controls(8, 1023, true, false, row[2].as_bool().unwrap(), false, row[1].as_i64().unwrap(), row[0].as_i64().unwrap(), 3);
+            let controls = circle_matrix_controls(MatrixControlInput {
+                rights: 8,
+                mine: 1023,
+                owner: true,
+                everyone: false,
+                below: row[2].as_bool().unwrap(),
+                fixed: false,
+                index: row[1].as_i64().unwrap(),
+                top: row[0].as_i64().unwrap(),
+                count: 3,
+            });
             assert_eq!(row[3], controls.up);
             assert_eq!(row[4], controls.down);
         }
@@ -355,13 +368,32 @@ mod tests {
             MatrixColumn { right: CircleRight::Invite, text: "invite".into() },
             MatrixColumn { right: CircleRight::Codex, text: "Ask Codex".into() },
         ];
-        let table = circle_matrix(roles(), columns, people, Some("missing"), "Assistants", "  CODE ", true, false);
+        let table = circle_matrix(RoleMatrixInput {
+            roles: roles(),
+            columns,
+            people,
+            selected: Some("missing"),
+            group: "Assistants",
+            query: "  CODE ",
+            manage: true,
+            owner: false,
+        });
         assert_eq!(table.selected, Some(0));
         assert_eq!(table.columns, [1]);
         assert_eq!(table.holders, [1]);
         assert_eq!(table.fixed, [0]);
         assert_eq!(table.check, [0, 1]);
-        let fixed = circle_matrix_controls(0, 1023, true, false, false, true, -1, -1, 0);
+        let fixed = circle_matrix_controls(MatrixControlInput {
+            rights: 0,
+            mine: 1023,
+            owner: true,
+            everyone: false,
+            below: false,
+            fixed: true,
+            index: -1,
+            top: -1,
+            count: 0,
+        });
         assert_eq!((fixed.grants, fixed.review), (1023, 0));
     }
 }

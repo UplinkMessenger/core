@@ -176,6 +176,7 @@ pub(crate) fn friend(core: &Core, id: &str) -> bool {
     super::start::friend(core, id)
 }
 
+#[allow(clippy::derivable_impls, reason = "names! defines the wire enum and has no default variant annotation")]
 impl Default for LanState {
     fn default() -> Self {
         Self::Off

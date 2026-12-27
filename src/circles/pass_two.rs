@@ -251,7 +251,7 @@ fn grants_require_the_selected_circle_address_and_host() {
 
 #[test]
 fn live_cards_keep_the_last_selection_or_fall_back_to_the_highest_rank() {
-    use crate::spaces::live::{LiveCard, live_join, live_quiet, live_select, live_vote};
+    use crate::spaces::live::{LiveCard, LiveGoal, live_goal, live_join, live_quiet, live_select, live_vote};
     let fixture = Json::read(include_str!("../../vectors/circle_live_v2.json")).unwrap();
     let cards = fixture
         .get("rooms")
@@ -283,6 +283,9 @@ fn live_cards_keep_the_last_selection_or_fall_back_to_the_highest_rank() {
         assert_eq!(Some(at(plan.current)), v[4].str());
         assert_eq!(plan.next.map(at), v[5].str());
     }
+    assert_eq!(live_goal(999, 1000, 2, Some(2)), LiveGoal::Ready);
+    assert_eq!(live_goal(999, 1000, 3, Some(2)), LiveGoal::Waiting);
+    assert_eq!(live_goal(999, 999, 2, Some(2)), LiveGoal::Ended);
     assert!(live_quiet(300_000, Some(0), true, false, false, false));
     assert!(!live_quiet(300_000, Some(1), true, false, false, false));
     assert!(!live_join(true, true, true, true, true, true, true).enter);

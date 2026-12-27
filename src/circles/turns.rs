@@ -33,6 +33,32 @@ names! {
 }
 
 wire! {
+    pub struct ReviewedCircleRight<'a> {
+        pub work: u32,
+        pub seed: &'a str,
+        pub record: &'a str,
+        pub id: &'a str,
+        pub space: &'a str,
+        pub right: CircleRight,
+        pub on: bool,
+    }
+    pub struct CirclePostCheck<'a> {
+        pub record: &'a str,
+        pub circle: &'a str,
+        pub space: &'a str,
+        pub id: &'a str,
+        pub same: &'a str,
+        pub assistant: bool,
+        pub proof: Option<&'a str>,
+        pub principal: &'a str,
+        pub out: bool,
+        pub revoked: bool,
+        pub history: bool,
+        pub at: Option<i64>,
+        pub room: &'a str,
+        pub message: Option<&'a str>,
+        pub now: i64,
+    }
     /// A device drawing circles, members and blends together applies the whole turn before it redraws.
     pub struct CircleUpdates {
         pub shown: Option<CirclesShown>,
@@ -148,23 +174,8 @@ calls! {
             (!last).then_some(crate::time::MINUTE)
         }
         /// What may be written in this space, including a delegated post and a hosted assistant.
-        pub fn circle_post(
-            record: &str,
-            circle: &str,
-            space: &str,
-            id: &str,
-            same: &str,
-            assistant: bool,
-            proof: Option<&str>,
-            principal: &str,
-            out: bool,
-            revoked: bool,
-            history: bool,
-            at: Option<i64>,
-            room: &str,
-            message: Option<&str>,
-            now: i64,
-        ) -> bool {
+        pub fn circle_post(input: CirclePostCheck) -> bool {
+            let CirclePostCheck { record, circle, space, id, same, assistant, proof, principal, out, revoked, history, at, room, message, now } = input;
             let Some(m) = read(record) else { return false };
             let Some(s) = m.space(space) else { return true };
             if s.is_blend() {
@@ -597,7 +608,7 @@ calls! {
         }
         /// Takes a circle out of a blend, by its id there; `unsent`: only an invite that never went out.
         pub fn circle_blend_remove(core: &mut Core, work: u32, seed: &str, space: &str, id: &str, unsent: bool) {
-            if !core.circles.held(seed).and_then(|c| c.record.space(space)?.host()).is_some_and(|h| h.circle(id).is_some()) {
+            if core.circles.held(seed).and_then(|c| c.record.space(space)?.host()).is_none_or(|h| h.circle(id).is_none()) {
                 return circle_done(core, work, CircleDid::Refused, "");
             }
             let (of, then) = (id.to_owned(), move |core: &mut Core, did| circle_done(core, work, did, ""));
@@ -708,16 +719,8 @@ calls! {
             let people = ids.iter().map(|id| (*id).to_owned()).collect();
             reviewed(core, work, seed, record, &ids, Change::Step { ids: people, step, role: role.into() });
         }
-        pub fn circle_reviewed_right(
-            core: &mut Core,
-            work: u32,
-            seed: &str,
-            record: &str,
-            id: &str,
-            space: &str,
-            right: CircleRight,
-            on: bool,
-        ) {
+        pub fn circle_reviewed_right(core: &mut Core, input: ReviewedCircleRight) {
+            let ReviewedCircleRight { work, seed, record, id, space, right, on } = input;
             reviewed(core, work, seed, record, &[id], Change::Direct { id: id.into(), space: space.into(), right, on });
         }
         /// One step with a role for several people, for all of them or none.
@@ -1013,7 +1016,7 @@ mod updates {
         circle_pages_begin(&mut core);
         follow(&mut core);
         let all = circle_updates(&core, true).unwrap();
-        assert_eq!(all.shown.unwrap().order.unwrap(), [seed.clone()]);
+        assert_eq!(all.shown.unwrap().order.unwrap(), std::slice::from_ref(&seed));
         assert!(all.blends.is_some());
         assert_eq!(all.members[0].order.as_ref().unwrap(), &["owner"]);
         settle(&mut core);

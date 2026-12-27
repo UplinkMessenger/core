@@ -658,6 +658,13 @@ pub fn hear(core: &mut Core, who: &str, e: &Envelope) {
     }
 }
 
+impl Cards {
+    pub fn stopped(&mut self) {
+        self.signing = false;
+        self.saying.clear();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -707,12 +714,5 @@ mod tests {
         }
         let sites = helpers(["https://x.invalid", "http://x.invalid", "https://a@x.invalid", "https://x.invalid"].map(String::from));
         assert_eq!(sites, ["https://x.invalid"]);
-    }
-}
-
-impl Cards {
-    pub fn stopped(&mut self) {
-        self.signing = false;
-        self.saying.clear();
     }
 }

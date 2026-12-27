@@ -101,6 +101,7 @@ calls! {
     }
 }
 
+#[allow(clippy::derivable_impls, reason = "names! defines the wire enum and has no default variant annotation")]
 impl Default for RadioState {
     fn default() -> Self {
         Self::Off

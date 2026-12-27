@@ -22,6 +22,20 @@ names! {
 }
 
 wire! {
+    pub struct NodeStartInput<'a> {
+        pub secret: &'a [u8],
+        pub helpers: Vec<String>,
+        pub only: bool,
+        pub problem: Option<String>,
+        pub gone: bool,
+        pub wanted: bool,
+        pub up: bool,
+        pub starting: bool,
+        pub waiting: bool,
+        pub configured: bool,
+        pub same: bool,
+        pub last: bool,
+    }
     pub struct NodeHint {
         pub helper: Option<String>,
         pub addresses: Vec<String>,
@@ -172,20 +186,8 @@ calls! {
                 .collect();
             Some(NodeHint { helper, addresses, at: j.get("t").and_then(Json::whole).unwrap_or(0) })
         }
-        pub fn node_start(
-            secret: &[u8],
-            helpers: Vec<String>,
-            only: bool,
-            problem: Option<String>,
-            gone: bool,
-            wanted: bool,
-            up: bool,
-            starting: bool,
-            waiting: bool,
-            configured: bool,
-            same: bool,
-            last: bool,
-        ) -> NodeStartPlan {
+        pub fn node_start(input: NodeStartInput) -> NodeStartPlan {
+            let NodeStartInput { secret, helpers, only, problem, gone, wanted, up, starting, waiting, configured, same, last } = input;
             use NodeStartAction::*;
             let action = if gone {
                 Gone

@@ -23,6 +23,18 @@ names! {
 }
 
 wire! {
+    pub struct WalletPageInput<'a> {
+        pub chains: Vec<i64>,
+        pub theirs: Option<Vec<i64>>,
+        pub coins: Vec<String>,
+        pub chosen: Option<&'a str>,
+        pub requested: Option<&'a str>,
+        pub deposit: Option<i64>,
+        pub own: bool,
+        pub loaded: bool,
+        pub on_chain: bool,
+        pub spends: bool,
+    }
     pub struct WalletPage {
         pub chains: Vec<i64>,
         pub coins: Vec<String>,
@@ -129,7 +141,8 @@ wire! {
 calls! {
     now {
         /// Chains that both parties use, and the coins the wallet can send there.
-        pub fn wallet_page(chains: Vec<i64>, theirs: Option<Vec<i64>>, coins: Vec<String>, chosen: Option<&str>, requested: Option<&str>, deposit: Option<i64>, own: bool, loaded: bool, on_chain: bool, spends: bool) -> WalletPage {
+        pub fn wallet_page(input: WalletPageInput) -> WalletPage {
+            let WalletPageInput { chains, theirs, coins, chosen, requested, deposit, own, loaded, on_chain, spends } = input;
             let chains: Vec<_> = chains.into_iter().filter(|c| theirs.as_ref().is_none_or(|it| it.contains(c))).collect();
             let chain = deposit.filter(|c| chains.contains(c)).or_else(|| chains.first().copied());
             let coins: Vec<_> = coins.into_iter().filter(|id| requested.is_none_or(|it| it == id) && Asset::of(id).is_some_and(|a| chains.contains(&a.chain.id))).collect();

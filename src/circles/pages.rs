@@ -21,6 +21,18 @@ names! {
     pub enum SpaceInvitation { None, Blend, Share }
 }
 wire! {
+    pub struct CirclePressInput {
+        pub wide: bool,
+        pub shell: bool,
+        pub kind: SpaceKind,
+        pub calls: bool,
+        pub sms: bool,
+        pub joined: bool,
+        pub joining: bool,
+        pub allowed: bool,
+        pub removed: bool,
+        pub outside: bool,
+    }
     pub struct CircleTarget {
         pub kind: CircleDestination,
         pub value: String,
@@ -210,18 +222,8 @@ calls! {
             rows
         }
         /// Pressing on a wide screen also joins a voice space if the person can enter it.
-        pub fn circle_press(
-            wide: bool,
-            shell: bool,
-            kind: SpaceKind,
-            calls: bool,
-            sms: bool,
-            joined: bool,
-            joining: bool,
-            allowed: bool,
-            removed: bool,
-            outside: bool,
-        ) -> bool {
+        pub fn circle_press(input: CirclePressInput) -> bool {
+            let CirclePressInput { wide, shell, kind, calls, sms, joined, joining, allowed, removed, outside } = input;
             wide && shell && kind == SpaceKind::Voice && calls && !sms && !joined && !joining && allowed && !removed && !outside
         }
         pub fn space_invitation(group: bool, blend: bool) -> SpaceInvitation {
@@ -445,6 +447,8 @@ impl From<Message> for Writer {
     }
 }
 
+type WriterOrder = BTreeMap<(String, Option<String>), BTreeSet<(i64, Vec<u16>)>>;
+
 #[derive(Default)]
 pub(crate) struct Roll {
     pub number: Option<u32>,
@@ -454,7 +458,7 @@ pub(crate) struct Roll {
     files: Option<BTreeMap<String, String>>,
     // The first remaining byline orders namesakes. Keep the order per writer
     // so an edit or a deletion never has to re-read the rest of a room.
-    writers: BTreeMap<(String, Option<String>), BTreeSet<(i64, Vec<u16>)>>,
+    writers: WriterOrder,
     present: Vec<String>,
     names: BTreeMap<String, BTreeSet<Name>>,
 }
@@ -920,7 +924,20 @@ mod tests {
         assert_eq!(space_invite_inside(Some(vec![]), vec!["a".into()]), Vec::<String>::new());
         assert_eq!(circle_banner(false, false, true, true, false, false, false), CircleBanner::Invite);
         assert_eq!(circle_banner(true, false, true, true, false, false, false), CircleBanner::Hidden);
-        let press = |wide, kind, may, out| circle_press(wide, true, kind, true, false, false, false, may, false, out);
+        let press = |wide, kind, may, out| {
+            circle_press(CirclePressInput {
+                wide,
+                shell: true,
+                kind,
+                calls: true,
+                sms: false,
+                joined: false,
+                joining: false,
+                allowed: may,
+                removed: false,
+                outside: out,
+            })
+        };
         assert!(press(true, SpaceKind::Voice, true, false));
         assert!(!press(true, SpaceKind::Open, true, false));
         assert!(!press(false, SpaceKind::Voice, true, false));
@@ -1081,8 +1098,7 @@ mod tests {
             }
             m.spaces.push(space);
             let c = Circle { seed: "seed".into(), record: m, owner: String::new(), mine: false };
-            let mut circles = Circles::default();
-            circles.me = Some(Signer { id: "me".into(), key: vec![] });
+            let mut circles = Circles { me: Some(Signer { id: "me".into(), key: vec![] }), ..Circles::default() };
             circles.was.insert("old".into(), "new".into());
             circles.was.insert("owner".into(), "new".into());
             let mut pages = Pages::default();

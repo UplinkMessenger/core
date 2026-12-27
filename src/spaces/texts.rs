@@ -12,6 +12,15 @@ use zeroize::Zeroizing;
 const MARK: &str = "📱 ";
 const CAP: usize = 20;
 wire! {
+    pub struct TextSignalInput<'a> {
+        pub space: TextSpace<'a>,
+        pub from: &'a str,
+        pub said: &'a str,
+        pub own: Option<&'a str>,
+        pub name: &'a str,
+        pub username: &'a str,
+        pub fallback: &'a str,
+    }
     pub struct TextMember {
         pub number: String,
         pub name: String,
@@ -283,16 +292,8 @@ calls! {
             signals
         }
         /// Only the named phone may ask; only a person asked in this space may give it a number, once per run.
-        pub fn space_text_signal(
-            core: &mut Core,
-            space: TextSpace,
-            from: &str,
-            said: &str,
-            own: Option<&str>,
-            name: &str,
-            username: &str,
-            fallback: &str,
-        ) -> Option<TextActions> {
+        pub fn space_text_signal(core: &mut Core, input: TextSignalInput) -> Option<TextActions> {
+            let TextSignalInput { space, from, said, own, name, username, fallback } = input;
             let texter = space.texter?;
             let said = Json::read(said)?;
             if said.get_str("to").is_some_and(|id| id != space.me) {

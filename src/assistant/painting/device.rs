@@ -13,6 +13,16 @@ names! {pub enum PictureUse { Direct, Codex, Refresh, Reconnect }}
 names! {pub enum PictureFrameKind { Ignore, Reject, Login, Answer, Error, Close }}
 names! {pub enum PictureCommand { Initialize, Initialized, Thread, Status, Login, Call }}
 wire! {
+    pub struct PictureCommandInput<'a> {
+        pub command: PictureCommand,
+        pub id: i64,
+        pub service: PictureService,
+        pub server: &'a str,
+        pub thread: &'a str,
+        pub dir: &'a str,
+        pub tool: &'a str,
+        pub args: &'a str,
+    }
     pub struct PictureGrantData {pub access:String,pub refresh:Option<String>,pub expires:Option<i64>}
     pub struct PictureAccess {pub grant:Option<PictureGrantData>,pub mode:PictureUse}
     pub struct PictureSize {pub width:Option<u32>,pub height:Option<u32>,pub cutout:bool}
@@ -132,7 +142,8 @@ calls! {
             }
         }
         /// Only operations and tools in the reviewed service are callable.
-        pub fn picture_command(command:PictureCommand,id:i64,service:PictureService,server:&str,thread:&str,dir:&str,tool:&str,args:&str)->Option<String>{
+        pub fn picture_command(input: PictureCommandInput) -> Option<String> {
+            let PictureCommandInput { command, id, service, server, thread, dir, tool, args } = input;
             use PictureCommand::*;
             let (method,params)=match command{
                 Initialize=>("initialize",json!({"clientInfo":json!({"name":"uplink","version":"1.0"}),"capabilities":json!({"experimentalApi":true,"requestAttestation":false})})),
