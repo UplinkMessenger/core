@@ -35,6 +35,7 @@ pub use account::{Account, Ask};
 pub use accounts::{CALLS, Linked, asks, linked_closed, linked_messages, with_helper};
 pub use check::CALLS as CHECK;
 pub use cookies::{CALLS as COOKIES, Cookie};
+pub(crate) use cookies::cookies_in;
 #[cfg(not(target_family = "wasm"))]
 pub use database::TABLES;
 pub use layout::CALLS as LAYOUT;
