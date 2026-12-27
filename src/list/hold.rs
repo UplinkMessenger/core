@@ -30,8 +30,15 @@ impl Hold {
     }
 
     pub fn press(&mut self, key: &str, now: i64) {
-        self.pressed.retain(|_, at| now - *at <= AWAITED);
-        self.pressed.insert(key.into(), now);
+        self.press_all(&[key], now);
+    }
+
+    pub(super) fn press_all(&mut self, keys: &[impl AsRef<str>], now: i64) {
+        if keys.is_empty() {
+            return;
+        }
+        self.pressed.retain(|_, at| now.saturating_sub(*at) <= AWAITED);
+        self.pressed.extend(keys.iter().map(|key| (key.as_ref().to_owned(), now)));
         self.touched = now;
     }
 
@@ -47,7 +54,7 @@ impl Hold {
 
     /// When what is held goes to its place.
     pub fn ends(&self) -> Option<i64> {
-        (!self.held.is_empty() && self.fingers == 0).then_some(self.touched + KEPT)
+        (!self.held.is_empty() && self.fingers == 0).then_some(self.touched.saturating_add(KEPT))
     }
 
     /// A row that is in the tab being looked at is about to stand anew: whether it was `up` as unread, and its date before;
@@ -55,7 +62,7 @@ impl Hold {
     pub fn follow(&mut self, key: &str, (was_up, was_at): (bool, Option<i64>), (is_up, at): (bool, i64), now: i64) {
         if is_up {
             self.held.remove(key);
-        } else if was_up && self.watched && self.pressed.get(key).is_some_and(|pressed| now - pressed <= AWAITED) {
+        } else if was_up && self.watched && self.pressed.get(key).is_some_and(|pressed| now.saturating_sub(*pressed) <= AWAITED) {
             self.pressed.remove(key);
             self.risen.remove(key);
             self.held.insert(key.into());

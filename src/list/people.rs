@@ -1,6 +1,8 @@
 //! Which chats are one person's, as the person said on any of their devices, and the one row those are drawn as.
 use super::Row;
+#[cfg(test)]
 use crate::crypto::random;
+#[cfg(test)]
 use crate::files::hex;
 use crate::text::units;
 use std::collections::HashMap;
@@ -19,8 +21,8 @@ pub struct Links {
     text: String,
     said: HashMap<String, Word>,
     people: HashMap<String, Vec<String>>,
-    /// The last time something was written here.
-    last: i64,
+    /// The order of each person’s first link.
+    order: Vec<String>,
 }
 
 #[derive(Clone)]
@@ -38,7 +40,7 @@ fn words(text: &str) -> HashMap<String, Word> {
     for item in text.split(ITEM) {
         let parts: Vec<_> = item.splitn(4, PART).collect();
         let [at, of, value] = parts[..] else { continue };
-        let Ok(at) = at.parse() else { continue };
+        let Ok(at) = units::trim(at).parse() else { continue };
         let place = all.len();
         let had = all.entry(of.into()).or_insert_with(|| Word { place, at, value: value.into() });
         if at.cmp(&had.at).then_with(|| units::order(value, &had.value)).is_gt() {
@@ -64,6 +66,7 @@ pub fn merge(own: &str, other: &str) -> String {
 impl Links {
     /// Takes in the text they are kept as.
     pub fn read(&mut self, text: &str) {
+        // A no-op must leave exactly what another version of the app kept.
         self.text = text.into();
         self.said = words(text);
         self.gather();
@@ -74,12 +77,19 @@ impl Links {
     }
 
     fn gather(&mut self) {
+        self.order.clear();
         let linked = self.said.iter().filter_map(|(of, word)| Some((of.strip_prefix("m:")?, word)));
         let mut linked: Vec<_> = linked.filter(|(_, word)| !word.value.is_empty()).collect();
         linked.sort_unstable_by_key(|(_, word)| (word.at, word.place));
         self.people.clear();
         for (address, word) in linked {
-            self.people.entry(word.value.clone()).or_default().push(address.into());
+            self.people
+                .entry(word.value.clone())
+                .or_insert_with(|| {
+                    self.order.push(word.value.clone());
+                    vec![]
+                })
+                .push(address.into());
         }
     }
 
@@ -97,7 +107,7 @@ impl Links {
     }
 
     pub fn people(&self) -> impl Iterator<Item = &String> {
-        self.people.keys()
+        self.order.iter()
     }
 
     /// The chat that the person's next message was last chosen to go to, and when.
@@ -106,9 +116,14 @@ impl Links {
     }
 
     /// Makes both one person's, with all that either is linked to already. Whose.
+    #[cfg(test)]
     pub fn link(&mut self, one: &str, other: &str, now: i64) -> String {
+        self.link_as(one, other, || hex(&random::<6>()), now)
+    }
+
+    pub fn link_as(&mut self, one: &str, other: &str, new: impl FnOnce() -> String, now: i64) -> String {
         let [a, b] = [one, other].map(|it| self.person_of(it).map(str::to_owned));
-        let person = a.clone().or_else(|| b.clone()).unwrap_or_else(|| hex(&random::<6>()));
+        let person = a.clone().or_else(|| b.clone()).unwrap_or_else(new);
         let mut moved = vec![];
         if a.is_none() {
             moved.push(one.to_owned());
@@ -147,14 +162,16 @@ impl Links {
     /// Each is later than all there is, however the clock reads: another device takes the newest, and the order in which a
     /// person's chats were linked says which of them gives the name and the picture.
     fn say(&mut self, all: impl IntoIterator<Item = (String, String)>, now: i64) {
-        let newest = self.said.values().map(|it| it.at).fold(self.last, i64::max);
-        let mut at = now.max(newest.saturating_add(1));
+        let mut at = self.said.values().map(|it| it.at).max().map_or(now, |newest| now.max(newest.saturating_add(1)));
         for (of, value) in all {
             let place = self.said.get(&of).map_or(self.said.len(), |it| it.place);
             self.said.insert(of, Word { place, at, value });
-            self.last = at;
             at = at.saturating_add(1);
         }
+        self.remember();
+    }
+
+    fn remember(&mut self) {
         let mut all: Vec<_> = self.said.iter().collect();
         all.sort_unstable_by_key(|(_, word)| word.place);
         self.text = text_of(all.into_iter());
@@ -181,7 +198,7 @@ pub fn row_of(person: &str, chats: &[&Row]) -> Option<Row> {
         title: first.title.clone(),
         names: chats.iter().flat_map(|it| [&it.title].into_iter().chain(&it.names)).cloned().collect(),
         numbers: chats.iter().flat_map(|it| &it.numbers).cloned().collect(),
-        said: last.said.clone(),
+        said: if last.phone && last.mine { last.said.strip_prefix("You: ").unwrap_or(&last.said).into() } else { last.said.clone() },
         mine: last.mine,
         at: last.at,
         unread: drawn.iter().fold(0, |sum, it| sum.saturating_add(it.unread)),
@@ -210,6 +227,7 @@ pub fn target<'a>(chosen: Option<(&str, i64)>, chats: &[&'a Row]) -> Option<&'a 
 
 /// How a message to a linked chat goes out.
 #[derive(Debug, PartialEq)]
+#[cfg(test)]
 pub enum Way<'a> {
     /// To this chat of another app, which is named first.
     App(&'a str, &'a str),
@@ -223,6 +241,7 @@ pub enum Way<'a> {
 }
 
 /// None for what is no address. `friend`: whether that is whom it is with.
+#[cfg(test)]
 pub fn way(address: &str, friend: bool) -> Option<Way<'_>> {
     let (app, chat) = address.split_once(':')?;
     Some(match app {

@@ -642,6 +642,8 @@ engines! {
     locks: Locks,
     /// The agents made here and the revocations heard.
     agents: Agents,
+    /// The lists of chats that are being looked at.
+    lists: crate::list::Lists,
     /// The order of the rail.
     rail: rail::Order,
     /// Conversations with friends.

@@ -792,6 +792,11 @@ impl Chats {
     pub fn read_at(&self, thread: i64) -> i64 {
         self.at(thread).map_or(0, |t| self.all[t].head.read_at)
     }
+    /// What the list can read here instead of asking the phone for a second copy.
+    pub fn list_texts(&self) -> impl Iterator<Item = (i64, &str, Option<&ChatRow>, Option<&str>)> {
+        self.all.iter().map(|it| (it.head.id, it.head.address.as_str(), it.last.as_ref(), it.head.draft.as_deref()))
+    }
+
     /// With whom a conversation is.
     pub fn address_of(&self, thread: i64) -> Option<&str> {
         self.at(thread).map(|t| self.all[t].head.address.as_str())

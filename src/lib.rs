@@ -80,6 +80,7 @@ static PARTS: &[&[&[calls::Call]]] = &[
     running::CALLS,
     rail::CALLS,
     chats::CALLS,
+    list::CALLS,
     open_chat::CALLS,
     open_chat::words::CALLS,
     open_chat::going::CALLS,

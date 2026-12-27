@@ -436,6 +436,12 @@ pub struct Linked {
 }
 
 impl Linked {
+    /// The same row the network has already given the screen.
+    pub fn listed(&self, network: LinkedService, id: &str) -> Option<&LinkedChat> {
+        let it = self.on.iter().find(|it| it.service() == network)?;
+        Some(&it.rows.get(id)?.chat)
+    }
+
     fn of(&mut self, network: LinkedService) -> Option<&mut Running> {
         self.on.iter_mut().find(|it| it.service() == network)
     }

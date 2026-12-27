@@ -84,6 +84,7 @@ impl Sections {
 
     /// Files a chat in a section, or in Messages. Where it would be there without, its filing is forgotten. The text all of
     /// it is kept as; None for what can't be filed.
+    #[cfg(test)]
     pub fn file(&mut self, row: &Row, section: Option<&str>) -> Option<String> {
         let number = number(&row.key)?;
         let is_there = self.by_rules(row).map(|it| it.id.as_str()) == section;
@@ -93,6 +94,7 @@ impl Sections {
 
     /// The chats filed by hand, by their numbers, and whether the filter hides them there: Android's notifications go by it.
     /// One filed in a section that isn't there is left to the rules.
+    #[cfg(test)]
     pub fn hushed(&self) -> Vec<(i64, bool)> {
         let all = self.filed.by.iter().filter(|(_, (_, id))| id.is_empty() || self.named(id).is_some());
         all.map(|(&number, (_, id))| (number, !id.is_empty() && self.hides(Some(id)))).collect()
@@ -133,6 +135,7 @@ impl Filed {
         }
     }
 
+    #[cfg(test)]
     fn text(&self) -> String {
         let mut all: Vec<_> = self.by.iter().collect();
         all.sort_unstable_by_key(|(_, (place, _))| place);

@@ -4,7 +4,9 @@
 //! cuts what is drawn of a [`Tab`] out of it. What was read under the hand stays where it is for a while ([`hold`]); a chat
 //! is in the section that its words or the person put it in ([`sections`]); and those of one person are one row
 //! ([`people`]).
-#![allow(dead_code)] // until the app asks it
+mod engine;
+mod pages;
+pub use engine::{CALLS, Lists};
 mod hold;
 pub mod people;
 #[cfg(test)]
@@ -65,7 +67,7 @@ pub struct Row {
     pub trusted: bool,
     /// Whether another developer's plugin may act on it. Not where there is a sign-in code in it, or on someone they know.
     pub packs: bool,
-    /// One of the phone's own, which are read from it in lots ([`List::read_lot`]).
+    /// One of the phone's own, which are read from it in lots (in phone pages).
     pub phone: bool,
 }
 
@@ -220,6 +222,7 @@ pub struct List {
     asleep: BTreeSet<(i64, String)>,
     /// The number of the last reading of the phone's texts, and whether one ever went through.
     reading: u32,
+    #[cfg(test)]
     whole: bool,
     floor: Option<i64>,
     rev: u32,
@@ -240,12 +243,14 @@ impl List {
     }
 
     /// The phone's texts begin to be read from it, the newest first and the archived ones too.
+    #[cfg(test)]
     pub fn read_begin(&mut self) {
         self.reading += 1;
     }
 
     /// Some of them, and how far back every one was read by now. Until all were once, a chat older than that waits, or it
     /// would stand where the texts still to come go. One that changed since the reading began, and is newer, stays.
+    #[cfg(test)]
     pub fn read_lot(&mut self, rows: Vec<Row>, floor: i64, now: i64) {
         self.tick(now);
         self.next_rev();
@@ -259,6 +264,7 @@ impl List {
     }
 
     /// The reading ended. Where it went through, a text it did not have is gone.
+    #[cfg(test)]
     pub fn read_end(&mut self, whole: bool, now: i64) {
         self.tick(now);
         self.next_rev();
@@ -281,6 +287,7 @@ impl List {
 
     /// Files a chat in a section by hand, or in Messages. The text that all filings are then kept as; none for what can't be
     /// filed.
+    #[cfg(test)]
     pub fn file(&mut self, key: &str, section: Option<&str>, now: i64) -> Option<String> {
         self.tick(now);
         let row = &self.lines.get(self.places.get(key)?)?.row;
@@ -290,6 +297,7 @@ impl List {
     }
 
     /// The chats filed by hand, by their numbers, and whether the list hides them there.
+    #[cfg(test)]
     pub fn hushed(&self) -> Vec<(i64, bool)> {
         self.sections.hushed()
     }
@@ -302,21 +310,22 @@ impl List {
         self.relink(now, |it, _| it.read(text));
     }
 
+    #[cfg(test)]
     pub fn links(&self) -> &Links {
         &self.links
     }
 
+    #[cfg(test)]
     pub fn link(&mut self, one: &str, other: &str, now: i64) -> String {
         self.relink(now, |it, at| it.link(one, other, at))
     }
+    #[cfg(test)]
     pub fn unlink(&mut self, address: &str, now: i64) {
         self.relink(now, |it, at| it.unlink(address, at));
     }
-    pub fn separate(&mut self, person: &str, now: i64) {
-        self.relink(now, |it, at| it.separate(person, at));
-    }
 
     /// The person's next messages go to this chat of theirs. False where they do already, and nothing is to be kept.
+    #[cfg(test)]
     pub fn choose(&mut self, person: &str, address: &str, now: i64) -> bool {
         let is_new = self.target(person) != Some(address);
         if is_new {
@@ -326,6 +335,7 @@ impl List {
     }
 
     /// The address of the chat a person's next message goes to.
+    #[cfg(test)]
     pub fn target(&self, person: &str) -> Option<&str> {
         let chats: Vec<_> = self.here(person).filter_map(|key| Some(&self.line(key)?.row)).collect();
         people::target(self.links.chosen(person), &chats)
@@ -453,6 +463,7 @@ impl List {
     }
 
     /// How many chats a tab has, with the snoozed ones and those that wait.
+    #[cfg(test)]
     pub fn count(&self, tab: &Tab) -> Count {
         self.counts.get(tab).copied().unwrap_or_default()
     }
@@ -469,6 +480,7 @@ impl List {
     }
 
     /// Where a chat stands in a tab.
+    #[cfg(test)]
     pub fn position(&self, tab: &Tab, find: &str, key: &str) -> Option<usize> {
         self.shown(tab, find).iter().position(|(_, line)| line.row.key == key)
     }
@@ -594,7 +606,7 @@ impl List {
     fn change(&mut self, key: &str, now: i64, change: impl FnOnce(&mut Line)) {
         if let Some((at, mut line)) = self.lift(key) {
             change(&mut line);
-            self.next_rev();
+            line.rev = self.next_rev();
             self.stand(line, Some(at), now);
         }
     }
