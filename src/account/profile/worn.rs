@@ -87,68 +87,128 @@ pub struct Piece {
     pub is_retired: bool,
 }
 
-impl Piece {
-    /// What it is bought as.
-    pub fn item(&self) -> String {
-        format!("{}:{}", self.kind.key(), self.id)
+/// Both the built-in catalog and the artwork present on an individual device
+/// use these same rules. Older devices can have only some of the pieces.
+#[derive(Clone, Copy)]
+pub(crate) struct Style<'a> {
+    pub kind: &'a str,
+    pub id: &'a str,
+    pub pack: Option<&'a str>,
+    pub price: Option<i64>,
+    pub levels: &'a [i64],
+    pub choices: bool,
+    pub retired: bool,
+}
+
+impl Style<'_> {
+    pub fn item(self) -> String {
+        format!("{}:{}", self.kind, self.id)
     }
-    /// What a level of it is bought as.
-    pub fn item_of_level(&self, level: i64) -> String {
+    pub fn item_of_level(self, level: i64) -> String {
         if level <= 1 { self.item() } else { format!("{}-{level}", self.item()) }
     }
-    pub fn top_level(&self) -> i64 {
+    pub fn top_level(self) -> i64 {
         1 + self.levels.len() as i64
     }
-    /// What the level after this one costs.
-    pub fn price_after(&self, level: i64) -> Option<i64> {
-        self.levels.get(usize::try_from(level - 1).ok()?).copied()
+    pub fn price_after(self, level: i64) -> Option<i64> {
+        self.levels.get(usize::try_from(level.checked_sub(1)?).ok()?).copied()
     }
-
-    /// Whether someone may put it on. `held`: the packs they were given and the items they bought.
-    pub fn is_open_to(&self, held: &[String]) -> bool {
+    pub fn is_open_to(self, held: &[String]) -> bool {
         self.pack.is_none_or(|pack| held.iter().any(|it| it == pack)) && (self.price.is_none() || held.contains(&self.item()))
     }
-    /// The level they have it at. A level counts only on top of all before it.
-    pub fn level_for(&self, held: &[String]) -> i64 {
+    pub fn sold(self) -> bool {
+        self.price.is_some() && !self.retired
+    }
+    pub fn level_for(self, held: &[String]) -> i64 {
         if !self.is_open_to(held) {
             return 0;
         }
         (2..=self.top_level()).take_while(|level| held.contains(&self.item_of_level(*level))).last().unwrap_or(1)
     }
-
-    /// The id it is worn as, which says its level and what was chosen, so that everyone sees it so.
-    pub fn worn_as(&self, level: i64, picked: &[String]) -> String {
-        if self.levels.is_empty() && self.choices.is_empty() {
+    pub fn worn_as(self, level: i64, picked: &[String]) -> String {
+        if self.levels.is_empty() && !self.choices {
             return self.id.into();
         }
         let level = Some(level.to_string()).filter(|_| !self.levels.is_empty());
         [self.id.to_owned()].into_iter().chain(level).chain(picked.iter().cloned()).collect::<Vec<_>>().join("-")
     }
-    /// The id it is shown as to someone who hasn't got it: at its best.
-    pub fn shown_as(&self) -> String {
-        self.worn_as(self.top_level(), &self.choices.iter().map(|it| it.options[0].to_owned()).collect::<Vec<_>>())
-    }
-    fn is_worn_as(&self, id: &str) -> bool {
-        let has_more = !self.levels.is_empty() || !self.choices.is_empty();
+    pub fn is_worn_as(self, id: &str) -> bool {
+        let has_more = !self.levels.is_empty() || self.choices;
         id.strip_prefix(self.id).is_some_and(|rest| rest.is_empty() || has_more && rest.starts_with('-'))
     }
 }
 
-/// The pieces of a kind as someone picks from them: theirs first, then what anyone may wear.
-pub fn offered(kind: Kind, held: &[String]) -> Vec<&'static Piece> {
-    let open = CATALOG.iter().filter(|it| it.kind == kind && it.is_open_to(held));
-    let (theirs, free): (Vec<_>, Vec<_>) = open.partition(|it| it.pack.is_some() || it.price.is_some());
-    [theirs, free].concat()
+impl Piece {
+    pub(crate) fn style(&self) -> Style<'_> {
+        Style {
+            kind: self.kind.key(),
+            id: self.id,
+            pack: self.pack,
+            price: self.price,
+            levels: self.levels,
+            choices: !self.choices.is_empty(),
+            retired: self.is_retired,
+        }
+    }
+    pub fn item(&self) -> String {
+        self.style().item()
+    }
+    pub fn item_of_level(&self, level: i64) -> String {
+        self.style().item_of_level(level)
+    }
+    pub fn top_level(&self) -> i64 {
+        self.style().top_level()
+    }
+    pub fn price_after(&self, level: i64) -> Option<i64> {
+        self.style().price_after(level)
+    }
+    pub fn is_open_to(&self, held: &[String]) -> bool {
+        self.style().is_open_to(held)
+    }
+    pub fn level_for(&self, held: &[String]) -> i64 {
+        self.style().level_for(held)
+    }
+    pub fn worn_as(&self, level: i64, picked: &[String]) -> String {
+        self.style().worn_as(level, picked)
+    }
+    pub fn shown_as(&self) -> String {
+        self.worn_as(self.top_level(), &self.choices.iter().map(|it| it.options[0].to_owned()).collect::<Vec<_>>())
+    }
+    fn is_worn_as(&self, id: &str) -> bool {
+        self.style().is_worn_as(id)
+    }
 }
 
-/// And after those, what they could get.
+/// Pack gifts and purchases first, then free pieces, then anything else
+/// available for purchase. A retired piece is visible only to its owner.
+pub(crate) fn order<'a, T>(pieces: impl Iterator<Item = (T, Style<'a>)>, held: &[String], closed: bool) -> Vec<T> {
+    let (mut mine, mut free, mut locked) = (vec![], vec![], vec![]);
+    for (value, style) in pieces {
+        if style.is_open_to(held) {
+            if style.pack.is_some() || style.price.is_some() { mine.push(value) } else { free.push(value) }
+        } else if closed && !style.retired {
+            locked.push(value);
+        }
+    }
+    mine.append(&mut free);
+    mine.append(&mut locked);
+    mine
+}
+
+pub(crate) fn catalog() -> impl Iterator<Item = &'static Piece> {
+    CATALOG.iter()
+}
+
+pub fn offered(kind: Kind, held: &[String]) -> Vec<&'static Piece> {
+    order(catalog().filter(|it| it.kind == kind).map(|it| (it, it.style())), held, false)
+}
+
 pub fn listed(kind: Kind, held: &[String]) -> Vec<&'static Piece> {
-    let closed = CATALOG.iter().filter(|it| it.kind == kind && !it.is_open_to(held) && !it.is_retired);
-    offered(kind, held).into_iter().chain(closed).collect()
+    order(catalog().filter(|it| it.kind == kind).map(|it| (it, it.style())), held, true)
 }
 
 pub fn sold() -> impl Iterator<Item = &'static Piece> {
-    CATALOG.iter().filter(|it| it.price.is_some() && !it.is_retired)
+    catalog().filter(|it| it.style().sold())
 }
 
 /// Those with something to choose about them.

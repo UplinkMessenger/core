@@ -552,6 +552,7 @@ fn act(core: &mut Core, link: u32, what: Do) {
         Do::Receipt(tag, kept) => answered(core, link, Asked::Receipt(tag), kept),
         Do::There(name, there) => answered(core, link, Asked::There(name), there),
         Do::Directory(words) => {
+            crate::account::invites::turns::heard(core, link, &words);
             if !homes::named(core, link, &words) && !crate::me::outside::heard(core, link, &words) {
                 link_names(core, link, &words);
             }

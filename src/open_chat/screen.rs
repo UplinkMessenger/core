@@ -6,17 +6,20 @@ use crate::{calls, names, wire};
 names! {
     /// Facts of the chat, the device and its composer. An absent capability is off.
     pub enum ChatFact {
-        Group, Google, GoogleFiles, Earlier, Left, Paired, Remote, Friend, Texts, FriendTools,
+        Group, Google, GoogleFiles, Earlier, Left, Paired, Remote, Friend, Texts, OwnNetwork,
         Encrypted, Invited, OfferedFriend, RequestSent, CanEncrypt, OfferEncryption, PlainWarning,
         WaitingKey, NewKey, IncomingKey, Obstacle,
         Editing, Replying, Sending, Checking, HasMentions, Command,
         ReadOnly, Blocked, Comments, Waiting, InThread, Workspace, Assistant, AgentOnly, OutsideBlend, AccountHelper,
         Files, ThreadFiles, Voice, Stickers, Schedule, Vault, Call,
+        Standalone, Ios, CreateImages, PickFiles, StoreBuild, Spends, Tips, Wallet, Transfer,
     }
     pub enum ChatClosed { Earlier, Left, OnPhone, Blocked, OutsideBlend, AgentOnly, Comments, ReadOnly }
     pub enum ChatBanner { Invited, Add, Requested, Encrypt, Plain, NewKey, IncomingKey, WaitingKey, Obstacle, PlainPictures }
     pub enum ChatHint { Message, Text, Encrypted, Picture }
     pub enum ChatButton { Attach, FriendMenu, Voice, Sticker, Later, Loud, Vault, Poll }
+    /// The ordered tools in a friend's composer. The Wallet plugin draws its own group of actions.
+    pub enum FriendTool { Photos, Create, Files, Stardust, Wallet, Drop, Vault }
     /// Facts of a single message, including what its network supports and which tools are installed.
     pub enum MessageFact {
         Mine, Pending, Notice, Download, Visible, HasBody, Original, People, Group, Notes, Effect, InThread,
@@ -35,9 +38,13 @@ wire! {
         pub banners: Vec<ChatBanner>,
         pub hint: ChatHint,
         pub buttons: Vec<ChatButton>,
+        pub friend_tools: Vec<FriendTool>,
+        pub paste: bool,
+        pub tips: bool,
         pub group: bool,
         pub notes: bool,
         pub by_name: bool,
+        pub flat: bool,
         pub callable: bool,
         pub picture: bool,
         pub encrypted: bool,
@@ -51,6 +58,14 @@ wire! {
         pub facts: Vec<ChatFact>,
         pub files: u32,
     }
+    pub struct ChatRetry {
+        /// Whether this device can offer to try again.
+        pub available: bool,
+        /// Send the entire picture message again from the phone's store.
+        pub resend: bool,
+        /// A Google Messages conversation with attachments cannot safely be retried.
+        pub unverified: bool,
+    }
     pub struct MessageFacts {
         pub stage: Stage,
         pub facts: Vec<MessageFact>,
@@ -62,6 +77,11 @@ calls! {
         /// What a chat offers, also for a composer shown without an open page.
         pub fn chat_view(chat: ChatFacts) -> ChatView {
             view(&chat)
+        }
+        /// The capability to offer a retry differs from what the transport can do when it is pressed.
+        pub fn chat_retry(kind: &str, google: bool, files: bool, resend_mms: bool, delete_message: bool) -> ChatRetry {
+            let resend = kind == "mms";
+            ChatRetry { available: if resend { resend_mms } else { delete_message }, resend, unverified: google && files }
         }
         /// Actions for one press. Use message_menus for the hover bars of a batch of changed rows.
         pub fn message_menu(kind: ChatKind, message: MessageFacts) -> Vec<MessageAction> {
@@ -197,6 +217,8 @@ pub(super) fn view(chat: &ChatFacts) -> ChatView {
     }
     let mut buttons = Vec::new();
     let most_files = if phone { 5 } else { 10 };
+    let mut friend_tools = vec![];
+    let spends = !has(StoreBuild) && has(Spends);
     if closed.is_none() && !has(Editing) {
         let mut show = |when, b| {
             if when {
@@ -213,7 +235,28 @@ pub(super) fn view(chat: &ChatFacts) -> ChatView {
                 has(Files) && (!google || (!has(Remote) && has(GoogleFiles))) && !has(Group) && !by_name && chat.files < most_files,
                 ChatButton::Attach,
             );
-            show(has(FriendTools) && (has(Friend) || notes), ChatButton::FriendMenu);
+            // A button drawn before a friend went away may still be pressed.
+            // Keep the generic tools for that press, never a friend-bound action.
+            if has(Friend) || one && by_name && has(OwnNetwork) {
+                use FriendTool as Tool;
+                let mut offer = |when, tool| {
+                    if when {
+                        friend_tools.push(tool);
+                    }
+                };
+                let room = chat.files < most_files;
+                // A standalone iPhone or iPad picks its own photos, even without phone messaging.
+                offer(room && (has(Files) || has(Standalone) && has(Ios)), Tool::Photos);
+                offer(room && has(CreateImages), Tool::Create);
+                offer(room && has(PickFiles), Tool::Files);
+                if !notes {
+                    offer(spends, Tool::Stardust);
+                    offer(has(Friend) && has(Wallet), Tool::Wallet);
+                    offer(has(Friend) && has(Transfer), Tool::Drop);
+                    offer(has(Friend) && has(Vault), Tool::Vault);
+                }
+            }
+            show((has(Friend) || notes) && !friend_tools.is_empty(), ChatButton::FriendMenu);
             show(free && reach && has(Voice), ChatButton::Voice);
             show(free && reach && has(Stickers), ChatButton::Sticker);
             show(later && target && has(Schedule), ChatButton::Later);
@@ -235,8 +278,30 @@ pub(super) fn view(chat: &ChatFacts) -> ChatView {
             show(top && !has(Sending) && !has(Assistant) && has(Vault), ChatButton::Vault);
         }
     }
+    let paste = phone
+        && has(Remote)
+        && chat.files < most_files
+        && (buttons.contains(&ChatButton::Attach) || buttons.contains(&ChatButton::FriendMenu) && has(PickFiles));
     let callable = if phone { one && by_name && has(Friend) } else { has(Call) };
-    ChatView { kind, closed, banners, hint, buttons, group, notes, by_name, callable, picture, encrypted, most_files, waiting: has(Waiting) }
+    ChatView {
+        kind,
+        closed,
+        banners,
+        hint,
+        buttons,
+        friend_tools,
+        paste,
+        tips: phone && has(Friend) && spends && has(Tips),
+        group,
+        notes,
+        by_name,
+        flat: by_name || has(Group),
+        callable,
+        picture,
+        encrypted,
+        most_files,
+        waiting: has(Waiting),
+    }
 }
 
 fn menu(kind: ChatKind, message: &MessageFacts) -> Vec<MessageAction> {
@@ -309,6 +374,68 @@ fn menu(kind: ChatKind, message: &MessageFacts) -> Vec<MessageAction> {
 mod tests {
     use super::*;
     use crate::json::Json;
+
+    #[test]
+    fn tools_for_one_friend_or_notes_and_retries() {
+        use ChatFact::*;
+        let rows = Json::read(include_str!("../../vectors/chat_tools_v1.json")).unwrap();
+        let cases = |key| rows.get(key).unwrap().list().unwrap();
+        for each in cases("menus").iter().chain(cases("stale")) {
+            let flags = each.get("flags").unwrap().list().unwrap();
+            let mut facts = flags
+                .iter()
+                .map(|f| match f.str().unwrap() {
+                    "pictures" => Files,
+                    "own" => OwnNetwork,
+                    "create" => CreateImages,
+                    "pick" => PickFiles,
+                    "store" => StoreBuild,
+                    name => ChatFact::named(name).unwrap(),
+                })
+                .collect::<Vec<_>>();
+            let stale = each.get("friend").is_none();
+            if each.get("friend").and_then(Json::bool) == Some(true) {
+                facts.push(Friend);
+            }
+            let to = vec![each.get_str("to").unwrap().into()];
+            let files = each.get("files").unwrap().int().unwrap() as u32;
+            let answers = chat_view(ChatFacts { kind: ChatKind::Texts, to, facts, files });
+            let mut menu = vec![];
+            let button = answers.buttons.contains(&ChatButton::FriendMenu);
+            for tool in answers.friend_tools.into_iter().filter(|_| button || stale) {
+                match tool {
+                    FriendTool::Photos => menu.push("Photos"),
+                    FriendTool::Create => menu.push("Create"),
+                    FriendTool::Files => menu.push("Files"),
+                    FriendTool::Stardust => menu.push("Send stardust"),
+                    FriendTool::Wallet => menu.extend(["Send coins", "Request coins", "Share my wallet address"]),
+                    FriendTool::Drop => menu.push("Drop"),
+                    FriendTool::Vault => menu.push("Share secret"),
+                }
+            }
+            assert_eq!(button, !stale && !menu.is_empty());
+            assert_eq!(Json::from(menu), *each.get("menu").unwrap(), "{each:?}");
+            if !stale {
+                assert_eq!(Some(answers.paste), each.get("paste").unwrap().bool());
+                assert_eq!(Some(answers.tips), each.get("tips").unwrap().bool());
+            }
+        }
+        for it in rows.get("retry").unwrap().list().unwrap() {
+            let caps = it.get("caps").unwrap().list().unwrap();
+            let has = |name: &str| caps.iter().any(|cap| cap.str() == Some(name));
+            let flag = |key: &str| it.get(key).unwrap().bool().unwrap();
+            let plan = chat_retry(it.get_str("kind").unwrap(), flag("google"), flag("files"), has("resendMms"), has("deleteMessage"));
+            assert_eq!(plan.available, flag("retry"));
+            let next = if plan.unverified {
+                "unverified"
+            } else if plan.resend {
+                "resend"
+            } else {
+                "send"
+            };
+            assert_eq!(Some(next), it.get_str("plan"));
+        }
+    }
 
     #[test]
     fn the_counter_and_the_first_unread_message() {

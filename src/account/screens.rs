@@ -38,6 +38,12 @@ wire! {
         pub problem: String,
         pub automatic: bool,
     }
+    pub struct SignupPhoto {
+        pub connect: u32,
+        pub wait: u32,
+        pub most: u32,
+        pub status: u32,
+    }
     pub struct SignupProfile {
         pub name: String,
         pub username: String,
@@ -55,6 +61,7 @@ wire! {
         pub erase_on_exit: bool,
     }
     pub struct PairPage {
+        pub poll: u32,
         pub page: String,
         pub cancel: bool,
         pub shown: bool,
@@ -99,6 +106,10 @@ calls! {
                 "words" | "devices" | "listAgain" | "backup" => "check",
                 _ => "cancel",
             }.into()
+        }
+        /// Where a picture may be fetched, and the limits for one download.
+        pub fn entry_photo(scheme: &str) -> Option<SignupPhoto> {
+            (scheme == "https").then_some(SignupPhoto {connect:10_000,wait:20_000,most:8*1024*1024,status:200})
         }
         /// Ask a newly linked network again while its profile has no name.
         pub fn entry_profile_retry(reads: u32, named: bool, ready: bool) -> Option<u32> {
@@ -202,7 +213,7 @@ calls! {
                 _ => "start",
             };
             let modes = if units::trim(relay).is_empty() { vec!["local".into()] } else { vec!["both".into(),"local".into(),"relay".into()] };
-            PairPage {page:page.into(),cancel:matches!(phase,"waiting"|"code"),shown:matches!(phase,"failed"|"done"),modes}
+            PairPage {poll:5_000,page:page.into(),cancel:matches!(phase,"waiting"|"code"),shown:matches!(phase,"failed"|"done"),modes}
         }
     }
     turn {

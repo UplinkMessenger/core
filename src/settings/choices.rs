@@ -1,6 +1,7 @@
 //! One description of each choice. The last column is the part of the account's
 //! record that carries it. A default is for reading and never seeds that record.
 use crate::json::Json;
+use crate::look::{self, LOOKS};
 use crate::packs::portable::Topic;
 use crate::running::Kept;
 use crate::text::units;
@@ -31,7 +32,6 @@ wire! {
     }
 }
 
-const LOOKS: &[&str] = &["ghost", "porcelain", "surroundings", "poolTile", "blackCherry", "rose", "orbit", "mist", "lamplight", "sharp"];
 const LANGUAGES: &[&str] = &[
     "en", "ar", "bn", "de", "el", "es", "fa", "fr", "he", "hi", "id", "it", "ja", "ko", "mr", "nl", "pl", "pt", "ru", "sw", "ta", "te", "th", "tr",
     "uk", "ur", "vi", "zh",
@@ -77,9 +77,8 @@ pub static RULES: LazyLock<Vec<ChoiceRule>> = LazyLock::new(|| {
         add(name, if name == "bubble_before_look" { "white" } else { "" }, &[], "appearance", "", "look");
     }
     for &name in LOOKS {
-        if family(name) == name {
-            let packs = LOOKS.iter().copied().filter(|p| *p != name && family(p) == name).collect::<Vec<_>>();
-            add(&format!("look_pack_{name}"), "", &packs, "appearance", "", "look");
+        if look::family(name) == name {
+            add(&look::pack_key(name), "", &look::packs(name), "appearance", "", "look");
         }
     }
     add("custom_theme", "", &[], "manage-looks", "", "look");
@@ -283,17 +282,8 @@ pub fn accepts(part: &str, name: &str, value: &str) -> bool {
 }
 
 fn background(value: &str) -> bool {
-    let hex = |word: &str| {
-        let h = units::trim(word).replacen('#', "", 1);
-        h.len() == 6 && i32::from_str_radix(&h, 16).is_ok()
-    };
-    match value.split_once(':') {
-        None => matches!(value, "none" | "wallpaper"),
-        Some(("color", value)) => hex(value),
-        Some(("wash", value)) => value.split(',').count() == 4 && value.split(',').all(hex),
-        Some(("preset", name)) => matches!(name, "ghost" | "mist" | "sky" | "dusk" | "rose" | "dawn" | "sand" | "mint"),
-        _ => false,
-    }
+    // A private picture's path may be kept locally but must never travel as a preference.
+    super::controls::background(value).is_some_and(|(kind, _)| kind != "image")
 }
 
 pub fn step(percent: f64) -> i32 {
@@ -317,24 +307,6 @@ pub fn percent(scale: &str, size: &str) -> i32 {
     }))
 }
 
-fn family(name: &str) -> &str {
-    match name {
-        "mist" | "lamplight" => "ghost",
-        _ => name,
-    }
-}
-
-fn keyboard(name: &str) -> &'static str {
-    match name {
-        "porcelain" | "poolTile" => "blue",
-        "surroundings" | "orbit" => "silver",
-        "blackCherry" | "rose" => "pink",
-        "mist" | "sharp" => "ghost",
-        "lamplight" => "orange",
-        _ => "white",
-    }
-}
-
 pub fn display(theme: &str, dark: bool, chosen: &str, bubble: &str, scale: &str, size: &str) -> SettingsDisplay {
     let default_look = if theme == "dark" || theme == "system" && dark { "orbit" } else { "ghost" };
     let look = if chosen.is_empty() {
@@ -356,41 +328,19 @@ pub fn display(theme: &str, dark: bool, chosen: &str, bubble: &str, scale: &str,
 
 pub fn look_changes(current: &str, next: &str, prefs: &[Kept], custom: bool) -> Vec<SettingsLookChange> {
     let value = |name: &str| prefs.iter().find(|k| k.name == name).map(|k| k.value.as_str());
-    let mut result = Vec::new();
-    let mut put = |name: &str, value: &str, draw| result.push(SettingsLookChange { name: name.into(), value: value.into(), draw });
-    let chosen = value("look").unwrap_or_default();
-    let bubble = value("bubble").unwrap_or_default();
-    let before = value("bubble_before_look").unwrap_or("white");
-    if next.is_empty() {
-        if matches!(chosen, "phosphor" | "dialup" | "runestone") {
-            put("theme_bubble", "white", true);
-            put("look", "ghost", true);
-            if bubble == "theme" && !custom {
-                put("bubble", before, true);
-            }
-        }
-    } else if LOOKS.contains(&next) && LOOKS.contains(&current) {
-        if current == next {
-            if chosen.is_empty() {
-                put("look", next, false);
-            }
-            return result;
-        }
-        if current == "ghost" && bubble != "theme" {
-            put("bubble_before_look", if bubble.is_empty() { "white" } else { bubble }, true);
-        }
-        for look in [current, next] {
-            let pack = if family(look) == look { "" } else { look };
-            put(&format!("look_pack_{}", family(look)), pack, false);
-        }
-        put("theme_bubble", keyboard(next), true);
-        put("look", next, true);
-        if next != "ghost" && bubble != "theme" {
-            put("bubble", "theme", true);
-        }
-        if next == "ghost" && bubble == "theme" {
-            put("bubble", before, true);
-        }
+    if !next.is_empty() && !(LOOKS.contains(&next) && LOOKS.contains(&current)) {
+        return vec![];
     }
-    result
+    look::changes(
+        current,
+        value("look").unwrap_or_default(),
+        value("bubble").unwrap_or_default(),
+        value("bubble_before_look").unwrap_or("white"),
+        custom,
+        if next.is_empty() { "settle" } else { "preset" },
+        next,
+    )
+    .into_iter()
+    .map(|c| SettingsLookChange { name: c.key, value: c.value, draw: !c.quiet })
+    .collect()
 }

@@ -11,6 +11,7 @@ mod carry;
 mod database;
 mod marks;
 mod shelf;
+pub mod standalone;
 
 use crate::account;
 use crate::blocks::{Block, take_own};
@@ -515,6 +516,7 @@ const MARKS: &str = "chat_marks";
 const IMPORTED: &str = "imported";
 /// Noted as they are kept in the form they had before.
 const EXPORTED: &str = "exported";
+const EXPORTED_THROUGH: &str = "exported through";
 /// Which text in that form was taken in last, so that none is twice.
 const TAKEN: &str = "taken";
 /// What was deleted is not to stay in that form, and several that are deleted together are left out of it at once.
@@ -1226,10 +1228,11 @@ impl Chats {
     }
     /// Whether a delayed notification is still wanted.
     pub fn notifies(&self, thread: i64) -> bool {
-        self.are_open() && self.at(thread).is_some_and(|t| {
-            let head = &self.all[t].head;
-            head.unread && !head.muted
-        })
+        self.are_open()
+            && self.at(thread).is_some_and(|t| {
+                let head = &self.all[t].head;
+                crate::notices::notice_still_wanted(true, head.unread, head.muted)
+            })
     }
     /// What became of a message.
     pub fn state_of(&mut self, row: i64) -> Option<ChatState> {
@@ -1305,6 +1308,9 @@ impl Chats {
         self.shelf.keep_old_form(text)?;
         self.behind = false;
         self.shelf.set_note(EXPORTED, now);
+        // Several messages and the export can share a millisecond. A row
+        // kept after this snapshot was never available to the older app.
+        self.shelf.set_note(EXPORTED_THROUGH, self.last_kept);
         Ok(())
     }
 
@@ -1382,6 +1388,8 @@ impl Chats {
     /// Lets go of what an older version was given as it stood here at `exported`, and no longer had: it was deleted there.
     /// Nothing goes where not a row of it is in what that version left, which then never knew of these.
     fn leave_out(&mut self, threads: &HashSet<i64>, had: &HashSet<i64>, exported: i64) {
+        // Older stores have only the wall time, as do imported rows with no kept stamp.
+        let through = self.shelf.note(EXPORTED_THROUGH).unwrap_or(exported);
         for t in (0..self.all.len()).rev() {
             let Head { id, made, .. } = self.all[t].head;
             let rows = self.rows(id);
@@ -1389,7 +1397,8 @@ impl Chats {
             if !knew {
                 continue;
             }
-            let (gone, stay): (Vec<_>, Vec<_>) = rows.iter().partition(|at| at.row.kept_at() <= exported && !had.contains(&at.row.id));
+            let (gone, stay): (Vec<_>, Vec<_>) =
+                rows.iter().partition(|at| at.row.kept.map_or(at.row.at <= exported, |kept| kept <= through) && !had.contains(&at.row.id));
             if stay.is_empty() && made <= exported && !threads.contains(&id) {
                 self.remove(t);
             } else if !gone.is_empty() {

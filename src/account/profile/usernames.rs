@@ -81,7 +81,7 @@ enum Step {
 }
 
 pub struct Usernames {
-    key: [u8; 33],
+    key: Option<[u8; 33]>,
     kept: BTreeMap<&'static str, String>,
     /// The relay in use.
     hub: String,
@@ -90,14 +90,32 @@ pub struct Usernames {
     /// When the relay is asked again about the chain, and how many times more.
     look: Option<(i64, u8)>,
     out: Vec<Do>,
+    every: i64,
+    tries: u8,
 }
 
 impl Usernames {
     /// `key`: the public one of this device's identity. `hub`: the relay it is to use. `choice`: what the device keeps under a
     /// name, or nothing.
     pub fn new(key: [u8; 33], hub: &str, choice: impl Fn(&str) -> String) -> Self {
+        Self::directory(Some(key), hub, choice)
+    }
+
+    fn directory(key: Option<[u8; 33]>, hub: &str, choice: impl Fn(&str) -> String) -> Self {
         let kept = KEYS.map(|name| (name, choice(name)));
-        Self { key, kept: kept.into(), hub: hub.into(), steps: VecDeque::new(), look: None, out: vec![] }
+        Self { key, kept: kept.into(), hub: hub.into(), steps: VecDeque::new(), look: None, out: vec![], every: LOOKS_EVERY, tries: LOOKS }
+    }
+
+    /// An isolated directory may have no chain signer at all. It can still receive ordinary claims and releases.
+    pub(crate) fn stand_in(key: Option<[u8; 33]>, every: i64, tries: u8, choice: impl Fn(&str) -> String) -> Self {
+        let mut names = Self::directory(key, HOME, choice);
+        names.every = every.clamp(1, LOOKS_EVERY);
+        names.tries = tries.min(LOOKS);
+        names
+    }
+
+    pub(crate) fn finished(&self) -> bool {
+        self.steps.is_empty()
     }
 
     pub fn todo(&mut self) -> Vec<Do> {
@@ -155,12 +173,15 @@ impl Usernames {
     }
     pub fn tick(&mut self, now: i64) {
         let Some((at, left)) = self.look.filter(|it| it.0 <= now && it.1 > 0) else { return };
-        self.look = Some((at.max(now) + LOOKS_EVERY, left - 1));
+        self.look = Some((at.max(now) + self.every, left - 1));
         self.begin(Step::Looking(false), now);
     }
 
     /// A relay took this device in, for the first time or again. What was asked before has no answer any more.
     pub fn greeted(&mut self, hub: &str, now: i64) {
+        self.greeting(hub, now, true)
+    }
+    pub(crate) fn greeting(&mut self, hub: &str, now: i64, chain: bool) {
         self.hub = hub.into();
         self.look = None;
         for step in take(&mut self.steps) {
@@ -173,7 +194,9 @@ impl Usernames {
         } else if self.get(RELAY) != hub {
             self.begin(Step::Settling, now);
         }
-        self.begin(Step::Looking(true), now);
+        if chain {
+            self.begin(Step::Looking(true), now);
+        }
     }
 
     /// Checks the current name again when the person opens its chain page.
@@ -217,7 +240,7 @@ impl Usernames {
     fn start(&mut self, now: i64) {
         let Some(step) = self.steps.front() else { return };
         match step {
-            Step::Leaving(want) if self.is_leaving(want.as_deref()) => self.ask(json!({"dir": "name"})),
+            Step::Leaving(want) if self.key.is_some() && self.is_leaving(want.as_deref()) => self.ask(json!({"dir": "name"})),
             Step::Leaving(want) => {
                 let want = want.clone();
                 self.leave(want, None);
@@ -441,7 +464,7 @@ impl Usernames {
     }
     fn words(&self, act: Act, nonce: u64, now: i64) -> Option<(Vec<u8>, i64)> {
         let name = unhex(&name_key(self.name()))?.try_into().ok()?;
-        Some(words_to_sign(act, &name, &self.key, nonce, now))
+        Some(words_to_sign(act, &name, self.key.as_ref()?, nonce, now))
     }
 
     fn look(&mut self, said: &Json, may_send: bool, now: i64) {
@@ -496,7 +519,7 @@ impl Usernames {
     }
 
     fn stands(&mut self, how: &str, now: i64) {
-        self.look = (how == "sending").then(|| self.look.unwrap_or((now + LOOKS_EVERY, LOOKS)));
+        self.look = (how == "sending").then(|| self.look.unwrap_or((now + self.every, self.tries)));
         self.set(CHAIN, how.into());
     }
 }

@@ -16,6 +16,10 @@ wire! {
         pub id: String,
         pub username: String,
     }
+    pub struct BadgeChanges {
+        pub replace: bool,
+        pub rows: Vec<FaceBadges>,
+    }
     pub struct FaceBadges {
         pub face: BadgeFace,
         pub verified: Option<bool>,
@@ -52,11 +56,15 @@ impl Book {
         self.changed.clear();
         self.cleared = false
     }
-    pub fn shown(&self, first: bool) -> Option<Vec<FaceBadges>> {
+    pub fn fresh() -> Self {
+        Self { cleared: true, ..Self::default() }
+    }
+    pub fn shown(&self, first: bool) -> Option<BadgeChanges> {
         if first || self.cleared {
-            return Some(self.faces.values().cloned().collect());
+            return Some(BadgeChanges { replace: true, rows: self.faces.values().cloned().collect() });
         }
-        (!self.changed.is_empty()).then(|| self.changed.iter().filter_map(|key| self.faces.get(key).cloned()).collect())
+        (!self.changed.is_empty())
+            .then(|| BadgeChanges { replace: false, rows: self.changed.iter().filter_map(|key| self.faces.get(key).cloned()).collect() })
     }
     fn show(&mut self, face: BadgeFace, now: i64) {
         let id = &face.id;
@@ -165,4 +173,29 @@ pub fn holdings(core: &mut Core, said: &Json) {
         core.keep("me_packs", packs.join(","))
     }
     core.own_profile.holdings_changed = true;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_change_to_one_face_does_not_evict_other_faces() {
+        let mut book = Book::fresh();
+        let face = |n: usize| BadgeFace { id: n.to_string(), username: String::new() };
+        for n in 0..MOST {
+            book.show(face(n), 0)
+        }
+        assert_eq!(book.shown(false).unwrap().rows.len(), MOST);
+        book.settle();
+        book.extras[0].insert("0".into(), (vec!["alpha".into()], None));
+        book.show(face(0), 0);
+        let one = book.shown(false).unwrap();
+        assert!(!one.replace);
+        assert_eq!(one.rows.len(), 1);
+        book.show(face(MOST), 0);
+        let next = book.shown(false).unwrap();
+        assert!(next.replace);
+        assert_eq!(next.rows.len(), 1);
+    }
 }

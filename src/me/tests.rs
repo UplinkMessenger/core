@@ -131,7 +131,7 @@ fn explicit_username_errors_reach_the_editor_and_leave_the_name_retryable() {
     let mut d = Device::new([]);
     observe(&mut d);
     d.turn(start);
-    d.turn(|c| outside::profile_greeted(c, crate::relays::choice::HOME));
+    d.turn(|c| outside::profile_greeted(c, crate::relays::choice::HOME, true));
     d.turn(|c| handle_request(c, 1, "claim", "", "maya", ""));
     let failed = r#"{"dir":"err","about":"claim","err":"Connection lost"}"#;
     d.turn(|c| heard(c, 7, failed));
@@ -170,6 +170,30 @@ fn holdings_subscribed_before_profile_begin_follow_kept_and_incoming_badges() {
 }
 
 #[test]
+fn the_wardrobe_subscribed_before_start_gets_kept_purchases_and_later_badges() {
+    let mut d = Device::new([]);
+    d.feed(92, |core, first, _, out| {
+        if let Some(held) = profile_held(core, first) {
+            held.put(out);
+        }
+        crate::calls::Outcome::Done
+    });
+    d.turn(|core| {
+        core.keep("me_owned", "np:crystal-valley".into());
+        start(core);
+    });
+    d.turn(|core| profile_presence(core, "busy"));
+    d.turn(|core| profile_holdings(core, r#"{"special":["alpha","bughunter"],"show":"alpha"}"#));
+    let changes: Vec<_> = d.seen.iter().map(|it| badges::ProfileHeld::take(&mut In::new(&it.what)).unwrap()).collect();
+    assert_eq!(changes.len(), 3);
+    assert!(changes[0].held.is_empty());
+    assert_eq!(changes[1].held, ["np:crystal-valley"]);
+    assert_eq!(changes[2].owned, changes[1].owned);
+    assert_eq!(changes[2].special, ["bughunter", "alpha"]);
+    assert_eq!(changes[2].shown.as_deref(), Some("alpha"));
+}
+
+#[test]
 fn badges_and_items_have_their_own_orders() {
     let mut d = Device::new([("me_packs", "wings"), ("me_owned", "old")]);
     observe(&mut d);
@@ -181,7 +205,7 @@ fn badges_and_items_have_their_own_orders() {
     assert_eq!(held.shown.as_deref(), Some("helper"));
     d.turn(|c| profile_badges(c, vec![BadgeFace { id: "a".into(), username: "Maya".into() }]));
     d.turn(|c|heard(c,7,r#"{"dir":"badges","special":{"a":["helper"]},"specialNames":{"maya":["founder","alpha"]},"showNames":{"maya":"alpha"},"names":["MAYA"]}"#));
-    let rows = face_badges(&d.core, true).unwrap();
+    let rows = face_badges(&d.core, true).unwrap().rows;
     assert_eq!(rows[0].badges, ["founder", "alpha", "helper"]);
     assert_eq!(rows[0].shown.as_deref(), Some("alpha"));
     assert_eq!(rows[0].verified, Some(true));
@@ -204,4 +228,179 @@ fn newer_words_and_pictures_stay_after_reopening() {
     assert_eq!((view.name.as_str(), view.notes.as_str(), view.status.as_str()), ("New", "orbit-15", "here now"));
     assert_eq!(d.kept("me_picture_full"), "large");
     assert_eq!(pieces(&d.core, "picture").unwrap(), [r#"{"p":"small"}"#, r#"{"pp":"sharp"}"#]);
+}
+
+#[test]
+fn numbered_questions_do_not_take_one_anothers_reply() {
+    let mut d = Device::new([]);
+    observe(&mut d);
+    d.turn(start);
+    for n in [15, 16, 16] {
+        d.turn(|c| outside::profile_ask(c, n, &json!({"rid":n as i64,"dir":"curl-kept"}).to_string(), None, Some(10)));
+    }
+    assert_eq!(results(&d), vec![(16, Some("busy".into()))]);
+    assert_eq!(sent(&mut d).len(), 2);
+    d.seen.clear();
+    d.turn(|c| assert!(!heard(c, 7, r#"{"dir":"curl-kept","rid":99}"#)));
+    d.turn(|c| {
+        heard(c, 7, r##"{"dir":"sync","p":"#15"}"##);
+    });
+    d.turn(|c| assert!(heard(c, 7, r#"{"dir":"err","code":"conflict","rid":16}"#)));
+    assert_eq!(results(&d), vec![(16, Some("relay".into()))]);
+    d.seen.clear();
+    d.wait(10, |_| {});
+    assert_eq!(results(&d), vec![(15, Some("timeout".into()))]);
+}
+
+#[test]
+fn account_hints_coalesce_once_and_end_with_the_connection() {
+    let mut d = Device::new([]);
+    observe(&mut d);
+    d.turn(start);
+    for index in [-1, 8, 2, 2, 7] {
+        d.turn(|c| {
+            heard(c, 7, &json!({"dir":"sync-changed","index":index}).to_string());
+        });
+    }
+    d.wait(299, |_| {});
+    assert!(effects(&d).is_empty());
+    d.wait(1, |_| {});
+    assert_eq!(effects(&d).iter().map(|it| it.kind.as_str()).collect::<Vec<_>>(), ["portable", "choices"]);
+    d.turn(|c| {
+        heard(c, 7, r#"{"dir":"sync-changed","index":0}"#);
+    });
+    d.turn(profile_afresh);
+    d.seen.clear();
+    d.wait(500, |_| {});
+    assert!(effects(&d).is_empty());
+}
+
+#[test]
+fn a_paired_computer_can_only_ask_about_phone_links_and_invites() {
+    use rules::handle_computer;
+    let text = handle_computer(r#"{"what":{"dir":"text","handle":"555 010 0199"}}"#).unwrap();
+    assert_eq!(text.handle, "+15550100199");
+    assert!(handle_computer(r#"{"dir":"unlink","p":"phone"}"#).is_some());
+    assert!(handle_computer(r#"{"dir":"unlink","p":"github"}"#).is_none());
+    assert!(handle_computer(r#"{"what":{"dir":"forget"},"dir":"state"}"#).is_none());
+    assert!(handle_computer(r#"{"dir":"invite-leave","who":[]}"#).unwrap().invite.is_none());
+}
+
+#[test]
+fn mixed_badge_lists_keep_string_values_only() {
+    let badges = rules::handle_badge_reply(r#"{"ids":["M",7],"names":["MAYA"],"special":{"M":["alpha",4]},"showNames":{"MAYA":"alpha"}}"#);
+    assert_eq!(badges.ids, ["M"]);
+    assert_eq!(badges.names, ["maya"]);
+    assert_eq!(badges.special[0].badges, ["alpha"]);
+    assert_eq!(badges.shown_by_name[0].key, "maya");
+}
+
+#[test]
+fn an_open_notes_editor_cannot_change_accounts() {
+    let mut d = Device::new([("acct_address", "ACCOUNT-one"), ("me_callsign_account-one", "orbit-55")]);
+    d.turn(start);
+    d.turn(|core| {
+        core.keep("acct_address", "account-two".into());
+        profile_set_notes(core, "account-one", "orbit-100");
+    });
+    assert_eq!(d.kept("me_callsign_account-one"), "orbit-55");
+    let now = profile_now(&d.core).unwrap();
+    assert_eq!(now.owner, "account-two");
+    assert_eq!(now.notes, now.owner);
+}
+
+#[test]
+fn opening_sync_waits_for_the_first_group_including_telegram() {
+    let recorded = Json::read(include_str!("../../vectors/profile_open_v1.json")).unwrap();
+    let mut d = Device::new([]);
+    observe(&mut d);
+    d.turn(start);
+    d.turn(|core| profile_message(core, r#"{"dir":"hello","sync":2}"#));
+    let first = effects(&d);
+    assert_eq!(first.len(), 7);
+    let answer = |d: &mut Device, ticket, success| d.turn(|c| profile_answer(c, ticket, Some(success), None, None));
+    answer(&mut d, first[6].ticket, true);
+    let jobs = effects(&d);
+    let order = jobs.iter().map(|it| it.kind.as_str()).collect::<Vec<_>>();
+    // The recording calls onSharedChoices "shared". Its task is "choices".
+    // The distinct "shared" task asks the host for an awaited readShared.
+    let expected = recorded.get("hello").unwrap().list().unwrap().iter().map(|s| match s.str().unwrap() {
+        "shared" => "choices",
+        other => other,
+    }).collect::<Vec<_>>();
+    assert_eq!(order, expected);
+    d.seen.clear();
+    for request in &first[3..6] {
+        answer(&mut d, request.ticket, request.kind != "curl");
+    }
+    assert!(effects(&d).is_empty());
+    answer(&mut d, jobs[7].ticket, true);
+    assert_eq!(effects(&d)[0].kind, "initial");
+    d.seen.clear();
+    d.turn(|core| profile_message(core, r#"{"dir":"hello"}"#));
+    let jobs = effects(&d);
+    assert_eq!(jobs.iter().map(|it| it.kind.as_str()).collect::<Vec<_>>(), ["shop", "links", "lists", "curl", "plugins"]);
+    d.seen.clear();
+    answer(&mut d, jobs[4].ticket, false);
+    assert!(effects(&d).is_empty());
+}
+
+#[test]
+fn a_picture_named_by_its_small_copy_can_become_a_friend_picture() {
+    use rules::{profile_photo_change, PhotoChange::*};
+    assert_eq!(profile_photo_change("friend", false, false, false, true, false), Small);
+    assert_eq!(profile_photo_change("friend", false, true, true, false, false), Own);
+    assert_eq!(profile_photo_change("friend", false, true, false, false, false), Skip);
+    assert_eq!(profile_photo_change("friend", false, true, false, true, true), Skip);
+    assert_eq!(profile_photo_change("friend", true, false, false, false, false), Forget);
+    assert_eq!(profile_photo_change("", false, false, false, false, false), Skip);
+}
+
+#[test]
+fn isolated_username_changes_without_a_signer_go_straight_to_the_directory() {
+    let mut d = Device::new([("me_username", "maya")]);
+    observe(&mut d);
+    d.turn(|c| profile_begin(c, &[], 0, 1, false));
+    d.turn(|c| handle_request(c, 1, "state", "", "", ""));
+    let last = |d: &Device| effects(d).into_iter().rev().find(|t| t.kind == "phone").unwrap();
+    let state = last(&d);
+    d.turn(|c| profile_answer(c, state.ticket, None, Some(r#"{"ready":true}"#.into()), None));
+    for (n, reply) in [(2, r#"{"dir":"err","err":"Connection lost"}"#), (3, r#"{"ok":false,"err":"taken"}"#), (4, r#"{"ok":true}"#)] {
+        d.turn(|c| outside::profile_stand_in(c, &[], 20, 2));
+        d.turn(|c| handle_request(c, n, "claim", "", "@Maya.Chen", ""));
+        let claim = last(&d);
+        assert_eq!(claim.value, r#"{"dir":"claim","name":"maya.chen"}"#);
+        assert_eq!(d.kept("me_username"), "maya");
+        d.turn(|c| profile_answer(c, claim.ticket, None, Some(reply.into()), None));
+    }
+    let failure = effects(&d).into_iter().find(|t| t.kind == "done" && t.number == 2).unwrap();
+    assert_eq!(Json::read(&failure.value).unwrap().get_str("err"), Some("Connection lost"));
+    assert_eq!(d.kept("me_username"), "maya.chen");
+    d.turn(|c| handle_request(c, 5, "release", "", "", ""));
+    let release = last(&d);
+    assert_eq!(release.value, r#"{"dir":"release"}"#);
+    d.turn(|c| profile_answer(c, release.ticket, None, Some(r#"{"dir":"released"}"#.into()), None));
+    assert_eq!(d.kept("me_username"), "");
+    assert_eq!(results(&d), [(1, None), (2, Some("relay".into())), (3, Some("taken".into())), (4, None), (5, None)]);
+    assert!(!effects(&d).iter().any(|t| matches!(t.kind.as_str(), "sign" | "rpc")));
+}
+
+#[test]
+fn isolated_chain_checks_wait_for_the_directory_answer() {
+    let mut d = Device::new([("me_username", "matt")]);
+    observe(&mut d);
+    d.turn(|c| profile_begin(c, &[], 0, 1, true));
+    let state = effects(&d).into_iter().find(|t| t.kind == "phone").unwrap();
+    d.turn(|c| profile_answer(c, state.ticket, None, Some(r#"{"ready":true}"#.into()), None));
+    let key = crate::crypto::public_key(&[7; 32]).unwrap();
+    d.turn(|c| outside::profile_stand_in(c, &key, 20, 2));
+    d.turn(|c| outside::profile_chain(c, 7));
+    assert!(results(&d).is_empty());
+    let name = effects(&d).into_iter().rev().find(|t| t.kind == "phone").unwrap();
+    assert_eq!(name.value, r#"{"dir":"name"}"#);
+    let chain = json!({"chainId":crate::money::chain::OWN.id,"contract":crate::money::names::CONTRACT.to_lowercase(),"on":true});
+    let reply = json!({"dir":"name","k":usernames::name_key("matt"),"chain":chain});
+    d.turn(|c| profile_answer(c, name.ticket, None, Some(reply.to_string()), None));
+    assert_eq!(results(&d), [(7, None)]);
+    assert_eq!(profile_now(&d.core).unwrap().chain.as_deref(), Some("on"));
 }

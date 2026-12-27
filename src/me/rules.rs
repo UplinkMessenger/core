@@ -6,7 +6,63 @@ use crate::text::is_gap;
 use crate::{calls, wire};
 use std::collections::HashSet;
 
+crate::names! {
+    pub enum PhotoChange { Skip, Forget, Small, Own }
+}
+
 wire! {
+    pub struct WardrobePiece {
+        pub kind: String,
+        pub id: String,
+        pub pack: Option<String>,
+        pub price: Option<i64>,
+        pub levels: Vec<i64>,
+        pub defaults: Vec<String>,
+        pub retired: bool,
+    }
+    pub struct WardrobeLevel {
+        pub top: i64,
+        pub item: String,
+        pub next: Option<i64>,
+        pub preview: String,
+        pub worn: String,
+    }
+    pub struct LockedGift {
+        pub n: i64,
+        pub parts: Vec<LockedGiftPart>,
+        pub age: i64,
+        pub since: Option<i64>,
+        pub phone_since: Option<i64>,
+    }
+    pub struct LockedGiftPart {
+        pub n: i64,
+        pub why: String,
+        pub friend: Option<String>,
+    }
+    pub struct ComputerRequest {
+        pub action: String,
+        pub on: bool,
+        pub handle: String,
+        pub code: String,
+        pub invite: Option<String>,
+        pub numbers: Vec<String>,
+    }
+    pub struct BadgeReply {
+        pub ids: Vec<String>,
+        pub names: Vec<String>,
+        pub special: Vec<BadgeList>,
+        pub by_name: Vec<BadgeList>,
+        pub shown: Vec<BadgeShown>,
+        pub shown_by_name: Vec<BadgeShown>,
+    }
+    pub struct BadgeList {
+        pub key: String,
+        pub badges: Vec<String>,
+    }
+    pub struct BadgeShown {
+        pub key: String,
+        pub value: String,
+    }
     pub struct HandleNetwork {
         pub network: String,
         pub sign_in: bool,
@@ -34,17 +90,127 @@ wire! {
         pub duration: f64,
         pub step: u8,
     }
-    pub struct ProfileLayout {
-        pub full_side: u32,
-        pub banner_widths: Vec<u32>,
-        pub banner_shape: f64,
-        pub banner_qualities: Vec<u8>,
-        pub banner_most: u32,
+
+}
+
+impl WardrobePiece {
+    fn style(&self) -> worn::Style<'_> {
+        worn::Style {
+            kind: &self.kind,
+            id: &self.id,
+            pack: self.pack.as_deref(),
+            price: self.price,
+            levels: &self.levels,
+            choices: !self.defaults.is_empty(),
+            retired: self.retired,
+        }
     }
 }
 
 calls! {
     now {
+        /// Stock and prices for the device's matching artwork, read once.
+        pub fn wardrobe_stock() -> Vec<WardrobePiece> {
+            worn::catalog().map(|it| WardrobePiece {
+                kind:it.kind.key().into(), id:it.id.into(), pack:it.pack.map(Into::into), price:it.price,
+                levels:it.levels.to_vec(), defaults:it.choices.iter().map(|choice| choice.options[0].into()).collect(),
+                retired:it.is_retired,
+            }).collect()
+        }
+        pub fn wardrobe_level(piece: WardrobePiece, level: i64, picked: Vec<String>) -> WardrobeLevel {
+            let style = piece.style();
+            WardrobeLevel {
+                top: style.top_level(), item: style.item_of_level(level), next: style.price_after(level),
+                preview: style.worn_as(style.top_level(), &piece.defaults), worn: style.worn_as(level, &picked),
+            }
+        }
+        pub fn wardrobe_held(piece: WardrobePiece, held: Vec<String>) -> i64 {
+            piece.style().level_for(&held)
+        }
+        pub fn wardrobe_matches(piece: WardrobePiece, id: &str) -> bool {
+            piece.style().is_worn_as(id)
+        }
+        pub fn wardrobe_order(pieces: Vec<WardrobePiece>, held: Vec<String>, locked: bool) -> Vec<u32> {
+            worn::order(pieces.iter().enumerate().map(|(n, it)| (n as u32, it.style())), &held, locked)
+        }
+        pub fn wardrobe_sold(pieces: Vec<WardrobePiece>) -> Vec<u32> {
+            pieces.iter().enumerate().filter_map(|(n, it)| it.style().sold().then_some(n as u32)).collect()
+        }
+        /// A null or empty lock clears the previous gift. Unknown fields on a
+        /// part cannot accidentally turn it into a gift waiting on a friend.
+        pub fn profile_locked_gift(text: &str) -> Option<LockedGift> {
+            let got = Json::read(text)?;
+            let n = got.get("n")?.int().filter(|n|*n > 0)?;
+            let date = |name| proof::read_time(&format!("{}T00:00:00Z",got.get_str(name)?));
+            let parts = got.get("list").and_then(Json::list).unwrap_or_default().iter().filter_map(|part| {
+                let text = |key| part.get(key).filter(|it|!it.is_null()).map(|it|it.str().map(str::to_owned).unwrap_or_else(||it.to_string())).unwrap_or_default();
+                Some(LockedGiftPart { n:part.get("n")?.int()?, why:text("why"),
+                    friend:(part.get_str("until")==Some("friend")).then(||text("friend")) })
+            }).collect();
+            Some(LockedGift { n, parts, age:got.get("age").and_then(Json::int).unwrap_or(30),since:date("since"),phone_since:date("phoneSince") })
+        }
+        pub fn profile_gift_record(gift: LockedGift) -> String {
+            let parts = gift.parts.into_iter().map(|p| crate::json!({
+                "n":p.n,"why":p.why,"until": if p.friend.is_some() {"friend"} else {"grown"}
+            }).and("friend", p.friend)).collect::<Vec<_>>();
+            crate::json!({"n":gift.n,"list":parts})
+                .and("since",gift.since.map(crate::time::day))
+                .and("phoneSince",gift.phone_since.map(crate::time::day))
+                .and("age",Some(gift.age)).to_string()
+        }
+        pub fn profile_base58(bytes: &[u8]) -> String {
+            crate::money::connect::base58(bytes)
+        }
+        pub fn profile_unbase58(text: &str) -> Option<Vec<u8>> {
+            proof::unbase58(text)
+        }
+        pub fn profile_time(at: i64) -> String {
+            proof::time(at)
+        }
+        /// The phone exposes a small set of operations to a computer. Even an
+        /// unrecognised nested request must never turn into a raw relay frame.
+        pub fn handle_computer(text: &str) -> Option<ComputerRequest> {
+            let args = Json::read(text)?;
+            let what = args.get("what").filter(|it| !it.is_null()).unwrap_or(&args);
+            let mut answer = ComputerRequest {
+                action: what.get_text("dir")?,
+                on: false, handle: String::new(), code: String::new(), invite: None, numbers: vec![],
+            };
+            match answer.action.as_str() {
+                "state" => {}
+                "listed" => answer.on = what.get("on").and_then(Json::bool) == Some(true),
+                "text" | "code" => {
+                    answer.handle = accounts::tidy_number(what.get_str("handle").unwrap_or_default());
+                    answer.code = what.get_text("code").unwrap_or_default();
+                }
+                "unlink" if what.get_str("p") == Some("phone") => {}
+                "invite-leave" => {
+                    let invite = what.get("invite").and_then(crate::account::invites::Invite::read);
+                    let who = what.get("who").and_then(Json::list).filter(|it| it.len() <= 200);
+                    if let Some((invite, who)) = invite.zip(who) {
+                        answer.invite = Some(invite.to_json().to_string());
+                        answer.numbers = who.iter().filter_map(Json::str).map(str::to_owned).collect();
+                    }
+                }
+                _ => return None,
+            }
+            Some(answer)
+        }
+        pub fn handle_badge_reply(text: &str) -> BadgeReply {
+            let reply = Json::read(text).unwrap_or_default();
+            let list = |all: &[Json]| all.iter().filter_map(Json::str).map(str::to_owned).collect::<Vec<_>>();
+            let strings = |name| list(reply.get(name).and_then(Json::list).unwrap_or_default());
+            let members = |name| reply.get(name).map(Json::members).unwrap_or_default().iter();
+            let lists = |name| members(name).filter_map(|(k,v)| Some(BadgeList {key:k.to_lowercase(), badges:list(v.list()?)})).collect();
+            let single = |name| members(name).filter_map(|(k,v)| Some(BadgeShown {key:k.to_lowercase(), value:v.str()?.into()})).collect();
+            BadgeReply {
+                ids: strings("ids"), names: strings("names").into_iter().map(|s|s.to_lowercase()).collect(),
+                special: lists("special"), by_name: lists("specialNames"), shown: single("show"), shown_by_name: single("showNames")
+            }
+        }
+        pub fn handle_number_fits(value: &str) -> bool {
+            accounts::number(value).as_deref() == Some(value)
+        }
         /// Networks in the order the app offers them.
         pub fn handle_networks() -> Vec<HandleNetwork> {
             ["discord", "telegram", "x", "bluesky", "mastodon", "github"]
@@ -109,14 +275,13 @@ calls! {
         pub fn profile_photo_fits(picture: &str) -> bool {
             !picture.is_empty() && picture.len() <= profile::MOST_PICTURE && picture.bytes().all(|c| c.is_ascii_alphanumeric() || b"+/=".contains(&c))
         }
-        pub fn profile_layout() -> ProfileLayout {
-            ProfileLayout {
-                full_side: 640,
-                banner_widths: vec![480, 420, 360, 300, 240, 192],
-                banner_shape: 3.0,
-                banner_qualities: vec![80, 68, 56],
-                banner_most: profile::MOST_BANNER as u32,
-            }
+        /// The face already holds the decoded pictures. Transfer only comparisons
+        /// so repeated greetings never have to copy the same picture over again.
+        pub fn profile_photo_change(id: &str, empty: bool, same: bool, marked: bool, has_mark: bool, self_mark: bool) -> PhotoChange {
+            if id.is_empty() {return PhotoChange::Skip}
+            if empty {return PhotoChange::Forget}
+            if has_mark && !self_mark {return PhotoChange::Small}
+            if same && !marked {PhotoChange::Skip} else {PhotoChange::Own}
         }
         pub fn profile_link_label(name: &str) -> String {
             profile::one_line(name)

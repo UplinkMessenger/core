@@ -1,6 +1,8 @@
 //! One device opening its records, then its connections. The same beginning is replayed after a failed turn.
 pub mod browser;
 mod choices;
+pub mod audio;
+pub mod host;
 mod handover;
 #[cfg(test)]
 mod tests;

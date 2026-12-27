@@ -1,9 +1,63 @@
 //! The order of the pages under Settings and how a linked section is reached.
 use crate::text::units;
-use crate::{calls, wire};
+use crate::{calls, names, wire};
 use std::collections::{HashMap, HashSet};
 
+names! {
+    pub enum SettingsReadEvent { Refresh, Computers, Preferences }
+
+    pub enum SettingsAnchor { Own, Parent, Label, Blocked }
+}
+
 wire! {
+    pub struct SettingsPending {
+        pub name: String,
+        pub round: u32,
+        pub notify: bool,
+    }
+    pub struct SettingsReads {
+        pub round: u32,
+        pub started: bool,
+        pub developer: bool,
+        pub waiting: Vec<String>,
+        pub pending: Vec<SettingsPending>,
+    }
+    pub struct SettingsReadPlan {
+        pub next: SettingsReads,
+        pub requests: Vec<String>,
+        pub refresh_at_end: bool,
+    }
+    pub struct SettingsReadResult {
+        pub next: SettingsReads,
+        pub accept: bool,
+        pub notify: bool,
+    }
+
+    pub struct SettingsMenuItem {
+        pub id: String,
+        pub group: String,
+    }
+    pub struct SettingsMenuGroup {
+        pub group: String,
+        pub indexes: Vec<u32>,
+        pub expandable: bool,
+    }
+    pub struct SettingsIndexSource {
+        pub id: String,
+        pub label: String,
+        pub inside: Option<String>,
+        pub apart: bool,
+    }
+    pub struct SettingsIndexPage {
+        pub index: u32,
+        pub duplicate: bool,
+        pub read: bool,
+    }
+    pub struct SettingsIndexLabel {
+        pub page: u32,
+        pub row: u32,
+    }
+
     /// A searchable name and the words on its page, folded once when the index opens.
     pub struct SettingsEntry {
         pub name: String,
@@ -70,6 +124,64 @@ const PLUGINS: &[&str] = &[
 
 calls! {
     now {
+        /// A child drawn on its parent's page opens at its heading unless the heading was omitted.
+        pub fn settings_anchor(id: &str, parent: bool, apart: bool, screen: bool, same_title: bool) -> SettingsAnchor {
+            if !parent || apart || screen { return SettingsAnchor::Own; }
+            if same_title || matches!(id, "me" | "appearance" | "messages" | "notifications" | "security-switches" | "routes-switches") {
+                return SettingsAnchor::Parent;
+            }
+            if id == "privacy" { SettingsAnchor::Blocked } else { SettingsAnchor::Label }
+        }
+
+        /// Preserve first-seen group order. A collapsed list still shows the selected plugin.
+        pub fn settings_menu(items: Vec<SettingsMenuItem>, expanded: bool, chosen: Option<&str>) -> Vec<SettingsMenuGroup> {
+            const PREVIEW: usize = 3;
+            let mut result: Vec<SettingsMenuGroup> = Vec::new();
+            for (index,item) in items.iter().enumerate() {
+                let group = match result.iter_mut().find(|g|g.group == item.group) {
+                    Some(g) => g,
+                    None => {
+                        result.push(SettingsMenuGroup{group:item.group.clone(), indexes:vec![], expandable:false});
+                        result.last_mut().unwrap()
+                    },
+                };
+                if item.group == "plugin-pages" && group.indexes.len() >= PREVIEW {
+                    group.expandable = true;
+                    if !expanded && chosen != Some(item.id.as_str()) { continue; }
+                }
+                group.indexes.push(index as u32);
+            }
+            result
+        }
+
+        /// Decide before asking Flutter to draw any cards. A signed-in plugin supplants the inbox's copy.
+        pub fn settings_index_pages(sections: Vec<SettingsIndexSource>) -> Vec<SettingsIndexPage> {
+            let folded: HashSet<_> = sections.iter().filter_map(|s|s.inside.as_deref()).collect();
+            let destinations: HashMap<_,_> = sections.iter().map(|s|(s.id.as_str(),s.label.as_str())).collect();
+            sections.iter().enumerate().filter_map(|(i,s)| {
+                if s.id.strip_prefix("inbox-").is_some_and(|name| destinations.contains_key(format!("plugin-net{name}").as_str())) { return None; }
+                let duplicate = !s.apart && s.inside.as_deref().and_then(|p|destinations.get(p).copied()) == Some(s.label.as_str());
+                let read = s.id != "emoji-effects" && (!folded.contains(s.id.as_str()) || matches!(s.id.as_str(),"developer"|"voice"));
+                Some(SettingsIndexPage{index:i as u32,duplicate,read})
+            }).collect()
+        }
+
+        /// Section titles come first. Prefer a direct destination to its shortcut; retain only the first copy of a row.
+        pub fn settings_index_labels(sections: Vec<SettingsIndexSource>, labels: Vec<Vec<String>>) -> Vec<SettingsIndexLabel> {
+            let direct: HashSet<_> = sections.iter().filter(|s|matches!(s.id.as_str(),
+                "background"|"emoji-effects"|"emoji"|"effects"|"plugin-quiet"|"android-alerts"|"message-marks"|"rcs"))
+                .map(|s|s.label.as_str()).collect();
+            let mut seen = HashSet::new();
+            let mut result = Vec::new();
+            for (page,(s,rows)) in sections.iter().zip(&labels).enumerate() {
+                for (row,label) in rows.iter().enumerate() {
+                    if label == &s.label || (s.inside.is_some() && direct.contains(label.as_str())) || !seen.insert(format!("{}|{label}",s.id)) { continue; }
+                    result.push(SettingsIndexLabel{page:page as u32,row:row as u32});
+                }
+            }
+            result
+        }
+
         /// Words of the translated setting, folded as for the rest of the app.
         pub fn settings_words(text: &str) -> Vec<String> {
             words(text).map(String::from).collect()
@@ -104,6 +216,57 @@ calls! {
         pub fn settings_requests(developer: bool) -> Vec<String> {
             ["status","ownNumber","update","e2e","myKey","blocked","keyboardHere","arriving","computers","unrestricted","phoneAddresses","mms","log","archived"]
                 .into_iter().filter(|name| developer || *name != "log").map(Into::into).collect()
+        }
+
+        /// The phone is queried lazily when Settings opens on a page that needs it.
+        pub fn settings_reader(developer: bool) -> SettingsReads {
+            SettingsReads { round:0, started:false, developer, waiting:vec![], pending:vec![] }
+        }
+
+        /// A newer read of one field must not discard an unrelated answer still in flight.
+        /// Turning developer mode off while on the page does not remove the log.
+        pub fn settings_read_plan(state: SettingsReads, event: SettingsReadEvent, developer: bool, phone: bool) -> SettingsReadPlan {
+            let mut state = state;
+            let computers = event == SettingsReadEvent::Computers;
+            if event == SettingsReadEvent::Preferences {
+                let start = !state.developer && developer;
+                state.developer |= developer;
+                if !start || !phone {
+                    return SettingsReadPlan { next:state, requests:vec![], refresh_at_end:false };
+                }
+                state.waiting.push("log".into());
+            }
+            let requests = if computers { vec!["computers".into()] } else { settings_requests(state.developer) };
+            let refresh_at_end = !computers && state.started;
+            if !computers && !state.started {
+                state.started = true;
+                state.waiting = requests.clone();
+            }
+            state.round = state.round.wrapping_add(1);
+            for name in &requests {
+                let item = SettingsPending { name:name.clone(), round:state.round, notify:computers };
+                if let Some(old) = state.pending.iter_mut().find(|p|p.name == *name) {
+                    *old = item;
+                } else {
+                    state.pending.push(item);
+                }
+            }
+            SettingsReadPlan { next:state, requests, refresh_at_end }
+        }
+
+        /// A live update (no round number) supersedes any outstanding poll of that field.
+        /// A refusal also ends the wait, so a skeleton never outlives the request.
+        pub fn settings_read_result(state: SettingsReads, name: &str, round: Option<u32>) -> SettingsReadResult {
+            let mut state = state;
+            let current = state.pending.iter().position(|p| p.name == name && round.is_none_or(|n|p.round == n));
+            let accept = current.is_some() || round.is_none();
+            let mut notify = round.is_none();
+            if let Some(index) = current { notify |= state.pending.remove(index).notify; }
+            if accept && let Some(index) = state.waiting.iter().position(|s|s == name) {
+                state.waiting.remove(index);
+                notify = true;
+            }
+            SettingsReadResult { next:state, accept, notify }
         }
 
         /// How long before the next refresh after a change on the phone.

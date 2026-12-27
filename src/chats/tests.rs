@@ -1049,6 +1049,29 @@ fn no_log_file_is_left_behind() {
 }
 
 #[test]
+fn an_older_version_can_only_delete_rows_it_saw_even_within_one_millisecond() {
+    let mut seat = Seat::new("one-instant");
+    seat.hears("@maya", "before", 1001);
+    seat.device.now = 5000;
+    seat.device.turn(|core| chats_keep_old_form(core, 0));
+    seat.hears("@maya", "after", 5000);
+    seat.older(|threads| threads[0]["rows"].as_array_mut().unwrap().push(json!({"i": 90000, "b": "there", "t": 6000, "m": "there"})));
+    assert!(seat.open());
+    assert_eq!(seat.words(), said(&[("@maya", &["before", "after", "there"])]));
+    // And when a burst advances the logical clock beyond the wall clock,
+    // the older version can still delete a message it actually saw.
+    seat.hears("@maya", "burst", 6000);
+    seat.hears("@maya", "removed", 6000);
+    seat.device.turn(|core| chats_keep_old_form(core, 0));
+    seat.hears("@maya", "later", 6000);
+    seat.older(|threads| {
+        threads[0]["rows"].as_array_mut().unwrap().retain(|row| row["b"] != "removed");
+    });
+    assert!(seat.open());
+    assert_eq!(seat.words(), said(&[("@maya", &["before", "after", "there", "burst", "later"])]));
+}
+
+#[test]
 fn what_an_older_version_deleted_stays_deleted() {
     let mut seat = Seat::new("deleted");
     for (address, body, at) in [("@maya", "one", 1001), ("@maya", "two", 1002), ("@sam", "three", 1003), ("@kim", "four", 1004)] {
@@ -1093,6 +1116,28 @@ fn a_record_is_taken_in_once() {
     assert_eq!(seat.device.core.chats.all[0].head.draft.as_deref(), Some("a whole one"));
     assert!(!seat.open_with(Some(b"{"), false));
     assert_eq!(seat.words().len(), 1);
+}
+
+#[test]
+fn damage_in_a_table_read_at_start_is_recovered_on_the_first_open() {
+    for name in ["search_chats", "on_the_way"] {
+        let mut seat = Seat::new(name);
+        seat.hears("@maya", "still here", 1001);
+        seat.device.turn(|core| chats_keep_old_form(core, 0));
+        seat.device.turn(chats_end);
+        let file = seat.folder.file("chats");
+        let page: usize = {
+            let db = rusqlite::Connection::open(&file).unwrap();
+            db.query_row("SELECT rootpage FROM sqlite_schema WHERE name = ?1", [name], |row| row.get::<_, u32>(0)).unwrap() as usize
+        };
+        let mut bytes = std::fs::read(&file).unwrap();
+        let size = u16::from_be_bytes([bytes[16], bytes[17]]) as usize;
+        bytes[(page - 1) * size..page * size].fill(0xa5);
+        std::fs::write(&file, bytes).unwrap();
+        assert!(seat.open());
+        assert_eq!(seat.words(), said(&[("@maya", &["still here"])]));
+        assert!(std::fs::read_dir(&seat.folder.0).unwrap().any(|it| it.unwrap().path().to_string_lossy().contains("unreadable")));
+    }
 }
 
 #[test]

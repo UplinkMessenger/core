@@ -34,6 +34,7 @@ const ROW: &str = "SELECT id, thread, place, body, at, out, state, notice, mid, 
 /// What is read of them as the app starts.
 pub const FIRST_READ: &[&str] = &[
     "SELECT value FROM notes",
+    "SELECT what FROM on_the_way",
     "SELECT length(address), (SELECT length(body) FROM rows WHERE thread = threads.id ORDER BY place DESC LIMIT 1) FROM threads",
 ];
 

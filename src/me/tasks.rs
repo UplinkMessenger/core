@@ -78,6 +78,9 @@ fn send(core: &mut Core, kind: &str, number: u32, value: &str, other: Option<&st
     }
 }
 
+pub fn notify(core: &mut Core, kind: &str, value: &str) {
+    send(core, kind, 0, value, None, None)
+}
 pub fn profile_done(core: &mut Core, number: u32, error: Option<&str>, said: &str) {
     send(core, "done", number, said, error, None)
 }
@@ -90,11 +93,17 @@ pub fn profile_connect(core: &mut Core) {
 pub fn profile_number(core: &mut Core, number: &str) {
     send(core, "number", 0, number, None, None)
 }
+pub fn profile_pull(core: &mut Core, kind: &str, then: impl FnOnce(&mut Core, Option<bool>) + Send + 'static) {
+    send(core, kind, 0, "", None, Some(Answer::Yes(Box::new(then))))
+}
 pub fn profile_shared(core: &mut Core, then: impl FnOnce(&mut Core, Option<bool>) + Send + 'static) {
     send(core, "shared", 0, "", None, Some(Answer::Yes(Box::new(then))))
 }
 pub fn profile_phone(core: &mut Core, what: &str, then: impl FnOnce(&mut Core, Option<String>) + Send + 'static) {
     send(core, "phone", 0, what, None, Some(Answer::Phone(Box::new(then))))
+}
+pub fn profile_sign(core: &mut Core, words: &[u8], then: impl FnOnce(&mut Core, Option<String>) + Send + 'static) {
+    send(core, "sign", 0, &crate::text::base64::encode(words), None, Some(Answer::Phone(Box::new(then))))
 }
 pub fn profile_open(core: &mut Core, number: u32, url: &str, then: impl FnOnce(&mut Core, Option<bool>) + Send + 'static) {
     send(core, "open", number, url, None, Some(Answer::Yes(Box::new(then))))

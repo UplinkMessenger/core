@@ -15,6 +15,12 @@ use crate::text::units;
 use crate::{calls, json, wire};
 
 wire! {
+    /// Slot numbers let Flutter retain exact MemoryImage byte identities. No file name or photograph crosses on a hit.
+    pub struct LookPictureInsert {
+        pub slot: u32,
+        pub order: Vec<u8>,
+        pub evicted: Vec<u8>,
+    }
     pub struct LookColours {
         pub name:String, pub dark:bool, pub paper:u32, pub surface:u32, pub ink:u32, pub accent:u32, pub font:Option<String>,
     }
@@ -25,7 +31,28 @@ wire! {
         pub built_in:String,pub default_look:String,pub custom:String,pub bubble:String,pub before:String,
     }
     pub struct LookChange { pub key:String,pub value:String,pub quiet:bool }
-    pub struct LookPreset { pub name:String,pub family:String,pub keyboard:String,pub forced:Option<String>,pub direct:bool }
+    pub struct LookPreset {
+        pub name:String, pub family:String, pub keyboard:String, pub forced:Option<String>, pub direct:bool,
+        pub pack_key:String, pub packs:Vec<String>,
+    }
+    pub struct LookPicker {
+        pub themes:Vec<String>, pub offered:Vec<String>, pub retired:Vec<String>,
+    }
+}
+
+pub(crate) const LOOKS: &[&str] = &["ghost", "porcelain", "surroundings", "poolTile", "blackCherry", "rose", "orbit", "mist", "lamplight", "sharp"];
+const RETIRED: &[&str] = &["phosphor", "dialup", "runestone"];
+
+pub(crate) fn family(name: &str) -> &str {
+    if matches!(name, "mist" | "lamplight") { "ghost" } else { name }
+}
+
+pub(crate) fn packs(name: &str) -> Vec<&'static str> {
+    LOOKS.iter().copied().filter(|&p| p != name && family(p) == name).collect()
+}
+
+pub(crate) fn pack_key(name: &str) -> String {
+    format!("look_pack_{name}")
 }
 
 fn preset(name: &str) -> LookPreset {
@@ -39,8 +66,15 @@ fn preset(name: &str) -> LookPreset {
         "sharp" => (name, "ghost", None, false),
         _ => ("ghost", "white", None, true),
     };
-    let family = if matches!(name, "mist" | "lamplight") { "ghost" } else { name };
-    LookPreset { name: name.into(), family: family.into(), keyboard: keyboard.into(), forced: forced.map(String::from), direct }
+    LookPreset {
+        name: name.into(),
+        family: family(name).into(),
+        keyboard: keyboard.into(),
+        forced: forced.map(String::from),
+        direct,
+        pack_key: pack_key(name),
+        packs: packs(name).into_iter().map(String::from).collect(),
+    }
 }
 
 fn change(key: &str, value: &str, quiet: bool) -> LookChange {
@@ -48,7 +82,43 @@ fn change(key: &str, value: &str, quiet: bool) -> LookChange {
 }
 
 fn pack(look: &LookPreset) -> LookChange {
-    change(&format!("look_pack_{}", look.family), if look.family == look.name { "" } else { &look.name }, true)
+    change(&pack_key(&look.family), if look.family == look.name { "" } else { &look.name }, true)
+}
+
+/// The legacy picker and the settings store must write the same ordered changes.
+pub(crate) fn changes(current: &str, chosen: &str, bubble: &str, before: &str, custom: bool, action: &str, value: &str) -> Vec<LookChange> {
+    let old = preset(current);
+    let displayed = if bubble.is_empty() { if old.name == "orbit" { "theme" } else { "white" } } else { bubble };
+    let mut out = Vec::new();
+    match action {
+        "settle" if RETIRED.contains(&chosen) => {
+            out.push(change("theme_bubble", "white", false));
+            out.push(change("look", "ghost", false));
+            if bubble == "theme" && !custom {
+                out.push(change("bubble", before, false));
+            }
+        }
+        "preset" => {
+            let new = preset(value);
+            if old.name == new.name {
+                if chosen.is_empty() {
+                    out.push(change("look", &new.name, true));
+                }
+                return out;
+            }
+            if old.name == "ghost" && displayed != "theme" {
+                out.push(change("bubble_before_look", displayed, false));
+            }
+            out.extend([pack(&old), pack(&new), change("theme_bubble", &new.keyboard, false), change("look", &new.name, false)]);
+            if new.name != "ghost" && bubble != "theme" {
+                out.push(change("bubble", "theme", false));
+            } else if new.name == "ghost" && bubble == "theme" {
+                out.push(change("bubble", before, false));
+            }
+        }
+        _ => {}
+    }
+    out
 }
 
 fn read(text: &str) -> Result<LookImport, &'static str> {
@@ -98,46 +168,76 @@ fn read(text: &str) -> Result<LookImport, &'static str> {
 
 calls! {
     now {
+        /// The base64 decoder in released builds accepts URL-safe letters and percent-escaped padding.
+        pub fn look_picture_bytes(text: &str) -> Option<Vec<u8>> {
+            if text.contains('%') {
+                return crate::text::base64::decode(&text.replace("%3D","=").replace("%3d","="));
+            }
+            crate::text::base64::decode(text)
+        }
+
+        /// The most recently displayed handle is retained longest.
+        pub fn look_picture_hit(order: &[u8], slot: u32) -> Vec<u8> {
+            let mut order = order.to_vec();
+            if let Some(index) = order.iter().position(|&i| u32::from(i) == slot) {
+                let last = order.remove(index);
+                order.push(last);
+            }
+            order
+        }
+
+        /// Bound each cache by both count and bytes. Keep even a very large newest picture so the next frame can reuse it.
+        pub fn look_picture_insert(files: bool, order: &[u8], costs: Vec<i64>, key: i64, bytes: i64) -> LookPictureInsert {
+            let count = if files { 4 } else { 96 };
+            let mut total = key.saturating_add(bytes);
+            let mut keep = 0;
+            for cost in costs.iter().rev().take(count - 1) {
+                total = total.saturating_add(*cost);
+                if total > 16 << 20 { break; }
+                keep += 1;
+            }
+            let (evicted, retained) = order.split_at(order.len().saturating_sub(keep));
+            let slot = (0..=u8::MAX).find(|i|!retained.contains(i)).unwrap();
+            let mut order = retained.to_vec();
+            order.push(slot);
+            LookPictureInsert { slot:u32::from(slot), order, evicted:evicted.to_vec() }
+        }
+
         /// The presets in picker order, including each family's textures.
         pub fn look_presets()->Vec<LookPreset> {
-            ["ghost","porcelain","surroundings","poolTile","blackCherry","rose","orbit","mist","lamplight","sharp"].map(preset).into()
+            LOOKS.iter().map(|name|preset(name)).collect()
+        }
+        /// All the looks in the picker and the smaller set offered directly in Appearance.
+        pub fn look_picker() -> LookPicker {
+            let all = look_presets();
+            LookPicker {
+                themes:all.iter().filter(|p|p.direct).map(|p|p.name.clone()).collect(),
+                offered:all.iter().filter(|p|p.family==p.name).map(|p|p.name.clone()).collect(),
+                retired:RETIRED.iter().copied().map(Into::into).collect(),
+            }
+        }
+        /// A missing or foreign texture falls back to the selected family.
+        pub fn look_last(name: &str, kept: &str) -> String {
+            if packs(name).contains(&kept) {kept.into()} else {preset(name).name}
         }
         /// Changes in the order in which the keyboard and the screens should see them.
         pub fn look_choose(state:LookChoice,action:&str,value:&str)->Vec<LookChange> {
-            let old=preset(if state.built_in.is_empty(){&state.default_look}else{&state.built_in});
-            let bubble=if state.bubble.is_empty() {if old.name=="orbit" {"theme"} else {"white"}} else {state.bubble.as_str()};
-            let mut out=Vec::new();
-            match action {
-                "settle" if matches!(state.built_in.as_str(),"phosphor"|"dialup"|"runestone")=>{
-                    out.push(change("theme_bubble","white",false));
-                    out.push(change("look","ghost",false));
-                    if bubble=="theme" && state.custom.is_empty() {out.push(change("bubble",&state.before,false));}
-                }
-                "preset"=>{
-                    let new=preset(value);
-                    if old.name==new.name {
-                        if state.built_in.is_empty(){out.push(change("look",&new.name,true));}
-                        return out;
-                    }
-                    if old.name=="ghost" && bubble!="theme" {out.push(change("bubble_before_look",bubble,false));}
-                    out.extend([pack(&old),pack(&new),change("theme_bubble",&new.keyboard,false),change("look",&new.name,false)]);
-                    if new.name!="ghost" && state.bubble!="theme" {out.push(change("bubble","theme",false));}
-                    else if new.name=="ghost" && state.bubble=="theme" {out.push(change("bubble",&state.before,false));}
-                }
-                _=>{}
-            }
-            out
+            let current = if state.built_in.is_empty(){&state.default_look}else{&state.built_in};
+            changes(current, &state.built_in, &state.bubble, &state.before, !state.custom.is_empty(), action, value)
         }
         /// Read a .uplinklook or an older .ghostlook. Colours still pass through the theme's contrast check.
         pub fn look_import(text:&str)->LookImport {
             read(text).unwrap_or_else(|why|LookImport{colours:None,problem:Some(why.into()),css:None,unknown_font:false,clipped:false})
         }
-        /// The fields in file order, for the host's indented JSON writer.
+        /// The complete .uplinklook text, including its indentation.
         pub fn look_export(theme:LookColours,css:Option<&str>)->String {
             let hex=|v:u32|format!("#{:06X}",v & 0xffffff);
             let colours=json!({"background":hex(theme.paper),"surface":hex(theme.surface),"text":hex(theme.ink),"accent":hex(theme.accent)});
-            json!({"ghostlook":1,"name":units::trim(&theme.name),"dark":theme.dark,"colours":colours}).and("font",theme.font)
-                .and("css",css.filter(|s|!units::trim(s).is_empty()).map(css::look_css_text)).to_string()
+            let file=json!({"ghostlook":1,"name":units::trim(&theme.name),"dark":theme.dark,"colours":colours}).and("font",theme.font)
+                .and("css",css.filter(|s|!units::trim(s).is_empty()).map(css::look_css_text));
+            let mut text = String::new();
+            crate::api::export::pretty(&file, &mut text, 0);
+            text
         }
         /// A suggested file name, without directories or control characters.
         pub fn look_filename(name:&str)->String {
@@ -176,5 +276,51 @@ mod tests {
         assert_eq!(got[2], change("look_pack_ghost", "lamplight", true));
         assert_eq!(got[3], change("theme_bubble", "orange", false));
         assert_eq!(got[5], change("bubble", "theme", false));
+    }
+}
+
+#[cfg(test)]
+mod picture_tests {
+    use super::*;
+    use std::collections::HashMap;
+
+    #[test]
+    fn recorded_picture_bytes_and_handles() {
+        let cases = Json::read(include_str!("../../vectors/look_pictures_v1.json")).unwrap();
+        for files in [true, false] {
+            let mut handles = HashMap::<u8, (&str, i64)>::new();
+            let mut order = vec![];
+            for case in cases.list().unwrap() {
+                let row = case.list().unwrap();
+                if row[0].str() == Some("decode") {
+                    let expected = row[2].list().map(|bytes| bytes.iter().map(|n| n.int().unwrap() as u8).collect::<Vec<u8>>());
+                    assert_eq!(look_picture_bytes(row[1].str().unwrap()), expected);
+                    continue;
+                }
+                if row[1].bool() != Some(files) {
+                    continue;
+                }
+                let key = row[2].str().unwrap();
+                let hit = handles.iter().find(|(_, h)| h.0 == key).map(|(&i, _)| i);
+                assert_eq!(hit.is_some(), row[4].bool().unwrap());
+                if let Some(slot) = hit {
+                    order = look_picture_hit(&order, slot.into());
+                } else {
+                    let bytes = row[3].int().unwrap();
+                    let length = units::length(key) as i64;
+                    let costs = order.iter().map(|i| handles[i].1).collect();
+                    let result = look_picture_insert(files, &order, costs, length, bytes);
+                    for id in result.evicted {
+                        handles.remove(&id);
+                    }
+                    handles.insert(result.slot as u8, (key, length + bytes));
+                    order = result.order;
+                }
+                assert_eq!(handles.len(), order.len());
+                assert_eq!(order.len() as i64, row[5].int().unwrap());
+                assert_eq!(handles[&order[0]].0, row[6].str().unwrap());
+                assert_eq!(handles[order.last().unwrap()].0, row[7].str().unwrap());
+            }
+        }
     }
 }

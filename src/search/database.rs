@@ -23,11 +23,16 @@ pub const TABLES: &str = "
     ) WITHOUT ROWID;
 ";
 
+// The index opens with the conversations. Check its first read while a
+// damaged file can still be put aside and rebuilt from the older form.
+const CHATS: &str = "SELECT id, source, name, next, title, place, network, account, tag, read_to, by_words FROM search_chats";
+pub const FIRST_READ: &[&str] = &[CHATS];
+
 pub struct Shelved(pub Database);
 
 impl Shelf for Shelved {
     fn chats(&mut self) -> Vec<Chat> {
-        self.0.find("SELECT id, source, name, next, title, place, network, account, tag, read_to, by_words FROM search_chats", [], |row| {
+        self.0.find(CHATS, [], |row| {
             let (title, place, network, account, tag) = (row.get(4)?, row.get(5)?, row.get(6)?, row.get(7)?, row.get(8)?);
             let about = About { title, place, network, account, tag, read_to: row.get(9)?, by_words: row.get(10)? };
             let source = if row.get::<_, i64>(1)? == Source::Rooms as i64 { Source::Rooms } else { Source::Friends };

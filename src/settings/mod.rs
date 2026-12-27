@@ -1,8 +1,11 @@
 //! The choices made on this device. The host keeps the old form alongside the
 //! database while earlier versions and the phone's notification service read it.
 mod choices;
+pub mod controls;
+pub mod export;
 pub mod pages;
 pub mod record;
+pub mod standalone;
 #[cfg(test)]
 mod tests;
 

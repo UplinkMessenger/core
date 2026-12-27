@@ -76,7 +76,10 @@ fn a_space_with_someone_in_its_call_is_the_newest() {
 #[test]
 fn a_chat_that_is_open_in_front_of_the_person_stands_as_read() {
     let mut it = list([row("t:1", 1), row("t:2", 5)]);
+    let revision = it.rev();
+    it.open(Some("t:1"), NOW);
     it.open(Some("t:2"), NOW);
+    assert_eq!(it.rev(), revision, "switching between read chats needs no list update");
     it.put(unread("t:2", 4), NOW);
     assert_eq!(order(&it), "t:1 t:2");
     it.watch(false, NOW);
@@ -269,6 +272,21 @@ fn a_chat_that_waits_for_the_human_check_is_nowhere_but_where_the_person_put_it_
     }
     it.put(Row { held: true, archived: true, ..unread("n:x:1", 1) }, NOW);
     assert_eq!(count(&it, &Tab::Archive), (1, 1));
+}
+
+#[test]
+fn archived_here_alone_stays_on_the_network_but_is_counted_only_in_the_archive() {
+    let local = |held| Row { archived: true, local_archive: true, held, ..unread("n:x:here", 1) };
+    let remote = Row { archived: true, ..unread("n:x:there", 2) };
+    let mut it = list([local(false), remote]);
+    let network = Tab::Network("x".into());
+    assert_eq!(order(&it), "");
+    assert_eq!(of(&it, &network), "n:x:here");
+    assert_eq!(count(&it, &network), (1, 0));
+    assert_eq!(count(&it, &Tab::Archive), (2, 2));
+    it.put(local(true), NOW);
+    assert_eq!(of(&it, &network), "");
+    assert_eq!(count(&it, &Tab::Archive), (2, 2));
 }
 
 #[test]

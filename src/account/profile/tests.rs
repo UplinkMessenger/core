@@ -440,3 +440,37 @@ fn what_no_device_says_harms_nobody() {
 fn a_name_has_no_sign_before_it() {
     assert_eq!([bare_name(" @@ Maya "), bare_name("@"), bare_name("Maya @x")], ["Maya", "", "Maya @x"]);
 }
+
+#[test]
+fn the_device_picker_matches_the_recorded_stock_and_level_order() {
+    use crate::me::rules::{wardrobe_held, wardrobe_level, wardrobe_matches, wardrobe_order, wardrobe_sold, wardrobe_stock};
+    let stock = wardrobe_stock();
+    let sold = wardrobe_sold(stock.clone());
+    let items = sold.iter().map(|&i| format!("{}:{}", stock[i as usize].kind, stock[i as usize].id)).collect::<Vec<_>>();
+    assert_eq!(items, texts(RECORDED.get("sold").unwrap()));
+    for was in recorded("catalog") {
+        let [key, id, _, _, _, _, _, shown] = list(was) else { panic!("{was}") };
+        let piece = stock.iter().find(|it| it.kind == text(key) && it.id == text(id)).unwrap();
+        assert_eq!(wardrobe_level(piece.clone(), 1, vec![]).preview, text(shown));
+        assert!(wardrobe_matches(piece.clone(), text(shown)));
+    }
+    for was in recorded("shops") {
+        let [held, kinds, levelled] = list(was) else { panic!("{was}") };
+        let held = texts(held);
+        for (key, lists) in kinds.members() {
+            let group = stock.iter().filter(|it| &it.kind == key).cloned().collect::<Vec<_>>();
+            for (&locked, was) in [true, false].iter().zip(list(lists)) {
+                let order = wardrobe_order(group.clone(), held.clone(), locked);
+                let ids = order.iter().map(|&i| group[i as usize].id.clone()).collect::<Vec<_>>();
+                assert_eq!(ids, texts(was));
+            }
+        }
+        for was in list(levelled) {
+            let [item, level, price, id] = list(was) else { panic!("{was}") };
+            let piece = stock.iter().find(|it| format!("{}:{}", it.kind, it.id) == text(item)).unwrap();
+            let has = wardrobe_held(piece.clone(), held.clone());
+            let got = wardrobe_level(piece.clone(), has, vec!["moonfae".into()]);
+            assert_eq!((has, got.next, got.worn.as_str()), (int(level), price.int(), text(id)));
+        }
+    }
+}

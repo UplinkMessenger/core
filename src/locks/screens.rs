@@ -21,6 +21,10 @@ wire! {
 
 calls! {
     now {
+        /// The standalone sign-in note replaces a previous local lock.
+        pub fn lock_superseded(set: bool, standalone: bool, note: &str) -> bool {
+            set && standalone && !note.is_empty()
+        }
         /// An ordinary PIN or a one-time code of the specified length.
         pub fn lock_digits(typed: &str, digits: Option<u32>) -> bool {
             match digits {

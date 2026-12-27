@@ -692,6 +692,7 @@ macro_rules! engines {
 }
 
 engines! {
+    standalone: crate::settings::standalone::Store,
     clones: crate::clone::Copies,
     /// The chats with assistants and the tasks taken here.
     assistants: Assistants,

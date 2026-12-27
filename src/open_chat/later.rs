@@ -5,7 +5,7 @@
 use crate::json;
 use crate::json::{Json, Map};
 use crate::running::{Core, Engine, planned_due, snooze_over};
-use crate::{calls, wire};
+use crate::{calls, names, wire};
 use std::collections::{HashMap, HashSet};
 
 pub const PLANNED: &str = "scheduled_messages";
@@ -17,7 +17,32 @@ const TRIED_AGAIN: i64 = 15_000;
 /// How often it is looked what is due, while anything waits.
 const LOOKS: i64 = 30_000;
 
+names! {
+    pub enum SnoozeLength {
+        Hour,
+        ThreeHours,
+        Evening,
+        Tomorrow,
+        Monday,
+    }
+}
+
 wire! {
+    pub struct SnoozeChoice {
+        pub length: SnoozeLength,
+        /// Time in microseconds, preserving the precision of a relative choice.
+        pub at: i64,
+    }
+    pub struct SnoozeId {
+        pub chat: String,
+        pub id: String,
+    }
+    pub struct SnoozeReminder {
+        pub chat: String,
+        pub id: String,
+        pub words: String,
+        pub at: i64,
+    }
     /// A message that was written to go later.
     pub struct ScheduledMessage {
         pub id: String,
@@ -53,11 +78,31 @@ wire! {
         pub woken: Vec<String>,
         /// What another device of the account put away, which tells the person itself.
         pub mirrored: Vec<String>,
+        /// The only reminders that may be shared across devices, without words.
+        pub spaces: Vec<PutAway>,
+        pub follow_ups: Vec<SnoozeId>,
+        pub reminders: Vec<SnoozeReminder>,
     }
 }
 
 calls! {
     now {
+        /// Device-supplied midnight, hour and weekday are local. Durations advance
+        /// in elapsed hours even on a day the local clock changes.
+        pub fn snooze_choices(now: i64, midnight: i64, hour: u32, weekday: u32) -> Vec<SnoozeChoice> {
+            use SnoozeLength::*;
+            let after = |length, from: i64, hours: i64| SnoozeChoice { length, at: from.saturating_add(hours * crate::time::HOUR * 1000) };
+            let mut choices = vec![after(Hour, now, 1), after(ThreeHours, now, 3)];
+            if hour < 17 {
+                choices.push(after(Evening, midnight, 18));
+            }
+            choices.push(after(Tomorrow, midnight, 33));
+            choices.push(after(Monday, midnight, (8 - i64::from(weekday.clamp(1, 7))) * 24 + 9));
+            choices
+        }
+        pub fn snooze_chat(key: &str) -> String {
+            chat_of(key).into()
+        }
         /// What is put away, read from the text it is kept in.
         pub fn snoozed_in(kept: &str) -> Away {
             Snoozed::read(kept).shown()
@@ -471,7 +516,27 @@ impl Snoozed {
         };
         let mut back = all(&self.reminders);
         back.sort_by_key(|it| it.at);
-        Away { chats: all(&self.chats), messages: all(&self.messages), back, woken: self.woken.clone(), mirrored: self.mirrored.clone() }
+        let chats = all(&self.chats);
+        let messages = all(&self.messages);
+        let spaces = chats
+            .iter()
+            .chain(&messages)
+            .filter(|it| it.key.starts_with("space:"))
+            .map(|it| PutAway { key: it.key.clone(), at: it.at, words: String::new() })
+            .collect();
+        let split = |it: &PutAway| {
+            let (chat, id) = it.key.split_once('#')?;
+            Some(SnoozeId { chat: chat.into(), id: id.into() })
+        };
+        let follow_ups = messages.iter().chain(&back).filter_map(split).collect();
+        let reminders = back
+            .iter()
+            .filter_map(|it| {
+                let SnoozeId { chat, id } = split(it)?;
+                Some(SnoozeReminder { chat, id, at: it.at, words: it.words.clone() })
+            })
+            .collect();
+        Away { chats, messages, back, woken: self.woken.clone(), mirrored: self.mirrored.clone(), spaces, follow_ups, reminders }
     }
 
     /// All that is put away, chats before messages.
@@ -514,5 +579,31 @@ impl Snoozed {
             }
         }
         any
+    }
+}
+
+#[cfg(test)]
+mod choices {
+    use super::*;
+    #[test]
+    fn old_times() {
+        let fixture = Json::read(include_str!("../../vectors/chat_decisions_v1.json")).unwrap();
+        for case in fixture.get("choices").unwrap().list().unwrap() {
+            let number = |key| case.get(key).unwrap().int().unwrap();
+            let choices = snooze_choices(number("since"), 0, number("hour") as u32, number("weekday") as u32);
+            let expected = case.get("choices").unwrap().list().unwrap();
+            assert_eq!(choices.len(), expected.len());
+            for (choice, old) in choices.iter().zip(expected) {
+                use SnoozeLength::*;
+                let label = match choice.length {
+                    Hour => "For an hour",
+                    ThreeHours => "For 3 hours",
+                    Evening => "Until this evening (6 PM)",
+                    Tomorrow => "Until tomorrow (9 AM)",
+                    Monday => "Until next week (Monday, 9 AM)",
+                };
+                assert_eq!(*old, json!([label, choice.at]));
+            }
+        }
     }
 }

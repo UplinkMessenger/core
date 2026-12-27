@@ -231,3 +231,162 @@ fn settings_find_the_visible_row_before_a_hint_and_skip_a_duplicate_heading() {
     assert!(settings_matches(vec!["語", "2"], vec!["語文", "23"]));
     assert!(!settings_matches(vec![], vec!["23"]));
 }
+
+#[test]
+fn recorded_index_anchors_and_plugin_groups() {
+    let cases = Json::read(include_str!("../../vectors/settings_navigation_v1.json")).unwrap();
+    let mut sections = vec![];
+    for case in cases.list().unwrap() {
+        let row = case.list().unwrap();
+        match row[0].str().unwrap() {
+            "sources" => {
+                let mut labels = Vec::new();
+                for item in row[1].list().unwrap() {
+                    let s = item.list().unwrap();
+                    sections.push(SettingsIndexSource {
+                        id: s[0].str().unwrap().into(),
+                        label: s[1].str().unwrap().into(),
+                        inside: s[2].str().map(String::from),
+                        apart: s[3].bool().unwrap(),
+                    });
+                    labels.push(s[4].list().unwrap().iter().map(|l| l.str().unwrap().to_owned()).collect::<Vec<_>>());
+                }
+                let mut entries = Vec::new();
+                let mut pages = vec![vec![]; sections.len()];
+                for page in settings_index_pages(sections.clone()) {
+                    let n = page.index as usize;
+                    entries.push((sections[n].id.as_str(), None, page.duplicate));
+                    if page.read {
+                        pages[n] = labels[n].clone();
+                    }
+                }
+                for entry in settings_index_labels(sections.clone(), pages) {
+                    let n = entry.page as usize;
+                    entries.push((sections[n].id.as_str(), Some(labels[n][entry.row as usize].as_str()), false));
+                }
+                let expected = row[2]
+                    .list()
+                    .unwrap()
+                    .iter()
+                    .map(|e| {
+                        let e = e.list().unwrap();
+                        (e[0].str().unwrap(), e[1].str(), e[2].bool().unwrap())
+                    })
+                    .collect::<Vec<_>>();
+                assert_eq!(entries, expected);
+            }
+            "opened" => {
+                let id = row[1].str().unwrap();
+                let section = sections.iter().find(|s| s.id == id).unwrap();
+                let parent = sections.iter().find(|s| Some(s.id.as_str()) == row[2].str());
+                let same = parent.is_some_and(|p| p.label == section.label);
+                let anchor = settings_anchor(id, parent.is_some(), row[3].bool().unwrap(), row[4].bool().unwrap(), same);
+                let result = match anchor {
+                    SettingsAnchor::Own => (Some(id), None),
+                    SettingsAnchor::Parent => (row[2].str(), None),
+                    SettingsAnchor::Label => (row[2].str(), Some(section.label.as_str())),
+                    SettingsAnchor::Blocked => (row[2].str(), Some("Blocked")),
+                };
+                assert_eq!(result, (row[5].str(), row[6].str()));
+            }
+            "groups" => {
+                let ids = ["a", "b", "c", "d", "e", "f"];
+                let items =
+                    ids.iter().map(|&id| SettingsMenuItem { id: id.into(), group: if id == "b" { "page" } else { "plugin-pages" }.into() }).collect();
+                let groups = settings_menu(items, row[1].bool().unwrap(), row[2].str());
+                let expected = row[3].list().unwrap();
+                assert_eq!(groups.len(), expected.len());
+                for (group, want) in groups.iter().zip(expected) {
+                    let fields = want.list().unwrap();
+                    assert_eq!(group.group, fields[0].str().unwrap());
+                    assert_eq!(group.expandable, fields[2].bool().unwrap());
+                    assert!(group.indexes.iter().map(|i| ids[*i as usize]).eq(fields[1].list().unwrap().iter().map(|t| t.str().unwrap())));
+                }
+            }
+            _ => panic!(),
+        }
+    }
+}
+
+#[test]
+fn recorded_overlapping_phone_reads() {
+    let cases = Json::read(include_str!("../../vectors/settings_refresh_v1.json")).unwrap();
+    let mut state = settings_reader(false);
+    for case in cases.list().unwrap() {
+        let row = case.list().unwrap();
+        let event = row[0].str().unwrap();
+        let mut accepted = false;
+        let mut notify = false;
+        match event {
+            "refresh" | "enable" | "disable" | "computers" => {
+                let kind = match event {
+                    "refresh" => SettingsReadEvent::Refresh,
+                    "computers" => SettingsReadEvent::Computers,
+                    _ => SettingsReadEvent::Preferences,
+                };
+                let plan = settings_read_plan(state, kind, event == "enable", true);
+                state = plan.next;
+            }
+            other => {
+                let (round, name) = other.split_once('-').map_or((None, "update"), |(n, name)| (n.parse().ok(), name));
+                let result = settings_read_result(state, name, round);
+                accepted = result.accept && round.is_some();
+                notify = result.notify;
+                state = result.next;
+            }
+        }
+        assert_eq!(state.round as i64, row[1].int().unwrap(), "{event}");
+        assert_eq!(state.developer, row[2].bool().unwrap(), "{event}");
+        assert_eq!(notify, row[3].bool().unwrap(), "{event}");
+        assert_eq!(accepted, row[4].bool().unwrap(), "{event}");
+        let names = |i: usize| row[i].list().unwrap().iter().map(|s| s.str().unwrap()).collect::<Vec<_>>();
+        assert_eq!(state.waiting, names(5), "{event}");
+        assert_eq!(state.pending.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(), names(6), "{event}");
+    }
+}
+
+#[test]
+fn recorded_looks_and_permission_decisions() {
+    use super::controls::*;
+    use crate::look;
+    let picker = look::look_picker();
+    let all = look::look_presets();
+    let cases = Json::read(include_str!("../../vectors/settings_looks_v1.json")).unwrap();
+    for case in cases.list().unwrap() {
+        let row = case.list().unwrap();
+        let names = |i: usize| row[i].list().unwrap().iter().map(|s| s.str().unwrap()).collect::<Vec<_>>();
+        let yes = |i: usize| row[i].bool().unwrap();
+        let flag = |mask: i64| row[1].int().unwrap() & mask != 0;
+        match row[0].str().unwrap() {
+            "offered" => assert_eq!(picker.offered, names(1)),
+            "themes" => assert_eq!(picker.themes, names(1)),
+            "retired" => assert_eq!(picker.retired, names(1)),
+            "look" => {
+                let name = row[1].str().unwrap();
+                let entry = all.iter().find(|p| p.name == name).unwrap();
+                assert_eq!(entry.forced.as_deref() != Some("dark"), yes(2));
+                assert_eq!(entry.forced.as_deref() != Some("light"), yes(3));
+                assert_eq!(entry.keyboard, row[4].str().unwrap());
+                assert_eq!(entry.family, row[5].str().unwrap());
+                assert_eq!(entry.pack_key, row[6].str().unwrap());
+                assert_eq!(entry.packs, names(7));
+            }
+            "pack" => {
+                let name = row[1].str().unwrap();
+                assert_eq!(names(2).into_iter().map(|p| look::look_last(name, p)).collect::<Vec<_>>(), names(3));
+            }
+            "permission" => {
+                let granted = row[2].bool();
+                let view = settings_notifications(flag(1), flag(2), flag(4), granted);
+                let sleep = settings_reach(flag(8), granted);
+                assert_eq!((view.open_settings, view.show_reach, view.request), (yes(3), yes(4), yes(5)));
+                assert_eq!((sleep.ask, sleep.allowed.is_some()), (yes(6), yes(7)));
+            }
+            "phone" => {
+                let view = settings_phone_menu(flag(1), flag(2), flag(4), flag(8));
+                assert_eq!((view.texts, view.rcs), (yes(2), yes(3)));
+            }
+            _ => panic!(),
+        }
+    }
+}

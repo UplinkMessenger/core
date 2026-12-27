@@ -5,20 +5,24 @@
 //! The messages of a friend by username are the core's own ([`crate::chats`]): a page reads the newest of them, and older ones
 //! as the person reads back. Those of any other chat are handed over by whoever has them. Either way a page is told what is
 //! new, what is another and what is gone, and no row twice that is as it was.
+pub mod destinations;
 pub mod draft;
 #[cfg(test)]
 mod export;
 pub mod given;
 pub mod going;
+pub mod kept;
 pub mod later;
 pub mod map;
 pub mod mentions;
 #[cfg(test)]
 mod page_tests;
+pub mod requests;
 pub mod rows;
 #[cfg(test)]
 mod rule_tests;
 pub mod screen;
+pub mod stickers;
 #[cfg(test)]
 mod tests;
 pub mod typing;

@@ -24,7 +24,7 @@ mod tests;
 mod writing;
 
 #[cfg(not(target_family = "wasm"))]
-pub(crate) use database::TABLES;
+pub(crate) use database::{FIRST_READ, TABLES};
 pub use emoji::CALLS as EMOJI;
 pub use people::CALLS as PEOPLE;
 pub use rows::CALLS as ROWS;

@@ -155,7 +155,7 @@ fn as_data(title: &str, now: &str, place: Option<&str>, lines: Vec<ExportMessage
     out
 }
 
-pub(super) fn pretty(value: &Json, out: &mut String, depth: usize) {
+pub(crate) fn pretty(value: &Json, out: &mut String, depth: usize) {
     let (open, close, n) = match value {
         Json::Map(Map(v)) if !v.is_empty() => ('{', '}', v.len()),
         Json::List(v) if !v.is_empty() => ('[', ']', v.len()),

@@ -26,6 +26,17 @@ names! {
     pub enum Chime { Silent, Message, Callsign, Activity }
 }
 wire! {
+    pub struct ForegroundNotice {
+        pub banner: bool,
+        pub island: bool,
+        pub preview: bool,
+        pub duration_ms: i64,
+    }
+    pub struct NoticeLimits {
+        pub lines: u32,
+        pub after: i64,
+        pub most: i64,
+    }
     pub struct NoticeLine {
         pub body: String,
         pub at: i64,
@@ -80,6 +91,17 @@ pub(crate) fn chats_closed(core: &mut Core) {
 
 calls! {
     now {
+        /// Conversations go to the profile island on wide layouts. Other notices
+        /// stay in the banner. Neither may show the conversation already open.
+        pub fn foreground_notice(thread: Option<i64>, open: Option<i64>, has_island: bool, on: bool, previews: bool, locked: bool) -> ForegroundNotice {
+            let show = on && !locked && (thread.is_none() || thread != open);
+            let island = thread.is_some() && has_island;
+            ForegroundNotice { banner: show && !island, island: show && island, preview: show && previews, duration_ms: 6 * SECOND }
+        }
+        pub fn notice_limits() -> NoticeLimits { NoticeLimits { lines: 8, after: 300, most: 1200 } }
+        pub fn notice_still_wanted(open: bool, unread: bool, muted: bool) -> bool {
+            open && unread && !muted
+        }
         /// Older lines are left out before the words are hidden or made into one line.
         pub fn desktop_lines(lines: Vec<&str>, previews: bool) -> Vec<String> {
             if !previews || lines.is_empty() { return vec![String::new()]; }
@@ -168,7 +190,7 @@ fn deliver(core: &mut Core) {
         if !core.chats.notifies(thread) {
             continue;
         }
-        let unread = chats::chat_unread(core, thread, 8);
+        let unread = chats::chat_unread(core, thread, notice_limits().lines);
         if unread.rows.is_empty() {
             continue;
         }

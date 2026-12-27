@@ -50,6 +50,9 @@ wire! {
     }
     pub struct ShortcutList { pub rows: Vec<ShortcutRow>, pub kept: String }
     pub struct ShortcutDevice { pub calls: bool, pub mini: bool, pub browser: bool }
+    pub struct KeyStroke {
+        pub key: i64, pub meta: bool, pub ctrl: bool, pub shift: bool, pub alt: bool, pub mac: bool,
+    }
     pub struct SoundPlan {
         pub motion: String, pub quiet: i64, pub loud: bool, pub volume: f64,
         pub play: bool, pub preview: bool, pub stop_preview: bool, pub stop_loop: bool, pub start_loop: bool,
@@ -125,8 +128,37 @@ fn rows(kept: &Map, device: &ShortcutDevice) -> Vec<ShortcutRow> {
         .collect()
 }
 
+impl KeyStroke {
+    fn matches(&self, binding: &ShortcutKey) -> bool {
+        let enter = |key| matches!(key, 0x0010000000d | 0x0020000020d);
+        (self.key == binding.key || (enter(self.key) && enter(binding.key)))
+            && self.meta == (self.mac && binding.primary)
+            && self.ctrl == (if self.mac { binding.control } else { binding.primary })
+            && self.shift == binding.shift && self.alt == binding.alt
+    }
+}
+
 calls! {
     now {
+        pub fn shortcut_pressed(stroke: KeyStroke) -> ShortcutKey {
+            ShortcutKey { key: stroke.key, primary: if stroke.mac { stroke.meta } else { stroke.ctrl },
+                shift: stroke.shift, alt: stroke.alt, control: stroke.mac && stroke.ctrl }
+        }
+        pub fn shortcut_matches(stroke: KeyStroke, binding: ShortcutKey) -> bool {
+            stroke.matches(&binding)
+        }
+        pub fn shortcut_command(kept: &str, device: ShortcutDevice, stroke: KeyStroke, typing: bool) -> Option<String> {
+            rows(&chosen(kept), &device).into_iter().find(|r| {
+                r.offered && (!typing || r.typing) && r.bound.as_ref().is_some_and(|b| stroke.matches(b))
+            }).map(|r| r.name)
+        }
+        pub fn shortcut_used(kept: &str, device: ShortcutDevice, binding: ShortcutKey, except: Option<&str>) -> Option<String> {
+            rows(&chosen(kept), &device).into_iter()
+                .find(|r| Some(r.name.as_str()) != except && r.bound.as_ref() == Some(&binding)).map(|r| r.name)
+        }
+        pub fn shortcut_read(text: &str) -> Option<ShortcutKey> { ShortcutKey::read(&Json::read(text)?) }
+        pub fn shortcut_write(binding: ShortcutKey) -> String { binding.kept().to_string() }
+
         /// A table for the keyboard. An empty name only reads it. Resetting an empty name removes all overrides.
         pub fn shortcut_list(kept:&str, device:ShortcutDevice, name:&str, binding:Option<ShortcutKey>, reset:bool) -> ShortcutList {
             let mut choices = chosen(kept);
@@ -164,11 +196,11 @@ calls! {
             let loud=matches!(sound,"new-message"|"incoming-call");
             let volume=if loud {1.0} else {quiet as f64/100.0};
             let audible=on && volume>0.0;
-            let preview=action=="preview" && looping.is_none() && audible;
+            let preview=matches!(action, "preview" | "callsign") && looping.is_none() && audible;
             let replace=action=="loop" && looping!=Some(sound);
             let muted=|what:&str| !on || (!enabled && sound==what) || (quiet==0 && !matches!(what,"new-message"|"incoming-call"));
-            SoundPlan {motion,quiet,loud,volume,play:audible && enabled,
-                preview:preview && previewing!=Some(sound),
+            SoundPlan {motion,quiet,loud,volume,play:audible && (enabled || action=="resumePreview"),
+                preview:preview && (action=="callsign" || previewing!=Some(sound)),
                 stop_preview:preview || replace || (action=="change" && previewing.is_some_and(muted)),
                 stop_loop:replace || (action=="change" && looping.is_some_and(muted)),
                 start_loop:replace && audible && enabled}
@@ -192,6 +224,19 @@ calls! {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn typing_keeps_single_keys_and_both_enters_match() {
+        let device = ShortcutDevice {calls:true, mini:true, browser:false};
+        let mut event = KeyStroke {key:96, meta:false, ctrl:false, alt:false, shift:false, mac:true};
+        assert_eq!(shortcut_command("{}",device.clone(),event.clone(),true),None);
+        assert_eq!(shortcut_command("{}",device,event.clone(),false).as_deref(),Some("pushToTalk"));
+        event.key = 0x0020000020d;
+        event.meta = true;
+        assert!(event.matches(&ShortcutKey::new(0x0010000000d,PRIMARY)));
+        assert!(sound_plan("notification","bounce","50",true,false,None,None,"callsign").preview);
+        assert!(!sound_plan("notification","bounce","0",true,false,None,None,"callsign").preview);
+    }
+
     fn keys(text: &str, name: &str, b: Option<ShortcutKey>, reset: bool) -> ShortcutList {
         shortcut_list(text, ShortcutDevice { calls: true, mini: false, browser: false }, name, b, reset)
     }

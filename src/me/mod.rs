@@ -6,6 +6,7 @@ pub mod rules;
 mod tasks;
 #[cfg(test)]
 mod tests;
+mod updates;
 
 use crate::account::profile::{
     self, Part, Profile,
@@ -20,13 +21,14 @@ use crate::people::{
 };
 use crate::running::{Core, Engine};
 use crate::{calls, wire};
-use badges::{BadgeFace, FaceBadges};
+use badges::{BadgeChanges, BadgeFace};
 use handles::{HandleChanges, Handles, WatchedHandle};
 
 #[derive(Default)]
 pub struct Me {
     profile: Option<Profile>,
     tasks: tasks::Tasks,
+    changes: updates::Changes,
     handles: Handles,
     badges: badges::Book,
     directory: outside::Directory,
@@ -78,6 +80,7 @@ wire! {
     }
     pub struct HandlesNow {
         pub ready: bool,
+        pub numbers: bool,
         pub reachable: bool,
         pub ways: String,
         pub links: String,
@@ -124,6 +127,21 @@ calls! {
         }
     }
     turn {
+        /// The account's key changed while the connection remained open.
+        pub fn profile_afresh(core: &mut Core) {
+            updates::afresh(core);
+            outside::cancel_requests(core);
+        }
+        /// Merge words and callsign, telling the caller once no further write is needed.
+        pub fn profile_sync(core: &mut Core, number: u32) {
+            updates::sync(core, Some(number), 3);
+        }
+        /// An answer supplied by a directory adapter in place of the current link.
+        pub fn profile_message(core: &mut Core, text: &str) {
+            if let Some(frame) = Json::read(text) {
+                outside::message(core, &frame)
+            }
+        }
         /// An answer from the device. Only the field corresponding to the task is read.
         pub fn profile_answer(core: &mut Core, ticket: u32, yes: Option<bool>, said: Option<String>, reply: Option<outside::ProfileReply>) {
             tasks::answer(core, ticket, yes, said, reply)
@@ -141,6 +159,7 @@ calls! {
             *core.own_profile = Me {
                 tasks,
                 profile: Some(profile),
+                badges: badges::Book::fresh(),
                 notes_seen,
                 mode,
                 handles,
@@ -160,7 +179,7 @@ calls! {
             outside::reset(core);
             core.not_later(outside::TIMER);
             let tasks = tasks::ending(core);
-            *core.own_profile = Me { tasks, generation: core.own_profile.generation, ..Me::default() };
+            *core.own_profile = Me { tasks, badges: badges::Book::fresh(), generation: core.own_profile.generation, ..Me::default() };
         }
         pub fn profile_devices(core: &mut Core, device: u32, devices: u32) {
             core.own_profile.device = device;
@@ -218,6 +237,14 @@ calls! {
             edit(core, |profile, now| profile.set_banner(picture, now))
         }
         pub fn profile_set_notes(core: &mut Core, owner: &str, key: &str) {
+            // The account can change while the person is choosing their notes.
+            // Recheck against what the device has now before touching either key.
+            let current = read_profile(core);
+            if core.own_profile.profile.as_ref().is_some_and(|p| p.owner() != current.owner()) {
+                core.own_profile.notes_seen = core.kept(&seen_key(current.owner())) == "on";
+                core.own_profile.profile = Some(current);
+                mine(core, false);
+            }
             edit(core, |profile, now| {
                 if owner == profile.owner() {
                     profile.set_notes(key, now)
@@ -323,6 +350,7 @@ calls! {
             let handles = &core.own_profile.handles;
             HandlesNow {
                 ready: handles.ready,
+                numbers: core.own_profile.changes.numbers,
                 reachable: core.own_profile.directory.up,
                 ways: Json::Map(handles.ways.clone()).to_string(),
                 links: Json::Map(handles.links.clone()).to_string(),
@@ -359,7 +387,7 @@ calls! {
         pub fn handle_changes(core: &Core, first: bool) -> Option<HandleChanges> {
             core.own_profile.handles.changes(first)
         }
-        pub fn face_badges(core: &Core, first: bool) -> Option<Vec<FaceBadges>> {
+        pub fn face_badges(core: &Core, first: bool) -> Option<BadgeChanges> {
             core.own_profile.badges.shown(first)
         }
     }

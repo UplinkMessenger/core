@@ -37,6 +37,25 @@ fn said(core: &mut Core, work: u32, whole: Option<Json>, not: Option<KeptNot>) {
 
 calls! {
     now {
+        /// Optional reads can ignore a missing or unusable record. A writer must
+        /// never treat one of these answers as permission to replace that record.
+        pub fn kept_quiet(problem: KeptNot) -> bool {
+            matches!(problem, KeptNot::Unreadable | KeptNot::Old | KeptNot::Lost | KeptNot::NoAccount)
+        }
+        pub fn profile_saved_notes(owner: &str, saved: &str) -> String {
+            if !saved.is_empty() && super::profile::is_notes(saved) { saved.into() } else { owner.into() }
+        }
+        /// The two existing device keys. Callers of the raw form already have
+        /// a split phrase (including legacy fixtures). Stored phrases are always checked.
+        pub fn account_device_key(phrase: &str, mine: bool, checked: bool) -> Option<Vec<u8>> {
+            let words = if checked { Some(super::words::Words::read(phrase)?) } else { None };
+            let seed = zeroize::Zeroizing::new(crate::crypto::words_seed(words.as_ref().map_or(phrase, super::words::Words::text), ""));
+            Some(if mine {super::kept::mine_key(&seed)} else {super::kept::blob_key(&seed)})
+        }
+        /// A paired computer or browser can hold only the conversation key.
+        pub fn account_mine_copy(kept: Option<&str>) -> Option<Vec<u8>> {
+            crate::files::unhex(kept.filter(|s| s.len() == 64)?)
+        }
         /// A name that says nothing of what it is for, and is another for every account: what a line of it is called.
         pub fn hidden_name(account: &str, service: &str, user: &str, of: Option<&str>) -> String {
             portable::hidden_name(account, service, user, of)

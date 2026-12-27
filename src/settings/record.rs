@@ -178,7 +178,7 @@ fn beside(revision: &str, differences: Vec<SettingsDelta>) -> Option<SettingsPat
 }
 
 /// The string that a Dart preference map made of an older non-string value.
-fn string(value: &Json) -> String {
+pub(super) fn string(value: &Json) -> String {
     match value {
         Json::List(list) => format!("[{}]", list.iter().map(string).collect::<Vec<_>>().join(", ")),
         Json::Map(map) => format!("{{{}}}", map.0.iter().map(|(k, v)| format!("{k}: {}", string(v))).collect::<Vec<_>>().join(", ")),

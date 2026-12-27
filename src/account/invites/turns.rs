@@ -7,6 +7,15 @@ use crate::running::{Core, Engine};
 use crate::{calls, json, wire};
 
 wire! {
+    pub struct InviteReply {
+        pub reply: Option<String>,
+        pub error: Option<String>,
+        pub away: bool,
+    }
+    pub struct InviteAddress {
+        pub link: String,
+        pub relay: Option<String>,
+    }
     pub struct ToInvite {
         pub number: String,
         pub on_app: bool,
@@ -52,11 +61,58 @@ const TIMER: &str = "invites: check";
 
 #[derive(Default)]
 pub struct Pending {
+    questions: std::collections::BTreeMap<u32, Question>,
     taking: Taking,
     proved: Option<String>,
     ticket: u32,
     waiting: Option<Stage>,
     out: Option<InviteJob>,
+}
+
+const ASKS: &str = "invites: relay";
+
+struct Question {
+    link: u32,
+    kind: String,
+    until: i64,
+    answer: Option<InviteReply>,
+}
+
+fn deadlines(core: &mut Core) {
+    let mut next: Option<i64> = None;
+    for one in core.invites.questions.values_mut().filter(|one| one.answer.is_none()) {
+        if one.until <= core.now {
+            one.answer = Some(InviteReply { reply: None, error: None, away: false });
+        } else {
+            next = Some(next.map_or(one.until, |n| n.min(one.until)));
+        }
+    }
+    match next {
+        Some(at) => core.later(ASKS, at.saturating_sub(core.now), deadlines),
+        None => core.not_later(ASKS),
+    }
+}
+
+/// An invitation may use an isolated carrier without an account profile.
+/// Only unanswered matching verbs on the same connection receive this frame.
+pub(crate) fn heard(core: &mut Core, link: u32, words: &str) {
+    if core.invites.questions.is_empty() {
+        return;
+    }
+    let Some(frame) = Json::read(words) else { return };
+    let Some(dir) = frame.get_str("dir") else { return };
+    let refused = dir == "err";
+    let reply = if refused { frame.get_str("about") } else { Some(dir) };
+    for q in core.invites.questions.values_mut() {
+        if q.link == link && q.answer.is_none() && reply == Some(q.kind.as_str()) {
+            q.answer = Some(InviteReply {
+                reply: (!refused).then(|| words.into()),
+                error: refused.then(|| frame.get_text("err").unwrap_or_default()),
+                away: false,
+            });
+        }
+    }
+    deadlines(core)
 }
 
 enum Stage {
@@ -126,6 +182,27 @@ fn work(core: &mut Core) {
 
 calls! {
     now {
+        /// Exactly the same address rules as the circle and space readers.
+        pub fn invite_mark(link: &str, relay: Option<&str>) -> String {
+            crate::circles::links::marked(link.to_owned(), relay)
+        }
+        pub fn invite_address(link: &str) -> InviteAddress {
+            let (link, relay) = crate::circles::links::split_relay(link);
+            InviteAddress { link: link.to_owned(), relay }
+        }
+        pub fn invite_other(link: &str, mine: Option<&str>) -> Option<String> {
+            crate::circles::links::split_relay(link).1.filter(|host| Some(host.as_str()) != mine)
+        }
+        pub fn invite_receipts(replies: Vec<&str>) -> i64 {
+            replies.into_iter().filter_map(|text| {
+                let reply = Json::read(text)?;
+                let left = reply.get("left")?;
+                left.whole()
+            }).fold(0, i64::saturating_add)
+        }
+        pub fn invite_record(kind: &str, link: &str, name: &str, by: &str) -> String {
+            json!({"v":1,"k":kind,"l":link,"n":name,"by":by}).to_string()
+        }
         /// A friend's name can only come from the matching entry in the list.
         pub fn invite_sender(signer: Option<&str>, id: Option<&str>, state: Option<&str>, name: Option<&str>) -> Option<String> {
             (signer.is_some() && signer == id && state == Some(crate::people::friend::YES)).then(|| name.map(str::to_owned)).flatten()
@@ -161,6 +238,18 @@ calls! {
         }
     }
     turn {
+        pub fn invite_question(core: &mut Core, number: u32, link: u32, text: &str, within: Option<i64>) {
+            let kind = Json::read(text).and_then(|it|it.get_text("dir")).unwrap_or_default();
+            let sent = !kind.is_empty() && crate::net::links::tell(core,link,text);
+            let until = core.now.saturating_add(within.unwrap_or(15_000));
+            let answer = (!sent).then_some(InviteReply {reply:None,error:None,away:true});
+            core.invites.questions.insert(number, Question {link,kind,until,answer});
+            deadlines(core)
+        }
+        pub fn invite_finished(core: &mut Core, number: u32) {
+            core.invites.questions.remove(&number);
+            deadlines(core)
+        }
         /// Called when circles and spaces have been read and whenever the phone's verification changes.
         pub fn invites_check(core: &mut Core, verified: Option<&str>, ready: bool, paired: bool) {
             let proved = verified.filter(|_| ready && !paired).and_then(number);
@@ -175,7 +264,8 @@ calls! {
         }
         pub fn invites_end(core: &mut Core) {
             core.not_later(TIMER);
-            *core.invites = Pending { ticket: core.invites.ticket, ..Pending::default() };
+            let questions = std::mem::take(&mut core.invites.questions);
+            *core.invites = Pending { ticket: core.invites.ticket, questions, ..Pending::default() };
         }
         pub fn invites_heard(core: &mut Core, ticket: u32, answer: Option<&str>) {
             if core.invites.ticket != ticket || !matches!(core.invites.waiting, Some(Stage::Asking)) {
@@ -214,6 +304,14 @@ calls! {
             pending.taking.held(&ids);
             pending.waiting = None;
             work(core)
+        }
+    }
+    watch {
+        pub fn invite_reply(core: &Core, number: u32) -> Option<InviteReply> {
+            match core.invites.questions.get(&number) {
+                Some(q) => q.answer.clone(),
+                None => Some(InviteReply {reply:None,error:None,away:true}),
+            }
         }
     }
     feed {
@@ -270,6 +368,22 @@ mod tests {
         assert_eq!(request.get("ids").unwrap().to_string(), r#"["c","b"]"#);
         invites_check(&mut c, Some(NUMBER), true, false);
         assert!(invite_jobs(&c, false).is_none());
+    }
+
+    #[test]
+    fn a_question_is_bound_to_its_link_and_verb() {
+        let mut c = Core::default();
+        for (n, link, kind) in [(1, 7, "invites"), (2, 8, "invites"), (3, 7, "invite")] {
+            c.invites.questions.insert(n, Question { link, kind: kind.into(), until: 30, answer: None });
+        }
+        heard(&mut c, 7, r#"{"dir":"err","about":"invites","err":"no"}"#);
+        assert_eq!(invite_reply(&c, 1).unwrap().error.as_deref(), Some("no"));
+        assert!(invite_reply(&c, 2).is_none());
+        assert!(invite_reply(&c, 3).is_none());
+        c.now = 30;
+        deadlines(&mut c);
+        assert!(!invite_reply(&c, 3).unwrap().away);
+        assert!(!c.is_later(ASKS));
     }
 
     #[test]

@@ -52,6 +52,8 @@ pub struct Row {
     pub pinned: bool,
     pub muted: bool,
     pub archived: bool,
+    /// Archived only on this device. The network still lists it among its own chats.
+    pub local_archive: bool,
     /// The person blocked whom it is with.
     pub blocked: bool,
     /// It is out of the list until then, and from then on at its top until it is opened, when this is none again.
@@ -408,14 +410,26 @@ impl List {
         if !watched {
             self.settle(now);
         }
-        self.stand_again(self.open.clone(), now);
+        self.open_changed(self.open.clone(), now);
     }
 
     /// The chat that is open beside the list. While the list is in front its messages are read as they come.
     pub fn open(&mut self, key: Option<&str>, now: i64) {
         self.tick(now);
         let before = std::mem::replace(&mut self.open, key.map(Into::into));
-        self.stand_again(before.into_iter().chain(self.open.clone()), now);
+        if self.hold.watched {
+            self.open_changed(before.into_iter().chain(self.open.clone()), now);
+        }
+    }
+
+    /// The host highlights the open row. Its place here can change only
+    /// where being open affects whether it stands among the unread.
+    fn open_changed(&mut self, keys: impl IntoIterator<Item = String>, now: i64) {
+        for key in keys {
+            if self.line(&key).is_some_and(|line| line.row.unread > 0 && !line.row.muted) {
+                self.change(&key, now, |_| ());
+            }
+        }
     }
 
     /// A row was pressed, or marked as read here: once it comes back read it stays where it is.
@@ -511,7 +525,8 @@ impl List {
     /// Whether a chat is one of a tab's. Where something is looked for, that is also what is otherwise not shown there.
     fn is_in(&self, tab: &Tab, line: &Line, finding: bool) -> bool {
         let (row, section) = (&line.row, line.section.as_deref());
-        if row.archived != (*tab == Tab::Archive) || row.is_kept_back() {
+        let local = row.local_archive && !row.held && matches!(tab, Tab::Network(_));
+        if (row.archived != (*tab == Tab::Archive) && !local) || row.is_kept_back() {
             return false;
         }
         let is_sorted = line.chats.is_empty() && !row.is_space() && !row.workspace;
@@ -530,7 +545,7 @@ impl List {
         match tab {
             // What the filter hides is counted with the other apps' chats: marking all as read there reads it too.
             Tab::Messages if line.row.network().is_some() => !line.row.workspace && self.is_in(tab, line, true),
-            Tab::Network(_) => self.is_in(tab, line, true),
+            Tab::Network(_) => !line.row.archived && self.is_in(tab, line, true),
             Tab::Section(id) => line.section.as_ref() == Some(id) && self.is_in(tab, line, false),
             Tab::Archive if line.row.is_space() => false,
             _ => self.is_in(tab, line, false),

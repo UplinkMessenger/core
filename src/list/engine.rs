@@ -7,7 +7,47 @@ use crate::running::{Core, Engine};
 use crate::{calls, names, wire};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
+names! {
+    pub enum PhoneEvent {
+        Begin,
+        Slow,
+        Changed,
+        Refresh,
+        CatchUp,
+        Finished,
+        Page,
+        Failed,
+        Updated,
+    }
+    pub enum PhoneFetch {
+        Wait,
+        Load,
+        Recent,
+        Singles,
+    }
+}
+
 wire! {
+    /// The handset adapter holds this between page callbacks. A whole reading
+    /// supersedes the previous one and drains a pending refresh on completion.
+    pub struct PhoneProgress {
+        pub reading: bool,
+        pub slow: bool,
+        pub more: bool,
+        pub whole: u32,
+        pub newest: bool,
+        pub wanted: Vec<i64>,
+    }
+    pub struct PhoneAsk {
+        pub state: PhoneProgress,
+        pub fetch: PhoneFetch,
+        pub wanted: Vec<i64>,
+        pub wait: Option<u32>,
+        pub latest: Option<u32>,
+        pub quiet: bool,
+        pub tell: bool,
+    }
+
     /// A chat or space supplied by the device, with the sections the plugins allow it to appear in.
     /// For a linked account only its key and the device's own choices and labels need be supplied.
     pub struct ListItem {
@@ -28,6 +68,7 @@ wire! {
         pub pinned: bool,
         pub muted: bool,
         pub archived: bool,
+        pub local_archive: bool,
         pub snoozed: Option<i64>,
         pub held: bool,
         pub workspace: bool,
@@ -111,6 +152,7 @@ impl ListItem {
             pinned: self.pinned,
             muted: self.muted,
             archived: self.archived,
+            local_archive: self.local_archive,
             snoozed: self.snoozed,
             held: self.held,
             workspace: self.workspace,
@@ -150,6 +192,13 @@ fn person_line(row: &Row) -> Option<PersonLine> {
         pinned: row.pinned,
         muted: row.muted,
     })
+}
+
+fn sections(kinds: Vec<ListKind>) -> Vec<Section> {
+    kinds
+        .into_iter()
+        .map(|it| Section { id: it.id, filter: it.filter, shown: it.shown, foreign: it.foreign, ..Section::default() })
+        .collect()
 }
 
 fn tab(name: &str) -> Tab {
@@ -285,6 +334,27 @@ calls! {
         pub fn list_reading() -> PhoneReading {
             PhoneReading { first: 40, lot: 250, most_alone: 12, soon: 250, after_read: 60, latest: 1000, slow: 350 }
         }
+        /// A burst of events asks for one read, even with a later change of kind.
+        pub fn list_request(
+            state: Option<PhoneProgress>,
+            event: PhoneEvent,
+            thread: Option<i64>,
+            archived: bool,
+            loaded: bool,
+            last: bool,
+        ) -> PhoneAsk {
+            requested(state, event, thread, archived, loaded, last)
+        }
+        /// Threads already present in a recent page need no individual read.
+        pub fn list_remaining(wanted: Vec<i64>, seen: Vec<i64>, whole: bool) -> Vec<i64> {
+            if whole {
+                return vec![];
+            }
+            wanted.into_iter().filter(|id| !seen.contains(id)).collect()
+        }
+        pub fn list_notify(error: bool, more_changed: bool, new_day: bool, same: bool, stale: bool) -> bool {
+            error || more_changed || new_day || !same || stale
+        }
         /// The line for a person, including outside the list, from their chats in linking order.
         pub fn list_person(id: &str, members: Vec<PersonLine>, archived: Vec<bool>, page: Option<bool>) -> Option<PersonLine> {
             let rows: Vec<_> = members.into_iter().zip(archived).map(|(it, away)| {
@@ -295,7 +365,10 @@ calls! {
                     pinned: it.pinned, muted: it.muted, archived: page.is_some() && away, ..Row::default()
                 }
             }).collect();
-            let line = people::row_of(id, &rows.iter().collect::<Vec<_>>())?;
+            // The network's active-page lookup combines only its live members. An
+            // open conversation (no page) can still address every linked member.
+            let drawn: Vec<_> = rows.iter().filter(|it| page != Some(false) || !it.archived).collect();
+            let line = people::row_of(id, &drawn)?;
             if page.is_some_and(|away| away != line.archived) { return None; }
             person_line(&line)
         }
@@ -303,6 +376,20 @@ calls! {
         pub fn list_target(addresses: Vec<String>, times: Vec<i64>, chosen: Option<&str>, at: i64) -> Option<String> {
             let rows: Vec<_> = addresses.into_iter().zip(times).map(|(address, at)| Row { key:address.clone(), address, at, ..Row::default() }).collect();
             people::target(chosen.map(|it|(it, at)), &rows.iter().collect::<Vec<_>>()).map(Into::into)
+        }
+        /// A menu can ask between a network changing and its next notification.
+        /// Use the latest rows with the same folding, sections and counts as the feed.
+        pub fn list_unread(chosen: &str, kinds: Vec<ListKind>, others: bool, links: &str, items: Vec<ListItem>, now: i64) -> u32 {
+            let mut list = List::default();
+            list.set_sections(sections(kinds), others, "", now);
+            list.read_links(links, now);
+            let linked = Linked::default();
+            for mut item in items {
+                // These are complete rows, including the network's latest unread field.
+                item.service = None;
+                if let Some(row) = item.into_row(&linked) { list.put(row, now); }
+            }
+            list.counts.get(&tab(chosen)).map_or(0, |it| it.unread)
         }
         /// The chats to read in an archive that is not open. It has no spaces to read.
         pub fn list_archive_read(rows: Vec<ListMark>) -> Vec<String> {
@@ -348,8 +435,7 @@ calls! {
             if list.hold.watched != watching { list.watch(watching, now); }
             if list.open.as_deref() != open { list.open(open, now); }
             if let Some(kinds) = kinds {
-                let sections = kinds.into_iter().map(|it| Section { id: it.id, filter: it.filter, shown: it.shown, foreign: it.foreign, ..Section::default() }).collect();
-                list.set_sections(sections, others, "", now);
+                list.set_sections(sections(kinds), others, "", now);
             }
             if let Some(links) = links { list.read_links(links, now); }
             for key in gone { list.remove(&key, now); }
@@ -474,6 +560,7 @@ mod tests {
             pinned: false,
             muted: false,
             archived: false,
+            local_archive: false,
             snoozed: None,
             held: false,
             workspace: false,
@@ -558,6 +645,47 @@ mod tests {
     }
 
     #[test]
+    fn a_menu_can_count_a_later_reading_without_changing_the_open_view() {
+        let links = "50\u{1e}m:x:a\u{1e}person\u{1f}51\u{1e}m:y:b\u{1e}person";
+        let mut a = item("n:x:a", 1, 0);
+        a.address = "x:a".into();
+        let mut b = item("n:y:b", 2, 2);
+        b.address = "y:b".into();
+        let mut d = Device::new([]);
+        let items = vec![a.clone(), b.clone()];
+        d.turn(|core| list_show(core, 1, "", "", true, None, None, None, true, Some(links), items.clone(), vec![]));
+        assert_eq!(list_unread("", vec![], true, links, items, 0), 1);
+        a.unread = 4;
+        let items = vec![a, b, item("n:x:c", 3, 1)];
+        assert_eq!(list_unread("", vec![], true, links, items.clone(), 0), 2);
+        assert_eq!(list_unread("*inbox-y", vec![], true, links, items.clone(), 0), 1);
+        assert_eq!(list_unread("", vec![], true, "", items, 0), 3);
+        assert_eq!(badges(&d.core, 1).into_iter().find(|it| it.tab.is_empty()).unwrap().unread, 1);
+    }
+
+    #[test]
+    fn a_network_lookup_needs_two_chats_on_the_active_page() {
+        let rows = ["Kevin", "kevo", "Kevin O."].map(|title| PersonLine {
+            id: title.into(),
+            title: title.into(),
+            said: String::new(),
+            mine: false,
+            at: 1,
+            unread: 1,
+            picture: None,
+            pinned: false,
+            muted: false,
+        });
+        let lookup = |page, archived| list_person("person", rows.to_vec(), archived, page);
+        let active = lookup(Some(false), vec![true, false, false]).unwrap();
+        assert_eq!((active.title.as_str(), active.unread), ("kevo", 2));
+        assert!(lookup(Some(false), vec![true, true, false]).is_none());
+        assert!(lookup(Some(true), vec![true, true, false]).is_none());
+        assert_eq!(lookup(Some(true), vec![true; 3]).unwrap().unread, 3);
+        assert_eq!(lookup(None, vec![true, true, false]).unwrap().unread, 3);
+    }
+
+    #[test]
     fn the_home_list_and_archive_share_links_but_keep_their_own_pages() {
         let mut d = Device::new([]);
         let links = "50\u{1e}m:text:12\u{1e}person\u{1f}51\u{1e}m:x:hi\u{1e}person";
@@ -589,5 +717,104 @@ mod tests {
         assert_eq!(list_archive_result(changed.moved, vec![true, true], false, true).undo, None);
         assert_eq!(list_read_result(vec![false, true]), ListTotal { read: 1, failed: 1 });
         assert_eq!(list_dock(3, None, vec![1, 2], 1), 7);
+    }
+}
+
+fn requested(state: Option<PhoneProgress>, event: PhoneEvent, thread: Option<i64>, archived: bool, loaded: bool, last: bool) -> PhoneAsk {
+    use PhoneEvent::*;
+    let read = list_reading();
+    let state = state.unwrap_or(PhoneProgress { reading: false, slow: false, more: false, whole: 0, newest: false, wanted: vec![] });
+    let mut ask = PhoneAsk { state, fetch: PhoneFetch::Wait, wanted: vec![], wait: None, latest: None, quiet: false, tell: false };
+    let s = &mut ask.state;
+    match event {
+        Begin => {
+            s.reading = true;
+            s.newest = false;
+            s.wanted.clear();
+        }
+        Slow => {
+            ask.tell = s.reading && !s.slow;
+            s.slow |= s.reading;
+        }
+        Changed | Refresh => {
+            let refresh = event == Refresh && thread != Some(-1);
+            s.newest |= !refresh;
+            if let Some(id) = thread.filter(|id| *id != -1) {
+                if s.wanted.len() <= read.most_alone as usize && !s.wanted.contains(&id) {
+                    s.wanted.push(id);
+                }
+            }
+            ask.wait = Some(if refresh { read.after_read } else { read.soon });
+        }
+        CatchUp => {
+            if !s.reading {
+                ask.fetch = if archived || !loaded || s.wanted.len() > read.most_alone as usize {
+                    PhoneFetch::Load
+                } else if s.newest {
+                    PhoneFetch::Recent
+                } else {
+                    PhoneFetch::Singles
+                };
+                ask.wanted = std::mem::take(&mut s.wanted);
+                s.newest = false;
+            }
+        }
+        Page | Updated => {
+            if last {
+                s.whole = s.whole.saturating_add(1);
+            }
+            if event == Page {
+                ask.tell = true;
+                ask.quiet = true;
+                s.slow = false;
+                s.more = !last;
+            } else if last {
+                s.more = false;
+            }
+        }
+        Failed => {
+            s.more = false;
+            ask.tell = true;
+        }
+        Finished => {
+            ask.tell = s.slow;
+            ask.quiet = true;
+            s.slow = false;
+            s.reading = false;
+            if s.newest || !s.wanted.is_empty() {
+                ask.wait = Some(0);
+            }
+        }
+    }
+    ask.latest = ask.wait.map(|_| read.latest);
+    ask
+}
+
+#[cfg(test)]
+mod feed_tests {
+    use super::*;
+    use crate::json::Json;
+    #[test]
+    fn requests_match_the_phone_trace() {
+        let cases = Json::read(include_str!("../../vectors/chat_feed_v1.json")).unwrap();
+        for example in cases.list().unwrap() {
+            let mut state = None;
+            let event = if example.get("refresh").unwrap().bool() == Some(true) { PhoneEvent::Refresh } else { PhoneEvent::Changed };
+            for id in example.get("threads").unwrap().list().unwrap() {
+                state = Some(list_request(state, event, id.int(), false, true, false).state);
+            }
+            let ask = list_request(state, PhoneEvent::CatchUp, None, false, true, false);
+            let mut sent = vec![];
+            match ask.fetch {
+                PhoneFetch::Load => sent.extend(["lot 0".to_owned(), "lot 40".to_owned()]),
+                PhoneFetch::Recent => {
+                    sent.push("lot 0".into());
+                    sent.extend(list_remaining(ask.wanted, (1..=40).collect(), false).iter().map(|id| format!("one {id}")));
+                }
+                PhoneFetch::Singles => sent.extend(ask.wanted.iter().map(|id| format!("one {id}"))),
+                PhoneFetch::Wait => panic!("missing read"),
+            }
+            assert_eq!(Json::from(sent), *example.get("asked").unwrap());
+        }
     }
 }

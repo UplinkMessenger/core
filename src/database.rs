@@ -22,7 +22,7 @@ const TABLES: &[&str] = &[
 ];
 
 /// What each engine reads as the app starts: a database with damage there is none to go on with.
-const FIRST_READ: &[&[&str]] = &[crate::chats::FIRST_READ];
+const FIRST_READ: &[&[&str]] = &[crate::chats::FIRST_READ, crate::search::FIRST_READ];
 
 /// A hold on it, one for each engine that has something in the file.
 #[derive(Clone)]

@@ -1,6 +1,6 @@
 //! The account's directory on the current link. Replies carry a kind and a network, not a request number.
 use super::tasks::{self, profile_done};
-use super::{active, badges, handles, mine, read_profile, seen_key};
+use super::{active, badges, handles, mine, read_profile, seen_key, updates};
 use crate::account::profile::{
     accounts,
     lookups::{self, Lookups},
@@ -52,6 +52,7 @@ pub struct Directory {
     key: Option<[u8; 33]>,
     waiting: BTreeMap<(String, String), Pending>,
     changing: Option<u32>,
+    checking: Vec<u32>,
     held: Vec<Held>,
     looking: BTreeMap<String, Vec<Lookup>>,
     lookups: Lookups,
@@ -69,6 +70,7 @@ struct Pending {
 
 enum Action {
     Request(u32),
+    Account(u32, Option<i64>),
     Browser(u32),
     Login(u32),
     Unlink(u32),
@@ -134,7 +136,19 @@ pub fn state(core: &mut Core, link: u32, phase: LinkPhase) {
     }
 }
 
+pub fn cancel_requests(core: &mut Core) {
+    let waiting = &mut core.own_profile.directory.waiting;
+    let cancelled: Vec<_> = waiting.extract_if(.., |_, it| matches!(it.action, Action::Account(..))).collect();
+    for ((_, network), wait) in cancelled {
+        finish(core, &network, wait.action, None, Some(CHANGED));
+    }
+    timer(core)
+}
+
 pub fn reset(core: &mut Core) {
+    if active(core) {
+        updates::afresh(core);
+    }
     core.own_profile.generation = core.own_profile.generation.wrapping_add(1);
     core.own_profile.handles.ready = false;
     let dir = &mut core.own_profile.directory;
@@ -145,6 +159,7 @@ pub fn reset(core: &mut Core) {
     let held = take(&mut dir.held);
     let looking = take(&mut dir.looking);
     let changing = dir.changing.take();
+    let checking = take(&mut dir.checking);
     let hub = dir.link.and_then(|link| core.net.links.link(link));
     dir.key = hub.and_then(|it| it.key.as_slice().try_into().ok()).or(dir.key);
     let key = dir.key.unwrap_or([0; 33]);
@@ -157,6 +172,9 @@ pub fn reset(core: &mut Core) {
         if !matches!(wait.action, Action::Name | Action::Held | Action::Lookup(_)) {
             finish(core, &network, wait.action, None, Some(CHANGED));
         }
+    }
+    for n in checking {
+        profile_done(core, n, Some(CHANGED), "")
     }
     if let Some(n) = changing {
         profile_done(core, n, Some(CHANGED), "")
@@ -240,12 +258,16 @@ fn ask(core: &mut Core, what: Json, action: Action) {
         "showcase" => ("souls", 25),
         _ => (dir, 25),
     };
+    request(core, &what, answer, network, seconds * SECOND, action)
+}
+
+fn request(core: &mut Core, what: &Json, answer: &str, network: &str, within: i64, action: Action) {
     let key = (answer.to_owned(), network.to_owned());
     if core.own_profile.directory.waiting.contains_key(&key) {
         return finish(core, network, action, None, Some(BUSY));
     }
     let paired = core.own_profile.directory.paired;
-    if !paired && !tell(core, &what) {
+    if !paired && !tell(core, what) {
         return finish(core, network, action, None, Some(UNREACHABLE));
     }
     if !paired {
@@ -254,7 +276,7 @@ fn ask(core: &mut Core, what: Json, action: Action) {
     let directory = &mut core.own_profile.directory;
     directory.serial = directory.serial.wrapping_add(1);
     let serial = directory.serial;
-    directory.waiting.insert(key.clone(), Pending { until: core.now + seconds * SECOND, action, serial });
+    directory.waiting.insert(key.clone(), Pending { until: core.now.saturating_add(within), action, serial });
     if paired {
         let generation = core.own_profile.generation;
         tasks::profile_phone(core, &what.to_string(), move |core, answer| {
@@ -282,6 +304,12 @@ fn ask(core: &mut Core, what: Json, action: Action) {
 }
 
 fn answer_one(core: &mut Core, key: (String, String), said: Option<&Json>, error: Option<&str>) {
+    if let Some(said) = said
+        && let Some(Pending { action: Action::Account(_, expected), .. }) = core.own_profile.directory.waiting.get(&key)
+        && *expected != said.get("rid").and_then(Json::int)
+    {
+        return;
+    }
     if let Some(wait) = core.own_profile.directory.waiting.remove(&key) {
         finish(core, &key.1, wait.action, said, error)
     }
@@ -345,7 +373,7 @@ fn finish(core: &mut Core, network: &str, action: Action, said: Option<&Json>, e
                 }
             });
         }
-        Action::Request(n) | Action::Login(n) => profile_done(core, n, error, &body()),
+        Action::Request(n) | Action::Login(n) | Action::Account(n, _) => profile_done(core, n, error, &body()),
         Action::Unlink(n) => {
             if error.is_some() {
                 let dropped = core.kept("me_dropped");
@@ -395,9 +423,17 @@ pub fn heard(core: &mut Core, link: u32, words: &str) -> bool {
         return false;
     }
     let Some(said) = Json::read(words) else { return false };
-    if said.get("rid").is_some() {
-        return false;
+    if let Some(id) = said.get("rid").and_then(Json::int) {
+        let key = ("sync".into(), format!("#{id}"));
+        if !core.own_profile.directory.waiting.contains_key(&key) {
+            return false;
+        }
+        let error = (said.get_str("dir") == Some("err")).then_some("relay");
+        answer_one(core, key, Some(&said), error);
+        timer(core);
+        return true;
     }
+    updates::signal(core, &said);
     let Some(dir) = said.get_str("dir") else { return false };
     let network = said.get_str("p").unwrap_or_default();
     let mut key = (dir.to_string(), network.to_string());
@@ -406,6 +442,7 @@ pub fn heard(core: &mut Core, link: u32, words: &str) -> bool {
     match dir {
         "hello" => {
             handles::hello(core, &said);
+            updates::answer_computers(core);
             if !core.money.shop.started {
                 badges::holdings(core, &said);
             }
@@ -477,6 +514,28 @@ pub fn heard(core: &mut Core, link: u32, words: &str) -> bool {
     answer_one(core, key, Some(&said), error);
     work(core);
     !pass
+}
+
+pub(super) fn message(core: &mut Core, frame: &Json) {
+    if let Some(id) = frame.get("rid").and_then(Json::int) {
+        let error = (frame.get_str("dir") == Some("err")).then_some("relay");
+        answer_one(core, ("sync".into(), format!("#{id}")), Some(frame), error);
+        timer(core);
+        return;
+    }
+    updates::signal(core, frame);
+    if let Some(kind) = frame.get_str("dir") {
+        let network = frame.get_str("p").unwrap_or_default();
+        if kind == "linked"
+            && let Some(handle) = frame.get_str("handle")
+        {
+            handles::linked(core, network, handle)
+        }
+        let error = (kind == "err").then_some("relay");
+        let key = if error.is_some() { frame.get_str("about").unwrap_or_default() } else { kind };
+        answer_one(core, (key.into(), network.into()), Some(frame), error);
+        work(core)
+    }
 }
 
 pub fn ask_badges(core: &mut Core, what: Json) {
@@ -561,6 +620,11 @@ fn work(core: &mut Core) {
             }
         }
     }
+    if core.own_profile.directory.names.as_ref().is_none_or(Usernames::finished) {
+        for n in take(&mut core.own_profile.directory.checking) {
+            profile_done(core, n, None, "")
+        }
+    }
     timer(core)
 }
 
@@ -595,6 +659,18 @@ fn name_step(core: &mut Core, step: usernames::Do) {
         }
         usernames::Do::Sign(words) => {
             let generation = core.own_profile.generation;
+            if core.own_profile.directory.paired && core.own_profile.directory.key.is_some() {
+                return tasks::profile_sign(core, &words, move |core, signed| {
+                    if generation != core.own_profile.generation {
+                        return;
+                    }
+                    let bytes = signed.as_deref().and_then(crate::text::base64::decode);
+                    if let Some(names) = core.own_profile.directory.names.as_mut() {
+                        names.signed(bytes.as_deref(), core.now)
+                    }
+                    work(core)
+                });
+            }
             let Some(link) = core.own_profile.directory.link.filter(|_| core.own_profile.directory.key.is_some()) else {
                 if let Some(names) = core.own_profile.directory.names.as_mut() {
                     names.signed(None, core.now)
@@ -650,19 +726,39 @@ fn woke(core: &mut Core) {
 
 calls! {
     turn {
+        /// A question for one of the other account services on the same directory.
+        /// Session-specific request numbers take priority over the legacy matching key.
+        pub fn profile_ask(core: &mut Core, number: u32, frame: &str, reply: Option<&str>, within: Option<i64>) {
+            let Some(what) = Json::read(frame) else {return profile_done(core, number, Some(UNREACHABLE), "")};
+            let Some(op) = what.get_str("dir") else {return profile_done(core, number, Some(UNREACHABLE), "")};
+            let within = within.unwrap_or(if op == "admin" { 20 * SECOND } else { 25 * SECOND });
+            let id = what.get("rid").and_then(Json::int);
+            let answer = if id.is_some() {"sync"} else {reply.unwrap_or(op)};
+            let network = id.map(|id| format!("#{id}")).unwrap_or_else(|| what.get_text("p").unwrap_or_default());
+            request(core, &what, answer, &network, within, Action::Account(number, id))
+        }
         /// The direct link on an installation which starts before the room of its own account.
         pub fn profile_hub(core: &mut Core, link: Option<u32>) {
             use_link(core, link)
         }
-        pub fn profile_chain(core: &mut Core) {
-            if let Some(names) = core.own_profile.directory.names.as_mut() {
-                names.check_chain(core.now);
-                work(core)
-            }
+        /// An isolated directory can use a signer supplied by its host. A live
+        /// relay always uses its own connection's identity and clock.
+        pub fn profile_stand_in(core: &mut Core, key: &[u8], every: i64, tries: u8) {
+            let dir = &mut core.own_profile.directory;
+            if !dir.paired || dir.link.is_some() || dir.changing.is_some() || !dir.checking.is_empty() {return}
+            if !key.is_empty() && key.len() != 33 { return }
+            let key = key.try_into().ok();
+            dir.key = key;
+            core.own_profile.directory.names = Some(Usernames::stand_in(key, every, tries, |n|core.kept(n).into()))
         }
-        pub fn profile_greeted(core: &mut Core, url: &str) {
+        pub fn profile_chain(core: &mut Core, number: u32) {
+            core.own_profile.directory.checking.push(number);
+            if let Some(names) = core.own_profile.directory.names.as_mut() { names.check_chain(core.now); }
+            work(core)
+        }
+        pub fn profile_greeted(core: &mut Core, url: &str, chain: bool) {
             if let Some(names) = core.own_profile.directory.names.as_mut() {
-                names.greeted(url, core.now);
+                names.greeting(url, core.now, chain);
                 work(core)
             }
         }
@@ -673,6 +769,7 @@ calls! {
         pub fn handle_request(core: &mut Core, number: u32, op: &str, network: &str, handle: &str, code: &str) {
             let simple = Action::Request(number);
             let (what, action) = match op {
+                "computer" => return updates::for_computer(core, number),
                 "state" => {
                     if !core.own_profile.directory.paired {
                         use_link(core, None);

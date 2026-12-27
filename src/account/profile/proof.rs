@@ -22,19 +22,32 @@ pub fn did(key: &[u8; 33]) -> String {
 /// The key that a name is of; none for one of another kind.
 pub fn key_of(did: &str) -> Option<[u8; 33]> {
     let text = units::trim(did).strip_prefix(DID)?;
-    let mut all = [0u8; 35];
+    // Every compressed key with the two-byte code has this many digits.
+    if text.len() != 48 {
+        return None;
+    }
+    let all = unbase58(text)?;
+    let key: &[u8; 33] = all.get(2..)?.try_into().ok()?;
+    (all[..2] == P256 && matches!(key, [2 | 3, ..]) && base58(&all) == text).then_some(*key)
+}
+
+/// Reads the base58btc payload, keeping its leading zero bytes.
+pub fn unbase58(text: &str) -> Option<Vec<u8>> {
+    let mut bytes: Vec<u8> = Vec::new();
     for letter in text.bytes() {
-        let digit = b"123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz".iter().position(|it| *it == letter)?;
-        let mut carry = digit as u32;
-        for byte in all.iter_mut().rev() {
+        let mut carry = b"123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz".iter().position(|it| *it == letter)? as u32;
+        for byte in &mut bytes {
             carry += u32::from(*byte) * 58;
             *byte = carry as u8;
             carry >>= 8;
         }
-        (carry == 0).then_some(())?;
+        if carry != 0 {
+            bytes.push(carry as u8)
+        }
     }
-    let key: &[u8; 33] = all[2..].try_into().ok()?;
-    (all[..2] == P256 && matches!(key, [2 | 3, ..]) && base58(&all) == text).then_some(*key)
+    bytes.extend(text.bytes().take_while(|it| *it == b'1').map(|_| 0));
+    bytes.reverse();
+    Some(bytes)
 }
 
 /// Why words can't be signed so.
@@ -140,12 +153,12 @@ pub fn tidy(text: &str) -> String {
     text.trim_matches('\n').into()
 }
 
-fn time(at: i64) -> String {
+pub(crate) fn time(at: i64) -> String {
     let seconds = at.rem_euclid(DAY) / 1000;
     format!("{}T{:02}:{:02}:{:02}Z", day(at), seconds / 3600, seconds / 60 % 60, seconds % 60)
 }
 /// A time as `time` writes it; none for one that is on no calendar.
-fn read_time(text: &str) -> Option<i64> {
+pub(crate) fn read_time(text: &str) -> Option<i64> {
     let digits = |from: usize, to: usize| text.get(from..to).filter(|it| it.bytes().all(|c| c.is_ascii_digit()))?.parse::<i64>().ok();
     let [year, month, day] = [digits(0, 4)?, digits(5, 7)?, digits(8, 10)?];
     // Months are counted from March, as `day` does.
