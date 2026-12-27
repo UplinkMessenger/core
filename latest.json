@@ -1,7 +1,7 @@
 {
-  "sha": "ab348c4e94bf984c786bcd369491bbf99a992c3f",
-  "run": "52150784568",
-  "ended": "2026-12-27T18:45:44.779Z",
+  "sha": "7d81eb6f892cb8cdf7a4e75badb6b7308e4b7e0e",
+  "run": "52154733501",
+  "ended": "2026-12-27T19:43:38.411Z",
   "results": {
     "linux": {
       "Chats": {
@@ -128,6 +128,80 @@
       },
       "Assistant & agents": {
         "passed": 177,
+        "failed": 0
+      },
+      "Plugins": {
+        "passed": 191,
+        "failed": 0
+      },
+      "Recaps & notes": {
+        "passed": 160,
+        "failed": 0
+      },
+      "Search & text": {
+        "passed": 108,
+        "failed": 0
+      },
+      "Settings & looks": {
+        "passed": 135,
+        "failed": 0
+      },
+      "Engine": {
+        "passed": 127,
+        "failed": 0
+      }
+    },
+    "macos": {
+      "Chats": {
+        "passed": 218,
+        "failed": 0
+      },
+      "Friends": {
+        "passed": 179,
+        "failed": 0
+      },
+      "Spaces": {
+        "passed": 164,
+        "failed": 0
+      },
+      "Circles": {
+        "passed": 186,
+        "failed": 0
+      },
+      "Calls & music": {
+        "passed": 130,
+        "failed": 0
+      },
+      "Files & pictures": {
+        "passed": 244,
+        "failed": 0
+      },
+      "Accounts & devices": {
+        "passed": 309,
+        "failed": 0
+      },
+      "Network & relays": {
+        "passed": 202,
+        "failed": 0
+      },
+      "Encryption & lock": {
+        "passed": 65,
+        "failed": 0
+      },
+      "Connected apps": {
+        "passed": 391,
+        "failed": 0
+      },
+      "Texts & alerts": {
+        "passed": 63,
+        "failed": 0
+      },
+      "Money": {
+        "passed": 185,
+        "failed": 0
+      },
+      "Assistant & agents": {
+        "passed": 179,
         "failed": 0
       },
       "Plugins": {
