@@ -44,6 +44,12 @@ pub use cookies::{CALLS as COOKIES, Cookie};
 pub(crate) use cookies::cookies_in;
 #[cfg(not(target_family = "wasm"))]
 pub use database::TABLES;
+
+/// The same device database identity used in the linked-account history.
+#[cfg(not(target_family = "wasm"))]
+pub(crate) fn database_id(database: &crate::database::Database) -> Option<String> {
+    database::Shelved(database.clone(), "").database_id()
+}
 pub use layout::CALLS as LAYOUT;
 pub use links::CALLS as LINKS;
 pub use message::Message;

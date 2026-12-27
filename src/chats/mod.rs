@@ -40,6 +40,8 @@ wire! {
     pub struct UsernameOffer {
         pub thread: i64,
         pub instance: u32,
+        pub owner: u32,
+        pub address: String,
         pub tries: i64,
         pub every_us: i64,
     }
@@ -285,19 +287,34 @@ calls! {
             let chat = &core.chats.all[t];
             Some(UsernameOffer {
                 thread: chat.head.id, instance: chat.instance,
+                owner: core.notices.delivery_owner(), address: chat.head.address.clone(),
                 tries: tries.unwrap_or(1), every_us: every_us.unwrap_or(1_000_000),
             })
         }
+        /// A retry is another offer to send. Resolve its handle again after every
+        /// wait, including an account switch that did not close the phone store.
+        pub fn chat_offer_current(core: &mut Core, offer: UsernameOffer) -> bool {
+            offer.owner == core.notices.delivery_owner()
+                && core.chats.reply_source(offer.thread).is_some_and(|(address, _, instance)| {
+                    instance == offer.instance && address == offer.address
+                })
+        }
         /// A late send failure belongs only to the original conversation. Its numeric
         /// id may already have been reused after deletion.
-        pub fn chat_not_sent(core: &mut Core, offer: UsernameOffer, body: &str) {
+        pub fn chat_not_sent(core: &mut Core, offer: UsernameOffer, body: &str) -> bool {
+            if offer.owner != core.notices.delivery_owner() || !core.chats.are_open() { return false; }
             let now = core.now;
             let chats = &mut *core.chats;
-            let Some(t) = chats.at(offer.thread) else { return };
-            if chats.all[t].instance != offer.instance { return; }
+            // A composer send may finish after its page deleted the thread.
+            // Preserve its old result. An interrupted retry must tell its caller.
+            let Some(t) = chats.at(offer.thread) else { return offer.tries <= 1 };
+            if chats.all[t].instance != offer.instance || chats.all[t].head.address != offer.address {
+                return offer.tries <= 1;
+            }
             let row = Row { id: chats.next_id(), ..Row::said(body, now, true, ChatState::Failed, None) };
             chats.append(t, row);
             chats.changed(t);
+            true
         }
         /// What became of a message of the person's. That it was sent is news only of one on its way: another device
         /// that passes it back knows no more than that it went.
@@ -917,6 +934,10 @@ impl Chats {
         self.all.iter().map(|it| (it.head.id, it.head.address.as_str(), it.last.as_ref(), it.head.draft.as_deref()))
     }
 
+    pub(crate) fn reply_source(&self, thread: i64) -> Option<(&str, i64, u32)> {
+        let chat = &self.all[self.at(thread)?];
+        Some((&chat.head.address, chat.head.made, chat.instance))
+    }
     /// With whom a conversation is.
     pub fn address_of(&self, thread: i64) -> Option<&str> {
         self.at(thread).map(|t| self.all[t].head.address.as_str())

@@ -241,6 +241,8 @@ wire! {
     }
     /// What changed in a room.
     pub struct RoomShows {
+        /// This turn accepted a message sent here or heard directly, independently of the rows being drawn.
+        pub activity: bool,
         /// Whether this is all there is, and not only what changed.
         pub whole: bool,
         pub state: Option<RoomState>,
@@ -258,6 +260,8 @@ wire! {
 /// What of a room is to be sent again at the end of a turn.
 #[derive(Default)]
 pub struct News {
+    /// A local send or an admitted message, never the stored rows or a history page.
+    pub activity: bool,
     /// All there is, for much of it is otherwise.
     pub whole: bool,
     /// What the space goes by, and with it what holds of everyone, or only what holds of these.
@@ -271,7 +275,7 @@ pub struct News {
 
 impl News {
     fn any(&self) -> bool {
-        self.whole || self.everyone || self.state || ![&self.people, &self.messages, &self.said].iter().all(|it| it.is_empty())
+        self.activity || self.whole || self.everyone || self.state || ![&self.people, &self.messages, &self.said].iter().all(|it| it.is_empty())
     }
 }
 
@@ -304,6 +308,7 @@ impl Room {
         let everyone = whole || news.everyone;
         let people: Vec<String> = if everyone { self.known(books).into_iter().collect() } else { news.people.iter().cloned().collect() };
         Some(RoomShows {
+            activity: self.news.activity,
             whole,
             state: (whole || news.state).then(|| self.shown.clone()).flatten(),
             roles: everyone.then(|| self.roles(books)),

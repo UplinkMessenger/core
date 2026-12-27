@@ -227,7 +227,7 @@ impl At<'_> {
         if self.room.told.paid || message.agent.is_some() || message.note.is_some() {
             self.to_judge[usize::from(past)].push(message);
         } else if self.room.posts(&message.from) {
-            self.admit(vec![message]);
+            self.admit(vec![message], past);
         }
     }
     /// Asks about all that came in this turn.
@@ -235,13 +235,13 @@ impl At<'_> {
         for past in [false, true] {
             let messages = mem::take(&mut self.to_judge[usize::from(past)]);
             if !messages.is_empty() {
-                self.judge(messages, past, |at, may| at.admit(may));
+                self.judge(messages, past, move |at, may| at.admit(may, past));
             }
         }
     }
 
     /// Shows messages, or holds them back.
-    fn admit(&mut self, messages: Vec<Message>) {
+    fn admit(&mut self, messages: Vec<Message>, past: bool) {
         let mut shown = Vec::new();
         for message in messages {
             if let Some((had, is_held)) = self.known(&message.id) {
@@ -259,6 +259,8 @@ impl At<'_> {
             if self.is_deleted_early(&message) {
                 continue;
             }
+            // A delayed delivery still counts when admitted. Replaying a history page does not.
+            self.room.news.activity |= !past;
             if self.is_held_back(&message) {
                 self.hold_back(&message);
             } else {

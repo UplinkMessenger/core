@@ -30,7 +30,7 @@ wire! {
     }
     pub struct SpaceRoomDelta {
         pub first: bool, pub state: bool, pub roles: bool, pub people: bool, pub drawn: bool, pub heard: bool,
-        pub all: bool, pub messages: bool, pub said: bool, pub fresh: bool, pub recent: bool,
+        pub all: bool, pub messages: bool, pub said: bool, pub fresh: bool, pub activity: bool,
         pub circle: bool, pub blend: bool, pub web_open: bool,
     }
     pub struct SpaceNotifications {
@@ -107,9 +107,11 @@ pub(super) fn notifications(d: SpaceRoomDelta, old: RoomState, now: RoomState) -
     let refresh = if d.state || d.roles || d.drawn || d.all { SpaceRefresh::All }
         else if d.people { SpaceRefresh::Shape }
         else if d.messages || d.said { SpaceRefresh::Messages } else { SpaceRefresh::None };
+    // The first showing must not send a new-message notification. Activity follows the
+    // actual send or delivery, not the age of the message or when the room was first drawn.
     let fresh = !d.first && d.fresh;
     SpaceNotifications {
-        refresh, fresh, note_said:fresh && d.circle && !d.blend && !d.web_open && d.recent,
+        refresh, fresh, note_said:d.activity && d.circle && !d.blend && !d.web_open,
         roster:d.roles || d.heard || old.out != now.out, enter:now.opened && (now.reached || now.dropped),
         opened:now.reached && !old.reached,
     }
@@ -118,6 +120,60 @@ pub(super) fn notifications(d: SpaceRoomDelta, old: RoomState, now: RoomState) -
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn circle_update(first: bool, age: i64) -> SpaceRoomDelta {
+        use crate::spaces::feed::{SpaceFeedChange, SpaceFeedItem, SpaceFeedRow, space_feed};
+        let row = SpaceFeedRow { id:"one".into(), author:"other".into(), at:1, written:0 };
+        let feed = space_feed(SpaceFeedChange {
+            whole:first, incoming:vec![SpaceFeedItem { row, held:false, elsewhere:false }],
+            gone:vec![], previous:vec![], last:None, held:vec![], elsewhere:vec![], me:"me", now:age+1,
+        });
+        assert_eq!(feed.recent, age < crate::time::HOUR, "feed age and activity are independent");
+        SpaceRoomDelta {
+            first, state:false, roles:false, people:false, drawn:false, heard:false,
+            all:feed.all, messages:true, said:false, fresh:!feed.fresh.is_empty(), activity:true,
+            circle:true, blend:false, web_open:false,
+        }
+    }
+
+    fn circle_plan(delta: SpaceRoomDelta) -> SpaceNotifications {
+        let room = RoomState {
+            opened:false, reached:false, dropped:false, receiving:false, waiting:false, out:None, person:"me".into(),
+            writes:true, comments:true, reacts:true, moderates:false, reviews:false, manages:false,
+            stage:false, about:None, pinned:None,
+        };
+        notifications(delta, room.clone(), room)
+    }
+
+    #[test]
+    fn circle_activity_counts_a_delayed_message() {
+        for age in [crate::time::HOUR, 2 * crate::time::HOUR] {
+            let plan = circle_plan(circle_update(false,age));
+            assert!(plan.note_said);
+            assert!(plan.fresh);
+        }
+    }
+
+    #[test]
+    fn circle_activity_on_first_show_does_not_dispatch_a_fresh_notice() {
+        for age in [0, 2 * crate::time::HOUR] {
+            let plan = circle_plan(circle_update(true,age));
+            assert!(plan.note_said);
+            assert!(!plan.fresh);
+        }
+    }
+
+    #[test]
+    fn circle_activity_requires_a_private_circle_message() {
+        let direct = circle_update(false,0);
+        assert!(circle_plan(direct.clone()).note_said);
+        assert!(!circle_plan(SpaceRoomDelta { circle:false, ..direct.clone() }).note_said);
+        assert!(!circle_plan(SpaceRoomDelta { blend:true, ..direct.clone() }).note_said);
+        assert!(!circle_plan(SpaceRoomDelta { web_open:true, ..direct.clone() }).note_said);
+        let history = circle_plan(SpaceRoomDelta { activity:false, ..direct });
+        assert!(!history.note_said);
+        assert!(history.fresh);
+    }
+
     #[test]
     fn reserve_the_old_copy_until_it_is_invalidated() {
         use super::super::space_keep_old;

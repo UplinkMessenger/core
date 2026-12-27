@@ -1522,7 +1522,9 @@ fn a_late_delivery_result_belongs_only_to_the_conversation_that_sent_it() {
                     attempts += 1;
                     match username_delivery(accepted.as_bool().unwrap(), attempts, offer.tries) {
                         DeliveryStep::Retry => continue,
-                        DeliveryStep::Failed => chat_not_sent(core, offer, text(body)),
+                        DeliveryStep::Failed => {
+                            chat_not_sent(core, offer, text(body));
+                        }
                         DeliveryStep::Sent => {}
                     }
                     break;

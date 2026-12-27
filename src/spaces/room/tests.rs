@@ -2109,3 +2109,29 @@ fn busy_room() {
         it.device.turn(|core| room(core, false, number));
     });
 }
+
+#[test]
+fn circle_activity_belongs_to_the_turn_that_admits_a_live_message() {
+    let mut device = Device::new([]);
+    device.now = START;
+    let seat = RoomSeat { me: "1".repeat(32), key: vec![], keeps: false };
+    let space = RoomSpace { room: ROOM.into(), owner: String::new(), files: false, blend: false, web: RoomWeb::Never };
+    device.turn(|core| room_begin(core, 1, seat, space, facts(), who("Reader"))).unwrap();
+    let hear = |core: &mut Core, said: &str| {
+        let packet = RoomPacket { from: "00000000000000000000000000000000", said, key: RoomKey::Space, reaction: false, member: false };
+        room_heard(core, 1, vec![packet]);
+        room(core, true, 1).unwrap()
+    };
+    let live = r#"{"t":"msg","id":"one","x":"late","at":1789992800000}"#;
+    let first = device.turn(|core| hear(core, live));
+    assert_eq!(first.messages.len(), 1);
+    assert!(first.activity);
+    let restore = device.turn(|core| room(core, true, 1)).unwrap();
+    assert_eq!(restore.messages, first.messages);
+    assert!(!restore.activity);
+    assert!(!device.turn(|core| hear(core, live)).activity);
+    let page = r#"{"t":"hist","m":[{"id":"two","f":"00000000000000000000000000000000","x":"history","at":1789999999999}]}"#;
+    let past = device.turn(|core| hear(core, page));
+    assert_eq!(past.messages.len(), 2);
+    assert!(!past.activity);
+}

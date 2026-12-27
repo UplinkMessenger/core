@@ -7,6 +7,7 @@ mod replies;
 #[cfg(test)]
 mod tests;
 
+use self::replies::{PreparedReply, ReplyTarget};
 use crate::chats;
 use crate::json::Json;
 use crate::linked::{alerts::Alerts, check::HumanCheck};
@@ -85,6 +86,8 @@ pub struct Notices {
     session: i64,
     waiting: BTreeMap<i64, Pending>,
     replies: std::collections::VecDeque<replies::Unsent>,
+    owner: replies::Generation,
+    opened: replies::Generation,
     fresh: Vec<FriendNotice>,
     alerts: Alerts,
     guard: HumanCheck,
@@ -104,7 +107,8 @@ pub(crate) fn chats_closed(core: &mut Core) {
     // A reopen first closes the old database. The unsent text must
     // survive that step but never an account change or a process exit.
     let replies = std::mem::take(&mut core.notices.replies);
-    *core.notices = Notices { session, replies, ..Notices::default() };
+    let owner = core.notices.owner;
+    *core.notices = Notices { session, replies, owner, ..Notices::default() };
 }
 
 calls! {
@@ -165,9 +169,22 @@ calls! {
         }
     }
     turn {
+        /// Account exit can leave Android's conversations open. Retire all
+        /// outstanding offers and discard their undelivered words.
+        pub fn notice_leave_account(core: &mut Core) {
+            core.notices.forget_replies();
+        }
+        /// Capture before any wait, including an attempt to reopen a shut store.
+        pub fn notice_reply_target(core: &mut Core, thread: i64) -> ReplyTarget {
+            replies::target(core, thread)
+        }
+        /// Resolve and read this exact conversation in the same turn.
+        pub fn notice_prepare_reply(core: &mut Core, target: ReplyTarget, tries: i64, every_us: i64) -> Option<PreparedReply> {
+            replies::prepare(core, target, tries, every_us)
+        }
         /// Retain a failed notification reply in this process only. No delivery is scheduled.
-        pub fn notice_hold_reply(core: &mut Core, store: &str, thread: i64, words: &str) {
-            replies::hold(core, store, thread, words);
+        pub fn notice_hold_reply(core: &mut Core, store: &str, target: ReplyTarget, words: &str) {
+            replies::hold(core, store, target, words);
         }
         /// Return held words to the conversation for manual review, once.
         pub fn notice_recover_replies(core: &mut Core, store: &str) {

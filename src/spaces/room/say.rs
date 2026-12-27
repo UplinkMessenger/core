@@ -60,6 +60,7 @@ impl At<'_> {
         }
         self.add(vec![message]);
         self.say(&what);
+        self.room.news.activity = true;
         if is_first_on_web {
             self.say_hi_on_web(None);
         }
