@@ -4,8 +4,7 @@
 
 mod book;
 mod papers;
-#[allow(dead_code)] // Reports are part of the local API.
-mod reports;
+pub mod reports;
 #[cfg(test)]
 mod tests;
 

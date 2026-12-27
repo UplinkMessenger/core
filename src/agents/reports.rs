@@ -291,3 +291,126 @@ pub fn takes_none(status: i64) -> bool {
 fn cut(text: &str, most: usize) -> String {
     units::cut(text, most).into()
 }
+
+use crate::relays::request::{Base, headers, words_to_sign as request_words};
+use crate::{calls, names, wire};
+
+names! {
+    pub enum FeedbackProblem { TooManyShots, ShotTooLarge, Empty, TooLong, TooLarge, NoRelay }
+}
+wire! {
+    pub struct ReportLine {
+        pub from: String,
+        pub name: String,
+        pub at: i64,
+        pub text: String,
+        pub reported: bool,
+        pub mine: bool,
+    }
+    pub struct ReportRead {
+        pub text: String,
+        pub key: Vec<u8>,
+        pub verified: bool,
+    }
+    pub struct ReportMade {
+        pub id: String,
+        pub kind: String,
+        pub reason: String,
+        pub who: String,
+        pub place: String,
+        pub at: i64,
+        pub blocked: bool,
+    }
+    pub struct FeedbackImage<'a> {
+        pub name: &'a str,
+        pub mime: &'a str,
+        pub bytes: &'a [u8],
+    }
+    pub struct FeedbackForm<'a> {
+        pub kind: &'a str,
+        pub title: &'a str,
+        pub text: &'a str,
+        pub username: Option<&'a str>,
+        pub platform: &'a str,
+        pub version: &'a str,
+        pub shots: Vec<FeedbackImage<'a>>,
+    }
+    pub struct FeedbackRequest {
+        pub problem: Option<FeedbackProblem>,
+        pub body: Vec<u8>,
+        pub url: String,
+        pub words: Vec<u8>,
+    }
+    pub struct FeedbackReply {
+        pub id: Option<String>,
+        pub message: Option<String>,
+        pub retry: bool,
+    }
+}
+
+calls! {
+    now {
+        pub fn report_context(lines: Vec<ReportLine>, index: i64) -> Vec<ReportLine> {
+            let Some(index) = usize::try_from(index).ok().filter(|i| *i < lines.len()) else { return vec![] };
+            let all: Vec<_> = lines.into_iter().map(|it| Message { from: it.from, name: it.name, at: it.at, text: it.text, is_reported: false, is_mine:it.mine }).collect();
+            around(&all,index).into_iter().map(|it| ReportLine { from: it.from, name: it.name, at: it.at, text: it.text, reported: it.is_reported, mine: it.is_mine }).collect()
+        }
+        pub fn report_text(raw: &str, fit: bool) -> Option<String> {
+            let one = Report::read(&Json::read(raw)?)?;
+            Some(if fit { one.fitted()?.text() } else { one.text() })
+        }
+        pub fn report_open(sealed: &str, own: &[u8]) -> Option<ReportRead> {
+            let it = open_report(sealed,own)?;
+            Some(ReportRead {text:it.report.text(),key:it.key.to_vec(),verified:it.is_signed})
+        }
+        pub fn report_words(bytes: &[u8]) -> Vec<u8> { words_to_sign(bytes) }
+        pub fn reports_made(kept: &str) -> Vec<ReportMade> {
+            made(kept).into_iter().map(|it| ReportMade { id:it.id,kind:it.kind,reason:it.reason,who:it.who,place:it.place,at:it.at,blocked:it.blocked }).collect()
+        }
+        pub fn report_add(kept: &str, one: ReportMade) -> String {
+            with_made(kept,&Made { id:one.id,kind:one.kind,reason:one.reason,who:one.who,place:one.place,at:one.at,blocked:one.blocked })
+        }
+        pub fn feedback_url(hub: &str) -> Option<String> {
+            let base = Base::service(hub, "feedback")?;
+            Some(format!("{}{}",base.origin,base.path))
+        }
+        pub fn feedback_headers(key: &[u8], time: i64, signature: &[u8]) -> String {
+            let mut result = Map::default();
+            result.set("content-type","application/json; charset=utf-8");
+            for (name, value) in headers(key,time,signature) { result.set(name,value); }
+            Json::Map(result).to_string()
+        }
+        pub fn feedback_retry(status: i64, hub: &str, ours: &str, may_leave: bool) -> bool {
+            may_leave && hub != ours && takes_none(status)
+        }
+        pub fn feedback_answer(status: i64, body: &[u8]) -> FeedbackReply {
+            let (id,message) = match answer(status,body) { Ok(id) => (Some(id),None),Err(message) => (None,message) };
+            FeedbackReply { id, message, retry: takes_none(status) }
+        }
+    }
+    aside {
+        /// The device signs the fitted text and supplies the public key. Only this envelope goes to the relay.
+        pub fn report_seal(text: &str, key: &[u8], signature: &[u8], reviewers: Vec<&str>) -> Option<String> {
+            if text.len() > MOST || reviewers.len() > 255 { return None }
+            seal_report(text,key.try_into().ok()?,signature.try_into().ok()?,&reviewers)
+        }
+        pub fn feedback_request(hub: &str, time: i64, form: FeedbackForm) -> FeedbackRequest {
+            let bad = |why| FeedbackRequest { problem: Some(why), body: vec![], url: String::new(), words: vec![] };
+            let shots: Vec<_> = form.shots.iter().map(|it| Shot { name:it.name,mime:it.mime,bytes:it.bytes }).collect();
+            let feedback = Feedback { kind:form.kind,title:form.title,text:form.text,username:form.username,platform:form.platform,version:form.version,shots:&shots };
+            let body = match feedback.body() {
+                Ok(text) => text.into_bytes(),
+                Err(why) => return bad(match why {
+                    Unfit::TooManyShots => FeedbackProblem::TooManyShots,
+                    Unfit::ShotTooLarge => FeedbackProblem::ShotTooLarge,
+                    Unfit::Empty => FeedbackProblem::Empty,
+                    Unfit::TooLong => FeedbackProblem::TooLong,
+                    Unfit::TooLarge => FeedbackProblem::TooLarge,
+                })
+            };
+            let Some(base) = Base::service(hub, "feedback") else { return bad(FeedbackProblem::NoRelay) };
+            let words = request_words("feedback","POST",&base.path,time,&hex(&sha256(&body)));
+            FeedbackRequest { problem:None, body, url:format!("{}{}",base.origin,base.path),words }
+        }
+    }
+}

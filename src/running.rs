@@ -681,6 +681,8 @@ engines! {
     waits: Later,
     /// What is found of all of it, and the searches that were saved.
     search: Search,
+    /// The local API and its sealed remote link.
+    api: crate::api::Api,
 }
 
 /// One engine of the core. It notes that it was read and that it was changed, so a watch is worked out again only when

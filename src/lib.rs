@@ -12,6 +12,7 @@ pub mod wire;
 
 mod account;
 mod agents;
+mod api;
 mod assistant;
 mod automod;
 mod blocks;
@@ -79,6 +80,11 @@ static PARTS: &[&[&[calls::Call]]] = &[
     update::CALLS,
     running::CALLS,
     rail::CALLS,
+    api::CALLS,
+    api::link::CALLS,
+    api::export::CALLS,
+    api::settings::CALLS,
+    agents::reports::CALLS,
     chats::CALLS,
     list::CALLS,
     open_chat::CALLS,
