@@ -25,7 +25,23 @@ jobs:
           persist-credentials: false
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       # Its own tests, and that its Dart side is what it writes. The jni feature is Android's way in.
-      - run: cargo test --quiet --locked --all-features
+      - name: cargo test
+        shell: bash
+        run: cargo test --locked --all-features --no-fail-fast 2>&1 | tee "$RUNNER_TEMP/tests.txt"
+      # What the picture in README.md is drawn from, also where a test failed.
+      - name: Results by area
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          system=$(echo "$RUNNER_OS" | tr '[:upper:]' '[:lower:]')
+          mkdir -p results
+          node .github/readme/results.mjs read "$RUNNER_TEMP/tests.txt" "$system" "results/$system.json"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: ${{ !cancelled() }}
+        with:
+          name: results-${{ runner.os }}
+          path: results
+          retention-days: 7
       - name: Formatting and clippy
         if: runner.os == 'Linux'
         run: |
@@ -42,3 +58,25 @@ jobs:
       - name: For a browser
         if: runner.os == 'Linux'
         run: mkdir page && node web/build.mjs page
+  # Draws README.md's picture and puts it on the branch readme-status, which holds nothing else. It never touches main.
+  picture:
+    name: README picture
+    needs: test
+    if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: results-*
+          path: results
+          merge-multiple: true
+      - run: node .github/readme/results.mjs draw results "$RUNNER_TEMP/out"
+      - run: bash .github/readme/publish.sh "$RUNNER_TEMP/out"
+        env:
+          GH_TOKEN: ${{ github.token }}

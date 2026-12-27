@@ -1,6 +1,6 @@
 # Uplink's core: everything the app does that is not drawing, on its way into one library with one way in.
 # dart/hook/build.dart builds it whenever Flutter builds the app or runs its tests; dart/lib calls it.
-# README.md says how it works and how to add a call.
+# docs/how-it-works.md says how it works and how to add a call.
 [package]
 name = "uplink-app-core"
 version = "0.1.0"

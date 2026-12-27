@@ -31,7 +31,7 @@ Jo and Sam are temporary accounts in the same process. Each starts with the othe
 
 ## Start a host
 
-1. Use the [Dart package](../dart/) from the same revision as the library. Call `await open()` first. A [browser](../README.md#in-a-browser) fetches the library at this point.
+1. Use the [Dart package](../dart/) from the same revision as the library. Call `await open()` first. A [browser](how-it-works.md#in-a-browser) fetches the library at this point.
 2. Implement [`Host`](../dart/lib/src/core.g.dart) for the parts you use. Create a `Core(host)` for each active account. The example uses one-shot setup. For a long-lived app, register each part with [`Core.add(CorePart(...))`](../dart/lib/src/running.dart).
 3. Fill `kept` with saved strings, including empty entries for new names. Use `under` for prefixes. Write updates from `keep` in order. Load byte blocks through `blocks` and handle changes with `keepBlock`. Restore secrets from the system store separately.
 4. In `begin`, start that part with its current inputs. The Dart host calls it again after a failed turn, so keep it safe to repeat. Set the account with `signedIn`. For relay sign-in, supply keys and a device ID, start the link and wait for `LinkPhase.up`.

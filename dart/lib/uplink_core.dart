@@ -5,7 +5,7 @@
 /// may be answered in any order. The rest are answered at once, on the thread that asked, and are short. What the core
 /// goes on knowing is asked of a [Core].
 ///
-/// Any of them can throw a [CoreRefusal]; README.md says how to add one.
+/// Any of them can throw a [CoreRefusal]; docs/how-it-works.md says how to add one.
 library;
 
 import 'dart:async';
