@@ -42,6 +42,7 @@ mod open_chat;
 mod packets;
 mod packs;
 mod pair;
+pub use packs::command as plugin_command;
 mod people;
 mod pictures;
 mod rail;
@@ -250,6 +251,8 @@ static PARTS: &[&[&[calls::Call]]] = &[
     shared_files::folder::CALLS,
     shared_files::deals::CALLS,
     packs::turns::CALLS,
+    packs::author::CALLS,
+    packs::REVIEW,
     packs::messages::CALLS,
     packs::shop::CALLS,
     recaps::requests::CALLS,

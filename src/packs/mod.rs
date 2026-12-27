@@ -7,6 +7,9 @@
 #![allow(dead_code)] // until the app asks it
 pub mod asks;
 pub mod browse;
+pub mod author;
+mod compare;
+pub mod command;
 pub mod drafts;
 pub mod format;
 pub mod installed;
@@ -16,6 +19,8 @@ pub mod market;
 #[cfg(test)]
 mod market_tests;
 pub mod messages;
+mod moderation;
+pub use moderation::CALLS as REVIEW;
 mod names;
 mod parts;
 mod phrases;
