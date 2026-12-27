@@ -1,16 +1,64 @@
 //! One pass keeps the record and its plan between turns. The device writes each batch
 //! to disk before doing the one operation for which the plan is waiting.
+use super::send::UploadState;
+use super::sync;
 use super::sync::{Do, Left, Made, Not, Pass, Record, Said, Seen, Stamp, There, Write};
+use crate::json;
+use crate::json::Json;
 use crate::running::Core;
+use crate::text::units;
 use crate::{calls, names, wire};
 
 names! {
+    pub enum FolderWake { Ready, Busy, Again }
+    pub enum FolderEvent { Begin, Changed, Over, Stop }
     pub enum FolderStep { Hash, Send, Bring, Remove, Aside, Over }
     pub enum RecordStep { Record, Journal, More }
     pub enum FolderFault { Skip, Taken, Stop }
 }
 
 wire! {
+    pub struct FolderDefaults {
+        pub most: u32,
+        pub walk_most: u32,
+        pub hold_over: u32,
+        pub quiet: i64,
+        pub every: i64,
+        pub settle: i64,
+    }
+    pub struct FolderTrigger {
+        pub wake: FolderWake,
+        pub running: bool,
+        pub start: bool,
+        pub cancel: bool,
+        pub after: Option<i64>,
+    }
+    pub struct FolderQueued {
+        pub up: bool,
+        pub chat: bool,
+        pub path: Option<String>,
+        pub seed: String,
+        pub state: UploadState,
+    }
+    pub struct FolderOutcome {
+        pub wait: bool,
+        pub stop: bool,
+        pub error: Option<String>,
+    }
+    pub struct FolderChoice {
+        pub root: Option<String>,
+        pub name: Option<String>,
+    }
+    pub struct FolderUpload {
+        pub folder: Option<String>,
+        pub name: String,
+        pub sha: String,
+        pub at: i64,
+    }
+    pub struct FolderJobFile {
+        pub index: u32,
+        pub hidden: bool,
+    }
     pub struct LocalStamp {
         pub size:i64,
         pub modified:i64,
@@ -60,6 +108,8 @@ wire! {
         pub stopped:bool,
     }
     pub struct FolderJob {
+        pub folder: Option<String>,
+        pub name: String,
         pub writes:Vec<RecordWrite>,
         pub step:FolderStep,
         pub path:String,
@@ -105,8 +155,110 @@ impl From<Write> for RecordWrite {
     }
 }
 
+fn pending(state: UploadState) -> bool {
+    matches!(state, UploadState::Queued | UploadState::Running)
+}
+
 calls! {
     now {
+        pub fn folder_defaults() -> FolderDefaults {
+            FolderDefaults {
+                most: sync::MOVES_MOST as u32, walk_most: sync::LOOKS_MOST as u32, hold_over: sync::GONE_MOST as u32,
+                quiet: sync::QUIET, every: sync::EVERY, settle: sync::SETTLE,
+            }
+        }
+
+        /// A burst restarts the timer. During a pass all changes coalesce until its end.
+        /// Stopping the watch cancels that follow-up without releasing an active pass.
+        pub fn folder_trigger(wake: FolderWake, event: FolderEvent, chosen: bool, settle: i64) -> FolderTrigger {
+            use FolderEvent::*;
+            use FolderWake::*;
+            let (wake, start, cancel, after) = match event {
+                Begin if chosen && wake == Ready => (Busy, true, true, None),
+                Changed if chosen && wake == Ready => (Ready, false, true, Some(settle)),
+                Changed if chosen => (Again, false, false, None),
+                Over if chosen && wake == Again => (Ready, false, true, Some(settle)),
+                Over => (Ready, false, false, None),
+                Stop => (if wake == Ready { Ready } else { Busy }, false, true, None),
+                _ => (wake, false, false, None),
+            };
+            FolderTrigger { wake, running: wake != Ready, start, cancel, after }
+        }
+
+        /// A restored upload at the same local path may already be going to this drive.
+        pub fn folder_pending(queue: Vec<FolderQueued>, path: &str, seed: &str) -> Option<u32> {
+            queue.iter().position(|t| t.up && !t.chat && t.path.as_deref() == Some(path) && t.seed == seed && pending(t.state)).map(|i| i as u32)
+        }
+
+        /// A transfer removed from the page will never report another change.
+        pub fn folder_outcome(state: UploadState, present: bool, error: Option<&str>, name: &str) -> FolderOutcome {
+            let wait = present && pending(state);
+            let stop = state == UploadState::Waiting;
+            let error = match error.unwrap_or_default() {
+                _ if wait || state == UploadState::Done => None,
+                _ if stop => Some(format!("{name} can't be reached right now.")),
+                e if e.starts_with("Too big") => Some("too big".into()),
+                e if e.starts_with("Not enough room") => Some(format!("with no room left in {name}")),
+                _ => Some("that didn't go up".into()),
+            };
+            FolderOutcome { wait, stop, error }
+        }
+
+        /// Local choices are outside the account. Personal files predate spaces.
+        pub fn folder_choice_file(space: Option<&str>) -> Option<String> {
+            let Some(space) = space else { return Some("choice.json".into()) };
+            ((1..=128).contains(&space.len()) && space.bytes().all(|b| b.is_ascii_alphanumeric() || b"_-".contains(&b)))
+                .then(|| format!("space-{space}.json"))
+        }
+        pub fn folder_choice_space(name: &str) -> Option<String> {
+            let space = name.strip_prefix("space-")?.strip_suffix(".json")?;
+            folder_choice_file(Some(space)).map(|_| space.into())
+        }
+        /// Even a legacy choice with an unknown space id reserves its folder.
+        pub fn folder_other_choice(name: &str) -> bool {
+            name == "choice.json" || name.starts_with("space-") && name.ends_with(".json")
+        }
+        pub fn folder_choice_read(text: &str) -> FolderChoice {
+            let j = Json::read(text).unwrap_or(Json::Null);
+            let field = |key| j.get_text(key).filter(|s| !s.is_empty());
+            FolderChoice { root: field("root"), name: field("name") }
+        }
+        pub fn folder_choice_write(root: Option<&str>, name: Option<&str>) -> String {
+            json!({"root": root.unwrap_or_default()}).and("name", name).to_string()
+        }
+        pub fn folder_taken(path: &str, others: Vec<&str>, folds: bool) -> bool {
+            others.iter().any(|other| sync::overlaps(path, other, folds))
+        }
+        /// Canonical paths lose trailing separators except for / and a drive root.
+        pub fn folder_resolved(path: &str) -> String {
+            let mut text = path;
+            while text.len() > 1 && text.ends_with(['/', '\\']) {
+                let bytes = text.as_bytes();
+                if bytes.len() == 3 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' { break }
+                text = &text[..text.len() - 1];
+            }
+            text.into()
+        }
+        /// The first N files are independent of filesystem enumeration order.
+        /// Keep hidden positions so the cap is reported at the same point.
+        pub fn folder_order(names: Vec<&str>) -> Vec<FolderJobFile> {
+            let mut indexes: Vec<_> = (0..names.len()).collect();
+            indexes.sort_by(|&a, &b| units::order(names[a], names[b]));
+            indexes.into_iter().map(|i| FolderJobFile { index: i as u32, hidden: sync::is_hidden(names[i]) }).collect()
+        }
+        /// Never probe a drive path that could escape the chosen folder.
+        pub fn folder_probe(paths: Vec<String>) -> Vec<String> {
+            paths.into_iter().filter(|s| sync::is_safe(s)).collect()
+        }
+        pub fn folder_available(limit: i64, used: i64) -> Option<i64> {
+            (limit > 0).then(|| sync::unsealed(limit.saturating_sub(used)))
+        }
+        /// Find the most recent matching entry in the list after a transfer.
+        pub fn folder_uploaded(files: Vec<FolderUpload>, name: &str, folder: Option<&str>, sha: Option<&str>) -> Option<u32> {
+            files.iter().enumerate().filter(|(_, f)| {
+                f.name == name && f.folder.as_deref() == folder && sha.is_none_or(|sha| f.sha.is_empty() || f.sha == sha)
+            }).max_by_key(|(i, f)| (f.at, std::cmp::Reverse(*i))).map(|(i, _)| i as u32)
+        }
         /// Inspect the entries a pass would resume with, without starting a pass.
         pub fn folder_entries(record: Option<&str>, journal: Option<&[u8]>) -> String {
             Record::read("", record, journal).shown().to_string()
@@ -117,6 +269,11 @@ calls! {
         }
     }
     turn {
+        /// Devices use one signer for all shared spaces. A personal drive
+        /// signs separately and therefore has its own allowance.
+        pub fn folder_pause(core: &mut Core, drive: Option<&str>, deleting: bool, now: i64) -> i64 {
+            core.files.pacing.entry(drive.unwrap_or_default().into()).or_default().pause(deleting, now)
+        }
         pub fn folder_begin(core: &mut Core, handle: u32, input: FolderInput) -> FolderJob {
             let record = Record::read(&input.root, input.record.as_deref(), input.journal.as_deref());
             let seen = Seen {
@@ -165,8 +322,18 @@ calls! {
 
 fn next(pass: &mut Pass) -> FolderJob {
     use FolderStep as Step;
-    let mut job =
-        FolderJob { writes: Vec::new(), step: Step::Over, path: String::new(), id: String::new(), to: Vec::new(), over: None, left: 0, report: None };
+    let mut job = FolderJob {
+        folder: None,
+        name: String::new(),
+        writes: Vec::new(),
+        step: Step::Over,
+        path: String::new(),
+        id: String::new(),
+        to: Vec::new(),
+        over: None,
+        left: 0,
+        report: None,
+    };
     for action in pass.todo() {
         job.step = match action {
             Do::Keep(it) => {
@@ -178,6 +345,12 @@ fn next(pass: &mut Pass) -> FolderJob {
                 Step::Hash
             }
             Do::Send(path) => {
+                if let Some((folder, name)) = path.rsplit_once('/') {
+                    job.folder = Some(folder.into());
+                    job.name = name.into();
+                } else {
+                    job.name.clone_from(&path);
+                }
                 job.path = path;
                 Step::Send
             }
@@ -223,4 +396,110 @@ fn next(pass: &mut Pass) -> FolderJob {
     }
     job.left = pass.left() as u32;
     job
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn watcher_and_queued_upload_decisions_follow_the_device() {
+        let rows = Json::read(include_str!("../../vectors/file_wakes_v1.json")).unwrap();
+        for series in rows.get("events").unwrap().list().unwrap() {
+            let mut wake = FolderWake::Ready;
+            for row in series.list().unwrap() {
+                let r = row.list().unwrap();
+                let event = match r[0].str().unwrap() {
+                    "begin" => FolderEvent::Begin,
+                    "over" => FolderEvent::Over,
+                    "changed" => FolderEvent::Changed,
+                    "stop" => FolderEvent::Stop,
+                    _ => unreachable!(),
+                };
+                let step = folder_trigger(wake, event, true, 201);
+                wake = step.wake;
+                assert_eq!(step.running, r[1].bool().unwrap());
+                assert_eq!(wake == FolderWake::Again, r[2].bool().unwrap());
+                assert_eq!(step.start, r[3].bool().unwrap());
+                assert_eq!(step.after, r[4].bool().unwrap().then_some(201));
+                if step.after.is_some() || step.start || event == FolderEvent::Stop {
+                    assert!(step.cancel);
+                }
+            }
+        }
+        assert!(!folder_trigger(FolderWake::Ready, FolderEvent::Begin, false, 20).start);
+        assert!(folder_trigger(FolderWake::Ready, FolderEvent::Changed, false, 20).after.is_none());
+        for row in rows.get("uploads").unwrap().list().unwrap() {
+            let state = match row.get_str("state").unwrap() {
+                "failed" => UploadState::Failed,
+                "waiting" => UploadState::Waiting,
+                "done" => UploadState::Done,
+                _ => unreachable!(),
+            };
+            let result = folder_outcome(state, true, row.get_str("error"), "drive");
+            assert!(!result.wait);
+            assert_eq!(result.stop, state == UploadState::Waiting);
+            assert_eq!(result.error.as_deref().unwrap_or("done"), row.get_str("answer").unwrap());
+        }
+        let job = |chat, seed: &str, state| FolderQueued { up: true, chat, path: Some("local".into()), seed: seed.into(), state };
+        let queue = vec![
+            job(true, "a", UploadState::Running),
+            job(false, "b", UploadState::Queued),
+            job(false, "a", UploadState::Waiting),
+            job(false, "a", UploadState::Queued),
+            job(false, "a", UploadState::Running),
+        ];
+        assert_eq!(folder_pending(queue, "local", "a"), Some(3));
+        assert!(folder_outcome(UploadState::Running, true, None, "").wait);
+        assert!(!folder_outcome(UploadState::Running, false, None, "").wait);
+    }
+
+    #[test]
+    fn read_old_folder_choices_and_write_the_same_bytes() {
+        let rows = Json::read(include_str!("../../vectors/file_adapters_v1.json")).unwrap();
+        for row in rows.get("folder").unwrap().list().unwrap() {
+            let text = row.get_str("text").unwrap();
+            let choice = folder_choice_read(text);
+            let name = row.get_str("space").and_then(|_| row.get_str("name"));
+            assert_eq!((choice.root.as_deref(), choice.name.as_deref()), (row.get_str("root"), name));
+            assert_eq!(folder_choice_write(choice.root.as_deref(), name), text);
+        }
+        assert_eq!(folder_choice_file(None).as_deref(), Some("choice.json"));
+        assert_eq!(folder_choice_space("space-our_drive-1.json").as_deref(), Some("our_drive-1"));
+        assert!(folder_choice_space("space-../outside.json").is_none());
+        assert!(folder_choice_space("space-.json").is_none());
+        assert!(folder_other_choice("space-.json"));
+        assert!(folder_choice_read(r#"{"root":1}"#).root.is_none());
+        assert!(folder_choice_read("{").root.is_none());
+    }
+
+    #[test]
+    fn walk_the_same_paths_and_never_probe_outside_the_chosen_root() {
+        let rows = Json::read(include_str!("../../vectors/file_adapters_v1.json")).unwrap();
+        let names = rows.get("names").unwrap().list().unwrap();
+        for name in folder_order(names.iter().map(|row| row.get_str("input").unwrap()).collect()) {
+            assert_eq!(name.hidden, names[name.index as usize].get("hidden").unwrap().bool().unwrap());
+        }
+        let order = folder_order(vec!["\u{fffe}", "𝄞", "a"]);
+        assert_eq!(order.iter().map(|e| e.index).collect::<Vec<_>>(), [2, 1, 0]);
+        let paths = ["a/b", "a/../b", "a//b", "/b", "a\\b", "a/.b", "a/desktop.ini", "aux", "a/b/c/d/e/f/g/h/i/j"];
+        assert_eq!(folder_probe(paths.map(str::to_string).to_vec()), ["a/b"]);
+        assert!(folder_taken(r"C:\Files\a", vec!["c:/files"], true));
+        assert!(!folder_taken("/files/a", vec!["/files/ab"], false));
+        assert_eq!(folder_resolved("C:\\\\"), "C:\\");
+        assert_eq!(folder_resolved("/"), "/");
+        assert_eq!(folder_resolved("/tmp//"), "/tmp");
+    }
+
+    #[test]
+    fn personal_drives_have_separate_allowances_and_deletions_only_spend_spare_room() {
+        let mut core = Core::default();
+        for _ in 0..12 {
+            assert_eq!(folder_pause(&mut core, None, false, 100), 0);
+        }
+        assert_eq!(folder_pause(&mut core, Some("personal"), false, 100), 0);
+        assert_eq!(folder_pause(&mut core, None, true, 100), 0);
+        assert_eq!(folder_pause(&mut core, None, true, 100), 0);
+        assert_eq!(folder_pause(&mut core, None, false, 101), 399_999);
+    }
 }

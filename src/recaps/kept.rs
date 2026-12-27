@@ -22,6 +22,9 @@ const LONGEST: usize = 2048;
 const SHARED: usize = 600;
 /// How many wait to be shared, and go at once.
 const WAITING: usize = 160;
+/// A queued local answer has no send date yet. Distinguish that from a
+/// private answer that was never offered for sharing, also after a restart.
+const QUEUED: i64 = i64::MIN;
 const LOT: usize = 8;
 /// How long an answer from another device is good for, and how far ahead its clock may be.
 const GOOD: i64 = 7 * DAY;
@@ -29,7 +32,7 @@ const AHEAD: i64 = 5 * MINUTE;
 /// How long after an answer it is shared, with those that come meanwhile.
 const GATHER: i64 = 3_000;
 /// How long a phone waits for the computer. Requests that come closer together than a pause share one wait.
-const HEAD_START: i64 = 10_000;
+pub(super) const HEAD_START: i64 = 10_000;
 const PAUSE: i64 = 30_000;
 /// How long until something is asked again that was not answered: longer each time.
 const AGAIN: i64 = 30_000;
@@ -183,7 +186,10 @@ impl Kept {
             self.forget_where(|it| it.came && (!receives || !maps && it.kind == Kind::Section));
         }
         if !self.shares() {
-            (self.unshared, self.share_at) = (Vec::new(), None);
+            for name in std::mem::take(&mut self.unshared) {
+                self.unqueue(&name);
+            }
+            self.share_at = None;
         }
         self.wants.retain(|want| !language && allowed(&self.choices, want.kind, want.why));
         self.go_on(now);
@@ -273,7 +279,11 @@ impl Kept {
     pub fn answered(&mut self, ticket: u64, answer: Option<&str>, now: i64) {
         let Some(asked) = self.asking.take_if(|it| it.ticket == ticket) else { return };
         if self.choices.rests {
-            self.rest = self.rest.max(now + rest(now - asked.began, matches!(asked.why, Why::Day | Why::Ahead | Why::Week)));
+            // Time spent on a manual request was work, not part of the interrupted break.
+            let carried = self.rest.saturating_sub(asked.began).max(0);
+            let worked = now.saturating_sub(asked.began).clamp(0, 86_400_000);
+            let next = rest(worked, matches!(asked.why, Why::Day | Why::Ahead | Why::Week));
+            self.rest = now.saturating_add(carried.max(next));
         }
         if let Some(at) = self.wants.iter().position(|want| want.name == asked.name) {
             let Want { kind, name, text, .. } = self.wants.swap_remove(at);
@@ -340,6 +350,25 @@ impl Kept {
         self.rest.max(self.busy).max(head_start)
     }
 
+    /// A phone giving the computer a head start has no local work to report yet.
+    /// A manual request during that interval still runs and appears immediately.
+    pub(super) fn local_progress(&self, now: i64) -> (Option<&str>, usize) {
+        let (active, queue) = self.progress();
+        if self.head_start(now) { (active, 0) } else { (active, queue) }
+    }
+
+    fn head_start(&self, now: i64) -> bool {
+        self.receives() && self.missed.is_some_and(|(first, _)| now < first.saturating_add(HEAD_START))
+    }
+
+    pub(super) fn waiting_for_cpu(&self, now: i64) -> bool {
+        self.asking.is_none() && !self.wants.is_empty() && self.busy > now
+    }
+
+    pub(super) fn waiting_for_desktop(&self, why: Why, name: &str, now: i64) -> bool {
+        why != Why::Pressed && self.head_start(now) && self.waits(name)
+    }
+
     /// When there is something to do again.
     pub fn wake(&self) -> Option<i64> {
         let waits = self.ready && self.front && self.asking.is_none() && !self.wants.is_empty();
@@ -392,13 +421,40 @@ impl Kept {
         self.send(now);
     }
 
+    fn unqueue(&mut self, name: &str) {
+        if let Some(row) = self.said.get_mut(name).filter(|row| row.sent == Some(QUEUED)) {
+            row.sent = None;
+            self.todo.push(Do::Keep(name.into(), Some(row.clone())));
+        }
+    }
+
+    /// Resume only the answers already queued by this account while opted in.
+    pub(super) fn resume_posts(&mut self, now: i64) {
+        let mut rows: Vec<_> = self.said.iter().filter(|(_, row)| row.sent == Some(QUEUED))
+            .map(|(name,row)| (row.at,name.clone(),row.kind)).collect();
+        rows.sort_by_key(|(at,_,_)|*at);
+        for (at,name,kind) in rows {
+            if self.shares() && fresh(at, now) && allowed(&self.choices, kind, Why::Ahead) {
+                self.share(&name,now);
+            }
+            if !self.unshared.contains(&name) {
+                self.unqueue(&name);
+            }
+        }
+    }
+
     fn share(&mut self, name: &str, now: i64) {
         let Some(it) = self.said.get(name).filter(|it| !it.came && it.kind != Kind::Message) else { return };
         let good = !it.text.is_empty() && units::length(&it.text) <= SHARED && !it.sent.is_some_and(|sent| fresh(sent, now));
         if self.shares() && good && !self.unshared.iter().any(|one| one == name) {
+            if let Some(row) = self.said.get_mut(name).filter(|row| row.sent != Some(QUEUED)) {
+                row.sent = Some(QUEUED);
+                self.todo.push(Do::Keep(name.into(),Some(row.clone())));
+            }
             self.unshared.push(name.into());
             if self.unshared.len() > WAITING {
-                self.unshared.remove(0);
+                let oldest = self.unshared.remove(0);
+                self.unqueue(&oldest);
             }
             self.share_at.get_or_insert(now + GATHER);
         }

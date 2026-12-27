@@ -1,4 +1,5 @@
 //! Memory pressure and the performance log. Times are in microseconds.
+use super::meter::{HERE, AWAY, SUMMARY, STALL, ASLEEP, SPIKE};
 use crate::text::units;
 use crate::{calls, wire};
 
@@ -87,15 +88,15 @@ calls! {
         /// A sample after sleep starts a fresh minute. A run of high readings counts as one spike.
         pub fn usage_reading(sample:UsageInterval)->UsageReading {
             let s=sample;
-            let late=s.elapsed.saturating_sub(if s.seen {2_000_000} else {10_000_000});
-            let sleep=!s.gap && s.seen && late>=30_000_000;
-            let stall=!s.gap && s.seen && !sleep && late>=300_000;
-            let summary=!sleep && s.summary_at.is_some_and(|t|s.at.saturating_sub(t)>=60_000_000);
+            let late=s.elapsed.saturating_sub(if s.seen {HERE} else {AWAY});
+            let sleep=!s.gap && s.seen && late>=ASLEEP;
+            let stall=!s.gap && s.seen && !sleep && late>=STALL;
+            let summary=!sleep && s.summary_at.is_some_and(|t|s.at.saturating_sub(t)>=SUMMARY);
             let cpu=s.used.zip(s.previous).filter(|_|!sleep && s.elapsed>0).map(|(used,before)|100.0*used.saturating_sub(before) as f64/s.elapsed as f64);
             let mut out=UsageReading{cpu,sleep,stall,late,summary,since:s.since,total:s.total,count:s.count,spike:false,lasted:0,mean:None};
             let start=s.at.saturating_sub(s.elapsed);
             if let Some(cpu)=cpu {
-                if cpu>=50.0 {
+                if cpu>=SPIKE {
                     if s.since.is_none(){out.since=Some(start);out.spike=true;out.total=0.0;out.count=0;}
                     out.count=out.count.saturating_add(1);
                     out.total+=cpu;

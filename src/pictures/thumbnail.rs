@@ -48,6 +48,10 @@ calls! {
     }
 }
 
+pub(crate) fn sides(most: usize) -> &'static [u32] {
+    if most < ROOM { &[160, 120, 88, 64, 48, 32] } else { &[160, 120, 88, 64] }
+}
+
 fn small(picture: &[u8], most: usize) -> Result<SmallPicture, Unopened> {
     use Orientation::*;
     let (opened, _, orientation) = open(picture, PIXELS, OPENED)?;
@@ -56,8 +60,7 @@ fn small(picture: &[u8], most: usize) -> Result<SmallPicture, Unopened> {
         (size, _) => size,
     };
     let master = master(opened, orientation);
-    let sides: &[u32] = if most < ROOM { &[160, 120, 88, 64, 48, 32] } else { &[160, 120, 88, 64] };
-    let png = sides.iter().find_map(|&side| {
+    let png = sides(most).iter().find_map(|&side| {
         let smaller = (side < 160).then(|| master.resize(side, side, Triangle));
         png(smaller.unwrap_or_else(|| master.clone()), most)
     });

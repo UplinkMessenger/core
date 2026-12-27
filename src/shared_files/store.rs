@@ -1,0 +1,330 @@
+//! Adapter decisions shared by the live files store, a saved list and direct
+//! relay calls. The device holds the signer, sockets and file handles.
+use super::book::FileAnswer;
+use super::client::{Body, Info, Part, Request};
+use super::list;
+use crate::json::Json;
+use crate::running::Core;
+use crate::spaces::file;
+use crate::text::{base64, units};
+use crate::{calls, json, names, wire};
+use std::collections::{HashMap, HashSet};
+
+#[derive(Default)]
+pub(super) struct Relay {
+    seen: HashMap<String, i64>,
+    drive: Option<i64>,
+    kept: bool,
+    account: Option<i64>,
+}
+
+names! {
+    pub enum FileReplyKind { Info, Log, Other }
+    pub enum FileRetention { Move, Copy, Skip }
+}
+
+wire! {
+    pub struct FileDescriptor {
+        pub id: String,
+        pub name: String,
+        pub size: i64,
+        pub mime: String,
+        pub sha: String,
+        pub key: Vec<u8>,
+        pub prefix: Vec<u8>,
+        pub chunk: i64,
+        pub author: String,
+        pub at: i64,
+        pub folder: Option<String>,
+        pub thumb: Option<Vec<u8>>,
+        pub width: i64,
+        pub height: i64,
+    }
+    pub struct FileSortKey {
+        pub name: String,
+        pub mime: String,
+        pub size: i64,
+        pub at: i64,
+    }
+    pub struct FileMeasure {
+        pub folder: Option<String>,
+        pub size: i64,
+    }
+    pub struct FileCount {
+        pub path: String,
+        pub files: u32,
+        pub folders: u32,
+    }
+    pub struct FileTotals {
+        pub bytes: i64,
+        pub counts: Vec<FileCount>,
+    }
+    pub struct FileHeader {
+        pub name: String,
+        pub value: String,
+    }
+    pub struct RelayPart {
+        pub id: String,
+        pub by: String,
+        pub size: i64,
+        pub have: i64,
+        pub at: i64,
+    }
+    pub struct RelayFiles {
+        pub seq: i64,
+        pub used: i64,
+        pub quota: i64,
+        pub max_file: i64,
+        pub files: i64,
+        pub owner: String,
+        pub rv: i64,
+        pub cas: bool,
+        pub parts: Vec<RelayPart>,
+    }
+    pub struct FileRelayReply {
+        pub status: i64,
+        pub error: Option<String>,
+        pub have: Option<i64>,
+        pub seq: Option<i64>,
+        pub size: Option<i64>,
+        pub id: Option<String>,
+        pub done: bool,
+        pub more: bool,
+        pub ops: Vec<String>,
+        pub info: Option<RelayFiles>,
+    }
+    pub struct FileRelaySlice {
+        pub skip: i64,
+        pub left: Option<i64>,
+        pub first: i64,
+        pub until: i64,
+    }
+    pub struct FileUploadName {
+        pub name: String,
+        pub mime: String,
+        pub folder: Option<String>,
+    }
+    pub struct FilePing {
+        pub seq: Option<i64>,
+    }
+    pub struct FileRosterSeen {
+        pub seed: String,
+        pub version: i64,
+        pub manage: bool,
+    }
+    pub struct FileRelayWork {
+        pub push: Vec<u32>,
+        pub drive: bool,
+    }
+}
+
+impl From<Info> for RelayFiles {
+    fn from(it: Info) -> Self {
+        Self {
+            seq: it.seq,
+            used: it.used,
+            quota: it.quota,
+            max_file: it.largest,
+            files: it.files,
+            owner: it.owner,
+            rv: it.revision,
+            cas: it.exact,
+            parts: it.parts.into_iter().map(|p| RelayPart { id: p.id, by: p.by, size: p.size, have: p.have, at: p.at }).collect(),
+        }
+    }
+}
+impl From<RelayFiles> for Info {
+    fn from(it: RelayFiles) -> Self {
+        Self {
+            seq: it.seq,
+            used: it.used,
+            quota: it.quota,
+            largest: it.max_file,
+            files: it.files,
+            owner: it.owner,
+            revision: it.rv,
+            exact: it.cas,
+            parts: it.parts.into_iter().map(|p| Part { id: p.id, by: p.by, size: p.size, have: p.have, at: p.at }).collect(),
+        }
+    }
+}
+
+fn parse_wait(text: &str) -> Option<i64> {
+    let text = units::trim(text);
+    let number = text.strip_prefix(['+', '-']).unwrap_or(text);
+    let value = if let Some(hex) = number.strip_prefix("0x").or_else(|| number.strip_prefix("0X")) {
+        i64::from_str_radix(hex, 16).ok()?
+    } else {
+        text.parse().ok()?
+    };
+    (value >= 0 && (!text.starts_with('-') || value == 0)).then_some(value)
+}
+
+calls! {
+    now {
+        /// Read a description using the same limits as a sealed log entry.
+        pub fn files_read_descriptor(text: &str, at: i64) -> Option<FileDescriptor> {
+            let listed = list::Listed::read(&Json::read(text)?, "", at, false)?;
+            let file = listed.file;
+            Some(FileDescriptor {
+                id: file.id, name: file.name, size: file.size, mime: file.mime, sha: file.sha, key: file.key.to_vec(),
+                prefix: file.prefix.to_vec(), chunk: file.chunk, author: listed.by_name, at: listed.at, folder: file.folder,
+                thumb: file.thumb, width: file.width, height: file.height,
+            })
+        }
+        /// Older signed chat attachments place the sender and time before the
+        /// folder, thumbnail and dimensions. Preserve that exact order.
+        pub fn files_write_descriptor(file: FileDescriptor) -> String {
+            json!({"id":file.id, "n":file.name, "z":file.size, "m":file.mime, "h":file.sha,
+                "k":base64::encode(&file.key), "p":base64::encode(&file.prefix)})
+                .and("c", (file.chunk != super::CHUNK).then_some(file.chunk))
+                .and("u", Some(file.author))
+                .and("at", Some(file.at))
+                .and("d", file.folder)
+                .and("th", file.thumb.as_deref().map(base64::encode))
+                .and("w", (file.width > 0).then_some(file.width))
+                .and("ht", (file.height > 0).then_some(file.height)).to_string()
+        }
+        pub fn files_order(files: Vec<FileSortKey>, sort: &str) -> Vec<u32> {
+            let mut indexes: Vec<_> = (0..files.len() as u32).collect();
+            list::Sort::named(sort).order(&mut indexes, |&i| {
+                let it = &files[i as usize];
+                (&it.name, &it.mime, it.size, it.at)
+            });
+            indexes
+        }
+        pub fn files_subfolders(folders: Vec<&str>, parent: Option<&str>) -> Vec<String> {
+            list::by_letters(folders.into_iter().filter(|f| list::parent(f) == parent), list::own_name)
+                .into_iter().map(str::to_owned).collect()
+        }
+        pub fn files_totals(files: Vec<FileMeasure>, folders: Vec<&str>) -> FileTotals {
+            let bytes = files.iter().fold(0i64, |total,f| total.saturating_add(f.size));
+            let paths = list::counts(files.iter().filter_map(|it| it.folder.as_deref()), folders.into_iter());
+            let mut counts: Vec<_> = paths.into_iter().map(|(path,(f,d))| FileCount { path, files:f as u32, folders:d as u32 }).collect();
+            counts.sort_by(|a,b| units::order(&a.path,&b.path));
+            FileTotals { bytes, counts }
+        }
+        pub fn files_retry_after(header: Option<&str>) -> Option<i64> {
+            header.and_then(parse_wait)
+        }
+        pub fn files_header_extra(bytes: i64) -> i64 {
+            let request = Request::piece("", 0, Body::Piece { number: 0, sha: String::new(), length: bytes });
+            request.patience() - Request::info().patience()
+        }
+        pub fn files_http_headers(token: &str, key: &[u8], time: i64, signature: Option<&[u8]>, sha: Option<&str>, length: i64) -> Vec<FileHeader> {
+            let request = match sha {
+                None => Request::info(),
+                Some(sha) => Request::piece("", 0, Body::Piece { number: 0, sha: sha.into(), length }),
+            };
+            request.headers(Some(token), signature.map(|s| (key,time,s))).into_iter()
+                .map(|(name, value)| FileHeader { name: name.into(), value }).collect()
+        }
+        /// Read the same on-disk metadata that the signed log keeps.
+        pub fn files_read_info(text: &str) -> RelayFiles {
+            Info::read(&Json::read(text).unwrap_or_default()).into()
+        }
+        pub fn files_write_info(info: RelayFiles) -> String {
+            Info::from(info).write().to_string()
+        }
+        /// A direct request exposes the relay's original status, counters and
+        /// error words. The transport reports the pause with that same response.
+        pub fn files_relay_reply(answer: FileAnswer, kind: FileReplyKind) -> FileRelayReply {
+            let j = Json::read(&String::from_utf8_lossy(&answer.body)).unwrap_or_default();
+            let number = |key| j.get(key).and_then(Json::whole);
+            let mut reply = FileRelayReply {
+                status: answer.status, error: j.get_text("err"), have: number("have"), seq: number("seq"),
+                size: number("size"), id: j.get_text("id"), done: j.get("done").and_then(Json::bool) == Some(true),
+                more: j.get("more").and_then(Json::bool) == Some(true), ops: Vec::new(), info: None,
+            };
+            if answer.status >= 300 { return reply }
+            match kind {
+                FileReplyKind::Info => reply.info = Some(Info::read(&j).into()),
+                FileReplyKind::Log => {
+                    let ops = j.get("ops").and_then(Json::list);
+                    if j.get("seq").and_then(Json::int).is_none() || !ops.is_some_and(|ops| ops.iter().all(|o| o.map().is_some())) {
+                        reply.status = 0;
+                        return reply;
+                    }
+                    reply.ops = ops.unwrap_or_default().iter().map(ToString::to_string).collect();
+                    reply.info = j.get("info").filter(|m| m.map().is_some()).map(|m| Info::read(m).into());
+                }
+                FileReplyKind::Other => {}
+            }
+            reply.status = 200;
+            reply
+        }
+        /// A relay that ignored Range sends the entire file. Skip the unwanted
+        /// prefix just once, even when it spans several network packets.
+        pub fn files_read_start(status: i64, whole: i64) -> Option<i64> {
+            match status { 200 => Some(whole), 206 => Some(0), _ => None }
+        }
+        pub fn files_read_slice(skip: i64, left: Option<i64>, length: i64) -> FileRelaySlice {
+            let first = skip.clamp(0, length.max(0));
+            let available = length - first;
+            let count = left.unwrap_or(available).clamp(0, available.max(0));
+            FileRelaySlice { skip: skip - first, left: left.map(|it| it - count), first, until: first + count }
+        }
+
+        pub fn files_ping(seq: i64, own: bool) -> Option<Vec<u8>> {
+            (!own).then(|| json!({"t":"files","seq":seq}).to_string().into_bytes())
+        }
+        pub fn files_heard(clear: &[u8]) -> Option<FilePing> {
+            let j = Json::read(std::str::from_utf8(clear).ok()?)?;
+            (j.get_str("t") == Some("files")).then(|| FilePing { seq: j.get("seq").and_then(Json::int) })
+        }
+        pub fn files_refresh(waiting: bool, offline: bool, elapsed: i64) -> bool {
+            waiting || offline && elapsed > 10_000_000
+        }
+        pub fn files_cached_name(name: &str) -> String {
+            name.replace(['/', '\\', ':'], "_")
+        }
+        pub fn files_retain(owned: bool, size: i64) -> FileRetention {
+            if owned { FileRetention::Move } else if size <= 64 << 20 { FileRetention::Copy } else { FileRetention::Skip }
+        }
+        pub fn files_upload_name(path: &str, windows: bool, browser: bool, folder: Option<&str>) -> FileUploadName {
+            let last = path.rsplit('/').next().unwrap_or_default();
+            let raw = if browser {
+                last.rsplit("\\\\").next().unwrap_or_default()
+            } else if windows {
+                last.rsplit('\\').next().unwrap_or_default()
+            } else { last };
+            let name = file::clean_name(raw);
+            FileUploadName { mime: file::mime_of(&name).into(), name, folder: folder.and_then(file::clean_folder) }
+        }
+        pub fn files_other_parts(parts: Vec<&str>, going: Vec<&str>) -> Vec<u32> {
+            let held: HashSet<_> = going.into_iter().collect();
+            parts.into_iter().enumerate().filter_map(|(i, id)| (!held.contains(id)).then_some(i as u32)).collect()
+        }
+    }
+    turn {
+        /// A live relay change reports signed rosters in channel order. The
+        /// initial observation is passive. Only a newer version can be pushed.
+        pub fn files_relay_work(core: &mut Core, account: i64, rosters: Vec<FileRosterSeen>) -> FileRelayWork {
+            let now = core.now;
+            let relay = &mut core.files.relay;
+            if relay.account != Some(account) {
+                relay.account = Some(account);
+                relay.drive = None;
+                relay.kept = false;
+            }
+            let mut push = Vec::new();
+            for (i, roster) in rosters.into_iter().enumerate() {
+                let previous = relay.seen.get(&roster.seed).copied();
+                relay.seen.insert(roster.seed, roster.version.max(previous.unwrap_or(-1)));
+                if roster.manage && previous.is_some_and(|version| roster.version > version) {
+                    push.push(i as u32);
+                }
+            }
+            let drive = !relay.kept && relay.drive.is_none_or(|at| now.saturating_sub(at) >= 10 * 60_000);
+            if drive { relay.drive = Some(now) }
+            FileRelayWork { push, drive }
+        }
+        pub fn files_drive_kept(core: &mut Core, account: i64) {
+            let relay = &mut core.files.relay;
+            if relay.account == Some(account) { relay.kept = true }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

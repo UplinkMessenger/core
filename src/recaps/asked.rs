@@ -9,7 +9,7 @@ use crate::{json, patterns};
 /// The most messages of a chat a summary reads, its newest.
 pub const MOST: usize = 20;
 /// What a request for a week of a chat has room for, so that it and its answer fit in 2,048 tokens.
-const WEEK_BYTES: usize = 1400;
+pub(super) const WEEK_BYTES: usize = 1400;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Kind {
@@ -47,7 +47,7 @@ impl Kind {
 /// The language answers are to be in, by its code and by its own name for itself. With none they are in that of the messages.
 pub type Language<'a> = Option<(&'a str, &'a str)>;
 
-fn output(language: Language) -> String {
+pub(super) fn output(language: Language) -> String {
     language.map_or("the language of the messages".into(), |(code, name)| format!("{name} ({code})"))
 }
 

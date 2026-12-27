@@ -10,7 +10,7 @@ use crate::running::Core;
 use crate::spaces::file;
 use crate::text::units;
 use crate::time::{Ahead, Calendar, DAY, HOUR, MINUTE};
-use crate::{calls, json, wire};
+use crate::{calls, wire};
 use std::collections::{HashMap, HashSet};
 
 pub(crate) mod cache;
@@ -130,6 +130,26 @@ wire! {
         pub there:Vec<String>,
         pub wake:Option<i64>,
     }
+    pub struct FileTextPage {
+        pub text: String,
+        pub next: Option<i64>,
+    }
+    pub struct FileTextLimits {
+        pub most: u32,
+        pub preview: u32,
+        pub page: u32,
+        pub pictures: i64,
+    }
+    pub struct StreetTile {
+        pub read: bool,
+        pub remove: bool,
+        pub sweep: bool,
+    }
+    pub struct DropPoint {
+        pub lat: f64,
+        pub lon: f64,
+        pub area: bool,
+    }
     pub struct DropItem {
         pub until:i64,
         pub peer:String,
@@ -138,6 +158,12 @@ wire! {
 }
 
 /// Compute the restricted ancestors once per list, not once per visible folder.
+impl From<Pin> for DropPoint {
+    fn from(pin: Pin) -> Self {
+        Self { lat: pin.lat, lon: pin.lon, area: pin.area }
+    }
+}
+
 fn restricted<'a>(list: &'a List, rules: &Rules, me: &str) -> HashSet<&'a str> {
     let mut denied = HashSet::new();
     for f in list.files().filter(|f| !rules.may_change(me, &f.by)) {
@@ -171,14 +197,7 @@ fn page(list: &List, rules: &Rules, me: &str, own: bool, look: FilesLook) -> Fil
         _ => "columns",
     };
     let here = std::iter::successors(look.folder.as_deref(), |p| list::parent(p)).find(|p| list.folders.contains(*p));
-    let sort = match look.sort.as_str() {
-        _ if view == "activity" => Sort::Newest,
-        "oldest" => Sort::Oldest,
-        "name" => Sort::Name,
-        "type" => Sort::Type,
-        "size" => Sort::Size,
-        _ => Sort::Newest,
-    };
+    let sort = if view == "activity" { Sort::Newest } else { Sort::named(&look.sort) };
     let kind = look.kind.and_then(|n| Kind::ALL.get(n as usize).copied());
     let deep = view == "activity" || (here.is_none() && (own || view == "grid"));
     let (files, folders) = list.look(&Look { folder: here, kind, words: &look.words, deep, sort });
@@ -313,6 +332,61 @@ fn tile(url: &str) -> Option<String> {
 
 calls! {
     now {
+        /// Which text renderer to use, in the order Markdown, plain, source.
+        /// Contact and calendar attachments keep their structured actions.
+        pub fn files_text_kind(name: &str, mime: &str) -> Option<u32> {
+            let ending = kinds::ending(name);
+            let mime = units::trim(mime.split(';').next().unwrap_or_default()).to_lowercase();
+            if matches!(&*ending, "md" | "markdown" | "mdown" | "mkd") || matches!(&*mime, "text/markdown" | "text/x-markdown") {
+                return Some(0);
+            }
+            if matches!(&*ending, "csv" | "tsv") || mime == "application/json" {
+                return Some(2);
+            }
+            if matches!(&*ending, "vcf" | "ics") || mime.contains("vcard") || mime.contains("calendar") || mime == "text/directory" {
+                return None;
+            }
+            match Kind::of(name, &mime) {
+                Kind::Text => Some(1),
+                Kind::Code => Some(2),
+                _ => None,
+            }
+        }
+        pub fn files_text_limits() -> FileTextLimits {
+            FileTextLimits { most: 64, preview: 4096, page: 64 << 10, pictures: 12 << 20 }
+        }
+        pub fn files_text_auto(local: bool, on_device: bool, size: i64) -> bool {
+            local || on_device || (1..=256 << 10).contains(&size)
+        }
+        /// Read one extra byte so a page never cuts through a UTF-8 character.
+        /// Prefer a paragraph or line break in the latter half of the page.
+        pub fn files_text_page(bytes: &[u8], start: i64, limit: u32, preview: bool) -> Option<FileTextPage> {
+            if bytes.contains(&0) { return None }
+            let limit = limit as usize;
+            let mut end = bytes.len().min(limit);
+            let next = if bytes.len() > limit {
+                while end > 0 && bytes[end] & 0xc0 == 0x80 {
+                    end -= 1;
+                }
+                if end == 0 { return None }
+                if let Some(line) = bytes[..end].iter().rposition(|&b| b == b'\n').filter(|&i| i > limit / 2) {
+                    let paragraph = (limit / 2 + 1..=line).rev().find(|&i| bytes[i - 1..=i] == *b"\n\n");
+                    end = paragraph.unwrap_or(line) + 1;
+                }
+                Some(start.checked_add(end as i64)?)
+            } else { None };
+            let text = std::str::from_utf8(&bytes[..end]).ok()?;
+            let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+            let text = if preview {
+                let end = text.match_indices('\n').nth(15).map_or(text.len(), |(i,_)| i);
+                text[..end].trim_end_matches(|c: char| c.is_whitespace() || c == '\u{feff}')
+            } else { text };
+            Some(FileTextPage { text: text.into(), next })
+        }
+        pub fn files_sticker(name: &str) -> Option<String> {
+            let (kind, id) = name.strip_prefix("ghost-sticker-mcp-")?.strip_suffix(".png")?.split_once('-')?;
+            (matches!(kind, "reaction" | "sticker") && crate::files::is_hex(id,24)).then(|| kind.to_owned())
+        }
         /// What the browser can read whole into the tab for a preview.
         pub fn files_preview(name: &str, mime: &str, size: i64) -> bool {
             if size < 0 {
@@ -382,7 +456,7 @@ calls! {
             sync::why_not(path, home, &own, &others, folds).map(|why| format!("{why:?}"))
         }
         /// Whether an entry counts when walking a folder. None means to include it.
-        pub fn files_walk(name: &str, deep: u32, link: bool, modified: Option<i64>, now: i64) -> Option<String> {
+        pub fn files_walk(name: &str, deep: u32, link: bool, modified: Option<i64>, latest: i64) -> Option<String> {
             let found = if link {
                 sync::Found::Link
             } else if let Some(modified) = modified {
@@ -390,7 +464,22 @@ calls! {
             } else {
                 sync::Found::Folder
             };
-            sync::counts(name, found, deep as usize, now.max(sync::QUIET)).err().map(|why| why.map_or_else(|| "hidden".into(), |why| format!("{why:?}")))
+            sync::counts_before(name, found, deep as usize, latest).err().map(|why| why.map_or_else(|| "hidden".into(), |why| format!("{why:?}")))
+        }
+        /// Use the packet reader for the panel too, including the precision
+        /// allowed on a shared area and the rejection of extra fields.
+        pub fn drop_read_point(text: &str) -> Option<DropPoint> {
+            Pin::read(&Json::read(text)?).map(Into::into)
+        }
+        pub fn drop_point(lat: f64, lon: f64, area: bool) -> Option<DropPoint> {
+            Pin::new(lat, lon, area).map(Into::into)
+        }
+        pub fn drop_entered(text: &str) -> Option<DropPoint> {
+            let (lat, lon) = text.split_once(',')?;
+            drop_point(units::trim(lat).parse().ok()?, units::trim(lon).parse().ok()?, false)
+        }
+        pub fn drop_lifetime(clipboard: bool) -> i64 {
+            if clipboard { 2 * MINUTE } else { Arrived::LASTS }
         }
         /// A place the recipient can read. An area is rounded before a packet can be made.
         pub fn drop_place(lat: f64, lon: f64, area: bool) -> Option<String> {
@@ -404,10 +493,19 @@ calls! {
             tile(url)
         }
         /// A map tile stays a week. Old tiles are looked for twice a day.
-        pub fn drop_tile_due(now: i64, modified: Option<i64>, last_sweep: Option<i64>) -> String {
+        pub fn drop_tile_due(now: i64, modified: Option<i64>, last_sweep: Option<i64>) -> StreetTile {
             let age = modified.map(|at| now.saturating_sub(at));
-            json!({"read":age.is_some_and(|n|n<7*DAY),"remove":age.is_some_and(|n|n>7*DAY),"sweep":last_sweep.is_none_or(|at|now.saturating_sub(at)>12*HOUR)})
-                .to_string()
+            StreetTile {
+                read: age.is_some_and(|n| n < 7 * DAY),
+                remove: age.is_some_and(|n| n > 7 * DAY),
+                sweep: last_sweep.is_none_or(|at| now.saturating_sub(at) > 12 * HOUR),
+            }
+        }
+        /// None refuses a response. Otherwise the bytes may be displayed, and
+        /// may be cached only if the server permits it.
+        pub fn drop_tile_response(status: i64, mime: Option<&str>, cache: Option<&str>) -> Option<bool> {
+            (status == 200 && mime.is_some_and(|s| s.starts_with("image/png")))
+                .then(|| !cache.is_some_and(|s| s.to_ascii_lowercase().contains("no-store")))
         }
         /// Both ends check again when a device call comes back.
         pub fn drop_allowed(own: bool, location: bool, signed_in: bool, verified: bool, has_key: bool) -> bool {
@@ -536,7 +634,7 @@ calls! {
         pub fn drop_arm(core: &mut Core, visible: bool) -> Option<u32> {
             let page = &mut core.files.page;
             page.token = page.token.wrapping_add(1);
-            page.armed = visible.then_some((page.token, core.now.saturating_add(2 * MINUTE)));
+            page.armed = visible.then_some((page.token, core.now.saturating_add(drop_lifetime(true))));
             page.armed.map(|it| it.0)
         }
         /// Call before and after the clipboard read. A stale answer never disarms a later grant.

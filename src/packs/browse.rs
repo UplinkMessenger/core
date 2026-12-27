@@ -50,6 +50,9 @@ wire! {
         pub found: Vec<u32>,
         pub personal: Vec<u32>,
         pub for_circles: Vec<u32>,
+        /// The sections of Added, restricted to hits in the same order.
+        pub on_device: Vec<u32>,
+        pub not_running: Vec<u32>,
         pub submitted: Vec<u32>,
         pub picks: Vec<u32>,
         pub mine: Vec<u32>,
@@ -61,6 +64,14 @@ wire! {
         pub remove: ShelfAction,
         pub report: bool,
         pub added: bool,
+    }
+    pub struct ShelfDetail {
+        pub added: bool,
+        pub paused: bool,
+        pub no_texts: bool,
+        pub updates: bool,
+        pub reviewed: bool,
+        pub taken_from: Option<String>,
     }
     pub struct ShelfConsent {
         pub reaches: Vec<u32>,
@@ -107,6 +118,11 @@ impl ShelfItem {
     }
 }
 
+// A copy without a known author always requires a replacement warning.
+fn changed_developer(before: Option<&str>, after: Option<&str>) -> bool {
+    before.is_none() || before != after
+}
+
 fn offers(installed: &[ShelfCopy], listings: &[ShelfCopy], dev: &[String], store_allowed: bool) -> ShelfOffers {
     let index: HashMap<_, _> = listings.iter().zip(0..).map(|(it, at)| (&it.id, (at, it))).collect();
     let mut updates = Vec::new();
@@ -114,7 +130,7 @@ fn offers(installed: &[ShelfCopy], listings: &[ShelfCopy], dev: &[String], store
     let mut hidden: HashSet<_> = dev.iter().collect();
     for (it, at) in installed.iter().zip(0..) {
         let Some(&(listing, pack)) = index.get(&it.id) else { continue };
-        if it.developer.is_none() || it.developer != pack.developer {
+        if changed_developer(it.developer.as_deref(), pack.developer.as_deref()) {
             changed.push(listing);
             continue;
         }
@@ -168,6 +184,8 @@ fn shelves(
     let picks: Vec<_> = featured.iter().copied().filter(|at| selected.is_none() && matches.is_none() && !get(*at).circles()).collect();
     let matches = matches.map(|hits| hits.into_iter().collect::<HashSet<_>>());
     let mut found = Vec::new();
+    let mut on_device = Vec::new();
+    let mut not_running = Vec::new();
     let mut personal = Vec::new();
     let mut for_circles = Vec::new();
     let mut submitted = Vec::new();
@@ -182,6 +200,11 @@ fn shelves(
             continue;
         }
         found.push(at);
+        if it.source == Stuck {
+            not_running.push(at);
+        } else if !it.circles() {
+            on_device.push(at);
+        }
         if it.store() {
             submitted.push(at);
         } else if it.circles() {
@@ -204,6 +227,8 @@ fn shelves(
         found,
         personal,
         for_circles,
+        on_device,
+        not_running,
         submitted,
         picks,
         mine,
@@ -283,6 +308,25 @@ calls! {
                 _ => Do::Disable,
             };
             ShelfActions { add, remove, report: item.store(), added: item.added() }
+        }
+        /// The same membership and replacement rules as the shelves and store offers.
+        pub fn plugin_detail(
+            item: ShelfItem, no_texts: bool, sorts: Option<bool>, installed: bool,
+            developer: Option<&str>, listed_by: Option<&str>, problem: Option<&str>, dev_problem: Option<&str>,
+        ) -> ShelfDetail {
+            let replacing = item.source == Listing && installed && changed_developer(developer, listed_by);
+            ShelfDetail {
+                added: item.added(),
+                paused: match item.source {
+                    Store => problem == Some("paused"),
+                    Dev => dev_problem == Some("paused"),
+                    _ => false,
+                },
+                no_texts: no_texts && sorts != Some(false),
+                updates: matches!(item.source, Store | Stuck),
+                reviewed: matches!(item.source, Listing | Store),
+                taken_from: replacing.then(|| developer.unwrap_or_default().to_owned()),
+            }
         }
         /// The positions of new consent lines, as shown on this device. Only unchanged permissions can update quietly.
         pub fn plugin_consent(reaches: Vec<String>, adds: Vec<String>, previous: Vec<String>) -> ShelfConsent {

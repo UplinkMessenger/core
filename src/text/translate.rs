@@ -2,6 +2,10 @@
 use crate::strangers::sign_in_code;
 use crate::text::{is_gap, units};
 use crate::time::SECOND;
+
+const FETCHING: i64 = 4 * SECOND;
+const WIFI: i64 = 30 * SECOND;
+const RETRY: i64 = 20 * SECOND;
 use crate::{calls, names, patterns, wire};
 #[rustfmt::skip]
 const LANGUAGES: &[(&str,&str,&str)] = &[
@@ -126,6 +130,21 @@ names! {
     pub enum TranslationNote { Done, Fetching, Wifi, Same, Unknown, Unsupported, Unavailable, NeedsModel, Offline, Failed, Retry }
 }
 wire! {
+    pub struct TranslationWaits {
+        pub fetching: i64,
+        pub wifi: i64,
+        pub retry: i64,
+    }
+    pub struct TranslationModel {
+        pub tag: String,
+        pub downloaded: bool,
+        pub fetching: bool,
+    }
+    pub struct TranslationModelRow {
+        pub tag: String,
+        pub busy: bool,
+        pub delete: bool,
+    }
     pub struct TranslationLanguage {
         pub tag: String,
         pub english: String,
@@ -142,8 +161,38 @@ wire! {
     }
 }
 
+fn known(raw:&str) -> Vec<String> {
+    raw.split([',', '\n']).filter_map(|word|translation_tag(word, true)).collect()
+}
+
 calls! {
     now {
+        pub fn translation_waits() -> TranslationWaits {
+            TranslationWaits { fetching: FETCHING, wifi: WIFI, retry: RETRY }
+        }
+        pub fn translation_known(raw: &str) -> Vec<String> {
+            known(raw)
+        }
+        pub fn translation_knows(raw: &str, tag: &str, on: bool) -> String {
+            let mut tags=vec![];
+            for item in known(raw).into_iter().chain(on.then(||tag.to_owned())) {
+                if (on || item != tag) && !tags.contains(&item) { tags.push(item); }
+            }
+            tags.join("\n")
+        }
+        pub fn translation_models(models: Vec<TranslationModel>, target: &str) -> Vec<TranslationModelRow> {
+            models.into_iter().filter(|m| m.downloaded || m.fetching).map(|m|TranslationModelRow {
+                delete: m.downloaded && m.tag != "en" && m.tag != target, busy: !m.downloaded, tag: m.tag,
+            }).collect()
+        }
+        pub fn translation_find(query: &str) -> Vec<String> {
+            let q=units::trim(query).to_lowercase();
+            let mut rows=LANGUAGES.iter().copied().filter(|(tag,english,native)|{
+                q.is_empty() || *tag == q || english.to_lowercase().contains(&q) || native.to_lowercase().contains(&q)
+            }).collect::<Vec<_>>();
+            rows.sort_by(|a,b|units::order(a.1,b.1));
+            rows.into_iter().map(|row|row.0.to_owned()).collect()
+        }
         /// The models available on a phone, in display order.
         pub fn translation_languages() -> Vec<TranslationLanguage> {
             LANGUAGES.iter().map(|&(tag, english, local)| TranslationLanguage { tag: tag.into(), english: english.into(), native_name: local.into() }).collect()
@@ -186,19 +235,37 @@ calls! {
             let (note, again) = match state {
                 "done" if words.is_empty() || words == original => return None,
                 "done" => (Done, None),
-                "fetching" => (Fetching, Some(4 * SECOND)),
-                "waiting-wifi" => (Wifi, Some(30 * SECOND)),
+                "fetching" => (Fetching, Some(FETCHING)),
+                "waiting-wifi" => (Wifi, Some(WIFI)),
                 "same" | "und" | "unsupported" | "needs-model" if !asked => return None,
                 "same" => (Same, None),
                 "und" => (Unknown, None),
                 "unsupported" => (Unsupported, None),
                 "needs-model" => (NeedsModel, None),
-                _ if !asked => (Retry, Some(20 * SECOND)),
-                "offline" => (Offline, Some(20 * SECOND)),
-                "unavailable" => (Unavailable, Some(20 * SECOND)),
-                _ => (Failed, Some(20 * SECOND)),
+                _ if !asked => (Retry, Some(RETRY)),
+                "offline" => (Offline, Some(RETRY)),
+                "unavailable" => (Unavailable, Some(RETRY)),
+                _ => (Failed, Some(RETRY)),
             };
             Some(TranslationView { note, words: if note == Done { words } else { original }.into(), again })
         }
+    }
+}
+
+
+#[cfg(test)]
+mod picker_tests {
+    use super::*;
+    use crate::json::Json;
+
+    #[test]
+    fn language_picker_matches_the_phone() {
+        let data=Json::read(include_str!("../../vectors/plugin_dispatch_v1.json")).unwrap();
+        for row in data.get("langs").unwrap().list().unwrap() {
+            let [query,want]=row.list().unwrap() else {panic!()};
+            assert_eq!(Json::from(translation_find(query.str().unwrap())),*want);
+        }
+        assert_eq!(translation_knows(" es,FR,Spanish\nnot a language","de",true),"es\nfr\nde");
+        assert_eq!(translation_knows("es,fr,es","es",false),"fr");
     }
 }

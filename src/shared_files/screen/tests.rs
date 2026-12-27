@@ -93,3 +93,77 @@ fn a_clipboard_read_expires_and_cannot_spend_a_new_grant() {
     assert!(drop_tile(&format!("{url}?x"), "GET", true).is_none());
     assert!(drop_place(f64::NAN, 10.0, false).is_none());
 }
+
+#[test]
+fn pins_coordinates_and_packet_slots_match_the_devices() {
+    use super::super::engine::{drop_incoming, drop_slot, drop_valid_id};
+    let cases = Json::read(include_str!("../../../vectors/drop_adapter_v1.json")).unwrap();
+    let rows = |key| cases.get(key).unwrap().list().unwrap();
+    for row in rows("pins") {
+        let p = row.get("input").unwrap();
+        let lat = p.get("lat").unwrap().real().unwrap();
+        let lon = p.get("lon").unwrap().real().unwrap();
+        assert_eq!(drop_point(lat, lon, false).is_some(), row.get("valid").unwrap().bool().unwrap());
+        assert_eq!(drop_place(lat, lon, true), row.get_text("coarse"));
+    }
+    for row in rows("read") {
+        let p = row.get("input").unwrap();
+        assert_eq!(drop_read_point(&p.to_string()).is_some(), row.get("accepted").unwrap().bool().unwrap());
+    }
+    for row in rows("entered") {
+        let p = drop_entered(row.get_str("text").unwrap());
+        assert_eq!(p.and_then(|p| drop_place(p.lat, p.lon, p.area)), row.get_text("value"));
+    }
+    for row in rows("ids") {
+        assert_eq!(drop_valid_id(row.get_str("text").unwrap()), row.get("ok").unwrap().bool().unwrap());
+    }
+    for row in rows("slots") {
+        let packet = crate::json!({"op":row.get_str("op").unwrap(),"id":"id","d":"device"});
+        assert_eq!(drop_slot("peer", &packet.to_string()), row.get_text("slot"));
+    }
+    let device = "a".repeat(32);
+    assert_eq!(drop_incoming("drop.v1", true, true, 11, &device), Some(false));
+    assert_eq!(drop_incoming("pin.v1", true, true, 0, &device), Some(true));
+    assert!(drop_incoming("drop.v1", false, true, 0, &device).is_none());
+    assert!(drop_incoming("drop.v1", true, false, 0, &device).is_none());
+    assert!(drop_incoming("drop.v1", true, true, 12, &device).is_none());
+}
+
+#[test]
+fn tile_headers_and_retention_boundaries() {
+    assert_eq!(drop_tile_response(200, Some("image/png; charset=utf-8"), None), Some(true));
+    assert_eq!(drop_tile_response(200, Some("image/png"), Some("private, No-Store")), Some(false));
+    assert!(drop_tile_response(302, Some("image/png"), None).is_none());
+    assert!(drop_tile_response(200, Some("text/plain"), None).is_none());
+    let due = drop_tile_due(7 * DAY, Some(0), None);
+    assert!(due.sweep && !due.read && !due.remove);
+    assert!(drop_tile_due(7 * DAY + 1, Some(0), None).remove);
+    assert!(drop_tile_due(7 * DAY - 1, Some(0), None).read);
+}
+
+#[test]
+fn text_pages_short_previews_and_attachment_kinds() {
+    let rows = Json::read(include_str!("../../../vectors/file_previews_v1.json")).unwrap();
+    for row in rows.get("page").unwrap().list().unwrap() {
+        let bytes = row.get("bytes").unwrap().list().unwrap().iter().map(|n| n.int().unwrap() as u8).collect::<Vec<_>>();
+        let limit = row.get("limit").unwrap().int().unwrap() as u32;
+        let result = files_text_page(&bytes, 123, limit, false);
+        assert_eq!(result.is_none(), row.get("invalid").is_some());
+        if let Some(page) = result {
+            assert_eq!(page.text, row.get_str("text").unwrap());
+            assert_eq!(page.next, row.get("next").unwrap().int());
+            assert_eq!(files_text_page(&bytes, 123, limit, true).unwrap().text, row.get_str("preview").unwrap());
+        }
+    }
+    for row in rows.get("sticker").unwrap().list().unwrap() {
+        assert_eq!(files_sticker(row.get_str("name").unwrap()), row.get_text("type"));
+    }
+    assert_eq!(files_text_kind("README.MD", ""), Some(0));
+    assert_eq!(files_text_kind("hello.txt", ""), Some(1));
+    assert_eq!(files_text_kind("ledger.tsv", "text/plain"), Some(2));
+    assert_eq!(files_text_kind("export", " Application/JSON ; charset=utf-8"), Some(2));
+    assert!(files_text_kind("calendar.ics", "text/plain").is_none());
+    assert!(files_text_kind("contacts", "text/directory").is_none());
+    assert!(files_text_auto(false, false, 256 << 10));
+    assert!(!files_text_auto(false, false, (256 << 10) + 1));
+}

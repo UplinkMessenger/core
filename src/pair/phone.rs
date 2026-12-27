@@ -3,7 +3,7 @@ use crate::json::Json;
 use crate::running::Core;
 use crate::text::{base64, units};
 use crate::time::MINUTE;
-use crate::{calls, json};
+use crate::{calls, json, wire};
 use std::collections::{HashSet, VecDeque};
 
 pub const PIECE: usize = 384 * 1024;
@@ -227,8 +227,60 @@ impl Phone {
     }
 }
 
+wire! {
+    pub struct PairPiece {
+        pub total:i64,
+        pub bytes:Vec<u8>,
+    }
+    pub struct PairRange {
+        pub start:i64,
+        pub end:i64,
+    }
+    pub struct PairBatch {
+        pub ranges:Vec<PairRange>,
+        pub window:bool,
+    }
+}
+
+fn upload_args(upload: &str, offset: i64, total: i64, window: bool, bytes: &[u8]) -> String {
+    json!({"upload":upload,"offset":offset,"total":total}).and("window", window.then_some(true)).and("data", Some(base64::encode(bytes))).to_string()
+}
+
 calls! {
     now {
+        /// At most two reads are in flight, with queued independent requests ahead of readahead.
+        pub fn pair_part_free(active: u32) -> bool {
+            active < 2
+        }
+        pub fn pair_part_retry(attempt: u32) -> bool {
+            attempt < 2
+        }
+        pub fn pair_part_offsets(have:i64,total:i64,first:i64,window:bool,active:u32,queued:bool) -> Vec<i64> {
+            pair_offsets(have,total,window && first == PIECE as i64 && pair_part_free(active) && !queued)
+        }
+        /// A window requires exact boundaries. A serial transfer may have short chunks.
+        pub fn pair_part_valid(offset:i64,total:Option<i64>,returned:i64,length:i64,window:bool) -> bool {
+            let Some(left) = returned.checked_sub(offset) else {return false};
+            total.is_none_or(|expected|expected == returned) && offset >= 0 && length >= 0 && length <= left &&
+                (length > 0 || returned == 0) && (!window || length == left.min(PIECE as i64))
+        }
+        pub fn pair_upload_batch(total:i64, have:i64, window:bool) -> Option<PairBatch> {
+            if !(1..=FILE as i64).contains(&total) || !(0..=total).contains(&have) { return None }
+            let window = window && total > 2*PIECE as i64;
+            let ranges = pair_offsets(have,total,window).into_iter().map(|start|PairRange{ start,end:(start+PIECE as i64).min(total) }).collect();
+            Some(PairBatch {ranges,window})
+        }
+        /// Older phones have no offset acknowledgement. In a window either reply can report the contiguous prefix.
+        pub fn pair_uploaded(batch:PairBatch, replies:Vec<String>) -> Option<i64> {
+            if replies.len() != batch.ranges.len() { return None }
+            let end = batch.ranges.last()?.end;
+            if batch.window {
+                let have = replies.iter().map(|s| Json::read(s)?.get("have")?.whole()).collect::<Option<Vec<_>>>()?;
+                if have.into_iter().max()? != end { return None }
+            }
+            Some(end)
+        }
+
         /// A receipt in Android's existing order and k: entries. The oldest goes past 500.
         pub fn pair_receipt(order: &str, key: &str) -> String {
             let mut all = order.split('\n').filter(|it| !it.is_empty()).collect::<Vec<_>>();
@@ -264,6 +316,13 @@ calls! {
         }
     }
     aside {
+        pub fn pair_part_bytes(total:i64, encoded:&str) -> Option<PairPiece> {
+            Some(PairPiece {total,bytes:base64::from_link(encoded)?})
+        }
+        /// The adapter lends just the selected slice, never a full 12 MB file for each 384 KB piece.
+        pub fn pair_upload_args(upload:&str, offset:i64, total:i64, window:bool, bytes:&[u8]) -> String {
+            upload_args(upload,offset,total,window,bytes)
+        }
         /// A batch of one or two requests for the phone to take pieces of this upload.
         pub fn pair_put(upload: &str, bytes: &[u8], have: i64, window: bool) -> Vec<String> {
             if bytes.is_empty() || bytes.len() > FILE {
@@ -274,10 +333,7 @@ calls! {
                 .into_iter()
                 .map(|offset| {
                     let from = offset as usize;
-                    json!({"upload":upload,"offset":offset,"total":bytes.len() as i64})
-                        .and("window", window.then_some(true))
-                        .and("data", Some(base64::encode(&bytes[from..(from + PIECE).min(bytes.len())])))
-                        .to_string()
+                    upload_args(upload,offset,bytes.len() as i64,window,&bytes[from..(from+PIECE).min(bytes.len())])
                 })
                 .collect()
         }

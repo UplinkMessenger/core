@@ -3,7 +3,7 @@
 mod assistant;
 mod encoded;
 mod sticker;
-mod thumbnail;
+pub(crate) mod thumbnail;
 
 pub use assistant::CALLS as ASSISTANT;
 pub use encoded::CALLS as ENCODED;

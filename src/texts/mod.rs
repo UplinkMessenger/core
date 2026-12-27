@@ -1,4 +1,5 @@
 //! The phone's texts. Android owns its provider and preferences, and may call these rules with no Flutter engine.
+pub mod adapter;
 pub mod keys;
 pub mod local;
 pub mod mms;

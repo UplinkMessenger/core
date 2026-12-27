@@ -12,10 +12,10 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 /// How far back a card reads.
 pub const SPAN: i64 = DAY;
 /// The most cards, and the most missed messages a card shows that are older than the day.
-const MOST: usize = 60;
-const MISSED: usize = 20;
+pub(super) const MOST: usize = 60;
+pub(super) const MISSED: usize = 20;
 /// A run of changes is waited out this long, and no longer than that: a busy chat is still read while more comes.
-const SETTLE: i64 = 600;
+pub(super) const SETTLE: i64 = 600;
 const BURST: i64 = 2_000;
 /// What is worth a sentence: so many messages, or one of so many letters. Less is shown whole.
 const FEWEST: usize = 2;
@@ -112,6 +112,10 @@ pub struct Card {
     pub newest: Option<String>,
 }
 
+pub(super) fn worth(count: usize, mut lengths: impl Iterator<Item = usize>) -> bool {
+    count >= FEWEST || lengths.any(|n| n >= LONG)
+}
+
 impl Card {
     /// One for a chat with nothing in the day, which a widget still opens.
     pub fn quiet(chat: Chat) -> Self {
@@ -147,7 +151,7 @@ impl Card {
 
     /// What a model is asked for the card's sentence. None where the messages are few enough to be read.
     pub fn asks(&self) -> Option<String> {
-        let worth = self.lines.len() >= FEWEST || self.lines.iter().any(|it| units::length(&it.text) >= LONG);
+        let worth = worth(self.lines.len(), self.lines.iter().map(|it| units::length(&it.text)));
         worth.then(|| {
             let last = &self.lines[self.lines.len().saturating_sub(asked::MOST)..];
             last.iter().map(|it| asked::line(it.mine, &it.who, &it.text)).collect::<Vec<_>>().join("\n")
@@ -160,14 +164,14 @@ pub fn asks(cards: &[Card]) -> Vec<(Kind, String)> {
     cards.iter().filter_map(Card::asks).map(|text| (Kind::Day, text)).collect()
 }
 
-fn card<'a>(chat: &Chat, said: impl Iterator<Item = &'a Said>, unread: usize, thread: Option<&str>, from: i64) -> Option<Card> {
+fn card<'a>(chat: &Chat, said: impl Iterator<Item = &'a Said>, unread: usize, missed: usize, thread: Option<&str>, from: i64) -> Option<Card> {
     let (mut held, mut blocked) = (Vec::new(), 0);
     for it in said {
         if it.blocked { blocked += 1 } else { held.push(&it.line) }
     }
     let mut day: Vec<&Line> = held.iter().copied().filter(|it| it.at >= from).collect();
     if day.is_empty() {
-        day = held.iter().rev().copied().filter(|it| !it.mine).take(unread.min(MISSED)).collect();
+        day = held.iter().rev().copied().filter(|it| !it.mine).take(missed.min(MISSED)).collect();
         day.reverse();
     }
     let mut lines: Vec<Line> = day.iter().copied().filter(|it| !it.text.is_empty()).cloned().collect();
@@ -204,8 +208,19 @@ pub fn text(chat: &Chat, said: &[Said], from: i64) -> Option<Card> {
             unread = said.iter().rev().filter(|it| !it.blocked).take_while(|it| !it.line.mine).count().max(1);
         }
     }
+    // Old texts use only the uninterrupted incoming run. A message sent since
+    // that run leaves the provider preview as the only available line.
+    if !said.is_empty() && said.iter().all(|m| m.blocked) {
+        return None;
+    }
+    let mut visible: Vec<_> = said.iter().filter(|m| !m.blocked).collect();
+    if unread > 0 && visible.iter().all(|m| m.line.at < from) {
+        let first = visible.iter().rposition(|m| m.line.mine).map_or(0, |i| i + 1);
+        visible.drain(..first.max(visible.len().saturating_sub(MISSED)));
+    }
     let row = chat.row.clone().filter(|_| unread > 0);
-    card(&Chat { row, ..chat.clone() }, said.iter(), unread, None, from)
+    let missed = if unread > 0 { visible.len() } else { 0 };
+    card(&Chat { row, ..chat.clone() }, visible.into_iter(), unread, missed, None, from)
 }
 
 /// The cards of another network's chat: its own, and where the network keeps threads apart one for each that is alive.
@@ -223,7 +238,7 @@ pub fn linked(chat: &Chat, said: &[Said], threads: bool, from: i64) -> Vec<Card>
     let make = |all: &[&Said], unread: usize, root: Option<&str>| {
         // What someone blocked wrote is counted by the network, and by nobody else.
         let blocked = all.iter().rev().filter(|it| !it.line.mine).take(unread).filter(|it| it.blocked).count();
-        card(chat, all.iter().copied(), unread - blocked, root, from)
+        card(chat, all.iter().copied(), unread - blocked, unread - blocked, root, from)
     };
     // The chat's own numbers have in them the replies that are known to be unread.
     let replies = said.iter().filter(|it| it.unread).count();
@@ -236,14 +251,19 @@ pub fn linked(chat: &Chat, said: &[Said], threads: bool, from: i64) -> Vec<Card>
     }
     cards.extend(apart.iter().filter_map(|(root, all)| {
         let unread = all.iter().filter(|it| it.unread).count();
-        make(all, unread, Some(root))
+        if unread == 0 && all.last().is_none_or(|m| m.line.at < from) {
+            return None;
+        }
+        let mut card = make(all, unread, Some(root))?;
+        card.last = all.iter().rev().find(|m| !m.blocked)?.line.at;
+        Some(card)
     }));
     cards
 }
 
 /// The card of a space. Its unread are counted without those of anyone blocked.
 pub fn space(chat: &Chat, said: &[Said], from: i64) -> Option<Card> {
-    let mut card = card(chat, said.iter(), chat.unread, None, from)?;
+    let mut card = card(chat, said.iter(), chat.unread, chat.unread, None, from)?;
     // Its messages stand as they came, whatever the clocks of those who wrote them say.
     card.last = card.lines.iter().map(|it| it.at).max()?;
     Some(card)

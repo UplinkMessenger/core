@@ -7,6 +7,10 @@ use super::reach::are_all_in;
 use crate::json;
 use crate::json::Json;
 
+pub(super) fn developer_problem(allowed: bool, enabled: bool) -> Option<&'static str> {
+    if !allowed { Some("not_here") } else if !enabled { Some("dev_mode_off") } else { None }
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Draft {
     pub id: String,
@@ -128,11 +132,8 @@ impl Installed {
     }
 
     pub fn load_shown(&mut self, package: Vec<u8>, source: Json, on: bool, now: i64, shown: Option<Vec<String>>) -> Result<(), &'static str> {
-        if !self.here.has_drafts {
-            return Err("not_here");
-        }
-        if !self.is_developer {
-            return Err("dev_mode_off");
+        if let Some(problem) = developer_problem(self.here.has_drafts, self.is_developer) {
+            return Err(problem);
         }
         if package.len() > MOST {
             return Err("too_large");

@@ -254,7 +254,7 @@ impl Library {
     /// through everything, runs by hand alone.
     pub fn set(&mut self, name: &str, trigger: Trigger, effect: Option<Effect>) {
         let Some(it) = self.change(name) else { return };
-        let is_wide = it.spec.scope.is_none() && !it.spec.is_deep;
+        let is_wide = !super::controls::manual_only(it.spec.scope.is_some(), it.spec.is_deep);
         (it.trigger, it.effect) = (if is_wide { trigger } else { Trigger::Manual }, effect);
         (it.since, it.last, it.seen) = (None, None, Ordered::default());
     }

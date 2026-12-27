@@ -9,12 +9,14 @@ use std::collections::HashMap;
 
 #[derive(Default)]
 pub struct SharedFiles {
+    pub(super) relay: super::store::Relay,
     pub(super) streams: HashMap<u32, super::stream::Player>,
     pub(super) page: super::screen::Screen,
     pub(super) restoring: HashMap<u32, (String, Vec<super::list::Entry>)>,
     pub(super) books: HashMap<u32, super::book::Book>,
     pub(super) queues: HashMap<u32, super::send::Queue>,
     pub(super) receiving: HashMap<u32, super::receive::Receiving>,
+    pub(super) pacing: HashMap<String, super::sync::Turns>,
     pub(super) folders: HashMap<u32, super::sync::Pass>,
     drops: HashMap<u32, Exchange>,
     probes: HashMap<u32, HashMap<i64, Vec<u8>>>,
@@ -35,8 +37,14 @@ struct Exchange {
 }
 
 wire! {
+    pub struct DropGrant {
+        pub slot: String,
+        pub until: i64,
+        pub timeout: u32,
+    }
     /// The reply to one device, and what it handed over where there was something.
     pub struct DropReply {
+        pub grant: Option<DropGrant>,
         pub packet: Option<String>,
         pub arrived: Option<String>,
         pub pulled: bool,
@@ -78,6 +86,24 @@ calls! {
         pub fn starts_as_program(head: &[u8], known: bool) -> bool {
             kinds::starts_as_program(head, known)
         }
+        pub fn drop_id() -> String {
+            drop::new_id()
+        }
+        pub fn drop_valid_id(id: &str) -> bool {
+            crate::files::is_hex(id, 32)
+        }
+        /// Return the feature to which the host can present a verified device.
+        pub fn drop_incoming(kind: &str, sealed: bool, key: bool, checking: u32, device: &str) -> Option<bool> {
+            if !sealed || !key || checking >= 12 || !drop_valid_id(device) { return None }
+            match kind { "pin.v1" => Some(true), "drop.v1" => Some(false), _ => None }
+        }
+        /// Pick the callback before taking an asynchronous turn. A later grant
+        /// cannot authorize an older packet.
+        pub fn drop_slot(peer: &str, packet: &str) -> Option<String> {
+            let packet = Json::read(packet)?;
+            let id = packet.get_str("id")?;
+            Some(if packet.get_str("op")? == "data" { drop::incoming(peer, packet.get_str("d")?, id) } else { id.into() })
+        }
         /// What may be offered through Drop or Share Location.
         pub fn drop_fits(body: &str, location: bool) -> bool {
             Json::read(body).is_some_and(|it| drop::fits(&it, location))
@@ -103,14 +129,14 @@ calls! {
             wake(core);
         }
         /// Makes an offer, or asks for what is on the clipboard where there is no body.
-        pub fn drop_offer(core: &mut Core, wire: u32, peer: &str, body: Option<&str>) -> Option<String> {
+        pub fn drop_offer(core: &mut Core, wire: u32, peer: &str, body: Option<&str>) -> Option<DropReply> {
             let body = match body {
                 Some(text) => Some(Json::read(text)?),
                 None => None,
             };
             let exchange = core.files.drops.get_mut(&wire)?;
             exchange.drop.offer(peer, body, core.now);
-            finish(core, wire)?.packet
+            finish(core, wire).filter(|it| it.packet.is_some())
         }
         /// A packet from a verified device on a sealed route.
         pub fn drop_receive(core: &mut Core, wire: u32, peer: &str, packet: &str) -> Option<DropReply> {
@@ -160,10 +186,21 @@ calls! {
 }
 
 fn finish(core: &mut Core, wire: u32) -> Option<DropReply> {
-    let mut reply = DropReply { packet: None, arrived: None, pulled: false, clipboard: None };
+    let mut reply = DropReply { grant: None, packet: None, arrived: None, pulled: false, clipboard: None };
     for action in core.files.drops.get_mut(&wire)?.drop.todo() {
         match action {
-            Do::Send { packet, .. } => reply.packet = Some(packet.to_string()),
+            Do::Send { peer, packet } => {
+                let id = packet.get_str("id")?;
+                let slot = match packet.get_str("op")? {
+                    "offer" | "pull" => Some(id.to_owned()),
+                    "ready" => Some(drop::incoming(&peer, packet.get_str("to")?, id)),
+                    _ => None,
+                };
+                if let Some(slot) = slot {
+                    reply.grant = Some(DropGrant { slot, until: packet.get("until")?.int()?, timeout: 5000 });
+                }
+                reply.packet = Some(packet.to_string());
+            }
             Do::Over { id, taken } => drop_finished(core, wire, &id, taken),
             Do::Arrived { body, pulled, .. } => {
                 reply.arrived = Some(body.to_string());

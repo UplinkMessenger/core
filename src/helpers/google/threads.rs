@@ -7,7 +7,7 @@ use std::collections::HashSet;
 
 const SHORTCUT: &str = "gm:shortcut:";
 const UNKNOWN: &str = "gm:unverified:";
-const DESKTOP: i64 = -2_000_000_000;
+pub(super) const DESKTOP: i64 = -2_000_000_000;
 
 names! {
     pub enum GmNumber { Direct, Group, Desktop, Media, Picture, Message, Cache }

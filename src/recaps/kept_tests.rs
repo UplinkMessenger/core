@@ -129,6 +129,11 @@ fn one_is_asked_at_a_time_and_what_the_person_waits_for_first() {
     it.go_on(NOW + 26_999);
     assert_eq!(asked(&mut it), []);
     it.go_on(NOW + 27_000);
+    assert_eq!(asked(&mut it), []);
+    // The manual second did not pay down the seventeen seconds left at t=10.
+    it.go_on(NOW + 27_999);
+    assert_eq!(asked(&mut it), []);
+    it.go_on(NOW + 28_000);
     assert_eq!(asked(&mut it).len(), 1);
 }
 
@@ -259,6 +264,8 @@ fn a_phone_gives_the_computer_ten_seconds_once() {
     it.want("day", Why::Day, day(&["one", "two"]), NOW);
     it.want("map", Why::Reading, day(&["map"]), NOW + 9_000);
     assert_eq!((it.todo(), it.wake()), (vec![], Some(NOW + 10_000)));
+    assert_eq!(it.local_progress(NOW + 9_999), (None, 0));
+    assert_eq!(it.local_progress(NOW + 10_000), (None, 3));
     // What comes meanwhile is not asked.
     let row = |text: &str, said: &str, at: i64| json!(["tldr", super::asked::name(Kind::Day, text, ""), said, "system", at]);
     let body = |rows: Vec<Json>| json!({"v": 1, "rows": rows});
@@ -399,4 +406,30 @@ fn whatever_comes_is_only_ever_taken_or_left() {
         it.take_over(&rows, i64::MIN);
     }
     assert_eq!(it.todo().iter().filter(|one| matches!(one, Do::Said(_))).count(), 1);
+}
+
+#[test]
+fn only_pending_opted_in_answers_resume_after_reopening() {
+    let mut writer = device(true);
+    let key = writer.name(Kind::Day, "Ana: Hi");
+    let private = writer.name(Kind::Day, "Ana: Private");
+    writer.choose(Choices { shared:false, ..choices() },NOW);
+    writer.save(&private, Kind::Day, "Private", NOW);
+    writer.choose(choices(),NOW);
+    writer.save(&key, Kind::Day, "Ready", NOW);
+    let persisted = || writer.said.clone().into_iter().collect();
+    let mut resumed=Kept::new(true,"account",choices(),persisted());
+    resumed.resume_posts(NOW+1);
+    resumed.flush(NOW+1);
+    let batch=sent(&mut resumed);
+    assert_eq!(batch.len(),1);
+    let rows=batch[0].get("rows").unwrap().list().unwrap();
+    assert_eq!(rows.len(),1);
+    assert_eq!(rows[0].list().unwrap()[1].str(),Some(key.as_str()));
+    let mut off=Kept::new(true,"account",Choices{shared:false,..choices()},persisted());
+    off.resume_posts(NOW+1);
+    off.choose(choices(),NOW+2);
+    off.flush(NOW+2);
+    assert!(sent(&mut off).is_empty());
+    assert_eq!(off.said[&key].sent,None);
 }

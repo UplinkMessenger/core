@@ -1,5 +1,8 @@
 //! One end of a link between a phone and its computer. A line belongs to one socket and is never reused.
 //! Writes to the device's key store are acknowledged before the next message goes out.
+pub mod desktop;
+pub mod services;
+pub mod storage;
 pub mod outside;
 pub mod phone;
 pub mod texts;

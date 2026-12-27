@@ -17,6 +17,10 @@ wire! {
         pub model: String,
         pub front: bool,
     }
+    pub struct RecapAdmission {
+        pub hit: bool,
+        pub waiting: bool,
+    }
     pub struct RecapTask {
         pub session: u32,
         pub id: u32,
@@ -47,6 +51,7 @@ wire! {
         pub rows: Vec<RecapRow>,
         pub working: Option<String>,
         pub queued: u32,
+        pub waiting: bool,
     }
 }
 
@@ -63,7 +68,7 @@ struct Session {
     requests: BTreeMap<u32,(String,Why)>,
     reset: bool,
     changed: BTreeSet<String>,
-    progress: (Option<String>,usize),
+    progress: (Option<String>,usize,bool),
     dirty: bool,
 }
 
@@ -123,8 +128,8 @@ pub(super) fn finish(core:&mut Core) {
         made.push((*number,it.kept.said(*why,name,now).map(str::to_owned)));
         false
     });
-    let (working,queued)=it.kept.progress();
-    let progress=(working.map(str::to_owned),queued);
+    let (working,queued)=it.kept.local_progress(now);
+    let progress=(working.map(str::to_owned),queued,it.kept.waiting_for_cpu(now));
     it.dirty |= it.progress != progress;
     it.progress=progress;
     let next=it.kept.wake();
@@ -158,8 +163,9 @@ calls! {
             let mut kept=Kept::new(desktop,owner,config.choices(),saved);
             kept.set_model(&model,true,core.now);
             kept.set_front(front,core.now);
+            kept.resume_posts(core.now);
             if !inbox.is_empty(){kept.take_over(inbox,core.now);}
-            core.recaps.0=Some(Session{id:session,owner:owner.into(),kept,requests:BTreeMap::new(),changed:BTreeSet::new(),reset:true,dirty:true,progress:(None,0)});
+            core.recaps.0=Some(Session{id:session,owner:owner.into(),kept,requests:BTreeMap::new(),changed:BTreeSet::new(),reset:true,dirty:true,progress:(None,0,false)});
             finish(core);
         }
         pub fn recap_close(core: &mut Core, session: u32) {
@@ -177,18 +183,21 @@ calls! {
             finish(core);
         }
         /// A request stays live until its caller leaves or an answer arrives.
-        pub fn recap_want(core: &mut Core, request: RecapTask) {
+        pub fn recap_want(core: &mut Core, request: RecapTask) -> Option<RecapAdmission> {
             let now=core.now;
-            let Some(it)=core.recaps.0.as_mut().filter(|it|it.id==request.session) else {return};
-            let Some(kind)=Kind::of(&request.kind) else {return};
+            let it=core.recaps.0.as_mut().filter(|it|it.id==request.session)?;
+            let kind=Kind::of(&request.kind)?;
             let why=match request.why.as_str(){
                 "unread"=>Why::Unread, "dashboard"=>Why::Day, "map"=>Why::Reading, "prefetch"=>Why::Ahead, "week"=>Why::Week, _=>Why::Pressed,
             };
             let name=it.kept.name(kind,&request.text);
             if request.refresh {it.kept.forget(std::slice::from_ref(&name));}
-            it.requests.insert(request.id,(name,why));
+            let hit=it.kept.said(why,&name,now).is_some();
+            it.requests.insert(request.id,(name.clone(),why));
             it.kept.want(&request.id.to_string(),why,vec![(kind,request.text)],now);
+            let waiting=it.kept.waiting_for_desktop(why,&name,now);
             finish(core);
+            Some(RecapAdmission{hit,waiting})
         }
         pub fn recap_cancel(core: &mut Core, session: u32, id: u32) {
             let now=core.now;
@@ -243,7 +252,7 @@ calls! {
                 let answer=it.kept.said(Why::Ahead,&name,core.now).map(str::to_owned);
                 RecapRow{name,kind,received,answer}
             }).collect();
-            Some(RecapRows{session:it.id,reset,rows,working:it.progress.0.clone(),queued:it.progress.1 as u32})
+            Some(RecapRows{session:it.id,reset,rows,working:it.progress.0.clone(),queued:it.progress.1 as u32,waiting:it.progress.2})
         }
     }
 }

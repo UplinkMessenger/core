@@ -40,7 +40,8 @@ pub struct Pin {
 
 impl Pin {
     pub fn new(lat: f64, lon: f64, area: bool) -> Option<Self> {
-        let round = |it: f64| if area { (it * 100.0).round() / 100.0 } else { it };
+        // Dart rounded to an integer before dividing, including for -0.004.
+        let round = |it: f64| if area { (it * 100.0).round() as i64 as f64 / 100.0 } else { it };
         (lat.abs() <= 90.0 && lon.abs() <= 180.0).then(|| Self { lat: round(lat), lon: round(lon), area })
     }
 
@@ -134,7 +135,11 @@ pub struct Drop {
     out: Vec<Do>,
 }
 
-fn new_id() -> String {
+pub(super) fn incoming(peer: &str, device: &str, id: &str) -> String {
+    format!("{peer}/{device}/{id}")
+}
+
+pub(super) fn new_id() -> String {
     hex(&random::<16>())
 }
 
@@ -225,7 +230,7 @@ impl Drop {
         if !is_hex(peer, 32) || from == self.device || (own && self.location) || !is_now {
             return None;
         }
-        let slot = format!("{peer}/{from}/{id}");
+        let slot = incoming(peer, from, id);
         if matches!(op, "offer" | "pull") {
             let is_new = packet.get("to").is_none() && !self.seen.contains_key(&slot);
             if !is_new || self.sessions.len() >= SESSIONS_MOST || self.seen.len() >= SEEN_MOST {
@@ -347,7 +352,7 @@ pub struct Parcel {
 pub struct Arrived(VecDeque<Parcel>);
 
 impl Arrived {
-    const LASTS: i64 = 15 * 60 * 1000;
+    pub(super) const LASTS: i64 = 15 * 60 * 1000;
     const MOST: usize = 32;
 
     pub fn add(&mut self, peer: &str, body: Json, location: bool, now: i64) {

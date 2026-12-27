@@ -129,7 +129,7 @@ calls! {
             let data=if let Some(root)=app_data.filter(|_|windows) {format!("{root}\\{name}")} else {
                 format!("{}/Library/Application Support/{name}",home.unwrap_or(fallback))
             };
-            let cache=if let Some(root)=home.filter(|_|mac) {format!("{root}/Library/Caches/Ghost Messaging")} else {format!("{data}/cache")};
+            let cache=super::host::desk_mac_cache(mac,home).unwrap_or_else(||format!("{data}/cache"));
             DeskPaths{data,cache,isolated:false}
         }
         /// Stage a change in the unused slots. Only after the rename may the host discard the old pair.

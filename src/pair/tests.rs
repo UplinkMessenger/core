@@ -205,3 +205,113 @@ fn windows_only_join_at_an_overlap() {
     assert_eq!(outside::pair_recall(&[1; 32], &sealed).unwrap(), b"[]");
     assert!(outside::pair_recall(&[2; 32], &sealed).is_none());
 }
+
+#[test]
+fn only_a_complete_read_can_replace_the_conversation_list() {
+    let mut device = Device::new([]);
+    let d = &mut device.core;
+    pair_texts(d, "{}");
+    pair_list(d, r#"[{"id":9}]"#, true);
+    let first = pair_page(d, None).unwrap();
+    assert_eq!(first.ask.as_deref(), Some(r#"{"limit":250,"offset":0,"pinned":true}"#));
+    let next = pair_page(d, Some(r#"{"items":[{"id":1,"date":8,"archived":true}],"next":1}"#)).unwrap();
+    assert_eq!(next.ask.as_deref(), Some(r#"{"limit":250,"offset":1,"pinned":false}"#));
+    assert_eq!(pair_order(d), [9]);
+    pair_stale(d, None);
+    let done = pair_page(d, Some(r#"{"items":[{"id":1,"date":7},{"id":2,"date":10}]}"#)).unwrap();
+    assert!(done.changed && done.ask.is_none());
+    assert_eq!(done.gone, [9]);
+    assert_eq!(pair_order(d), [2, 1]);
+    assert_eq!(pair_visible(d, true, 0), r#"[{"id":1,"date":8,"archived":true}]"#);
+    assert_eq!(pair_visible(d, false, 10), "[]");
+    let index = pair_index(d);
+    assert!(index.whole && !index.current && index.archived == 1);
+}
+
+#[test]
+fn stale_responses_and_late_disk_completions_cannot_hide_new_rows() {
+    let mut device = Device::new([]);
+    let d = &mut device.core;
+    pair_texts(d, "{}");
+    let read = pair_read(d, 7, 10, false);
+    pair_stale(d, Some(7));
+    let a = pair_arrival(d, 7, "[1]", read.want, false, read.revision);
+    assert!(a.record.is_some());
+    let again = pair_read(d, 7, 10, false);
+    assert!(again.limit > 0);
+    let b = pair_arrival(d, 7, "[2]", again.want, false, again.revision);
+    assert!(!pair_saved(d, 7, a.revision));
+    assert!(pair_saved(d, 7, b.revision));
+    assert_eq!(pair_read(d, 7, 10, false).limit, 0);
+    pair_edited(d, Some(7));
+    let edit = pair_read(d, 7, 10, false);
+    assert!(edit.wait);
+    let same = pair_arrival(d, 7, "[2]", edit.want, false, edit.revision);
+    assert!(!same.retry && same.record.is_none());
+    assert_eq!(pair_messages(d, 7, None), "[2]");
+}
+
+#[test]
+fn an_old_read_receipt_cannot_mark_a_newer_text_as_seen() {
+    let mut device = Device::new([]);
+    let d = &mut device.core;
+    pair_texts(d, "{}");
+    pair_list(d, r#"[{"id":4,"unread":true,"date":42}]"#, true);
+    let mark = pair_mark_here(d, 4);
+    assert!(mark.changed);
+    assert_eq!(mark.record, r#"{"4":42}"#);
+    assert_eq!(pair_read_debts(d), [4]);
+    pair_list(d, r#"[{"id":4,"unread":true,"date":43}]"#, false);
+    assert_eq!(pair_receipted(d, 4), "{}");
+    assert!(pair_cached(d, 4).unwrap().contains(r#""unread":true"#));
+}
+
+#[test]
+fn windowed_transfers_wait_for_a_whole_first_chunk_and_confirm_both() {
+    let n = PIECE as i64;
+    let batch = pair_upload_batch(2 * n + 1, 0, true).unwrap();
+    assert!(batch.window);
+    assert_eq!(batch.ranges, [PairRange { start: 0, end: n }]);
+    assert!(!pair_upload_batch(2 * n, 0, true).unwrap().window);
+    assert!(pair_upload_batch(0, 0, true).is_none());
+    assert!(pair_upload_batch(12 * 1024 * 1024 + 1, 0, true).is_none());
+    let next = pair_upload_batch(2 * n + 1, n, true).unwrap();
+    assert_eq!(next.ranges, [PairRange { start: n, end: 2 * n }, PairRange { start: 2 * n, end: 2 * n + 1 }]);
+    let receipt = |have| json!({"have":have}).to_string();
+    assert_eq!(pair_uploaded(next.clone(), vec![receipt(2 * n), receipt(n)]), None);
+    assert_eq!(pair_uploaded(next, vec![receipt(2 * n + 1), receipt(n)]), Some(2 * n + 1));
+    assert_eq!(pair_part_offsets(n, 2 * n + 1, n, true, 1, false), [n, 2 * n]);
+    assert_eq!(pair_part_offsets(n, 2 * n + 1, n, true, 1, true), [n]);
+    assert_eq!(pair_part_offsets(n, 2 * n + 1, n - 1, true, 1, false), [n]);
+    assert!(pair_part_valid(0, None, 0, 0, false));
+    assert!(!pair_part_valid(0, None, n, 0, false));
+    assert!(!pair_part_valid(n, Some(2 * n + 1), 2 * n, n, true));
+    assert!(!pair_part_valid(n, Some(2 * n + 1), 2 * n + 1, n - 1, true));
+    assert!(pair_part_valid(n, Some(2 * n + 1), 2 * n + 1, n - 1, false));
+}
+
+#[test]
+fn pressure_evicts_rows_but_does_not_repeat_a_complete_read() {
+    let d = &mut Core::default();
+    let page = Json::List((1..=64_i64).rev().map(|i| json!({"kind":"sms","id":i,"date":i})).collect()).to_string();
+    for id in 1..=12 {
+        let read = pair_read(d, id, 120, false);
+        let fetched = pair_arrival(d, id, &page, read.want, false, read.revision);
+        assert!(pair_saved(d, id, fetched.revision));
+    }
+    assert_eq!(pair_trim(d, None, vec![1], true), [2, 3, 4, 5]);
+    assert!(pair_resident(d, 1));
+    assert!(!pair_resident(d, 2));
+    assert!(pair_rows(d, 2, &page, 120, false, Some(true)));
+    assert_eq!(pair_read(d, 2, 120, false).limit, 0);
+    pair_stale(d, Some(3));
+    assert!(pair_rows(d, 3, &page, 120, false, Some(true)));
+    let stale = pair_read(d, 3, 120, false);
+    assert!(stale.window && !stale.wait && stale.limit == 40);
+    pair_edited(d, None);
+    assert!(pair_rows(d, 4, &page, 120, false, Some(true)));
+    assert!(pair_read(d, 4, 120, false).wait);
+    pair_clear_cache(d);
+    assert!(pair_rows(d, 5, &page, 120, false, Some(true)));
+    assert_eq!(pair_read(d, 5, 120, false).limit, 120);
+}

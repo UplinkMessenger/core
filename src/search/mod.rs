@@ -4,6 +4,8 @@
 //! place of the last. The searches that are saved, with the tags, the reminders and the digest, are here too, and run on
 //! their own ([`rules`]).
 mod ask;
+pub mod controls;
+pub mod preview;
 #[cfg(not(target_family = "wasm"))]
 mod database;
 mod emoji;

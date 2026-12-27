@@ -34,6 +34,10 @@ impl Engine for Shown {
 }
 
 wire! {
+    pub struct ShownRule {
+        pub use_answer: bool,
+        pub again: Option<i64>,
+    }
     pub struct ShownChange {
         pub id: String,
         pub forget: bool,
@@ -119,6 +123,20 @@ fn wake(core: &mut Core) {
 }
 
 calls! {
+    now {
+        pub fn shown_key(id: Option<&str>, thread: i64, text: &str) -> String {
+            id.map(str::to_owned).unwrap_or_else(|| format!("{thread}|{text}"))
+        }
+        pub fn shown_incoming(outgoing: Option<bool>, text: &str) -> bool {
+            outgoing == Some(false) && !crate::text::units::trim(text).is_empty()
+        }
+        /// A deferral lets the next rule try, keeping the shortest requested delay.
+        /// A displayed answer takes priority and can set a delay of its own.
+        pub fn shown_rule(present: bool, later: bool, again: Option<i64>, previous: Option<i64>) -> ShownRule {
+            let delay = if later { again.into_iter().chain(previous).min() } else { again.or(previous) };
+            ShownRule { use_answer: present && !later, again: delay }
+        }
+    }
     turn {
         /// Begins or ends the current account's cache.
         pub fn shown_begin(core: &mut Core) {
@@ -177,6 +195,27 @@ calls! {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_first_answer_or_the_shortest_wait_replays() {
+        let data=crate::json::Json::read(include_str!("../../vectors/plugin_dispatch_v1.json")).unwrap();
+        for row in data.get("timings").unwrap().list().unwrap() {
+            let [codes,want]=row.list().unwrap() else {panic!()};
+            let [at,delay,held]=want.list().unwrap() else {panic!()};
+            let mut retry=None;
+            for (i,value) in codes.list().unwrap().iter().enumerate() {
+                let code=value.int().unwrap();
+                let next=shown_rule(code!=0,code>0,(!matches!(code,-1|0)).then_some(code.abs()),retry);
+                retry=next.again;
+                if next.use_answer || i==2 {
+                    assert_eq!(i as i64,at.int().unwrap());
+                    assert_eq!(retry,delay.int());
+                    assert_eq!(i64::from(next.use_answer),held.int().unwrap());
+                    break;
+                }
+            }
+        }
+    }
 
     #[test]
     fn only_the_current_words_can_finish_and_the_oldest_are_forgotten() {

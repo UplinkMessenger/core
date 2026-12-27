@@ -124,6 +124,28 @@ pub(super) struct Book {
     last: Option<String>,
 }
 
+/// Memoize the exact roster including its signature, scoped to its owner.
+/// A different body or owner must always undergo a fresh signature check.
+fn trusted(text: &str, owner: &str) -> bool {
+    type Memo = std::collections::VecDeque<(Vec<u8>, Vec<u8>, bool)>;
+    thread_local! { static CHECKED: std::cell::RefCell<Memo> = const { std::cell::RefCell::new(Memo::new()) }; }
+    let Some(roster) = read_rules(text) else { return false };
+    if owner.is_empty() || !roster.signature.as_deref().is_some_and(|s| crate::files::is_hex(s, 128)) {
+        return false;
+    }
+    let by = crate::crypto::sha256(owner.as_bytes());
+    let words = crate::crypto::sha256(text.as_bytes());
+    CHECKED.with_borrow_mut(|recent| {
+        let known = recent.iter().rposition(|(id, hash, _)| *id == by && *hash == words).and_then(|i| recent.remove(i));
+        let ok = known.map_or_else(|| super::list::is_trusted(&roster, owner), |(_, _, ok)| ok);
+        if recent.len() >= 4096 {
+            recent.pop_front();
+        }
+        recent.push_back((by, words, ok));
+        ok
+    })
+}
+
 fn read_rules(text: &str) -> Option<Roster> {
     Roster::read(&Json::read(text)?)
 }
@@ -267,7 +289,7 @@ calls! {
 
         /// Check the device's roster or a roster that came in the log against the room owner.
         pub fn files_trusted(roster: &str, owner: &str) -> bool {
-            read_rules(roster).is_some_and(|it| super::list::is_trusted(&it, owner))
+            trusted(roster, owner)
         }
         pub fn files_follows(roster: &str, last: Option<&str>, held: Option<&str>) -> bool {
             read_rules(roster).is_some_and(|it| super::list::follows(&it, last.and_then(read_rules).as_ref(), held.and_then(read_rules).as_ref()))

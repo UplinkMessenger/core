@@ -348,7 +348,7 @@ calls! {
                     readable: it.pack.is_some(),
                     running: it.is_running,
                     paused: it.is_paused,
-                    problem: it.problem.map(Into::into),
+                    problem: it.problem.or((it.is_running && it.is_paused).then_some("paused")).map(Into::into),
                 })
                 .collect();
             let drafts = all

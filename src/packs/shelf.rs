@@ -51,6 +51,10 @@ wire! {
         pub key: String,
         pub on: bool,
         pub personal: bool,
+        pub device_session: bool,
+        pub circle_session: bool,
+        pub leave_github: bool,
+        pub notify_calls: bool,
         pub granted: bool,
         pub denied: bool,
         pub added: bool,
@@ -141,11 +145,16 @@ impl PluginSwitch {
             (!self.effects || self.approved) && self.own_switch.unwrap_or_else(|| value.map_or(self.default_on, |v| v == "on"))
         };
         let write = if self.own_switch.is_some() { PluginWrite::Network } else { PluginWrite::Preference };
+        let granted = if self.call_tool { on } else { self.circle || on };
         PluginAccess {
             key: plugin_switch_key(&self.id, self.area),
             on,
             personal: on && !(self.call_tool && self.music),
-            granted: if self.call_tool { on } else { self.circle || on },
+            granted,
+            device_session: self.device && on,
+            circle_session: self.circle && granted,
+            leave_github: self.id == "github",
+            notify_calls: self.call_tool,
             denied: !self.call_tool && !self.circle && on,
             added: on && (self.device || !self.circle),
             enable: if allowed { write } else { PluginWrite::Refuse },

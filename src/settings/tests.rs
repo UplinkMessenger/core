@@ -58,6 +58,9 @@ fn recorded_choices_and_exact_files() {
 
 #[test]
 fn unreadable_or_older_records_and_their_two_patches() {
+    assert!(settings_file("[]", true, None, None).unwrap().prefs.is_empty());
+    assert!(settings_file("[]", false, None, None).is_none());
+    assert!(settings_file("{", true, None, None).is_none());
     for broken in ["{", "null", r#"{"prefs":[]}"#, r#"{"buddies":[]}"#] {
         assert!(settings_file(broken, false, None, None).is_none());
     }

@@ -148,7 +148,12 @@ fn cards_have_one_place_on_discover_and_different_rules_on_added() {
     assert_eq!(discover.added, [0, 1, 4, 5]);
     assert_eq!(discover.mine, [0, 4, 5, 2]);
     assert_eq!(discover.discover, [3]);
-    assert_eq!(show(Some("added"), None).found, [0, 1, 2, 4, 5]);
+    let added = show(Some("added"), None);
+    assert_eq!(added.found, [0, 1, 2, 4, 5]);
+    assert_eq!(added.on_device, [0, 4, 5]);
+    assert_eq!(added.not_running, [2]);
+    assert_eq!(added.for_circles, [1]);
+    assert_eq!(show(Some("added"), Some(vec![1, 2, 5])).on_device, [5]);
     let filtered = show(None, Some(vec![0, 4]));
     assert!(filtered.picks.is_empty());
     assert_eq!(filtered.personal, [0]);
@@ -186,4 +191,39 @@ fn a_manual_move_keeps_the_other_threads_in_place() {
     assert_eq!(plugin_switches(7, true, vec![false, true, true], "1"), "7:c:011:1");
     let own = ["z", "a"].map(|name| crate::running::Kept { name: name.into(), value: "on".into() });
     assert_eq!(plugin_text_mark(vec![PluginTextChoices { id: "translate".into(), on: true, own: own.into() }]), "translate:1:a=on&z=on");
+}
+
+#[test]
+fn shelf_details_replay() {
+    use ShelfSource::*;
+    let data = Json::read(include_str!("../../vectors/plugin_ui_v1.json")).unwrap();
+    let item = |source, circle, on| ShelfItem {
+        id: "tool".into(),
+        area: PluginArea::Optional,
+        group: PluginGroup::Tools,
+        source,
+        circle,
+        device: !circle,
+        on,
+    };
+    for (i, row) in data.get("details").unwrap().list().unwrap().iter().enumerate() {
+        let bit = |n: usize| i & (1usize << n) != 0;
+        let source = [Listing, Store, Stuck, Dev][i / 128];
+        let got = plugin_detail(
+            item(source, bit(0), bit(1)),
+            bit(2),
+            bit(3).then_some(bit(4)),
+            bit(5),
+            Some("m"),
+            Some("n"),
+            (bit(5) && bit(6)).then_some("paused"),
+            bit(5).then_some("paused"),
+        );
+        assert_eq!(Json::from(vec![got.added, got.paused, got.no_texts, got.updates, got.reviewed]), *row, "{i}");
+    }
+    for (i, row) in data.get("owners").unwrap().list().unwrap().iter().enumerate() {
+        let developer = [None, Some("m"), Some("n")][i / 2];
+        let got = plugin_detail(item(Listing, false, false), false, None, i % 2 != 0, developer, Some("n"), None, None);
+        assert_eq!(got.taken_from.as_deref(), row.str());
+    }
 }

@@ -84,25 +84,29 @@ calls! {
         }
         /// Keep the most informative samples within a ticket's limit, then put them back in time order.
         pub fn profile_report(fields:&str,samples:&str,limit:u32)->Option<String>{
-            let mut fields=Json::read(fields)?;
+            let fields=Json::read(fields)?;
             fields.map()?;
-            let rows=Json::read(samples)?;
-            let mut rows=rows.list()?.to_vec();
-            let key="samples_endMs_area_cpuPct_rssMiB_lagMs_slowFrames_summaryMs";
-            fields=fields.and("sampleCount",Some(rows.len() as i64)).and(key,Some(Json::List(vec![])));
-            let mut room=(limit as usize).saturating_sub(units::length(&encode(&fields)));
-            rows.sort_by_key(|row|std::cmp::Reverse(score(row)));
-            let mut selected=vec![];
-            for row in rows{
-                let cost=units::length(&row.to_string())+1;
-                if cost>room{break}
-                room-=cost;
-                selected.push(row);
-            }
-            selected.sort_by_key(|r|field(r,0));
-            Some(encode(&fields.and(key,Some(Json::List(selected)))))
+            Some(bounded(fields,Json::read(samples)?.list()?.to_vec(),limit))
         }
     }
+}
+
+pub(super) fn bounded(mut fields: Json, mut rows: Vec<Json>, limit: u32) -> String {
+    let key = "samples_endMs_area_cpuPct_rssMiB_lagMs_slowFrames_summaryMs";
+    fields = fields.and("sampleCount", Some(rows.len() as i64)).and(key, Some(Json::List(vec![])));
+    let mut room = (limit as usize).saturating_sub(units::length(&encode(&fields)));
+    rows.sort_by_key(|row| std::cmp::Reverse(score(row)));
+    let mut selected = vec![];
+    for row in rows {
+        let cost = units::length(&row.to_string()) + 1;
+        if cost > room {
+            break;
+        }
+        room -= cost;
+        selected.push(row);
+    }
+    selected.sort_by_key(|r| field(r, 0));
+    encode(&fields.and(key, Some(Json::List(selected))))
 }
 
 #[cfg(test)]

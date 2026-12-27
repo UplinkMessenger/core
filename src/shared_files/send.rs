@@ -3,8 +3,11 @@ use super::book::{self, FileAnswer, FileRequest};
 use super::client::{Answer, Body, Refusal, Why};
 use super::list::{Listed, Op};
 use super::uploads::{Do, State, Step, Upload, Uploads};
+use crate::circles::SpaceKind;
+use crate::files::hex;
 use crate::json::Json;
 use crate::running::{self, Core};
+use crate::talk::Channel;
 use crate::{calls, names, wire};
 use std::collections::HashMap;
 
@@ -13,6 +16,10 @@ names! {
 }
 
 wire! {
+    pub struct UploadKept {
+        pub text: String,
+        pub left: Vec<String>,
+    }
     pub struct UploadRecord {
         pub channel: String,
         pub path: Option<String>,
@@ -54,6 +61,8 @@ wire! {
         pub handle: u32,
         pub first: i64,
         pub count: i64,
+        pub offset: i64,
+        pub length: i64,
         pub skip: i64,
         pub blob: String,
         pub key: Vec<u8>,
@@ -109,8 +118,80 @@ fn view(it: &Upload) -> UploadView {
     UploadView { handle: it.id as u32, state, error, retryable, done: it.done, blob: it.blob().map(Into::into), tries: it.tries }
 }
 
+fn piece_range(first: i64, count: i64, size: i64) -> (i64, i64) {
+    let offset = first * super::CHUNK;
+    (offset, (size - offset).min(count * super::CHUNK))
+}
+
+fn own_key(seed: &str, owner: &str) -> Option<Vec<u8>> {
+    let key = super::key_of_own(seed)?;
+    (hex(&crate::crypto::public_key(&key)?) == owner).then_some(key)
+}
+
 calls! {
     now {
+        /// A circle or a group can never sign with a personal drive's key.
+        pub fn files_drive_key(channel: Channel) -> Option<Vec<u8>> {
+            if channel.kind != SpaceKind::Files || channel.circle.is_some() || channel.group.is_some() || channel.owner.is_empty() {
+                return None;
+            }
+            own_key(&channel.seed, &channel.owner)
+        }
+
+        /// A queued upload carries the circle alongside the old channel object.
+        pub fn upload_channel(channel: Channel) -> String {
+            let mut out = channel.json();
+            if let Json::Map(to) = &mut out {
+                to.set("k", channel.kind.word());
+                if let Some(circle) = channel.circle {
+                    to.set("ci", circle);
+                }
+            }
+            out.to_string()
+        }
+
+        /// The queue restores a Files space even for uploads from another sort of space.
+        pub fn upload_room(text: &str) -> Option<Channel> {
+            let json = Json::read(text)?;
+            let channel = Channel::read(&json)?;
+            let circle = match json.get("ci") {
+                None | Some(Json::Null) => None,
+                Some(c) => Some(c.str()?.to_owned()),
+            };
+            Some(Channel { kind: SpaceKind::Files, mine: false, circle, ..channel })
+        }
+
+        /// Before the queue has been opened, drop personal uploads from every account.
+        /// Keep unknown fields and the original order, and skip the write unless the queue changed.
+        pub fn uploads_without_drives(text: &str) -> Option<UploadKept> {
+            let mut records = uploads_read(text);
+            let was = records.len();
+            let mut left = Vec::new();
+            let mut known = HashMap::new();
+            records.retain(|record| {
+                let Some(room) = upload_room(&record.channel) else { return false };
+                if room.circle.is_some() || room.owner.is_empty() {
+                    return true;
+                }
+                let seed = room.seed.clone();
+                let drive = known.entry((seed.clone(), room.owner.clone())).or_insert_with(|| files_drive_key(room).is_some());
+                if *drive {
+                    left.push(seed);
+                }
+                !*drive
+            });
+            (was != records.len()).then(|| UploadKept { text: uploads_keep(records), left })
+        }
+
+        pub fn upload_show_progress(size: i64, browser: bool) -> bool {
+            size >= if browser { 8 << 20 } else { 64 << 20 }
+        }
+
+        pub fn upload_sides(most: u32) -> Vec<u32> {
+            crate::pictures::thumbnail::sides(most as usize).to_vec()
+        }
+
+
         pub fn uploads_read(text: &str) -> Vec<UploadRecord> {
             Uploads::read(text).all.into_iter().filter(|it| it.path.is_some()).map(Upload::record).collect()
         }
@@ -257,11 +338,14 @@ fn drive(core: &mut Core, queue: u32) {
             }
             Do::Seal { number, upload, first, count, skip } => {
                 if let Some(file) = q.uploads.get(upload).and_then(Upload::sealed) {
+                    let (offset, length) = piece_range(first, count, file.size);
                     let piece = UploadPiece {
                         number: number as i64,
                         handle: upload as u32,
                         first,
                         count,
+                        offset,
+                        length,
                         skip,
                         blob: file.id.into(),
                         key: file.key.to_vec(),
@@ -309,6 +393,45 @@ fn wake(core: &mut Core) {
 mod tests {
     use super::*;
     use crate::running::tests::Device;
+
+    #[test]
+    fn pieces_and_picture_sizes_follow_the_old_adapter() {
+        let rows = Json::read(include_str!("../../vectors/file_wakes_v1.json")).unwrap();
+        for row in rows.get("pieces").unwrap().list().unwrap() {
+            let n = |key| row.get(key).unwrap().int().unwrap();
+            assert_eq!(piece_range(n("first"), n("n"), n("size")), (n("offset"), n("length")));
+        }
+        for row in rows.get("sides").unwrap().list().unwrap() {
+            let sides = upload_sides(row.get("most").unwrap().int().unwrap() as u32);
+            assert_eq!(sides, row.get("sides").unwrap().list().unwrap().iter().map(|j| j.int().unwrap() as u32).collect::<Vec<_>>());
+        }
+        for row in rows.get("progress").unwrap().list().unwrap() {
+            let shown = upload_show_progress(row.get("size").unwrap().int().unwrap(), row.get("browser") == Some(&Json::Bool(true)));
+            assert_eq!(Some(&Json::Bool(shown)), row.get("shown"));
+        }
+    }
+
+    #[test]
+    fn removing_personal_uploads_keeps_circle_uploads_and_unknown_fields() {
+        let seed = super::super::seed_of_own(&[3; 32]);
+        let owner = hex(&crate::crypto::public_key(&super::super::key_of_own(&seed).unwrap()).unwrap());
+        let mut channel = Channel::new("Mine", &owner, SpaceKind::Files);
+        channel.seed = seed.clone();
+        let own = upload_channel(channel.clone());
+        assert!(files_drive_key(upload_room(&own).unwrap()).is_some());
+        channel.circle = Some("friends".into());
+        let shared = upload_channel(channel);
+        let room = upload_room(&shared).unwrap();
+        assert_eq!(room.circle.as_deref(), Some("friends"));
+        assert!(!room.mine);
+        assert!(files_drive_key(room).is_none());
+        let entry = |c| format!(r#"{{"c":{c},"p":"a.txt","n":"a","z":2,"m":"text/plain","later":2}}"#);
+        let text = format!("[{},{},{}]", entry(&own), entry(&shared), entry(&own));
+        let kept = uploads_without_drives(&text).unwrap();
+        assert_eq!(kept.left, [seed.clone(), seed]);
+        assert_eq!(kept.text, format!("[{}]", entry(&shared)));
+        assert!(uploads_without_drives(&kept.text).is_none());
+    }
 
     #[test]
     fn a_restored_upload_waits_for_its_space_and_can_be_cancelled() {

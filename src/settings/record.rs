@@ -187,7 +187,14 @@ fn string(value: &Json) -> String {
 }
 
 fn read(text: &str, paired: bool, marks: Option<&str>, activity: Option<&str>) -> Option<SettingsFile> {
-    let Json::Map(mut record) = Json::read(text)? else { return None };
+    let mut record = match Json::read(text)? {
+        Json::Map(record) => record,
+        // A paired desktop's flat preferences file may contain a valid
+        // non-map. Older desktops read that as no choices. A standalone
+        // profile is a store with an identity, never an empty fallback.
+        _ if paired => Map::default(),
+        _ => return None,
+    };
     let (base, buddies, revision, within, ours) = if paired {
         let revision = record.remove(REVISION).as_ref().map(string);
         (record, "[]".into(), revision, false, false)

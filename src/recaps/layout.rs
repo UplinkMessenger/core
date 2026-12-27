@@ -90,7 +90,7 @@ impl Options {
         }
     }
 
-    fn written(&self) -> Map {
+    pub(super) fn written(&self) -> Map {
         let text = |text: &str| (!text.is_empty()).then(|| Json::from(text));
         let all = |all: &BTreeSet<String>| {
             let mut all: Vec<&str> = all.iter().map(String::as_str).collect();

@@ -593,16 +593,7 @@ impl List {
     }
 
     fn count(&mut self) {
-        let mut counts = HashMap::<String, (usize, usize)>::new();
-        let mut add = |folder: Option<&str>, files, folders| {
-            for path in std::iter::successors(folder, |it| parent(it)) {
-                let count = counts.entry(path.into()).or_default();
-                *count = (count.0 + files, count.1 + folders);
-            }
-        };
-        self.files.values().for_each(|it| add(it.file.folder.as_deref(), 1, 0));
-        self.folders.iter().for_each(|it| add(parent(it), 0, 1));
-        self.counts = counts;
+        self.counts = counts(self.files.values().filter_map(|it| it.file.folder.as_deref()), self.folders.iter().map(String::as_str));
     }
 
     fn changing(&mut self, id: &str) -> Option<&mut Arc<Listed>> {
@@ -639,7 +630,20 @@ impl List {
     }
 }
 
-fn by_letters<'a>(all: impl Iterator<Item = &'a str>, what: impl Fn(&str) -> &str) -> Vec<&'a str> {
+pub(super) fn counts<'a>(files: impl Iterator<Item = &'a str>, folders: impl Iterator<Item = &'a str>) -> HashMap<String, (usize, usize)> {
+    let mut counts = HashMap::<String, (usize, usize)>::new();
+    let mut add = |folder: Option<&str>, files, folders| {
+        for path in std::iter::successors(folder, |it| parent(it)) {
+            let count = counts.entry(path.into()).or_default();
+            *count = (count.0 + files, count.1 + folders);
+        }
+    };
+    files.for_each(|it| add(Some(it), 1, 0));
+    folders.for_each(|it| add(parent(it), 0, 1));
+    counts
+}
+
+pub(super) fn by_letters<'a>(all: impl Iterator<Item = &'a str>, what: impl Fn(&str) -> &str) -> Vec<&'a str> {
     let mut all: Vec<_> = all.collect();
     all.sort_by_cached_key(|it| lower(what(it)).encode_utf16().collect::<Vec<_>>());
     all
@@ -696,14 +700,34 @@ impl List {
 }
 
 impl Sort {
+    pub(super) fn named(value: &str) -> Self {
+        match value {
+            "oldest" => Self::Oldest,
+            "name" => Self::Name,
+            "type" => Self::Type,
+            "size" => Self::Size,
+            _ => Self::Newest,
+        }
+    }
+
     fn sort(self, files: &mut [&Arc<Listed>]) {
-        let name = |it: &Listed| lower(&it.file.name).encode_utf16().collect::<Vec<_>>();
+        self.order(files, |&it| (&it.file.name, &it.file.mime, it.file.size, it.at))
+    }
+
+    pub(super) fn order<'a, T>(self, files: &mut [T], fields: impl Fn(&T) -> (&'a str, &'a str, i64, i64)) {
+        let name = |s: &str| lower(s).encode_utf16().collect::<Vec<_>>();
         match self {
-            Self::Newest => files.sort_by_key(|it| std::cmp::Reverse(it.at)),
-            Self::Oldest => files.sort_by_key(|it| it.at),
-            Self::Name => files.sort_by_cached_key(|it| name(it)),
-            Self::Size => files.sort_by_cached_key(|it| (std::cmp::Reverse(it.file.size), name(it))),
-            Self::Type => files.sort_by_cached_key(|it| (it.kind(), name(it))),
+            Self::Newest => files.sort_by_key(|it| std::cmp::Reverse(fields(it).3)),
+            Self::Oldest => files.sort_by_key(|it| fields(it).3),
+            Self::Name => files.sort_by_cached_key(|it| name(fields(it).0)),
+            Self::Size => files.sort_by_cached_key(|it| {
+                let (n, _, size, _) = fields(it);
+                (std::cmp::Reverse(size), name(n))
+            }),
+            Self::Type => files.sort_by_cached_key(|it| {
+                let (n, mime, _, _) = fields(it);
+                (Kind::of(n, mime), name(n))
+            }),
         }
     }
 }

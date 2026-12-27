@@ -381,7 +381,7 @@ fn drop_ended(rows: &mut Rows, now: i64) {
     });
 }
 
-fn of_chat(account: &str, chat: &str) -> String {
+pub(super) fn of_chat(account: &str, chat: &str) -> String {
     format!("{}:", hidden_name(account, "draft", chat, None))
 }
 

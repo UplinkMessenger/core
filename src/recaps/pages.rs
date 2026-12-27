@@ -1,12 +1,27 @@
 //! Chat maps and dashboard requests. Indices point into the original rows held by the screen.
-use super::topics::{Ref, Topics};
-use super::{ahead,day};
 use super::layout::{Layout, Options};
 use super::sections::{self, Mark, Section};
+use super::topics::{Ref, Topics};
+use super::{ahead, day};
 use crate::json::Json;
 use crate::{calls, wire};
 
 wire! {
+    pub struct RecapTileSize {
+        pub name:String,pub width:i64,pub height:i64,pub minimum:i64,
+    }
+    pub struct RecapTileOptions {
+        pub title:String,pub hours:i64,pub density:String,pub tone:String,
+        pub sources:Vec<String>,pub networks:Vec<String>,pub people:String,
+        pub keywords:String,pub exclude:String,pub media:String,
+    }
+    pub struct RecapTile {
+        pub name:String,pub instance:u32,pub x:i64,pub y:i64,pub width:i64,pub height:i64,
+        pub options:RecapTileOptions,
+    }
+    pub struct RecapGrid {
+        pub raw:String,pub rows:i64,pub slots:Vec<RecapTile>,
+    }
     pub struct RecapMark<'a> {
         pub id: &'a str,
         pub at: i64,
@@ -37,9 +52,59 @@ wire! {
 }
 
 fn read(marks: Vec<RecapMark>) -> Vec<Mark> {
-    marks.into_iter().map(|it| Mark {
-        id:it.id, at:it.at, day:it.day, who:it.who, name:it.name, mine:it.mine, text:it.text, event:it.event, hidden:it.hidden,
-    }).collect()
+    marks
+        .into_iter()
+        .map(|it| Mark {
+            id: it.id,
+            at: it.at,
+            day: it.day,
+            who: it.who,
+            name: it.name,
+            mine: it.mine,
+            text: it.text,
+            event: it.event,
+            hidden: it.hidden,
+        })
+        .collect()
+}
+
+impl From<Options> for RecapTileOptions {
+    fn from(o: Options) -> Self {
+        Self {
+            title: o.title,
+            hours: o.hours,
+            density: if o.density.is_empty() { "regular".into() } else { o.density },
+            tone: if o.tone.is_empty() { "auto".into() } else { o.tone },
+            sources: o.sources.into_iter().collect(),
+            networks: o.networks.into_iter().collect(),
+            people: o.people,
+            keywords: o.keywords,
+            exclude: o.exclude,
+            media: o.media,
+        }
+    }
+}
+
+fn grid(page: Layout) -> RecapGrid {
+    let raw = page.written();
+    let rows = page.0.iter().map(|s| s.y + s.h).max().unwrap_or(0);
+    let slots = page
+        .0
+        .into_iter()
+        .map(|s| {
+            let (name, instance) = s.key.split_once('-').unwrap_or((&s.key, "0"));
+            RecapTile {
+                name: name.into(),
+                instance: instance.parse().unwrap_or_default(),
+                x: s.x,
+                y: s.y,
+                width: s.w,
+                height: s.h,
+                options: s.options.into(),
+            }
+        })
+        .collect();
+    RecapGrid { raw, rows, slots }
 }
 
 calls! {
@@ -110,19 +175,41 @@ calls! {
         pub fn recap_takes(layout: &str, kind: &str) -> bool {
             Layout::read(layout).is_some_and(|it| it.takes(kind))
         }
+        pub fn recap_sizes()->Vec<RecapTileSize>{
+            super::layout::PARTS.into_iter().map(|(name,width,height,minimum)|RecapTileSize{name:name.into(),width,height,minimum}).collect()
+        }
+        pub fn recap_tile_options(raw:&str)->RecapTileOptions {
+            Options::read(&Json::read(raw).unwrap_or_default()).into()
+        }
+        pub fn recap_tile_data(options:RecapTileOptions)->String {
+            let o=options;
+            let values=Options{title:o.title,hours:o.hours,density:if o.density=="regular"{String::new()}else{o.density},
+                tone:if o.tone=="auto"{String::new()}else{o.tone},sources:o.sources.into_iter().collect(),networks:o.networks.into_iter().collect(),
+                people:o.people,keywords:o.keywords,exclude:o.exclude,media:o.media,..Options::default()};
+            Json::Map(values.written()).to_string()
+        }
+        pub fn recap_grid(layout:&str,action:&str,key:&str,x:i64,y:i64,minimum:i64,options:&str)->Option<RecapGrid>{
+            if matches!(action,"daily"|"community"){return Some(grid(Layout::usual(action=="community")));}
+            Some(grid(edit_layout(layout,action,key,x,y,minimum,options)?))
+        }
         /// Apply a single edit to the original layout of a gesture.
         pub fn recap_layout(layout: &str, action: &str, key: &str, x: i64, y: i64, minimum: i64, options: &str) -> Option<String> {
-            let mut page=Layout::read(layout)?;
-            match action {
-                "configure"=>page.configure(key, Options::read(&Json::read(options)?)),
-                "remove"=>page.remove(key),
-                "add"=>page.add(key),
-                "move"=>page=page.shift(key,x,y),
-                "reorder"=>page=page.reorder(key,y),
-                "resize"=>page=page.resize(key,x,y,minimum),
-                _=>{}
-            }
-            Some(page.written())
+            Some(edit_layout(layout,action,key,x,y,minimum,options)?.written())
         }
     }
+}
+
+fn edit_layout(layout: &str, action: &str, key: &str, x: i64, y: i64, minimum: i64, options: &str) -> Option<Layout> {
+    let mut page = Layout::read(layout)?;
+    match action {
+        "configure" => page.configure(key, Options::read(&Json::read(options)?)),
+        "remove" => page.remove(key),
+        "once" if !page.0.iter().any(|s| s.key == key) => page.add(key),
+        "add" => page.add(key),
+        "move" => page = page.shift(key, x, y),
+        "reorder" => page = page.reorder(key, y),
+        "resize" => page = page.resize(key, x, y, minimum),
+        _ => {}
+    }
+    Some(page)
 }

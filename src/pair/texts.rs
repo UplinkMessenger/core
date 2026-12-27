@@ -13,10 +13,21 @@ pub struct Texts {
     list: HashMap<i64, Json>,
     order: Vec<i64>,
     whole: bool,
+    loaded: bool,
+    current: bool,
+    list_revision: u32,
+    page_revision: u32,
+    pages: Vec<Json>,
+    clock: u32,
+    changed: HashMap<i64, u32>,
+    holds: HashSet<i64>,
     dirty: BTreeSet<i64>,
     removed: BTreeSet<i64>,
     read: BTreeMap<i64, i64>,
     messages: HashMap<i64, Messages>,
+    // A full fetch this session still counts after its rows leave RAM.
+    // None means those rows were already stale when they left.
+    cold: HashMap<i64, Option<u32>>,
     saved: VecDeque<i64>,
     waiting: VecDeque<Waiting>,
     number: i64,
@@ -32,7 +43,7 @@ struct Messages {
     ended: bool,
     whole: bool,
     current: bool,
-    hold: bool,
+    revision: u32,
 }
 
 struct Waiting {
@@ -57,12 +68,35 @@ wire! {
         pub rows: Vec<String>,
         pub gone: Vec<i64>,
     }
+    /// The next provider page to ask for, or the effects of the completed list.
+    pub struct PairTextPage {
+        pub ask: Option<String>,
+        pub changed: bool,
+        pub gone: Vec<i64>,
+    }
+    pub struct PairReadMark {
+        pub changed: bool,
+        pub record: String,
+    }
+    pub struct PairIndex {
+        pub loaded: bool,
+        pub whole: bool,
+        pub current: bool,
+        pub archived: u32,
+    }
+    /// A save completion is valid only for the exact version that reached disk.
+    pub struct PairArrival {
+        pub retry: bool,
+        pub record: Option<String>,
+        pub revision: u32,
+    }
     /// Which messages to ask for and whether to wait before showing what is here.
     pub struct PairRead {
         pub limit: u32,
         pub wait: bool,
         pub window: bool,
         pub want: u32,
+        pub revision: u32,
     }
 }
 
@@ -178,12 +212,57 @@ impl Texts {
     fn remove(&mut self, id: i64) {
         self.list.remove(&id);
         self.messages.remove(&id);
+        self.cold.remove(&id);
+        self.holds.remove(&id);
+        self.changed.remove(&id);
         self.saved.retain(|v| *v != id);
         self.dirty.remove(&id);
         self.removed.insert(id);
     }
 
+    fn tick(&mut self) -> u32 {
+        self.clock = self.clock.wrapping_add(1);
+        self.clock
+    }
+
+    fn revision(&self, id: i64) -> u32 {
+        self.changed.get(&id).copied().unwrap_or(self.list_revision)
+    }
+
+    fn invalidate(&mut self, id: Option<i64>, wait: bool) {
+        let revision = self.tick();
+        if let Some(id) = id {
+            self.changed.insert(id, revision);
+            if wait {
+                self.holds.insert(id);
+            }
+        } else {
+            self.current = false;
+            self.list_revision = revision;
+            self.changed.clear();
+            if wait {
+                self.holds.extend(self.cold.keys().copied());
+            }
+        }
+        for (thread, rows) in &mut self.messages {
+            if id.is_none_or(|id| id == *thread) {
+                rows.current = false;
+                if wait {
+                    self.holds.insert(*thread);
+                }
+            }
+        }
+    }
+
+    fn touch(&mut self, thread: i64) {
+        if let Some(i) = self.saved.iter().position(|id| *id == thread) {
+            self.saved.remove(i);
+            self.saved.push_back(thread);
+        }
+    }
+
     fn remember(&mut self, rows: Vec<Json>, whole: bool) {
+        self.loaded = true;
         let mut included = HashSet::new();
         let mut order = vec![];
         for mut row in rows {
@@ -225,7 +304,7 @@ impl Texts {
     fn ask(&self, id: i64, limit: u32, local: bool) -> PairRead {
         let had = self.messages.get(&id);
         let want = limit.max(had.map_or(OPEN, |m| m.limit) as u32);
-        let wait = !local && had.is_none_or(|m| m.hold || (!m.ended && limit as usize > m.limit));
+        let wait = !local && had.is_none_or(|m| self.holds.contains(&id) || (!m.ended && limit as usize > m.limit));
         let current = had.is_some_and(|m| m.current && !wait);
         let window = !local && !current && had.is_some_and(|m| m.whole && want as usize <= m.limit && m.items.len() > WINDOW);
         PairRead {
@@ -239,6 +318,7 @@ impl Texts {
             wait,
             window,
             want,
+            revision: self.revision(id),
         }
     }
 }
@@ -346,22 +426,14 @@ calls! {
             since_upgrade: i64,
             failures: u32,
         ) -> String {
-            let mut seen = HashSet::new();
-            let mut peers = vec![];
+
             let local = how != "relay" && (live.is_empty() || (live == "relay" && since_upgrade >= 15_000));
             let fallback = ready && live.is_empty();
             let budget = if fallback { 1500 - elapsed.clamp(0, 1500) } else { 1500 };
-            if local && budget > 0 {
-                for peer in given.iter().map(String::as_str).chain(remembered).chain(found.iter().map(String::as_str)) {
-                    let Some((host, port)) = peer.trim().rsplit_once(':') else { continue };
-                    let Some(port) = port.parse::<u16>().ok().filter(|&p| p > 0) else { continue };
-                    let host = host.strip_prefix('[').and_then(|v| v.strip_suffix(']')).unwrap_or(host);
-                    if !host.is_empty() && seen.insert((host, port)) {
-                        peers.push(json!({"host":host,"port":port as i64}))
-                    }
-                }
-            }
-            let retry = if failures == 0 { 0 } else { 2000i64 << (failures.min(5) - 1) };
+            let peers = if local && budget > 0 {
+                super::desktop::peers(given, remembered, found).into_iter().map(|p|json!({"host":p.host,"port":p.port as i64})).collect::<Vec<_>>()
+            } else { vec![] };
+            let retry = super::desktop::retry_millis(failures);
             json!({"local":peers,"connect":budget,"hello":if fallback{1500}else{8000},"relay":how!="local" && !relay.trim().is_empty(),"retry":retry})
                 .to_string()
         }
@@ -378,16 +450,69 @@ calls! {
         }
         /// A conversation is no longer current, or all of them after reconnecting.
         pub fn pair_stale(core: &mut Core, thread: Option<i64>) {
+            core.pair.texts.invalidate(thread, false)
+        }
+        /// A local edit must be visible on the next read, even when old rows are resident.
+        pub fn pair_edited(core: &mut Core, thread: Option<i64>) {
+            core.pair.texts.invalidate(thread, true)
+        }
+        /// A disk read is necessary only for missing conversations. Hits update disk-backed recency.
+        pub fn pair_resident(core: &mut Core, thread: i64) -> bool {
             let it = &mut core.pair.texts;
-            if let Some(id) = thread {
-                if let Some(m) = it.messages.get_mut(&id) {
-                    m.current = false
-                }
+            it.touch(thread);
+            it.messages.contains_key(&thread)
+        }
+        pub fn pair_index(core: &mut Core) -> PairIndex {
+            let it = &core.pair.texts;
+            PairIndex { loaded:it.loaded, whole:it.whole, current:it.current,
+                archived:it.list.values().filter(|row|yes(row,"archived")).count() as u32 }
+        }
+        pub fn pair_visible(core: &mut Core, archived: bool, offset: i64) -> String {
+            let it = &core.pair.texts;
+            if offset > 0 { return "[]".into() }
+            Json::List(it.order.iter().map(|id|&it.list[id]).filter(|row|!archived || yes(row,"archived")).cloned().collect()).to_string()
+        }
+        pub fn pair_cached(core: &mut Core, thread: i64) -> Option<String> {
+            core.pair.texts.list.get(&thread).map(Json::to_string)
+        }
+        /// Start a whole-list refresh with None. Do not publish a partial list as a complete one.
+        pub fn pair_page(core: &mut Core, response: Option<&str>) -> Option<PairTextPage> {
+            let it = &mut core.pair.texts;
+            let next = if let Some(response) = response {
+                let page = Json::read(response)?;
+                let next = number(&page,"next");
+                let Json::List(mut rows) = page.into_map().remove("items")? else { return None };
+                it.pages.append(&mut rows);
+                next
             } else {
-                for m in it.messages.values_mut() {
-                    m.current = false
-                }
+                it.page_revision = it.list_revision;
+                it.pages.clear();
+                Some(0)
+            };
+            if let Some(offset) = next {
+                let ask = json!({"limit":250,"offset":offset,"pinned":offset == 0}).to_string();
+                return Some(PairTextPage {ask:Some(ask), changed:false, gone:vec![]});
             }
+            let was = it.loaded;
+            let old = it.order.clone();
+            let all = std::mem::take(&mut it.pages);
+            it.remember(all,true);
+            it.current = it.list_revision == it.page_revision;
+            Some(PairTextPage { ask:None, changed:!was || !it.dirty.is_empty() || old != it.order, gone:it.removed.iter().copied().collect() })
+        }
+        /// Optimistically clear unread while a receipt is in flight. Keep the original message date.
+        pub fn pair_mark_here(core: &mut Core, thread: i64) -> PairReadMark {
+            let changed = core.pair.texts.list.get(&thread).is_some_and(|row|yes(row,"unread"));
+            PairReadMark {changed,record:pair_mark(core,thread,false)}
+        }
+        /// Settling an old read must never clear the unread bit of a newer message.
+        pub fn pair_receipted(core: &mut Core, thread: i64) -> String {
+            let it = &mut core.pair.texts;
+            it.read.remove(&thread);
+            it.read_waiting()
+        }
+        pub fn pair_read_debts(core: &mut Core) -> Vec<i64> {
+            core.pair.texts.read.keys().copied().collect()
         }
         /// Empty the disk mirror without losing live drafts, pending sends or reads.
         pub fn pair_clear_cache(core: &mut Core) {
@@ -396,8 +521,13 @@ calls! {
                 it.remove(id)
             }
             it.messages.clear();
+            it.cold.clear();
+            it.holds.clear();
             it.saved.clear();
             it.whole = false;
+            it.loaded = false;
+            it.pages.clear();
+            it.invalidate(None,false);
         }
         /// Current order of the mirror. A partial list is for display only.
         pub fn pair_order(core: &mut Core) -> Vec<i64> {
@@ -421,13 +551,8 @@ calls! {
         pub fn pair_changed(core: &mut Core, thread: i64, row: Option<&str>) -> String {
             let it = &mut core.pair.texts;
             if thread < 0 {
-                for m in it.messages.values_mut() {
-                    m.current = false
-                }
+                it.invalidate(None, false);
                 return "all".into();
-            }
-            if let Some(m) = it.messages.get_mut(&thread) {
-                m.current = false
             }
             let Some(row) = row else {
                 it.remove(thread);
@@ -466,6 +591,7 @@ calls! {
             if kept.is_some() && it.messages.contains_key(&thread) {
                 return true;
             }
+            let revision = it.revision(thread);
             let m = it.messages.entry(thread).or_default();
             if window {
                 let Some(joined) = merged(&m.items, rows, WINDOW) else { return false };
@@ -474,15 +600,47 @@ calls! {
                 m.ended = kept.unwrap_or(rows.len() < want as usize)
             }
             rows.truncate(want as usize);
+            let changed = m.revision == 0 || m.items.len() != rows.len() || !m.items.iter().zip(&rows).all(|(a,b)|same(a,b));
             m.items = rows;
             m.limit = want as usize;
-            m.current = kept.is_none();
-            m.whole = kept.is_none();
-            m.hold = false;
-            it.saved.retain(|v| *v != thread);
+            let cold = it.cold.remove(&thread);
+            m.current = kept.is_none() || cold.flatten() == Some(revision);
+            m.whole = kept.is_none() || cold.is_some();
+            if kept.is_none() { it.holds.remove(&thread); }
+            if changed {
+                it.clock = it.clock.wrapping_add(1);
+                m.revision = it.clock;
+                it.saved.retain(|v| *v != thread);
+            } else {
+                it.touch(thread);
+            }
             if kept.is_some() {
                 it.saved.push_back(thread)
             }
+            true
+        }
+        /// Fold a response against the revision asked for. An intervening notification stays pending.
+        pub fn pair_arrival(core: &mut Core, thread: i64, items: &str, want: u32, window: bool, revision: u32) -> PairArrival {
+            let before = core.pair.texts.messages.get(&thread).map(|m|m.revision);
+            let hold = core.pair.texts.holds.contains(&thread);
+            if !pair_rows(core,thread,items,want,window,None) {
+                return PairArrival {retry:true, record:None, revision:0}
+            }
+            let it = &mut core.pair.texts;
+            let current = revision == it.revision(thread);
+            if hold && !current { it.holds.insert(thread); }
+            let m = it.messages.get_mut(&thread).expect("just read");
+            m.current = current;
+            let revision = m.revision;
+            let record = if before == Some(revision) { None } else { pair_keep_rows(core,thread) };
+            PairArrival {retry:false, record, revision}
+        }
+        /// Ignore a stale disk acknowledgement when a later response replaced those rows.
+        pub fn pair_saved(core: &mut Core, thread: i64, revision: u32) -> bool {
+            let it = &mut core.pair.texts;
+            if !it.messages.get(&thread).is_some_and(|m|m.revision == revision) { return false }
+            it.saved.retain(|id|*id != thread);
+            it.saved.push_back(thread);
             true
         }
         /// The record for t<thread>.bin. Pending sends never go into this record.
@@ -512,9 +670,13 @@ calls! {
             let mut gone = vec![];
             let limit = if constrained { AHEAD } else { 2 * AHEAD };
             while it.messages.len() > limit {
-                let Some(index) = it.saved.iter().position(|id| !busy.contains(id) && it.messages.get(id).is_some_and(|m| !m.hold)) else { break };
+                let Some(index) = it.saved.iter().position(|id| !busy.contains(id) && it.messages.contains_key(id) && !it.holds.contains(id)) else { break };
                 let id = it.saved.remove(index).expect("found");
-                it.messages.remove(&id);
+                let rows = it.messages.remove(&id).expect("resident");
+                if rows.whole {
+                    let revision = rows.current.then(|| it.revision(id));
+                    it.cold.insert(id, revision);
+                }
                 gone.push(id);
             }
             gone
@@ -572,9 +734,7 @@ calls! {
                     it.waiting[i].failed = true
                 } else {
                     let w = it.waiting.remove(i)?;
-                    let m = it.messages.entry(w.thread).or_default();
-                    m.current = false;
-                    m.hold = true;
+                    it.invalidate(Some(w.thread),true);
                 }
             }
             let next = it.waiting.iter().find(|w| !w.failed)?;

@@ -5,6 +5,8 @@ use crate::json::{Json, Map};
 use crate::time::{MINUTE, SECOND};
 use std::collections::HashSet;
 
+pub mod host;
+
 const SCHEMA: i64 = 3;
 const BATCH: usize = 40;
 const KEEP: usize = 500;

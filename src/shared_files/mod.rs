@@ -17,6 +17,7 @@ mod list;
 mod log;
 pub(crate) mod receive;
 pub(crate) mod send;
+pub(crate) mod store;
 pub(crate) mod stream;
 mod sync;
 #[cfg(test)]

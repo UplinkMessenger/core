@@ -1,7 +1,10 @@
 //! Byte ranges for the player, on-disk slots for plain chunks and the relay reads that supply them.
 use super::{TAG, chunks};
+use crate::calls::Refusal;
 use crate::text::units;
 use std::collections::BTreeMap;
+use std::fs::{self, File};
+use std::io::{self, Read, Seek, SeekFrom};
 
 /// The first range only. Both ends are inclusive, as in Content-Range.
 fn range(header: &str, size: i64) -> Option<(i64, i64)> {
@@ -145,6 +148,7 @@ struct Run {
     first: i64,
     last: i64,
     waiters: usize,
+    retries: u32,
 }
 
 struct Reads {
@@ -188,7 +192,7 @@ impl Reads {
         }
         let (a, b) = file.sealed(first, last);
         self.next = self.next.wrapping_add(1);
-        self.runs.insert(self.next, Run { first, last, waiters: usize::from(foreground) });
+        self.runs.insert(self.next, Run { first, last, waiters: usize::from(foreground), retries: 0 });
         Some(Need::Fetch(self.next, a, b))
     }
 
@@ -242,7 +246,7 @@ impl Reads {
 }
 
 use crate::running::Core;
-use crate::{calls, wire};
+use crate::{calls, names, wire};
 
 pub(super) struct Player {
     part: Partial,
@@ -251,15 +255,43 @@ pub(super) struct Player {
     ordered: bool,
 }
 
+names! {
+    pub enum StreamAssembly { Ready, Short, Different }
+}
+
 wire! {
+    pub struct StreamShape {
+        pub chunks: i64,
+        pub index_size: i64,
+    }
     pub struct StreamSpan {
         pub first: i64,
         pub last: i64,
+    }
+    pub struct StreamBody {
+        pub start: i64,
+        pub first: i64,
+        pub last: i64,
+        pub from: i64,
+        pub until: i64,
+    }
+    pub struct StreamReply {
+        pub status: u32,
+        pub allow: Option<String>,
+        pub mime: Option<String>,
+        pub length: Option<i64>,
+        pub range: Option<String>,
+        pub body: Option<StreamBody>,
+    }
+    pub struct StreamCache {
+        pub discard: Vec<i64>,
+        pub insert: Vec<i64>,
     }
     pub struct StreamProgress {
         pub bytes: i64,
         pub complete: bool,
         pub ordered: bool,
+        pub missing: Option<i64>,
         pub held: Vec<StreamSpan>,
     }
     pub struct StreamSlot {
@@ -277,6 +309,7 @@ wire! {
         pub last: i64,
         pub start: i64,
         pub end: i64,
+        pub length: i64,
     }
     pub struct StreamRequest {
         pub wait: Option<i64>,
@@ -289,33 +322,171 @@ wire! {
         pub from: i64,
         pub length: i64,
         pub words: Vec<u8>,
+        pub index_offset: i64,
+        pub count: i64,
     }
 }
 
 impl Player {
     fn progress(&self) -> StreamProgress {
-        let held = self.part.held().into_iter().map(|(first, end)| StreamSpan { first, last: end - 1 }).collect();
-        StreamProgress { bytes: self.part.bytes, complete: self.part.slots.len() as i64 == self.part.count, ordered: self.ordered, held }
+        let complete = self.part.slots.len() as i64 == self.part.count;
+        let held = self.part.held();
+        let missing = (!complete).then(|| match held.first() {
+            Some((0, end)) => *end / self.part.chunk,
+            _ => 0,
+        });
+        let held = held.into_iter().map(|(first, end)| StreamSpan { first, last: end - 1 }).collect();
+        StreamProgress { bytes: self.part.bytes, complete, ordered: self.ordered, missing, held }
     }
 
     fn fetch(&self, number: u64, start: i64, end: i64) -> StreamFetch {
         let run = &self.reads.runs[&number];
-        StreamFetch { number: number as i64, first: run.first, last: run.last, start, end }
+        StreamFetch { number: number as i64, first: run.first, last: run.last, start, end, length: end - start + 1 }
     }
+}
+
+/// The device sends its in-memory Int32List in native byte order. The last
+/// logical chunk may be short even when it comes from slot zero.
+fn ordered_chunks(part: &Partial, slots: &[u8], mut source: impl Read + Seek, mut out: impl io::Write) -> io::Result<bool> {
+    if slots.len() as i64 != part.count * 4 {
+        return Ok(false);
+    }
+    let mut buffer = vec![0; part.chunk.min(1 << 20) as usize];
+    for (i, word) in slots.chunks_exact(4).enumerate() {
+        let slot = i32::from_ne_bytes(word.try_into().unwrap());
+        let Some(offset) = i64::from(slot).checked_mul(part.chunk).filter(|n| *n >= 0) else {
+            return Ok(false);
+        };
+        source.seek(SeekFrom::Start(offset as u64))?;
+        let mut left = part.length(i as i64);
+        while left > 0 {
+            let n = left.min(buffer.len() as i64) as usize;
+            match source.read_exact(&mut buffer[..n]) {
+                Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => return Ok(false),
+                read => read?,
+            }
+            out.write_all(&buffer[..n])?;
+            left -= n as i64;
+        }
+    }
+    out.flush()?;
+    Ok(true)
 }
 
 calls! {
     now {
+        pub fn stream_shape(size: i64, chunk: i64) -> Option<StreamShape> {
+            let file = Partial::new(size, chunk)?;
+            Some(StreamShape { chunks: file.count, index_size: file.count * 4 })
+        }
+        pub fn stream_bytes(size: i64, chunk: i64, index: i64) -> Option<i64> {
+            let file = Partial::new(size, chunk)?;
+            (0..file.count).contains(&index).then(|| file.length(index))
+        }
+
+        /// A playlist may ask the player to visit addresses chosen by the sender.
+        /// Use the same restricted types for a browser Blob and the loopback server.
+        pub fn stream_type(mime: &str) -> String {
+            let mime = mime.to_lowercase();
+            let suffix = mime.strip_prefix("audio/").or_else(|| mime.strip_prefix("video/"));
+            let simple = suffix.is_some_and(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_alphanumeric() || b".+-".contains(&b)));
+            let lists = ["url", "scpls", "x-ms-asx", "x-ms-wax", "x-ms-wmx", "x-ms-wvx", "realaudio", "smil"];
+            if simple && !lists.iter().any(|part| mime.contains(part)) { mime } else { "application/octet-stream".into() }
+        }
+
+        pub fn stream_name(name: &str) -> String {
+            if name.is_empty() { "file".into() } else { name.replace(['/', '\\'], "_") }
+        }
+
+        /// Authorize before answering anything about the file. A body is supplied
+        /// only for GET, with offsets into its first and last authenticated chunks.
+        pub fn stream_reply(token: Option<&str>, supplied: Option<&str>, method: &str, header: Option<&str>, mime: &str, size: i64, chunk: i64) -> StreamReply {
+            let mut reply = StreamReply { status: 404, allow: None, mime: None, length: None, range: None, body: None };
+            if !token.zip(supplied).is_some_and(|(a,b)| !a.is_empty() && crate::crypto::same(a.as_bytes(), b.as_bytes())) {
+                return reply;
+            }
+            if !matches!(method, "GET" | "HEAD") {
+                reply.status = 405;
+                reply.allow = Some("GET, HEAD".into());
+                return reply;
+            }
+            reply.mime = Some(stream_type(mime));
+            let (start, end) = if let Some(header) = header {
+                let Some((start, end)) = range(header, size) else {
+                    reply.status = 416;
+                    reply.length = Some(0);
+                    reply.range = Some(format!("bytes */{size}"));
+                    return reply;
+                };
+                reply.status = 206;
+                reply.range = Some(format!("bytes {start}-{end}/{size}"));
+                (start, end)
+            } else {
+                reply.status = 200;
+                (0, size.max(0) - 1)
+            };
+            reply.length = Some(end - start + 1);
+            if method == "GET" && end >= start && chunk > 0 {
+                reply.body = Some(StreamBody { start, first: start / chunk, last: end / chunk, from: start % chunk, until: end % chunk + 1 });
+            }
+            reply
+        }
+
+        /// Prefer chunks at and immediately ahead of the reader. A speculative
+        /// fetch further out can fill empty slots but never displaces those bytes.
+        pub fn stream_cache(held: Vec<i64>, cursor: Option<i64>, first: i64, last: i64) -> StreamCache {
+            const MOST: usize = 8;
+            let far = cursor.is_some_and(|i| first > i.saturating_add(MOST as i64));
+            let budget = if far { MOST.saturating_sub(held.len()) } else { MOST };
+            let start = cursor.filter(|&i| first < i && i <= last).unwrap_or(first);
+            let insert: Vec<_> = (start..=last).take(budget).collect();
+            let older: Vec<_> = held.into_iter().filter(|n| !insert.contains(n)).collect();
+            let count = (older.len() + insert.len()).saturating_sub(MOST);
+            StreamCache { discard: older.into_iter().take(count).collect(), insert: insert.into_iter().rev().collect() }
+        }
+
         /// First satisfiable interval requested by the local player. Both ends are inclusive.
         pub fn stream_range(header: &str, size: i64) -> Option<StreamSpan> {
             range(header, size).map(|(first, last)| StreamSpan { first, last })
         }
-        /// Only a dropped or short read is retried. Refusals and stopped reads are final.
-        pub fn stream_retry(attempt: u32, offline: bool) -> Option<u32> {
-            (offline && attempt < 2).then(|| (attempt + 1) * 400)
+    }
+    aside {
+        /// Stage a finished download next to its destination. Only the host can
+        /// publish it, after this call confirms the digest of the staged bytes.
+        pub fn stream_assemble(path: &str, destination: &str, slots: Option<&[u8]>, size: i64, chunk: i64, sha: &str) -> Result<StreamAssembly, Refusal> {
+            use StreamAssembly::*;
+            let Some(part) = Partial::new(size, chunk) else { return Ok(Short) };
+            if path == destination { return Ok(Short) }
+            if let Some(slots) = slots {
+                if !ordered_chunks(&part, slots, File::open(path)?, File::create(destination)?)? {
+                    return Ok(Short);
+                }
+            } else {
+                // Straight-through playback already wrote the right order.
+                let file = File::options().write(true).open(path)?;
+                if file.metadata()?.len() < size as u64 { return Ok(Short) }
+                file.set_len(size as u64)?;
+                drop(file);
+                fs::rename(path, destination)?;
+            }
+            if !sha.is_empty() && crate::files::checksum(destination, None, i64::MAX)?.sha.as_deref() != Some(sha) {
+                return Ok(Different);
+            }
+            Ok(Ready)
         }
     }
     turn {
+        /// A dropped connection or short response may be tried again twice. All readers
+        /// waiting on the same request share one budget. A seek can discard its budget.
+        pub fn stream_retry(core: &mut Core, handle: u32, number: i64, status: i64) -> Option<u32> {
+            let run = core.files.streams.get_mut(&handle)?.reads.runs.get_mut(&(number as u64))?;
+            if status != 0 || run.retries == 2 {
+                return None;
+            }
+            run.retries += 1;
+            Some(run.retries * 400)
+        }
+
         /// The host reads the index and the length of its data file under the same file lock.
         pub fn stream_begin(core: &mut Core, handle: u32, size: i64, chunk: i64, lot: i64, ahead: i64, index: &[u8], data: i64) -> Option<StreamOpened> {
             let mut part = Partial::new(size, chunk)?;
@@ -360,7 +531,7 @@ calls! {
             let write = p.part.write(run.first, run.last)?;
             let plan = StreamWrite {
                 first: write.first, slot: write.slot, offset: write.offset, from: (write.first - run.first) * p.part.chunk,
-                length: write.length, words: write.words(),
+                length: write.length, words: write.words(), index_offset: write.first * 4, count: write.last - write.first + 1,
             };
             p.writing = Some(write);
             Some(plan)

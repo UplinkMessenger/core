@@ -24,15 +24,15 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 pub const BIN: &str = ".ghost-deleted";
 pub const PART: &str = ".ghost-sync-";
 /// How many files one pass moves, and how many it looks at.
-const MOVES_MOST: usize = 2_000;
+pub(super) const MOVES_MOST: usize = 2_000;
 pub const LOOKS_MOST: usize = 20_000;
 /// More gone at once than this waits for the person, and so does more than half of all, past three.
-const GONE_MOST: usize = 20;
+pub(super) const GONE_MOST: usize = 20;
 /// One changed more recently than this is taken to be still being written.
 pub const QUIET: i64 = 5_000;
 /// How often a folder is gone through, and how long after its files changed elsewhere it is.
-const EVERY: i64 = 4 * 60_000;
-const SETTLE: i64 = 1_000;
+pub(super) const EVERY: i64 = 4 * 60_000;
+pub(super) const SETTLE: i64 = 1_000;
 
 /// Whether a file or folder of this name is left out as hidden.
 pub fn is_hidden(name: &str) -> bool {
@@ -46,7 +46,7 @@ fn is_plain(name: &str) -> bool {
 }
 
 /// Whether a path from the space may be written here: no hidden name in it, none of dots, and no way out of the folder.
-fn is_safe(path: &str) -> bool {
+pub(super) fn is_safe(path: &str) -> bool {
     path.split('/').count() <= DEEPEST + 1 && path.split('/').all(|it| is_plain(it) && !is_hidden(it))
 }
 
@@ -93,13 +93,17 @@ pub enum Found {
 /// What to do with something found `deep` folders down: whether it counts, and otherwise why not; nothing is said of what
 /// is hidden. A folder that counts is gone into.
 pub fn counts(name: &str, found: Found, deep: usize, now: i64) -> Result<(), Option<Left>> {
+    counts_before(name, found, deep, now.saturating_sub(QUIET))
+}
+
+pub(super) fn counts_before(name: &str, found: Found, deep: usize, latest: i64) -> Result<(), Option<Left>> {
     match found {
         _ if is_hidden(name) => Err(None),
         Found::Link => Err(Some(Left::Link)),
         Found::Folder if deep >= DEEPEST => Err(Some(Left::TooDeep)),
         Found::Folder if !is_plain(name) || units::length(name) > 80 => Err(Some(Left::NameHere)),
         Found::File(_) if !is_plain(name) => Err(Some(Left::NameHere)),
-        Found::File(it) if it.modified > now - QUIET => Err(Some(Left::StillWritten)),
+        Found::File(it) if it.modified > latest => Err(Some(Left::StillWritten)),
         _ => Ok(()),
     }
 }
@@ -116,18 +120,23 @@ pub enum Never {
     Taken,
 }
 
+fn is_within(inner: &str, outer: &str, folds: bool) -> bool {
+    let plain = |it: &str| (if folds { it.to_lowercase() } else { it.into() }).replace('\\', "/");
+    let (inner, outer) = (plain(inner), plain(outer));
+    inner == outer || inner.starts_with(&format!("{}/", outer.trim_end_matches('/')))
+}
+
+pub(super) fn overlaps(a: &str, b: &str, folds: bool) -> bool {
+    is_within(a, b, folds) || is_within(b, a, folds)
+}
+
 /// Whether the folder at `path` may be, where `folds` says that this system's names are the same in capitals. The paths are
 /// whole, with links worked out.
 pub fn why_not(path: &str, home: Option<&str>, own: &[&str], others: &[&str], folds: bool) -> Option<Never> {
-    let plain = |it: &str| (if folds { it.to_lowercase() } else { it.into() }).replace('\\', "/");
-    let is_within = |inner: &str, outer: &str| {
-        let (inner, outer) = (plain(inner), plain(outer));
-        inner == outer || inner.starts_with(&format!("{}/", outer.trim_end_matches('/')))
-    };
-    let meets = |other: &&str| is_within(path, other) || is_within(other, path);
+    let meets = |other: &&str| overlaps(path, other, folds);
     match () {
         () if is_disk(&path.replace('\\', "/")) => Some(Never::WholeDisk),
-        () if home.is_some_and(|it| is_within(it, path)) => Some(Never::Home),
+        () if home.is_some_and(|it| is_within(it, path, folds)) => Some(Never::Home),
         () if own.iter().any(meets) => Some(Never::Own),
         () if is_hidden(path.rsplit(['/', '\\']).next().unwrap_or_default()) => Some(Never::Hidden),
         () if others.iter().any(meets) => Some(Never::Taken),
@@ -969,7 +978,35 @@ impl Turns {
 
     /// Counts so many writes more, and says how long to wait before they are made.
     pub fn take(&mut self, writes: i64, now: i64) -> i64 {
-        self.0 = self.0.max(now) + Self::EACH * writes;
-        (self.0 - now - Self::AHEAD).max(0)
+        self.count(writes, now, 1).max(0)
+    }
+
+    fn count(&mut self, writes: i64, now: i64, units: i64) -> i64 {
+        self.0 = self.0.max(now).saturating_add(Self::EACH * units * writes);
+        self.0.saturating_sub(now).saturating_sub(Self::AHEAD * units)
+    }
+
+    /// The host's monotonic clock is in microseconds. Deletion uses spare room
+    /// only. Uploads reserve three writes together before the transfer starts.
+    pub(super) fn pause(&mut self, deleting: bool, now: i64) -> i64 {
+        if deleting {
+            if self.count(0, now, 1000) < 0 {
+                self.count(1, now, 1000);
+            }
+            0
+        } else {
+            self.count(3, now, 1000).max(0)
+        }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn a_write_reservation_retains_the_devices_microsecond_precision() {
+    let rows = Json::read(include_str!("../../vectors/file_adapters_v1.json")).unwrap();
+    for row in rows.get("wait").unwrap().list().unwrap() {
+        let number = |key| row.get(key).unwrap().int().unwrap();
+        let mut counter = Turns(number("turn"));
+        assert_eq!(counter.count(number("writes"), number("now"), 1000), number("wait"));
     }
 }

@@ -11,6 +11,12 @@ pub mod author;
 mod compare;
 pub mod command;
 pub mod drafts;
+pub mod device;
+pub mod threads;
+pub mod resources;
+pub mod sync;
+pub mod carry;
+pub mod embeds;
 pub mod format;
 pub mod installed;
 #[cfg(test)]

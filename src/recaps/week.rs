@@ -21,14 +21,18 @@ pub struct Read {
 impl Read {
     /// How many of its messages have a sentence. `said` is whether there is one for what was asked.
     pub fn summed_up(&self, said: impl Fn(&str) -> bool) -> usize {
-        let (mut open, mut last) = (0, None);
-        for part in self.parts.iter().filter(|part| !said(&part.text)) {
-            // A message that is in several parts counts once.
-            open += part.last - part.first + usize::from(last != Some(part.first));
-            last = Some(part.last);
-        }
-        self.card.lines.len() - open
+        covered(self.card.lines.len(), self.parts.iter().filter(|part| !said(&part.text)).map(|part| (part.first, part.last)))
     }
+}
+
+/// Ranges of missing answers are in order. They can meet within a long message.
+pub(super) fn covered(count: usize, missing: impl Iterator<Item = (usize,usize)>) -> usize {
+    let (mut open, mut last) = (0usize, None);
+    for (start, end) in missing {
+        open = open.saturating_add(end.saturating_sub(start) + usize::from(last != Some(start)));
+        last = Some(end);
+    }
+    count.saturating_sub(open)
 }
 
 pub struct Week {

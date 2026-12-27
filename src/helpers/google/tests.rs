@@ -172,3 +172,43 @@ fn the_bridge_recognizes_a_web_picture_and_its_preview() {
     assert_eq!(gm_media("m", 0, false, ""), None);
     assert_eq!(gm_claim_sent(vec![0, 1, 2], 5 * MINUTE + 1, false), GmClaim { expired: vec![0], take: Some(1) });
 }
+
+#[test]
+fn desktop_routes_keep_live_group_replies_away_from_sms() {
+    let mut request = GmRouteFacts {
+        paired: false,
+        inactive: false,
+        owns: false,
+        part: false,
+        direct: false,
+        group: false,
+        cached: Some(r#"{"people":[{"gmGroup":"id"}]}"#.into()),
+        files: false,
+        selected: None,
+        offset: 0,
+        local: false,
+    };
+    assert_eq!(gm_route("send", request.clone()), GmRoute::Unverified);
+    assert_eq!(gm_route("sendGmGroup", request.clone()), GmRoute::PhoneGroup);
+    request.selected = Some("desktop:id".into());
+    assert_eq!(gm_route("sendGmGroup", request.clone()), GmRoute::DesktopGroup);
+    request.files = true;
+    assert_eq!(gm_route("sendGmGroup", request.clone()), GmRoute::GroupFiles);
+    request.owns = true;
+    request.paired = true;
+    request.local = true;
+    assert_eq!(gm_route("messages", request.clone()), GmRoute::Empty);
+    request.inactive = true;
+    assert_eq!(gm_route("messages", request), GmRoute::Phone);
+}
+
+#[test]
+fn desktop_rows_keep_media_keys_out_of_the_display() {
+    let rows = gm_desktop_rows("{}", r#"[{"id":"a","time":10,"text":"a","media":[{"id":"part","mime":"image/png","key":"private"}]}]"#).unwrap();
+    assert_eq!(rows.handles.len(), 1);
+    assert_eq!(rows.handles[0].key, "private");
+    assert!(!rows.rows.contains("private"));
+    assert!(!rows.rows.contains("source"));
+    assert_eq!(gm_read_to(r#"{"items":[{"id":"a"},{"id":"b"}]}"#), Some("a".into()));
+    assert_eq!(gm_read_to(r#"{"items":[]}"#), None);
+}
