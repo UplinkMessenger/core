@@ -650,6 +650,24 @@ fn a_relay_that_is_away_is_said_and_dialled_again() {
 }
 
 #[test]
+fn a_phone_woken_in_a_pocket_is_not_shown_as_in_use() {
+    let mut world = World::new(vec![Phone::new(1, 0x11, &[2])]);
+    let phone = &mut world.phones[0];
+    let says_away = |phone: &mut Phone| -> Vec<bool> {
+        let said = phone.told().into_iter().filter_map(|it| if let Told::Say(_, _, words) = it { Json::read(&words) } else { None });
+        said.filter_map(|it| it.get("away").map(|away| *away == Json::Bool(true) || away.is_one())).collect()
+    };
+    phone.turn(|core| homes_at(core, Some(1)));
+    phone.told();
+    phone.turn(|core| link_away(core, 1, true));
+    assert_eq!(says_away(phone), [true]);
+    phone.turn(|core| crate::start::woken(core, HOUR));
+    assert!(says_away(phone).is_empty(), "nobody is in front of it");
+    phone.turn(|core| crate::start::seen(core, HOUR));
+    assert_eq!(says_away(phone), [false]);
+}
+
+#[test]
 fn the_accounts_other_devices_are_shown_as_each_last_said_of_itself() {
     let mut world = World::new(vec![Phone::new(1, 0x11, &[]), Phone::new(1, 0x12, &[])]);
     let me = world.phones[0].me.clone();
@@ -1265,8 +1283,34 @@ fn forget_erases_all_network_secrets_before_any_route_starts() {
     assert_erased_secrets(&asked);
 }
 
+/// A device that is off its account's list forgets its keys, and its app goes on.
 #[test]
-fn nothing_goes_on_for_an_account_that_was_left() {
+fn friends_are_still_reached_after_the_keys_are_forgotten() {
+    let (mut phone, ben) = ann();
+    phone.route(NEAR, true, Says::Passed);
+    phone.turn(|core| routes_are(core, vec!["lan".into()], vec![]));
+    phone.send(1, &ben, &words("m1", NOW), |_| {});
+    let before = phone.secrets.clone();
+    assert!(!before.is_empty() && phone.carried().len() == 1);
+
+    phone.turn(net_forget);
+    assert_eq!(phone.secrets, "");
+    phone.told();
+    phone.send(2, &ben, &words("m2", phone.it.now), |_| {});
+    assert_eq!(phone.carried().len(), 1, "it goes by the route that was there");
+    assert!(!phone.secrets.is_empty() && phone.secrets != before, "sealed with new keys");
+    let me = phone.me.clone();
+    let mut ben_phone = Phone::new(2, 0x22, &[1]);
+    ben_phone.route(NEAR, true, Says::Passed);
+    ben_phone.send(1, &me, &words("b1", NOW), |_| {});
+    let packet = ben_phone.carried().pop().unwrap().2;
+    phone.told();
+    phone.came("lan", Some(&ben), 1, &packet);
+    assert!(phone.told().iter().any(|it| matches!(it, Told::Came(..))), "and what a friend says comes");
+}
+
+#[test]
+fn nothing_new_goes_out_for_an_account_that_was_left() {
     let (mut phone, ben) = ann();
     phone.route(NEAR, false, Says::Passed);
     phone.route(DIRECT, false, Says::Later);
@@ -1288,8 +1332,7 @@ fn nothing_goes_on_for_an_account_that_was_left() {
 
     phone.turn(net_forget);
     assert_erased_secrets(&phone.told);
-    assert_eq!((phone.secrets.as_str(), phone.sent(2)), ("", None));
-    assert!(phone.sent(1).is_some_and(|it| !it.acked));
+    assert_eq!((phone.secrets.as_str(), phone.sent(1), phone.sent(2)), ("", None, None));
     // What people noted of a friend's devices is theirs to forget.
     phone.it.kept.remove("friend_devices");
     assert!(phone.it.kept.values().all(String::is_empty), "{:?}", phone.it.kept);
@@ -1298,9 +1341,11 @@ fn nothing_goes_on_for_an_account_that_was_left() {
         phone.hear();
     }
     assert!(phone.sent(2).is_some_and(|it| it.via.is_none()));
+    // What was on its way still goes by the route that is left, and then no more.
+    phone.wait(DAY);
+    phone.told();
     phone.wait(DAY);
     assert_eq!(phone.carried(), []);
-    assert!(phone.it.kept.values().all(String::is_empty));
 
     // Nor by the routes of the next account, where it was not known yet which of them reach whom.
     phone.begin();

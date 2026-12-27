@@ -30,10 +30,9 @@ pub mod ways;
 use crate::blocks::Block;
 use crate::files::hex;
 use crate::packets::envelope::Envelope;
-use crate::packets::prekeys::SECRETS;
 use crate::packets::{Name, Packets, digits};
 use crate::relays::link::Person;
-use crate::running::{Core, Engine, keep_secret, net_sent};
+use crate::running::{Core, Engine, net_sent};
 use crate::{calls, wire};
 use board::{Board, Letter, Route, RouteIs, RouteUsed, RoutesUsed, Way};
 use fallback::Fallback;
@@ -127,14 +126,11 @@ calls! {
             ledger::save(core);
             start::save(core);
         }
-        /// Forgets all that is kept, for signing out.
+        /// Forgets the device's keys and all that is kept, for signing out. The network goes on where the app does: a device
+        /// that is off its account's list still talks to its friends, with new keys.
         pub fn net_forget(core: &mut Core) {
             direct::forget(core);
-            for (name, value) in core.net.board.packets.forget() {
-                core.keep(&name, value);
-            }
-            board::begin(core, Board::default());
-            keep_secret(core, SECRETS, "", |_, _| {});
+            board::forget(core);
         }
         /// Whether this device is set to use post-quantum packets.
         pub fn net_post_quantum(core: &mut Core, on: bool) {

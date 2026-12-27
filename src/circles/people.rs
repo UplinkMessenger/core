@@ -323,7 +323,7 @@ fn carry(core: &mut Core, seed: &str, old: &str, now: &str, then: impl FnOnce(&m
     let ask = AdminAsk { seed: seed.into(), old: old.into(), now: now.into(), roles: signing };
     change(core, seed, Change::CarryRoles { from: old.into(), to: now.into() }, move |core, _| {
         let (seed, old) = (ask.seed.clone(), ask.old.clone());
-        change(core, &seed, Change::Ban(old), move |core, did| {
+        let ends = move |core: &mut Core, did| {
             let circles = &mut *core.circles;
             let owner = |circle: &Circle| circle.record.owner_id == circles.my_id() && !circle.record.is_admin(&ask.now);
             if did != CircleDid::Refused && was_admin && circles.held(&ask.seed).is_some_and(owner) && !circles.asks.contains(&ask) {
@@ -331,7 +331,12 @@ fn carry(core: &mut Core, seed: &str, old: &str, now: &str, then: impl FnOnce(&m
                 circles.asks_changed();
             }
             then(core, did != CircleDid::Refused);
-        });
+        };
+        // A record that has it already isn't signed and sent once more.
+        if core.circles.held(&seed).is_some_and(|circle| circle.record.banned.contains(&old)) {
+            return ends(core, CircleDid::Done);
+        }
+        change(core, &seed, Change::Ban(old), ends);
     });
 }
 

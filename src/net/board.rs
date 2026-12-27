@@ -767,6 +767,25 @@ pub fn send(core: &mut Core, mut letter: Letter, then: Then) {
     }
 }
 
+/// Forgets this device's keys and what it knows of others' devices. New keys are made with the next letter, once the
+/// store has let go of the old: until then it seals as a device whose keys can't be read.
+pub fn forget(core: &mut Core) {
+    let board = &mut core.net.board;
+    let wants_pq = board.packets.prekeys.wants_pq;
+    let kept = board.packets.forget();
+    board.packets.prekeys.wants_pq = wants_pq;
+    let before = board.before;
+    for (name, value) in kept {
+        core.keep(&name, value);
+    }
+    keep_secret(core, SECRETS, "", move |core, kept| {
+        let board = &mut core.net.board;
+        if board.before == before && kept == Some(true) && board.packets.prekeys.locked() {
+            board.packets.prekeys.unlock("");
+        }
+    });
+}
+
 /// Makes this device's keys new where they are due. A key is offered and used only once the system's store has it, and what
 /// is to be sealed waits for that. Where the store takes nothing it goes without.
 pub fn renew(core: &mut Core) {

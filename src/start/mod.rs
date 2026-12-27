@@ -223,6 +223,11 @@ calls! {
                 links::link_nudge(core,link,gap.max(away_ms));
             }
         }
+        /// The app was woken for a moment, as by the phone's look or a notification's button, and nobody is in front of it:
+        /// its connection is looked at, and friends are still told that it is put away.
+        pub fn woken(core: &mut Core, away_ms: i64) {
+            if let Some(link) = core.start.hub.or(core.net.homes.link()) { links::link_nudge(core,link,away_ms); }
+        }
         pub fn network_changed(core: &mut Core) {
             if let Some(link) = core.start.hub.or(core.net.homes.link()) { links::link_dial_again(core, link); }
         }
