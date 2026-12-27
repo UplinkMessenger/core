@@ -184,7 +184,9 @@ fn read(shape: &Shape) -> String {
         Shape::Text => "i.text()".into(),
         Shape::Bytes => "i.bytes()".into(),
         Shape::Numbers(size) => format!("i.{size}s()"),
-        Shape::List(of) => format!("i.list(() => {})", read(of)),
+        // In the caller's own words and not through a function of any type: Dart would look at the type of every one, and of a
+        // record that costs more than reading it.
+        Shape::List(of) => format!("[for (var n = i.u32(); n > 0; n--) {}]", read(of)),
         Shape::Maybe(of) => format!("i.maybe(() => {})", read(of)),
         Shape::Names(name) => format!("{name}.values[i.u8()]"),
         Shape::Record(name) => format!("_read{name}(i)"),
@@ -201,7 +203,12 @@ fn put(shape: &Shape, what: &str) -> String {
         Shape::Text => format!("o.text({what})"),
         Shape::Bytes => format!("o.bytes({what})"),
         Shape::Numbers(size) => format!("o.{size}s({what})"),
-        Shape::List(of) => format!("o.list({what}, (v) => {})", put(of, "v")),
+        // An answer still to come is asked for once.
+        Shape::List(of) if what.contains('(') || what.contains(' ') => format!("o.list({what}, (v) => {})", put(of, "v")),
+        Shape::List(of) => {
+            let n = format!("n{}", what.matches('[').count());
+            format!("o.each({what}.length, ({n}) => {})", put(of, &format!("{what}[{n}]")))
+        }
         Shape::Maybe(of) => format!("o.maybe({what}, (v) => {})", put(of, "v")),
         Shape::Names(_) => format!("o.u8({what}.index)"),
         Shape::Record(name) => format!("_put{name}(o, {what})"),

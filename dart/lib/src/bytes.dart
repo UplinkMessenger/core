@@ -142,6 +142,14 @@ abstract class Out {
     v.forEach(put);
   }
 
+  /// As many as [count], each put by where it stands.
+  void each(int count, void Function(int) put) {
+    u32(count);
+    for (var n = 0; n < count; n++) {
+      put(n);
+    }
+  }
+
   void list<T>(List<T> v, void Function(T) put) {
     u32(v.length);
     v.forEach(put);
