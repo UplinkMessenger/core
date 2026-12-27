@@ -36,9 +36,12 @@ impl Book {
         Json::from(self.mine.clone()).to_string()
     }
 
-    /// What a friend last shared, and when.
+    /// What each friend last shared, and when.
+    pub fn all(&self) -> impl Iterator<Item = (&str, &Address, i64)> {
+        self.friends.iter().map(|(id, card, at)| (id.as_str(), card, *at))
+    }
     pub fn of(&self, friend: &str) -> Option<(&Address, i64)> {
-        self.friends.iter().find(|(id, ..)| id == friend).map(|(_, card, at)| (card, *at))
+        self.all().find(|it| it.0 == friend).map(|(_, card, at)| (card, at))
     }
     /// A friend shared `card` in a message written `at`. Whether that is news, which is then to be kept.
     pub fn learn(&mut self, friend: &str, card: Address, at: i64) -> bool {

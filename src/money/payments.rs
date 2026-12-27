@@ -9,12 +9,14 @@ use super::amount::{Amount, parse_coins};
 use super::cards::{Money, Payment as PaidCard, is_request_id, tidy_note};
 use super::chain::*;
 use super::connect::{self, Connect, SEND, SIGN, Session, Setup, sign_params};
+use super::shown::Shown;
 use super::told::{Ask, Halt, Runs, Told, Why};
-use super::tx::{Tx, Word, hexed, read_signature, text_hash};
+use super::tx::{Tx, Word, hexed, keccak, read_signature, text_hash};
 use crate::crypto::random;
 use crate::files::{hex, unhex};
 use crate::json;
 use crate::json::{Json, Map};
+use crate::names;
 use crate::signed::read_wallet;
 use crate::text::units;
 use crate::time::{DAY, MINUTE};
@@ -42,6 +44,16 @@ pub struct Order {
     pub call: Option<Call>,
 }
 
+impl Order {
+    /// A call to a contract, from the account's own wallet. None for one that this app doesn't make.
+    pub fn call(contract: &str, data: String) -> Option<Self> {
+        let contract = read_wallet(contract)?;
+        let Shown { asset, to, value, what } = Shown::call(OWN.id, &contract, &data)?;
+        let money = Money { asset, value, to, note: String::new() };
+        Some(Self { money, chat: String::new(), request: None, call: Some(Call { contract, data, what: what.into() }) })
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Call {
     pub contract: String,
@@ -53,7 +65,11 @@ pub struct Call {
 /// What the person is shown before the account's own wallet signs, and what is then signed.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Quote {
-    pub order: Order,
+    /// By whose number they are asked.
+    pub id: i64,
+    /// What `bytes` say, which are signed.
+    pub shown: Shown,
+    pub bytes: Vec<u8>,
     pub tx: Tx,
     /// What the fee comes to as things are now. It can be more, up to [`Tx::most_fee`].
     pub fee: Amount,
@@ -71,33 +87,34 @@ pub enum State {
     /// It went, by this hash.
     Sent(String),
     /// What the chain says of it since.
-    Stands(Stands),
+    Stands(PaymentStands),
     /// Nothing went.
     Over(Why),
 }
 
-/// What a chain says of a payment.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Stands {
-    Unknown,
-    /// Not there yet, as far as the chain says.
-    Awaited,
-    /// There, and not deep enough yet.
-    There,
-    In,
-    /// It is in a block, and moved nothing.
-    Failed,
-    /// It is there, and shows no such coins going to that address, as with a false card.
-    Unmatched,
-    /// It still isn't there after some time.
-    Missing,
-    /// Another transaction of the wallet's took its place: it can never go.
-    Replaced,
+names! {
+    /// What a chain says of a payment.
+    pub enum PaymentStands {
+        Unknown,
+        /// Not there yet, as far as the chain says.
+        Awaited,
+        /// There, and not deep enough yet.
+        There,
+        Confirmed,
+        /// It is in a block, and moved nothing.
+        Failed,
+        /// It is there, and shows no such coins going to that address, as with a false card.
+        Unmatched,
+        /// It still isn't there after some time.
+        Missing,
+        /// Another transaction of the wallet's took its place: it can never go.
+        Replaced,
+    }
 }
 
-impl Stands {
+impl PaymentStands {
     fn is_settled(self) -> bool {
-        matches!(self, Self::In | Self::Failed | Self::Unmatched | Self::Replaced)
+        matches!(self, Self::Confirmed | Self::Failed | Self::Unmatched | Self::Replaced)
     }
 }
 
@@ -119,16 +136,18 @@ pub enum Do {
     /// Its answer goes to [`Payments::hear`] with both numbers.
     Ask(u64, usize, Ask),
     Payment(i64, State),
-    /// A payment's card, to be written into a chat.
+    /// The card of a payment that went by this hash, to be written into a chat.
     Write {
+        id: i64,
+        hash: String,
         chat: String,
         card: String,
     },
     Signed(i64, Result<Signed, Why>),
-    /// What the wallet holds of a coin; none where that can't be learned.
-    Holds(&'static Asset, Option<Amount>),
+    /// What the wallet holds of a coin, by the number it was asked for under.
+    Holds(u32, Result<Amount, Why>),
     /// How a card stands now, by [`claim_of`].
-    Card(String, Stands),
+    Card(String, PaymentStands),
     Line(connect::Do),
 }
 
@@ -166,7 +185,7 @@ struct Look {
     /// When it was asked about last, if it was.
     last: Option<i64>,
     asking: bool,
-    stands: Stands,
+    stands: PaymentStands,
 }
 
 /// What a run of asking and being told is for.
@@ -178,13 +197,15 @@ enum Job {
     /// The connected wallet's payment, before it is asked.
     Gas(i64),
     Text(i64, Word, Signed),
-    Holds(&'static Asset, String),
+    Holds(u32, &'static Asset, String),
     Look(String),
 }
 
 pub struct Payments {
     /// What is kept under `wallet`, with what a later version put there.
     kept: Map,
+    /// The same, as it was last written.
+    written: String,
     pub connect: Connect,
     /// The account's own wallet, by its address; and whether it is used though another is connected.
     own: Option<String>,
@@ -195,6 +216,8 @@ pub struct Payments {
     /// The cards found true, the oldest first, by [`claim_of`].
     paid: Vec<String>,
     looks: BTreeMap<String, Look>,
+    /// The cards on a screen, and on how many places of it.
+    shown: BTreeMap<String, (PaidCard, usize)>,
     runs: Runs<Job>,
     out: Vec<Do>,
 }
@@ -208,7 +231,7 @@ pub fn claim_of(card: &PaidCard) -> String {
 
 impl Look {
     fn new(chain: &'static Chain, hash: &str, moved: Option<Money>, own: Option<(String, Amount)>, now: i64) -> Self {
-        Self { chain, hash: hash.into(), moved, own, first: now, last: None, asking: false, stands: Stands::Unknown }
+        Self { chain, hash: hash.into(), moved, own, first: now, last: None, asking: false, stands: PaymentStands::Unknown }
     }
     /// When the chain may be asked again: soon at first, and seldom once it was asked for long.
     fn due(&self) -> i64 {
@@ -258,12 +281,14 @@ impl Payments {
         let mut it = Self {
             prefers_own: kept.get("own").and_then(Json::bool) == Some(true),
             kept: kept.into_map(),
+            written: String::new(),
             connect: Connect::new(setup, seed.unwrap_or_else(random), session),
             own: None,
             payments,
             texts: Vec::new(),
             paid: texts(paid).unwrap_or_default(),
             looks: BTreeMap::new(),
+            shown: BTreeMap::new(),
             runs: Runs::default(),
             out: Vec::new(),
         };
@@ -291,7 +316,11 @@ impl Payments {
                 None => drop(self.kept.remove(key)),
             }
         }
-        self.out.push(Do::Keep(Json::Map(self.kept.clone()).to_string()));
+        let text = Json::Map(self.kept.clone()).to_string();
+        if self.written != text {
+            self.out.push(Do::Keep(text.clone()));
+            self.written = text;
+        }
     }
 
     pub fn take(&mut self) -> Vec<Do> {
@@ -299,7 +328,8 @@ impl Payments {
     }
     /// When [`Self::tick`] is due.
     pub fn next(&self) -> Option<i64> {
-        let looks = self.payments.iter().filter_map(|it| self.looks.get(&it.claim()?)).filter(|it| !it.asking).map(Look::due);
+        let claims = self.payments.iter().filter_map(Payment::claim).chain(self.shown.keys().cloned());
+        let looks = claims.filter_map(|it| self.looks.get(&it)).filter(|it| !it.asking && !it.stands.is_settled()).map(Look::due);
         self.connect.next().into_iter().chain(self.runs.wake()).chain(looks).min()
     }
     pub fn tick(&mut self, now: i64) {
@@ -338,6 +368,11 @@ impl Payments {
         if self.uses_own() { &BUILT_IN } else { &CONNECTED }
     }
 
+    /// Whether the own wallet is sending something, up to the chain's answer.
+    pub fn is_sending(&self) -> bool {
+        self.runs.jobs().any(|job| matches!(job, Job::Sign(_) | Job::Give(..)))
+    }
+
     // What the person asks.
 
     /// Pays. What comes of it is told by the id that is given back.
@@ -360,7 +395,7 @@ impl Payments {
                 return Err(Why::NoAmount);
             }
         }
-        if is_own && self.runs.jobs().any(|job| matches!(job, Job::Sign(_) | Job::Give(..))) {
+        if is_own && self.is_sending() {
             return Err(Why::Busy);
         }
         money.note = tidy_note(&money.note);
@@ -389,10 +424,10 @@ impl Payments {
         Ok(id)
     }
     /// Learns what the wallet holds of a coin.
-    pub fn ask_held(&mut self, asset: &'static Asset, now: i64) {
+    pub fn ask_held(&mut self, number: u32, asset: &'static Asset, now: i64) {
         match self.place().filter(|it| it.0 == asset.chain) {
-            Some((_, address)) => self.start(Job::Holds(asset, address), now),
-            None => self.out.push(Do::Holds(asset, None)),
+            Some((_, address)) => self.start(Job::Holds(number, asset, address), now),
+            None => self.out.push(Do::Holds(number, Err(Why::NoAccount))),
         }
     }
 
@@ -425,8 +460,30 @@ impl Payments {
 
     // How a card stands.
 
-    pub fn stands(&self, claim: &str) -> Stands {
-        if self.paid.iter().any(|one| one == claim) { Stands::In } else { self.looks.get(claim).map_or(Stands::Unknown, |it| it.stands) }
+    pub fn stands(&self, claim: &str) -> PaymentStands {
+        if self.paid.iter().any(|one| one == claim) {
+            PaymentStands::Confirmed
+        } else {
+            self.looks.get(claim).map_or(PaymentStands::Unknown, |it| it.stands)
+        }
+    }
+    /// What is known of each card.
+    pub fn cards(&self) -> impl Iterator<Item = (&str, PaymentStands)> {
+        let paid = self.paid.iter().map(|it| (it.as_str(), PaymentStands::Confirmed));
+        paid.chain(self.looks.iter().filter(|it| it.1.stands != PaymentStands::Confirmed).map(|(claim, it)| (claim.as_str(), it.stands)))
+    }
+    /// A card came on a screen, or left it: while it is there, the chain is asked about it again until all is known.
+    pub fn show(&mut self, card: PaidCard, on: bool, now: i64) {
+        let claim = claim_of(&card);
+        let shown = self.shown.get(&claim).map_or(0, |it| it.1);
+        if on {
+            self.check(&card, now);
+            self.shown.insert(claim, (card, shown + 1));
+        } else if shown > 1 {
+            self.shown.insert(claim, (card, shown - 1));
+        } else {
+            self.shown.remove(&claim);
+        }
     }
     /// Asks the chain about a card, where there is more to learn and it wasn't asked just now.
     pub fn check(&mut self, card: &PaidCard, now: i64) {
@@ -448,12 +505,15 @@ impl Payments {
             self.start(Job::Look(claim), now);
         }
     }
-    /// Looks after what went, until it is known what came of it.
+    /// Looks after what went and what is shown, until it is known what came of it.
     fn follow(&mut self, now: i64) {
         let old = |it: &Payment| it.sent.is_some() && now.saturating_sub(it.at) >= DAY;
         if self.payments.iter().any(old) {
             self.payments.retain(|it| !old(it));
             self.keep();
+        }
+        for card in self.shown.values().map(|it| it.0.clone()).collect::<Vec<_>>() {
+            self.check(&card, now);
         }
         let on_its_way = |id| self.runs.jobs().any(|job| matches!(job, Job::Give(one, _) if *one == id));
         let went: Vec<_> = self.payments.iter().filter(|it| !on_its_way(it.id)).filter_map(|it| Some((it.claim()?, it.look(now)?))).collect();
@@ -467,7 +527,7 @@ impl Payments {
         let stands = self.stands(claim);
         let mine: Vec<_> = self.payments.iter().filter(|it| it.claim().as_deref() == Some(claim)).map(|it| it.id).collect();
         for id in mine {
-            if matches!(stands, Stands::There | Stands::In | Stands::Failed | Stands::Unmatched) {
+            if matches!(stands, PaymentStands::There | PaymentStands::Confirmed | PaymentStands::Failed | PaymentStands::Unmatched) {
                 self.taken(id);
             }
             if stands.is_settled() {
@@ -480,6 +540,10 @@ impl Payments {
 
     // What comes of it.
 
+    /// The hash that a payment went by, or may have.
+    pub fn hash(&self, id: i64) -> Option<String> {
+        Some(self.payments.iter().find(|it| it.id == id)?.sent.as_ref()?.hash.clone())
+    }
     fn payment(&mut self, id: i64) -> Option<&mut Payment> {
         self.payments.iter_mut().find(|it| it.id == id)
     }
@@ -491,9 +555,9 @@ impl Payments {
         let hash = sent.hash.clone();
         let card = PaidCard { money: it.order.money.clone(), hash: hash.clone(), request: it.order.request.clone() };
         let chat = it.order.chat.clone();
-        self.out.push(Do::Payment(id, State::Sent(hash)));
+        self.out.push(Do::Payment(id, State::Sent(hash.clone())));
         if !chat.is_empty() {
-            self.out.push(Do::Write { chat, card: card.write() });
+            self.out.push(Do::Write { id, hash, chat, card: card.write() });
         }
         self.keep();
     }
@@ -509,7 +573,7 @@ impl Payments {
         if let Some(at) = self.texts.iter().position(|it| it.0 == id) {
             let signed = self.texts.remove(at).1;
             let read = |said: Json| Some(said.str().filter(|it| read_signature(it).is_some())?.to_lowercase());
-            let result = result.and_then(|said| Ok(Signed { signature: read(said).ok_or(Why::Silent)?, ..signed }));
+            let result = result.and_then(|said| Ok(Signed { signature: read(said).ok_or(Why::Refused(String::new()))?, ..signed }));
             return self.out.push(Do::Signed(id, result));
         }
         let Some(it) = self.payment(id).filter(|it| it.asked && it.sent.is_none()) else { return };
@@ -547,7 +611,7 @@ impl Payments {
         match job {
             Job::Sign(id) => {
                 let it = self.payments.iter_mut().find(|it| it.id == *id)?;
-                match told.run(now, |told| sign(told, &it.from, &it.order))? {
+                match told.run(now, |told| sign(told, *id, &it.from, &it.order))? {
                     Ok((raw, sent)) => {
                         it.sent = Some(sent);
                         self.keep();
@@ -580,9 +644,9 @@ impl Payments {
                 let result = result.map(|signature| Signed { signature: hexed(&signature), ..signed.clone() });
                 self.out.push(Do::Signed(*id, result));
             }
-            Job::Holds(asset, address) => {
+            Job::Holds(number, asset, address) => {
                 let held = told.run(now, |told| Ok(told.chain(held(asset, address), quantity)??))?;
-                self.out.push(Do::Holds(asset, held.ok()));
+                self.out.push(Do::Holds(*number, held));
             }
             Job::Look(claim) => {
                 let it = self.looks.get_mut(claim)?;
@@ -590,7 +654,7 @@ impl Payments {
                 it.asking = false;
                 if it.stands != stands {
                     it.stands = stands;
-                    if stands == Stands::In && it.moved.is_some() {
+                    if stands == PaymentStands::Confirmed && it.moved.is_some() {
                         self.paid.push(claim.clone());
                         self.paid.drain(..self.paid.len().saturating_sub(PAID));
                         self.out.push(Do::KeepPaid(Json::from(self.paid.clone()).to_string()));
@@ -701,7 +765,7 @@ fn is_plain(told: &mut Told, money: &Money, since: i64) -> Result<bool, Halt> {
 }
 
 /// What a payment costs as things are now, where the wallet holds that much.
-fn quote(told: &mut Told, from: &str, order: &Order) -> Result<Quote, Halt> {
+fn quote(told: &mut Told, id: i64, from: &str, order: &Order) -> Result<Quote, Halt> {
     let Money { asset, value, to, .. } = &order.money;
     let chain = asset.chain;
     let nonce = told.chain(question(chain, "eth_getTransactionCount", json!([from, "pending"])), quantity);
@@ -739,17 +803,22 @@ fn quote(told: &mut Told, from: &str, order: &Order) -> Result<Quote, Halt> {
             return Err(Why::TooMuch(held).into());
         }
     }
-    Ok(Quote { order: order.clone(), tx, fee, held: own })
+    // What is shown is read out of what will be signed, and is what was asked for.
+    let bytes = tx.unsigned();
+    let is_meant =
+        |it: &Shown| it.asset == *asset && it.to == order.money.to && it.value == *value && order.call.as_ref().map_or("", |it| &it.what) == it.what;
+    let shown = Shown::read(&bytes).filter(is_meant).ok_or(Why::Silent)?;
+    Ok(Quote { id, shown, bytes, tx, fee, held: own })
 }
 
 /// Has the person agree to what a payment costs, and the own wallet sign just that.
-fn sign(told: &mut Told, from: &str, order: &Order) -> Result<(String, Sent), Halt> {
-    let quote = quote(told, from, order)?;
-    let tx = quote.tx.clone();
+fn sign(told: &mut Told, id: i64, from: &str, order: &Order) -> Result<(String, Sent), Halt> {
+    let quote = quote(told, id, from, order)?;
+    let (tx, bytes) = (quote.tx.clone(), quote.bytes.clone());
     if told.ask(|| Ask::Agree(Box::new(quote)), Json::bool)? != Ok(true) {
         return Err(Why::Declined.into());
     }
-    let signature = told.sign(tx.hash_to_sign(), from)?;
+    let signature = told.sign(keccak(&bytes), from)?;
     let (raw, hash) = tx.signed(&signature);
     Ok((raw, Sent { hash, nonce: Some(tx.nonce), taken: false }))
 }
@@ -765,21 +834,21 @@ fn give(told: &mut Told, chain: &'static Chain, raw: &str, hash: &str) -> Result
 }
 
 /// What the chain says of a transaction now.
-fn look(told: &mut Told, it: &Look) -> Result<Stands, Halt> {
+fn look(told: &mut Told, it: &Look) -> Result<PaymentStands, Halt> {
     let by_hash = |method| question(it.chain, method, json!([it.hash.as_str()]));
     let Some(sent) = told.chain(by_hash("eth_getTransactionByHash"), |said| Some(Transaction::read(said)))?? else {
         if let Some((from, nonce)) = &it.own {
             let used = told.chain(question(it.chain, "eth_getTransactionCount", json!([from.as_str(), "latest"])), quantity)??;
             // It may have come in only since it was looked for.
             if used > *nonce && !told.chain(by_hash("eth_getTransactionByHash"), |said| Some(Transaction::read(said).is_some()))?? {
-                return Ok(Stands::Replaced);
+                return Ok(PaymentStands::Replaced);
             }
         }
-        return Ok(if told.now().saturating_sub(it.first) >= GIVE_UP { Stands::Missing } else { Stands::Awaited });
+        return Ok(if told.now().saturating_sub(it.first) >= GIVE_UP { PaymentStands::Missing } else { PaymentStands::Awaited });
     };
-    let Some(receipt) = told.chain(by_hash("eth_getTransactionReceipt"), |said| Some(Receipt::read(said)))?? else { return Ok(Stands::There) };
+    let Some(receipt) = told.chain(by_hash("eth_getTransactionReceipt"), |said| Some(Receipt::read(said)))?? else { return Ok(PaymentStands::There) };
     if !receipt.went_through {
-        return Ok(Stands::Failed);
+        return Ok(PaymentStands::Failed);
     }
     if let Some(Money { asset, value, to, .. }) = &it.moved {
         let moved = match asset.token {
@@ -795,9 +864,9 @@ fn look(told: &mut Told, it: &Look) -> Result<Stands, Halt> {
             }
         };
         if !moved {
-            return Ok(Stands::Unmatched);
+            return Ok(PaymentStands::Unmatched);
         }
     }
     let newest = told.chain(question(it.chain, "eth_blockNumber", json!([])), count)??;
-    Ok(if newest >= receipt.block.saturating_add(DEEP) { Stands::In } else { Stands::There })
+    Ok(if newest >= receipt.block.saturating_add(DEEP) { PaymentStands::Confirmed } else { PaymentStands::There })
 }

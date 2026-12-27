@@ -589,7 +589,7 @@ fn nothing_opens_it_but_what_was_set() {
             3 => lock.leave(dice.below(2) == 0, now),
             4 => lock.come_back(now),
             5 => lock.tick(now),
-            6 => lock.finger(false),
+            6 => _ = lock.finger(false),
             7 => _ = (lock.ask_finger(), lock.stretched(&dice.bytes(40), now)),
             8 => {
                 let mut part = || Some(base64::for_link(&dice.bytes(90)));
@@ -609,4 +609,47 @@ fn nothing_opens_it_but_what_was_set() {
     }
     assert_eq!(point(&[0x81; 5000]), None);
     assert_eq!(point(&[0xbb, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 1, 1]), None);
+}
+
+#[test]
+fn settings_wait_for_the_store_and_the_timer_covers_the_app() {
+    use super::{lock_after, lock_begin, lock_changed, lock_leave, lock_pin, lock_state, lock_stretched};
+    use crate::running::tests::Device;
+    let mut device = Device::new([]);
+    device.turn(|core| lock_begin(core, None));
+    let task = device.turn(|core| lock_pin(core, "1234", true, false)).unwrap();
+    assert!(device.turn(|core| lock_stretched(core, task.number, &[1; 32])));
+    assert!(!lock_state(&device.core).is_set);
+    device.turn(|core| lock_changed(core, true));
+    assert!(lock_state(&device.core).is_set);
+    device.turn(|core| lock_after(core, 0));
+    device.turn(|core| lock_changed(core, false));
+    assert_eq!(lock_state(&device.core).after, 60);
+    device.turn(|core| lock_leave(core, false));
+    device.wait(59_999, |_| {});
+    assert!(!lock_state(&device.core).locked);
+    device.wait(1, |_| {});
+    assert!(lock_state(&device.core).locked);
+}
+
+#[test]
+fn a_fingerprint_answers_only_the_prompt_in_this_run() {
+    use super::{lock_begin, lock_biometric, lock_changed, lock_finger, lock_finger_given, lock_now, lock_pin, lock_state, lock_stretched};
+    use crate::running::tests::Device;
+    let mut device = Device::new([]);
+    device.turn(|core| lock_begin(core, None));
+    let task = device.turn(|core| lock_pin(core, PIN, true, false)).unwrap();
+    assert!(device.turn(|core| lock_stretched(core, task.number, &[1; 32])));
+    device.turn(|core| lock_changed(core, true));
+    device.turn(|core| lock_biometric(core, true));
+    device.turn(|core| lock_changed(core, true));
+    device.turn(lock_now);
+    assert!(!device.turn(|core| lock_finger_given(core, true, true)));
+    assert!(lock_state(&device.core).locked);
+    assert!(device.turn(|core| lock_finger(core, true)));
+    assert!(device.turn(|core| lock_finger_given(core, true, true)));
+    assert!(!lock_state(&device.core).locked);
+    device.turn(lock_now);
+    assert!(!device.turn(|core| lock_finger_given(core, true, true)));
+    assert!(lock_state(&device.core).locked);
 }

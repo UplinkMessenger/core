@@ -558,3 +558,24 @@ fn nothing_that_comes_breaks_it() {
         _ = open_report(&base64::encode(&dice.bytes(300)), &reviewer);
     }
 }
+
+#[test]
+fn the_book_reopens_without_tokens_and_a_revoked_agent_stays_out() {
+    use super::{RECORDS, agent_add, agent_by_token, agent_revoke, agent_token, agents_begin};
+    use crate::running::tests::Device;
+    let mut device = Device::new([]);
+    device.now = NOW;
+    let paper = signed(&own("agent"), &own("person"), &WISH, NOW).unwrap();
+    let token = super::agent_new_token();
+    assert!(device.turn(|core| agent_add(core, &paper.to_json().to_string(), &token)));
+    assert!(!device.kept(RECORDS).contains(&token));
+    device.open_again();
+    assert_eq!(device.turn(agents_begin), vec![paper.agent.clone()]);
+    assert!(device.turn(|core| agent_by_token(core, &token)).is_none());
+    device.turn(|core| agent_token(core, &paper.agent, &token));
+    assert_eq!(device.turn(|core| agent_by_token(core, &token)), Some(paper.agent.clone()));
+    assert_eq!(device.turn(|core| agent_revoke(core, &paper.agent)), Some(NOW));
+    assert!(device.turn(|core| agent_by_token(core, &token)).is_none());
+    device.open_again();
+    assert!(device.turn(agents_begin).is_empty());
+}

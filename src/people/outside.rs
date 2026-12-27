@@ -3,8 +3,7 @@
 use crate::relays::address::{Hosted, canonical, hub_of_host};
 use crate::relays::choice::{is_home, official};
 pub use crate::running::{
-    friend_did, friend_news, friends_here, handing_over, held_name, may_introduce, my_part, my_words_due, name_notice, say, send_mine, sign,
-    take_my_part, who_is,
+    friend_did, friend_news, friends_here, handing_over, held_name, my_part, my_words_due, name_notice, say, send_mine, sign, take_my_part, who_is,
 };
 use crate::{names, wire};
 
@@ -112,9 +111,6 @@ names! {
         SaidYes,
         Accepted,
         Blocked,
-        /// What they paid to ask goes back to them, or stays here. The payment is said with it.
-        PaidBack,
-        PaidKept,
         /// What they play or listen to now is said with it; empty for nothing.
         Plays,
     }

@@ -1,8 +1,12 @@
 //! The agents a person made on this device, each with the token by which a program speaks for it here, and which agents, of
 //! anyone's, may no longer write. What an agent may read and write is found here, as what others' agents say is.
-use super::papers::{Paper, Proof, Revocation, Said};
+use super::papers::{Paper, Revocation};
+#[cfg(test)]
+use super::papers::{Proof, Said};
 use crate::circles::{CircleRight as Right, Record, Space, SpaceKind as Kind, SpaceWriters as Writers};
-use crate::crypto::{public_key, random, same};
+#[cfg(test)]
+use crate::crypto::public_key;
+use crate::crypto::{random, same};
 use crate::files::hex;
 use crate::json;
 use crate::json::{Json, Map};
@@ -27,6 +31,7 @@ pub enum Do {
     KeepRevoked(String),
     /// Keep the secrets of a new agent where the device keeps its own: its private key in hex under `agent_key_` and its id,
     /// and its token under `agent_tok_` and its id.
+    #[cfg(test)]
     KeepSecrets {
         agent: String,
         key: Zeroizing<String>,
@@ -66,7 +71,7 @@ impl Agent {
         })
     }
 
-    fn json(&self) -> Json {
+    pub(super) fn json(&self) -> Json {
         let mut out = json!({"del": self.paper.to_json(), "at": self.made}).into_map();
         put(&mut out, "rev", self.revoked.then_some(true));
         put(&mut out, "rat", self.revoked_at);
@@ -80,6 +85,7 @@ impl Agent {
         !self.revoked && !self.token.is_empty() && !self.paper.is_over(now)
     }
     /// What a program shows to speak for it, for the person to copy.
+    #[cfg(test)]
     pub fn token(&self) -> &str {
         &self.token
     }
@@ -98,9 +104,13 @@ impl Place<'_> {
         self.space.writers() != Writers::People && !self.space.read_only()
     }
 
+    pub(super) fn for_agent(&self, paper: &Paper, same: &str, is_out: impl Fn(&str) -> bool) -> bool {
+        !self.space.is_blend() && self.space.kind != Kind::Files && self.takes(paper, same, is_out)
+    }
+
     /// Whether this one does. Its person has to have the right to write there and to let others; `same` is the account they
     /// go by now, who may have it in their place. `is_out` says who has left the circle or was put out.
-    fn takes(&self, paper: &Paper, same: &str, is_out: impl Fn(&str) -> bool) -> bool {
+    pub(super) fn takes(&self, paper: &Paper, same: &str, is_out: impl Fn(&str) -> bool) -> bool {
         let seed = &*self.space.seed;
         let may = |right| self.record.may(&paper.person, Some(seed), right) || self.record.may(same, Some(seed), right);
         // Nobody can pay for an agent.
@@ -143,7 +153,10 @@ impl Agents {
 
     /// In the order it is to be done: an agent's secrets are there before it is, and are wiped once it is known to be revoked.
     pub fn todo(&mut self) -> Vec<Do> {
+        #[cfg(test)]
         let is_new = |one: &Do| matches!(one, Do::KeepSecrets { .. });
+        #[cfg(not(test))]
+        let is_new = |_: &Do| false;
         let (mut out, after): (Vec<_>, Vec<_>) = std::mem::take(&mut self.out).into_iter().partition(is_new);
         let [agents, revoked] = std::mem::take(&mut self.changed);
         out.extend(agents.then(|| Do::KeepAgents(list(&self.agents, Agent::json))));
@@ -166,15 +179,28 @@ impl Agents {
     }
 
     /// A new agent, by the paper its person has signed and its private key. False where the two don't go together.
+    #[cfg(test)]
     pub fn add(&mut self, paper: Paper, key: &[u8], now: i64) -> bool {
         let fits = paper.holds() && public_key(key).is_some_and(|key| hex(&key) == paper.agent_key);
         if fits {
-            let token = Zeroizing::new(format!("agt_{}", hex(&*Zeroizing::new(random::<24>()))));
+            let token = Self::new_token();
             self.out.push(Do::KeepSecrets { agent: paper.agent.clone(), key: hex(key).into(), token: token.clone() });
-            self.agents.insert(0, Agent { paper, token, made: now, revoked: false, revoked_at: None, used: None, rest: Map::default() });
-            self.changed[0] = true;
+            self.insert(paper, token, now);
         }
         fits
+    }
+
+    pub(super) fn new_token() -> Zeroizing<String> {
+        Zeroizing::new(format!("agt_{}", hex(&*Zeroizing::new(random::<24>()))))
+    }
+
+    pub(super) fn insert(&mut self, paper: Paper, token: Zeroizing<String>, now: i64) {
+        self.agents.insert(0, Agent { paper, token, made: now, revoked: false, revoked_at: None, used: None, rest: Map::default() });
+        self.changed[0] = true;
+    }
+
+    pub(super) fn revoked(&self) -> impl Iterator<Item = &Revocation> {
+        self.revoked.iter()
     }
 
     /// Lets one write no more, here and at once. The notice, for whoever holds its person's key to sign and hand to
@@ -256,6 +282,7 @@ impl Agents {
     /// Whether an agent's message stands where it was said. One that is just being said comes with the time it is `now`, and
     /// has to hold then too, whatever time it gives itself. `same` and `is_out` are as the circle has them: the account the
     /// person goes by now, and who is out of the circle.
+    #[cfg(test)]
     pub fn lets(&self, proof: &Proof, said: &Said, place: &Place, same: &str, is_out: impl Fn(&str) -> bool, now: Option<i64>) -> bool {
         let paper = &proof.paper;
         let then = if now.is_some() { None } else { Some(said.at) };
@@ -267,10 +294,11 @@ impl Agents {
     }
 
     /// Whether an agent of this device may read and write there now. A space it may not, it isn't told of.
+    #[cfg(test)]
     pub fn reaches(&self, agent: &Agent, place: &Place, same: &str, is_out: impl Fn(&str) -> bool, now: i64) -> bool {
         let paper = &agent.paper;
         let is_on = agent.is_active(now) && paper.is_on(now) && !self.is_revoked(&paper.agent, &paper.person, None);
-        is_on && !place.space.is_blend() && place.space.kind != Kind::Files && place.takes(paper, same, is_out) && paper.holds()
+        is_on && place.for_agent(paper, same, is_out) && paper.holds()
     }
 
     /// Whether an agent may send one more now, which is then counted.

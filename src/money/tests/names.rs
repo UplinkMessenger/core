@@ -175,5 +175,4 @@ fn a_search_that_was_cut_short_is_made_again() {
     it.prove(NAME, NOW + 70_000);
     answer(&mut it, Ok(nobody()), NOW + 70_000);
     assert!(matches!(it.take()[..], [Do::Proof(_, Ok(None))]));
-    assert_eq!(it.proof(NAME), None);
 }

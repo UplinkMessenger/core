@@ -5,6 +5,7 @@ use super::kept::Part;
 use super::keys::CircleKeys;
 use super::outside::{circle_done, circle_put_out, circle_room_close, circle_room_open, keep_circle_keys, to_pair};
 use super::owner::OwnerMoves;
+use super::pay::Terms;
 use super::record::{Circle, Record};
 use super::relays::Relays;
 use super::room::{self, Answer, Room};
@@ -170,6 +171,15 @@ impl Engine for Circles {
     fn settle(&mut self) {
         self.fresh.clear();
     }
+}
+
+/// What a circle asks, where its owner signed that and this version can pay there.
+pub fn terms_of(core: &Core, seed: &str) -> Option<Terms> {
+    core.circles.held(seed)?.record.terms().cloned()
+}
+/// Whose circles these are.
+pub fn my_id(core: &Core) -> String {
+    core.circles.my_id().into()
 }
 
 /// Ends what a turn did here: has what changed kept, and sees to being woken.

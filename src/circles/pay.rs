@@ -11,7 +11,7 @@ use std::collections::BTreeMap;
 
 /// The chain this version can pay on, and the contract there.
 const CHAIN: i64 = 10143;
-const CONTRACT: &str = "0x0756914Af1A02F5bfaC391eAEDeCE4d1C57EFF05";
+pub const CONTRACT: &str = "0x0756914Af1A02F5bfaC391eAEDeCE4d1C57EFF05";
 /// Earlier ones, whose receipts name no post.
 const WITHOUT_POSTS: [&str; 2] = ["0xa42dd249d9744c80c6354b27045bbae2b0662cb5", "0x0756914af1a02f5bfac391eaedece4d1c57eff05"];
 
@@ -71,7 +71,7 @@ impl Terms {
     }
     /// Whether this version can pay there.
     pub fn is_here(&self) -> bool {
-        self.chain == CHAIN && self.contract.eq_ignore_ascii_case(CONTRACT)
+        is_pass(self.chain, &self.contract)
     }
     pub fn sells_access(&self) -> bool {
         self.price > 0
@@ -278,6 +278,11 @@ impl Receipt {
         let (hash, named) = terms.next_receipt(id, post, self.epoch, self.total);
         self.post == named && signer(&hash, &self.signature).is_some_and(|wallet| wallet.eq_ignore_ascii_case(&self.wallet))
     }
+}
+
+/// Whether that is the contract that paid circles are paid through.
+pub fn is_pass(chain: i64, contract: &str) -> bool {
+    chain == CHAIN && contract.eq_ignore_ascii_case(CONTRACT)
 }
 
 /// The hash a receipt names its post by.

@@ -3,7 +3,7 @@ use super::super::chain::{MONAD, STARDUST_TOKEN};
 use super::super::payments::{Do as Pays, Payments};
 use super::super::stardust::relay::{FirstMessage, Hold, OnChain, Standing, read_price};
 use super::super::stardust::signed::{BRIDGE, Voucher, whole};
-use super::super::stardust::tips::{Paid, Said, Tally};
+use super::super::stardust::tips::Paid;
 use super::super::stardust::{Do, Linked, Request, Spent, Stardust, What};
 use super::super::told::{Ask, Why};
 use super::super::tx::{hexed, keccak};
@@ -13,7 +13,6 @@ use crate::time::MINUTE;
 use std::collections::HashMap;
 
 const HOLD: &str = "0xfB6916095ca1df60bB79Ce92cE3Ea74c37c5d359";
-const TOPIC: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 
 fn id(one: char) -> String {
     one.to_string().repeat(32)
@@ -351,51 +350,48 @@ fn stardust_comes_back_under_the_accounts_code() {
 }
 
 #[test]
-fn a_tip_counts_once_the_relay_says_who_paid_whom_for_what() {
-    let paid = |from: &str, to: &str, of: &str| json!({"from": from, "to": to, "n": 25, "m": of});
-    let said = |id: String, by: &str| Said { id, by: by.into(), count: 999 };
+fn a_tip_is_known_once_the_relay_says_who_paid_whom_for_what() {
     let mut relay = Relay::linked();
-    let by_id = [
-        ("1", paid("maya", "sam", "hash")),
-        ("2", paid("maya", "sam", "other")),
-        ("3", paid("eve", "sam", "hash")),
-        ("4", paid("maya", "eve", "hash")),
-    ];
-    let by_id = by_id.into_iter().map(|(one, it)| (one.repeat(32), it)).chain([(id('5'), paid("me", "sam", "hash"))]);
-    relay.says.insert("/tips", vec![Ok(json!({"ok": true, "byId": Json::Map(json::Map(by_id.collect()))}))]);
-    let all: Vec<_> = ('1'..='4').map(|one| said(id(one), "maya")).chain([said(id('5'), ""), said(id('6'), "maya")]).collect();
-    let mut tally = |now| relay.it.tips.tally(&all, "sam", "me", |_| "hash".into(), |one, other| one == other, now);
-    assert_eq!(tally(NOW), Tally::default());
+    let paid = Paid { id: id('1'), from: "maya".into(), to: "sam".into(), count: 25, of: Some("hash".into()) };
+    let by_id = Json::Map(json::Map(vec![(id('1'), json!({"from": "maya", "to": "sam", "n": 25, "m": "hash"})), (id('2'), json!({"from": "maya"}))]));
+    relay.says.insert("/tips", vec![Ok(json!({"ok": true, "byId": by_id}))]);
+    let want = |relay: &mut Relay, now| [id('1'), id('2'), id('1'), "no id".into()].iter().for_each(|id| relay.it.tips.want(id, now));
+    want(&mut relay, NOW);
     relay.wait(NOW + 400);
-    assert_eq!(relay.done, [Do::Tips]);
-    // What the chat says of the amount counts for nothing.
-    let mut tally = |now| relay.it.tips.tally(&all, "sam", "me", |_| "hash".into(), |one, other| one == other, now);
-    assert_eq!(tally(NOW + 400), Tally { count: 50, people: 2 });
-    // The one it doesn't know is asked about twice more, a minute apart.
-    for minute in 1..9 {
-        relay.it.tips.tally(&all, "sam", "me", |_| "hash".into(), |one, other| one == other, NOW + 400 + minute * MINUTE);
-        relay.wait(NOW + 800 + minute * MINUTE);
+    assert_eq!((relay.it.tips.paid(false), relay.it.tips.paid(true)), (vec![paid.clone()], vec![paid.clone()]));
+    relay.it.tips.seen();
+    assert_eq!((relay.it.tips.paid(false), relay.it.tips.paid(true)), (vec![], vec![paid]));
+    // The one that it doesn't know is asked about again, each time after longer, and in the end no more.
+    for minute in 1..500 {
+        want(&mut relay, NOW + 400 + minute * MINUTE);
+        relay.wait(NOW + 400 + minute * MINUTE);
     }
-    assert_eq!(relay.paths(), ["/tips"; 3]);
-    assert_eq!(relay.asked[1].path, format!("/tips?id={}", id('6')));
-    // This account's own needs no asking.
-    relay.it.tips.made(TOPIC.into(), Paid { from: "me".into(), to: "sam".into(), count: 5, of: Some("hash".into()) });
-    assert_eq!(
-        relay.it.tips.tally(&[said(TOPIC.into(), "")], "sam", "me", |_| "hash".into(), |one, other| one == other, NOW),
-        Tally { count: 5, people: 1 }
-    );
+    assert_eq!(relay.paths(), ["/tips"; 8]);
+    assert_eq!(relay.asked[1].path, format!("/tips?id={}", id('2')));
+    assert_eq!(relay.it.next(), None);
+}
+
+#[test]
+fn a_tip_that_was_made_here_is_known_without_asking() {
+    let mut relay = Relay::linked();
+    relay.says.insert("/spend", vec![Ok(asks("", Some(HOLD)))]);
+    assert_eq!(relay.spend(tip()), Ok(Spent::Done(Some(HASH.into()))));
+    let paid = Paid { id: id('e'), from: "me".into(), to: "maya".into(), count: 25, of: Some("f".repeat(64)) };
+    assert_eq!(relay.it.tips.paid(false), [paid]);
+    relay.it.tips.want(&id('e'), NOW);
+    assert_eq!(relay.it.next(), None);
 }
 
 #[test]
 fn many_tips_are_asked_about_a_few_at_a_time() {
     let mut relay = Relay::linked();
-    let all: Vec<_> = (0..120).map(|one| Said { id: format!("{one:032x}"), by: "maya".into(), count: 1 }).collect();
-    relay.it.tips.tally(&all, "sam", "me", |_| String::new(), |one, other| one == other, NOW);
+    let all: Vec<_> = (0..120).map(|one| format!("{one:032x}")).collect();
+    all.iter().for_each(|id| relay.it.tips.want(id, NOW));
     relay.wait(NOW + 400);
     let counts: Vec<_> = relay.asked.iter().map(|it| it.path.matches("%2C").count() + 1).collect();
     assert_eq!(counts, [50, 50, 20]);
     // A relay that wasn't reached said nothing of them: they are asked about when they are next shown.
-    relay.it.tips.tally(&all[..1], "sam", "me", |_| String::new(), |one, other| one == other, NOW + 500);
+    relay.it.tips.want(&all[0], NOW + 500);
     assert!(relay.it.next().is_some());
 }
 
@@ -407,13 +403,13 @@ fn what_the_relay_only_says_is_read_with_care() {
     assert!(paid.pays_for("1", "sam", "me"));
     assert!(!paid.pays_for("1", "eve", "me") && !paid.pays_for("1", "sam", "eve") && !paid.pays_for("2", "sam", "me"));
     assert!(!FirstMessage { state: "refunded".into(), ..paid }.pays_for("1", "sam", "me"));
-    let hold = Hold { wallet: HOLD.into(), fee: 500, days: 7, tip: (1, 1000), price: (5, 1000) };
+    let hold = Hold { wallet: HOLD.into(), fee: 500, days: 7, least_tip: 1, most_tip: 1000, least_price: 5, most_price: 1000 };
     assert_eq!([1, 19, 20, 1000, i64::MAX].map(|count| hold.after_fee(count)), [1, 19, 19, 950, i64::MAX - i64::MAX / 20]);
 
     let one = |state: &str, count: i64| with(&with(&voucher(count, OWN_KEY), &["state"], state), &["n"], count);
     let standing = Standing::read(&json!({"wallet": OWN, "free": 7, "vouchers": json!([one("open", 5), one("claimed", 6), 5])})).unwrap();
     assert_eq!((standing.free, standing.wallet.as_deref(), standing.vouchers.len()), (7, Some(&*OWN.to_lowercase()), 2));
-    assert_eq!(standing.open(NOW).map(|it| it.amount).collect::<Vec<_>>(), [whole(5).unwrap()]);
+    assert_eq!(standing.open(NOW).map(|it| (it.0.amount, it.1)).collect::<Vec<_>>(), [(whole(5).unwrap(), 5)]);
     assert_eq!(standing.open(NOW + 601_000).count(), 0);
     assert_eq!((whole(-1), whole(i64::MAX).map(Amount::digits)), (None, Some(format!("{}{}", i64::MAX, "0".repeat(18)))));
 }

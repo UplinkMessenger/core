@@ -114,6 +114,7 @@ pub enum Do {
     Compared(u64, Verdict),
     Proof(u64, Result<Option<Proof>, Why>),
     Holding(u64, Result<Holding, Why>),
+    Read(u64, Result<String, Why>),
 }
 
 enum Job {
@@ -126,6 +127,8 @@ enum Job {
     },
     Prove(String),
     Hold(String),
+    /// A contract, and what it is asked.
+    Read(String, String),
 }
 
 #[derive(Default)]
@@ -162,13 +165,14 @@ impl Names {
     pub fn prove(&mut self, name: &str, now: i64) -> u64 {
         self.start(Job::Prove(name.into()), now)
     }
-    /// What was found of it already.
-    pub fn proof(&self, name: &str) -> Option<&Proof> {
-        self.proofs.get(name)
-    }
     /// Learns what an identity holds. Nothing is signed for a name before that is known.
     pub fn ask_holding(&mut self, id: &str, now: i64) -> u64 {
         self.start(Job::Hold(id.into()), now)
+    }
+
+    /// Reads something from a contract. What it answers, in hex.
+    pub fn read(&mut self, contract: &str, data: &str, now: i64) -> u64 {
+        self.start(Job::Read(contract.into(), data.into()), now)
     }
 
     fn start(&mut self, job: Job, now: i64) -> u64 {
@@ -200,6 +204,13 @@ impl Names {
                 Do::Proof(number, proof)
             }
             Job::Hold(id) => Do::Holding(number, told.run(now, |told| holding(told, id, since))?),
+            Job::Read(contract, data) => {
+                let read = |told: &mut Told| {
+                    told.until(Some(since.saturating_add(LOOK)));
+                    Ok(told.chain(call(contract, data.clone()), |said| Some(said.str()?.into()))??)
+                };
+                Do::Read(number, told.run(now, read)?)
+            }
         };
         self.out.push(done);
         Some(())
@@ -222,19 +233,22 @@ fn compare(holder: Option<Holder>, id: &str, key: &[u8], moved: &Json, now: i64)
 fn question(method: &'static str, params: Json) -> Question {
     Question { way: Way::Straight, chain: OWN, method, params }
 }
-fn call(what: &str, given: &str) -> Question {
-    question("eth_call", json!([json!({"to": CONTRACT, "data": format!("{what}{given:0<64}")}), "latest"]))
+fn call(contract: &str, data: String) -> Question {
+    question("eth_call", json!([json!({"to": contract, "data": data}), "latest"]))
+}
+fn ask(what: &str, given: &str) -> Question {
+    call(CONTRACT, format!("{what}{given:0<64}"))
 }
 
 fn holder(told: &mut Told, name: &str, since: i64) -> Result<Option<Holder>, Halt> {
     told.until(Some(since.saturating_add(LOOK)));
-    Ok(told.chain(call(HOLDER_OF, name), |said| read_holder(said.str()?))??)
+    Ok(told.chain(ask(HOLDER_OF, name), |said| read_holder(said.str()?))??)
 }
 
 fn holding(told: &mut Told, id: &str, since: i64) -> Result<Holding, Halt> {
     told.until(Some(since.saturating_add(LOOK)));
     let read = |said: &Json| read_word(said.str()?);
-    let (name, nonce) = (told.chain(call(NAME_OF, id), read)??, told.chain(call(NONCE_OF, id), read)??);
+    let (name, nonce) = (told.chain(ask(NAME_OF, id), read)??, told.chain(ask(NONCE_OF, id), read)??);
     let nonce = Amount::from_word(&nonce).int().ok_or(Why::Silent)?.unsigned_abs();
     Ok(Holding { name: Some(hex(&name)).filter(|_| name != Word::default()), nonce })
 }

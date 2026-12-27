@@ -11,12 +11,13 @@ mod list;
 mod name_watch;
 mod new_devices;
 pub mod outside;
-mod profile;
+pub mod profile;
 mod requests;
 #[cfg(test)]
 mod tests;
 
 use crate::json::{Json, Map};
+use crate::money::spending;
 use crate::net::moves;
 use crate::running::{Core, Engine};
 use crate::signed::{Move, Vouches};
@@ -69,8 +70,11 @@ impl People {
     pub fn hides_vouches(&self) -> Option<bool> {
         self.ready.then(|| self.vouches.are_hidden())
     }
+    /// Whether these are the friends of this account, as they were kept.
+    pub fn is_of(&self, me: &str) -> bool {
+        self.ready && !self.nobodys && self.me.id == me
+    }
 }
-
 impl Engine for People {
     fn settle(&mut self) {
         self.told();
@@ -221,6 +225,7 @@ calls! {
             }
             homes::route_all(core);
             moves::tell_soon(core);
+            spending::tell_friends(core);
         }
         /// Has what waits be said, in a moment and then every few minutes: the app runs with this account from now on.
         pub fn people_start(core: &mut Core) {
@@ -332,10 +337,6 @@ calls! {
         /// Tells every friend what this person plays or listens to, as a JSON object; nothing, where it is empty.
         pub fn friends_tell_playing(core: &mut Core, playing: &str) {
             profile::say_playing(core, playing);
-        }
-        /// Tells every friend which wallet is this account's, signed, each of them once.
-        pub fn friends_tell_wallet(core: &mut Core, chain: i64, address: &str) {
-            profile::say_wallet(core, chain, address);
         }
         /// Joins a list of friends that another device or a copy of the account held, and `gone`, whom it let go of and
         /// when, to the one here. How many friends are new.

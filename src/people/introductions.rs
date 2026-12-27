@@ -3,7 +3,7 @@
 //! tag, which only an account's own name makes again. What each says yes to is signed.
 use super::friend::{BLOCKED, Friend, THEIRS, YES};
 use super::list::{Place, put};
-use super::outside::{Way, friend_did, may_introduce, say, sign};
+use super::outside::{Way, friend_did, say, sign};
 use super::requests::{is_key_of, look_up};
 use super::{Did, No, People, listed, name_watch, numbers, under, write_numbers};
 use crate::crypto::{name_of, random, sha256, signed_by};
@@ -11,6 +11,7 @@ use crate::files::hex;
 use crate::files::is_hex;
 use crate::json;
 use crate::json::{Json, Map};
+use crate::money::spending::is_reached_free;
 use crate::running::Core;
 use crate::signed::{is_username, tidy_username};
 use crate::text::{base64, units};
@@ -511,8 +512,8 @@ pub fn accept(core: &mut Core, number: u32, id: &str) {
         return friend_did(core, number, Did::of(""));
     }
     let id = id.to_owned();
-    may_introduce(core, move |core, may| {
-        if may != Some(true) {
+    is_reached_free(core, &core.people.me.id.clone(), move |core, is_free| {
+        if is_free != Some(true) {
             return friend_did(core, number, Did::no(No::Settings));
         }
         let people = &core.people;
@@ -770,8 +771,8 @@ fn ask_directory(core: &mut Core, peer: &Friend, then: impl FnOnce(&mut Core, As
 }
 
 fn ask_settings(core: &mut Core, then: impl FnOnce(&mut Core, Asked) + Send + 'static) {
-    may_introduce(core, |core, may| {
-        let said = match may {
+    is_reached_free(core, &core.people.me.id.clone(), |core, is_free| {
+        let said = match is_free {
             Some(true) => Asked::Theirs,
             Some(false) => Asked::No,
             None => Asked::NotNow,

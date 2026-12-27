@@ -672,3 +672,30 @@ fn nothing_a_friend_sends_breaks_it() {
     }
     assert!(!me.vault().is_shut());
 }
+
+#[test]
+fn the_list_shows_only_items_whose_slot_and_record_were_kept() {
+    use super::outside::{vault_items, vault_open, vault_save, vault_saved};
+    use crate::running::QUESTIONS;
+    use crate::wire::{In, Take};
+    let mut device = crate::running::tests::Device::new([]);
+    device.now = NOW;
+    assert!(device.turn(|core| vault_open(core, ME, None, None)));
+    device.turn(|core| vault_save(core, MAYA, "A", "note", "", "one", None));
+    device.turn(|core| vault_save(core, BEN, "B", "note", "", "two", None));
+    let count = |d: &crate::running::tests::Device| {
+        let shown = vault_items(&d.core, true).unwrap();
+        Json::read(&shown).unwrap().get("items").unwrap().list().unwrap().len()
+    };
+    assert_eq!(count(&device), 0);
+    let write = device.asked.iter().find(|q| QUESTIONS[q.question as usize].name == "vault_write").unwrap();
+    let mut data = In::new(&write.given);
+    assert_eq!(u8::take(&mut data), Some(0));
+    let _sealed = <&[u8]>::take(&mut data).unwrap();
+    let record = String::take(&mut data).unwrap();
+    device.turn(|core| vault_saved(core, true, true, Some(&record)));
+    assert_eq!(count(&device), 1);
+    device.turn(|core| vault_saved(core, false, false, None));
+    assert!(vault_items(&device.core, true).unwrap().is_empty());
+    assert!(device.kept.is_empty());
+}

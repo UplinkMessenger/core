@@ -122,6 +122,7 @@ struct Shown {
 pub struct Vault {
     account: String,
     items: Items,
+    kept: Items,
     slot: u8,
     /// Nothing of it was ever kept.
     is_new: bool,
@@ -164,6 +165,7 @@ impl Vault {
         };
         is_id(account).then(|| Self {
             account: account.into(),
+            kept: items.clone(),
             items,
             slot,
             is_new: record.is_none(),
@@ -184,6 +186,14 @@ impl Vault {
     pub fn is_shut(&self) -> bool {
         self.shut
     }
+
+    pub fn saving(&self) -> bool {
+        self.saving.is_some()
+    }
+
+    pub fn kept(&self) -> &Items {
+        &self.kept
+    }
     pub fn items(&self) -> &Items {
         &self.items
     }
@@ -197,6 +207,7 @@ impl Vault {
         if self.shut {
             return;
         }
+        self.kept = Items::none();
         (self.shut, self.items, self.shown) = (true, Items::none(), None);
         let under_way = self.saving.as_mut().and_then(|it| it.then.take());
         let under_way = under_way.and_then(|then| if let Then::Done(number, _) = then { Some(number) } else { None });
@@ -302,6 +313,7 @@ impl Vault {
         }
         (self.slot, self.is_new) = (it.slot, false);
         let Some(then) = self.saving.take().and_then(|it| it.then) else { return };
+        self.kept = self.items.clone();
         match then {
             Then::Done(number, Did { made, tell }) => {
                 self.out.push(Do::Done { number, went: true, made });

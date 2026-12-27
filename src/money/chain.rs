@@ -4,7 +4,6 @@ use super::amount::{Amount, coins};
 use super::tx::{call, word};
 use crate::json;
 use crate::json::Json;
-use crate::relays::address::{canonical, escaped};
 use crate::signed::read_wallet;
 use crate::text::units;
 
@@ -44,12 +43,6 @@ impl Chain {
     /// As wallets name it.
     pub fn named(&self) -> String {
         format!("eip155:{}", self.id)
-    }
-    pub fn transfer_page(&self, hash: &str) -> String {
-        format!("{}/tx/{hash}", self.explorer)
-    }
-    pub fn address_page(&self, address: &str) -> String {
-        format!("{}/address/{address}", self.explorer)
     }
 }
 
@@ -110,13 +103,6 @@ pub fn read_payee(typed: &str) -> Option<String> {
     read_wallet(typed).filter(|it| it != NOWHERE)
 }
 
-/// An address by its beginning and end.
-pub fn short_address(address: &str) -> String {
-    let all: Vec<_> = address.chars().collect();
-    let part = |it: &[char]| it.iter().collect::<String>();
-    if all.len() < 12 { address.into() } else { format!("{}…{}", part(&all[..6]), part(&all[all.len() - 4..])) }
-}
-
 /// The hash a transaction goes by.
 pub fn read_hash(text: &str) -> Option<String> {
     let hash = units::trim(text).to_lowercase();
@@ -144,20 +130,6 @@ pub struct Question {
 impl Question {
     pub fn body(&self) -> String {
         json!({"jsonrpc": "2.0", "id": 1, "method": self.method, "params": self.params.clone()}).to_string()
-    }
-}
-
-/// Where a relay takes what is no connection: beside its hub, over the web.
-pub fn beside(hub: &str) -> Option<String> {
-    let relay = canonical(units::trim(hub))?.replacen("ws", "http", 1);
-    Some(relay.strip_suffix("/hub").unwrap_or(&relay).into())
-}
-
-/// Where a question for one of a chain's servers is posted: to the relay of `hub`, or to the server.
-pub fn place(way: Way, hub: &str, server: &str) -> Option<String> {
-    match way {
-        Way::Straight => Some(server.into()),
-        Way::Relay => Some(format!("{}/chain?u={}", beside(hub)?, escaped(server))),
     }
 }
 

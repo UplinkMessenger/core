@@ -7,6 +7,7 @@ use super::{Did, No, homes, name_watch, profile};
 use crate::crypto::name_of;
 use crate::json;
 use crate::json::{Json, Map};
+use crate::money::spending::answered_asker;
 use crate::net::{self, moves};
 use crate::relays::address::{is_relay_host, may_ask};
 use crate::running::Core;
@@ -345,7 +346,7 @@ fn say_yes(core: &mut Core, friend: Friend, then: impl FnOnce(&mut Core, &str) +
         friend_news(core, &id, FriendNews::Accepted, "");
     }
     if came_in && !pay.is_empty() {
-        friend_news(core, &id, FriendNews::PaidBack, &pay);
+        answered_asker(core, &id, &pay, false);
     }
     profile::tell(core, &id.clone(), "yes", move |core| {
         homes::tell(core, &id.clone(), move |core| then(core, &id));
@@ -360,17 +361,17 @@ fn part(core: &mut Core, id: &str, word: &str, then: impl FnOnce(&mut Core) + Se
 
 pub fn decline(core: &mut Core, number: u32, id: String) {
     part(core, &id.clone(), "no", move |core| {
-        pay_back(core, &id, FriendNews::PaidBack);
+        pay_back(core, &id, false);
         let_go(core, &id);
         friend_did(core, number, Did::of(&id));
     });
 }
 
-/// Someone whose request is answered with a no paid to ask: what becomes of it.
-fn pay_back(core: &mut Core, id: &str, news: FriendNews) {
+/// Gives back what someone whose request is answered with a no paid to ask, or keeps it.
+fn pay_back(core: &mut Core, id: &str, keep: bool) {
     let pay = core.people.get(id).filter(|it| it.is(INVITED)).map(|it| it.pay.clone()).unwrap_or_default();
     if !pay.is_empty() {
-        friend_news(core, id, news, &pay);
+        answered_asker(core, id, &pay, keep);
     }
 }
 
@@ -384,7 +385,7 @@ pub fn remove(core: &mut Core, number: u32, id: String) {
 /// Blocks an account, whether it is in the list or not: `key` and `username` are for one that is not.
 pub fn shut_out(core: &mut Core, number: u32, id: String, key: String, username: &str) {
     friend_news(core, &id, FriendNews::Blocked, "");
-    pay_back(core, &id, FriendNews::PaidKept);
+    pay_back(core, &id, true);
     let word = core.people.get(&id).and_then(|it| match &*it.state {
         YES | ASKED => Some("end"),
         INVITED => Some("no"),

@@ -411,10 +411,6 @@ impl Connect {
         let it = self.pairing.as_ref()?;
         Some(format!("wc:{}@2?expiryTimestamp={}&relay-protocol=irn&symKey={}", it.topic, it.expiry, hex(&it.key)))
     }
-    /// The same link, for the app of one wallet on this phone.
-    pub fn link_in(&self, app: &str) -> Option<String> {
-        Some(format!("{app}/wc?uri={}", escaped(&self.link()?)))
-    }
     /// What brings the connected wallet's app to the front, with the request it is asked.
     pub fn wallet_link(&self, request: Option<i64>) -> Option<String> {
         let session = self.session.as_ref().filter(|it| !it.peer.link.is_empty())?;
@@ -474,6 +470,10 @@ impl Connect {
         self.letters.push(Letter { topic, sealed, tag: REQUEST, seconds: FIVE_MINUTES, wakes: true, by: By::Request(id) });
         self.waiting.push((id, now.saturating_add(WALLET)));
         self.go(now);
+    }
+    /// The last of what the wallet is asked and is waited for.
+    pub fn asking(&self) -> Option<i64> {
+        self.waiting.last().map(|it| it.0)
     }
     pub fn stop_waiting(&mut self, id: i64) {
         self.answer(id, Err(Why::NoAnswer));

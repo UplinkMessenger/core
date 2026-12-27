@@ -1,8 +1,17 @@
 //! Curve25519: a secret that two keys share (X25519, RFC 7748), and signatures (Ed25519, RFC 8032). WalletConnect's
 //! sessions and the VPN's keys are on it. A private key is any 32 bytes.
-#![allow(dead_code)] // until the app asks it
+use crate::calls;
 use curve25519_dalek::MontgomeryPoint;
 use ed25519_dalek::{Signer, SigningKey};
+
+calls! {
+    now {
+        /// The public key of a WireGuard key, as a VPN's server knows this device by. None for what is no key.
+        pub fn tunnel_public(own: &[u8]) -> Option<Vec<u8>> {
+            Some(shared_public(own.try_into().ok()?).to_vec())
+        }
+    }
+}
 
 /// The public key of a private one, for sharing a secret.
 pub fn shared_public(own: &[u8; 32]) -> [u8; 32] {

@@ -2,10 +2,13 @@
 //! standards themselves give, and each rule that a recording does not show, in its own words.
 mod cards;
 mod connect;
+mod engine;
 mod names;
 mod odd;
+mod passes;
 mod payments;
 mod replayed;
+mod shown;
 mod standards;
 mod stardust;
 

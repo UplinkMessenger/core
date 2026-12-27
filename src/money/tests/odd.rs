@@ -8,9 +8,9 @@ use super::super::names::{self, Names, read_holder};
 use super::super::payments::{Do, Order, Payments, State};
 use super::super::stardust::relay::{Asked, Info, OnChain, Standing};
 use super::super::stardust::signed::{Typed, Voucher};
-use super::super::stardust::{self, Stardust, What, tips};
+use super::super::stardust::{self, Stardust, What};
 use super::super::told::Ask;
-use super::super::tx::text_hash;
+use super::super::tx::{keccak, text_hash};
 use super::connect::{Back, Phone};
 use super::*;
 use crate::json;
@@ -94,7 +94,6 @@ fn any_text_is_a_card_or_words() {
             assert_eq!(Card::read(&card.write()), Some(card));
         }
         tidy_note(&text);
-        tips::Line::read(&tips::Line::write(5, &text, &"a".repeat(32))).unwrap();
         Book::kept(&text, &text);
         read_reply(super::super::chain::Way::Straight, 200, None, text.as_bytes()).unwrap_err();
     }
@@ -240,7 +239,7 @@ fn whatever_happens_the_payments_go_on() {
                             it.hear(run, ask, dice.answer(good), now);
                         }
                         Do::Ask(run, ask, Ask::Agree(quote)) => {
-                            agreed.push(quote.tx.hash_to_sign());
+                            agreed.push(keccak(&quote.bytes));
                             it.hear(run, ask, dice.answer(true.into()), now);
                         }
                         Do::Ask(run, ask, Ask::Sign(hash)) => {

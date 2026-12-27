@@ -194,6 +194,7 @@ impl Paper {
     }
 
     /// The name its messages go under, for a version that knows nothing of agents.
+    #[cfg(test)]
     pub fn shown_name(&self) -> String {
         let [agent, person] = [&self.agent_name, &self.person_name].map(|it| it.text().unwrap_or_default());
         format!("{agent} (via {person})")

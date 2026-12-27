@@ -8,7 +8,7 @@ mod change;
 mod doing;
 mod engine;
 #[cfg(test)]
-mod engine_tests;
+pub mod engine_tests;
 mod inboxes;
 mod invites;
 mod kept;
@@ -19,12 +19,11 @@ mod outside;
 mod owner;
 pub(crate) mod pages;
 mod paired;
-#[allow(dead_code)] // until the spaces ask it
-mod pay;
+pub mod pay;
 mod people;
 pub(crate) mod record;
 #[cfg(test)]
-mod record_tests;
+pub mod record_tests;
 mod relays;
 mod rights;
 mod room;
@@ -36,10 +35,12 @@ mod turns;
 pub(crate) mod welcome;
 
 pub use blend::{Place, Tag, may_moderate};
-pub use engine::{Circles, Moved};
+pub use engine::{Circles, Moved, my_id, terms_of};
 pub use people::circles_moved;
 pub use record::{HUES, Record, Space, SpaceKind, SpaceWriters, owner_move_words};
 pub use rights::CircleRight;
 pub use room::was_words;
 pub use shown::CircleDid;
-pub use turns::{CALLS, CircleLeftAt, CircleStands, circles_stand};
+pub use turns::{CALLS, CircleLeftAt, CircleStands, circle_ask_key, circles_stand};
+#[cfg(test)]
+pub use turns::{circles_begin, circles_sign_in};

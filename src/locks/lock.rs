@@ -7,7 +7,9 @@
 use super::code::{base32, read_base32, step_of};
 use super::key::{Answer, attested, count, is_signed, point};
 use super::record::{AFTER, Key, Record, wait_after};
-use crate::crypto::{argon2id, random, same};
+#[cfg(test)]
+use crate::crypto::argon2id;
+use crate::crypto::{random, same};
 use crate::files::{hex, unhex};
 use crate::text::{base64, units};
 use zeroize::Zeroizing;
@@ -34,12 +36,14 @@ pub enum Do {
 
 /// A PIN to be made into its hash, which is slow on purpose: done aside, and then [`Lock::stretched`].
 pub struct Stretch {
+    #[cfg(test)]
     pub pin: Zeroizing<String>,
     pub salt: Vec<u8>,
     pub memory: u32,
     pub passes: u32,
 }
 
+#[cfg(test)]
 impl Stretch {
     pub fn work(&self) -> Zeroizing<Vec<u8>> {
         Zeroizing::new(argon2id(self.pin.as_bytes(), &self.salt, self.memory, self.passes, 1))
@@ -73,6 +77,7 @@ enum Work {
 /// What of the system's is over the app. While it is, the app going behind is not the person leaving.
 enum Prompt {
     Other,
+    Finger,
     Key([u8; 32]),
     New(String),
 }
@@ -143,6 +148,9 @@ impl Lock {
         self.record.as_ref().map_or(0, |it| it.until.saturating_sub(now).clamp(0, wait_after(it.fails)))
     }
 
+    pub fn until(&self) -> i64 {
+        self.record.as_ref().map_or(0, |it| it.until)
+    }
     pub fn todo(&mut self) -> Vec<Do> {
         std::mem::take(&mut self.out)
     }
@@ -197,7 +205,13 @@ impl Lock {
     pub fn set_pin(&mut self, pin: &str) -> Option<Stretch> {
         let salt = is_pin(pin).then(random::<16>)?;
         self.work = Some(Work::Set(salt));
-        Some(Stretch { pin: pin.to_owned().into(), salt: salt.into(), memory: MEMORY as u32, passes: PASSES as u32 })
+        Some(Stretch {
+            #[cfg(test)]
+            pin: pin.to_owned().into(),
+            salt: salt.into(),
+            memory: MEMORY as u32,
+            passes: PASSES as u32,
+        })
     }
 
     /// Whether this is the PIN is known once it is stretched; it `opens` the app, or only lets the person at its settings.
@@ -212,7 +226,13 @@ impl Lock {
             self.wrong(now);
             return None;
         };
-        let stretch = Stretch { pin: pin.to_owned().into(), salt, memory: record.memory as u32, passes: record.passes as u32 };
+        let stretch = Stretch {
+            #[cfg(test)]
+            pin: pin.to_owned().into(),
+            salt,
+            memory: record.memory as u32,
+            passes: record.passes as u32,
+        };
         self.work = Some(Work::Try { opens });
         Some(stretch)
     }
@@ -264,13 +284,22 @@ impl Lock {
 
     /// Whether the system is to ask for a fingerprint or a face now. What it says goes to [`Self::finger`].
     pub fn ask_finger(&mut self) -> bool {
-        self.locked && self.takes_finger() && self.begin_prompt()
+        if self.locked && self.takes_finger() && self.prompt.is_none() {
+            self.prompt = Some(Prompt::Finger);
+            return true;
+        }
+        false
     }
-    pub fn finger(&mut self, given: bool) {
+    pub fn finger(&mut self, given: bool) -> bool {
+        if !matches!(self.prompt, Some(Prompt::Finger)) {
+            return false;
+        }
         self.end_prompt();
-        if given && self.locked {
+        let took = given && self.locked && self.takes_finger();
+        if took {
             self.first_step();
         }
+        took
     }
 
     /// An authenticator's code, as the second step.
@@ -385,6 +414,7 @@ impl Lock {
     pub fn changed(&mut self, went: bool) {
         let Some(next) = self.change.take().filter(|_| went) else { return };
         self.record = next;
+        self.prompt = None;
         if self.is_set() { self.say() } else { self.open() }
     }
 
@@ -449,7 +479,7 @@ pub fn shows_words(said: &str, here: bool, widget: bool, now: i64) -> bool {
     }
 }
 
-fn is_pin(pin: &str) -> bool {
+pub fn is_pin(pin: &str) -> bool {
     (4..=8).contains(&pin.len()) && pin.bytes().all(|c| c.is_ascii_digit())
 }
 

@@ -72,6 +72,7 @@ pub struct Handed {
 }
 
 /// All of it, as it is kept.
+#[derive(Clone)]
 pub struct Items(Zeroizing<Json>);
 
 /// What an act came to: the share it made, and the friends to tell that theirs changed.
@@ -90,7 +91,7 @@ pub fn new_id() -> String {
 }
 
 impl Item {
-    fn is_whole(&self) -> bool {
+    pub(super) fn is_whole(&self) -> bool {
         let short = |text: &str, most| units::length(text) <= most;
         is_id(&self.id)
             && KINDS.contains(&&*self.kind)
@@ -108,7 +109,7 @@ impl Item {
     }
 
     /// As it is handed to a friend, who isn't told of the collection.
-    fn json(&self) -> Json {
+    pub(super) fn json(&self) -> Json {
         json!({"id": &*self.id, "title": &*self.title, "kind": &*self.kind, "user": &*self.user, "value": &*self.value})
     }
 }
@@ -120,7 +121,7 @@ impl Grant {
         Some(Self { id, friend, target, collection: yes("collection")?, once: yes("once")?, expires: it.get("expires")?.int()? })
     }
 
-    fn json(&self) -> Json {
+    pub(super) fn json(&self) -> Json {
         let (id, friend, target) = (&*self.id, &*self.friend, &*self.target);
         json!({"id": id, "peer": friend, "target": target, "collection": self.collection, "once": self.once, "expires": self.expires})
     }
@@ -130,14 +131,19 @@ impl Grant {
     }
 
     /// The message that tells the friend of it. It says nothing of what is shared, and gives nobody a right to it.
+    #[cfg(test)]
     pub fn card(&self) -> String {
-        format!("{CARD}{}:{}:{}", self.id, u8::from(self.once), self.expires)
+        card_text(&self.id, self.once, self.expires)
     }
 }
 
 /// Whether something that ends then is on yet; 0 is no end.
 pub fn is_on(expires: i64, now: i64) -> bool {
     expires == 0 || expires > now
+}
+
+pub fn card_text(id: &str, once: bool, expires: i64) -> String {
+    format!("{CARD}{id}:{}:{expires}", u8::from(once))
 }
 
 const CARD: &str = "🔐 Shared login · Uplink Vault\nvault:1:";
@@ -167,6 +173,7 @@ impl Handed {
 
     /// Which item stands open now that this came in the place of what was handed before, and whether its secret may go on
     /// being shown: only where it is the very one the person had chosen to see.
+    #[allow(dead_code)] // Used by the vault screen.
     pub fn open(&self, before: Option<&Self>, chosen: Option<&str>) -> (Option<&Item>, bool) {
         let find = |all: &[Item]| all.iter().position(|it| Some(&*it.id) == chosen);
         let now = if self.items.len() == 1 { Some(0) } else { find(&self.items) }.map(|at| &self.items[at]);

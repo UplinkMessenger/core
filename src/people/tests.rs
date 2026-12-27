@@ -1,14 +1,18 @@
 //! Several people with their devices, a relay's directory and what is on its way between them, run in one test.
 use super::friend::{ASKED, BLOCKED, CONTESTED, Friend, INVITED, LinkedAccount, NOBODYS, OTHERS, ProfileLink, THEIRS, YES};
 use super::outside::{AccountKey, FriendNews, Moved, MyPictures, MyProfile, ProfilePart, RelayHere, Way, Went, WhoIs};
+use super::profile::say_wallet;
 use super::*;
 use crate::calls::Outcome;
 use crate::crypto::{name_of, new_key, public_key, sha256, sign, verify};
 use crate::files::hex;
 use crate::json;
+use crate::money::outside::{MoneyRelay, WebHeader, WebSaid};
+use crate::money::spending::stardust_said;
+use crate::money::wallet::wallet_own;
 use crate::relays::choice::HOME;
-use crate::running::QUESTIONS;
 use crate::running::tests::Device;
+use crate::running::{QUESTIONS, signed_in};
 use crate::signed::{HomeRecord, Move, Vouch};
 use crate::text::base64;
 use crate::time::{DAY, HOUR};
@@ -160,6 +164,7 @@ impl Phone {
 
     fn begin(&mut self) {
         let (me, kept, mine) = (self.keys.account(), self.kept(), self.mine());
+        self.device.turn(|core| signed_in(core, &me.id));
         self.device.turn(|core| people_begin(core, me, &kept));
         self.device.turn(|core| people_mine(core, mine));
         self.device.turn(people_start);
@@ -348,7 +353,16 @@ impl World {
                 let holds = self.names.iter().find(|((_, host), it)| host.is_empty() && it.id == me).map(|((name, _), _)| name);
                 holds.map_or(String::new(), |name| hex(&sha256(format!("ghost-name v1|{name}").as_bytes()))).put(&mut said);
             }
-            "may_introduce" => self.phones[i].lets_strangers.put(&mut said),
+            "money_relay" => {
+                let key = base64::decode(&self.phones[i].keys.key).unwrap();
+                MoneyRelay { hub: ELSEWHERE.into(), id: me, key }.put(&mut said);
+            }
+            "web_ask" => {
+                let (url, _, body) = (text(given), Vec::<WebHeader>::take(given), <Option<&str> as Take>::take(given).unwrap());
+                let price = if self.phones[i].lets_strangers { r#"{"ok":true,"n":0}"# } else { r#"{"ok":true,"n":5}"# };
+                self.phones[i].heard.push((url.into(), body.unwrap_or_default().into()));
+                WebSaid { status: 200, body: price.into(), passed: None }.put(&mut said);
+            }
             "friends_here" => {
                 let mut ids = Vec::<String>::take(given).unwrap();
                 ids.retain(|id| self.phones.iter().any(|it| it.on && it.keys.id == *id));
@@ -691,7 +705,7 @@ fn a_friend_who_starts_over_goes_on_under_the_new_keys() {
     let mut world = World::of(3);
     world.at_relay(1, HOME, 1);
     world.befriend(0, 1);
-    world.act(1, |core| friends_tell_wallet(core, 143, &format!("0x{}", "1".repeat(40))));
+    world.act(1, |core| say_wallet(core, 143, &format!("0x{}", "1".repeat(40))));
     let (old, new) = (world.phones[1].keys.clone(), Keys::new());
     let signed = |world: &World, id: &str| [world.phones[0].friends[id].home.is_some(), world.phones[0].friends[id].wallet.is_some()];
     assert_eq!(signed(&world, &old.id), [true, true]);
@@ -821,20 +835,23 @@ type Answer = fn(&mut Core, &str);
 #[test]
 fn what_was_paid_to_ask_goes_the_way_the_answer_says() {
     let pay = "ab".repeat(16);
-    let answers: [(Answer, FriendNews); 3] = [
-        (|core, id| friend_accept(core, 1, id), FriendNews::PaidBack),
-        (|core, id| friend_decline(core, 1, id), FriendNews::PaidBack),
-        (|core, id| friend_block(core, 1, id, "", ""), FriendNews::PaidKept),
+    let answers: [(Answer, &str); 3] = [
+        (|core, id| friend_accept(core, 1, id), "answer"),
+        (|core, id| friend_decline(core, 1, id), "answer"),
+        (|core, id| friend_block(core, 1, id, "", ""), "keep"),
     ];
-    for (answer, news) in answers {
+    for ((answer, word), has_stardust) in answers.into_iter().flat_map(|it| [(it, true), (it, false)]) {
         let mut world = World::of(2);
         world.act(0, |core| friend_add(core, 1, "bnna", None, &pay));
         let anna = world.id(0);
         assert_eq!(world.phones[1].friends[&anna].pay, pay);
-        world.phones[1].news.clear();
+        if has_stardust {
+            world.act(1, |core| stardust_said(core, ""));
+        }
         world.act(1, |core| answer(core, &anna));
-        let paid = Vec::from_iter(world.phones[1].news.iter().filter(|(_, _, what)| *what == pay));
-        assert_eq!(paid, [&(anna, news, pay.clone())]);
+        let told = Vec::from_iter(world.phones[1].heard.iter().filter(|it| it.0.ends_with("/dm")).map(|it| Json::read(&it.1).unwrap()));
+        let said = json!({"op": word, "id": pay.as_str()});
+        assert_eq!(told, if has_stardust { vec![said] } else { vec![] });
     }
 }
 
@@ -972,16 +989,19 @@ fn what_somebody_plays_and_their_wallet_are_told_to_friends_once() {
     let plays = |world: &World| Vec::from_iter(world.phones[1].news.iter().filter(|it| it.1 == FriendNews::Plays).map(|it| it.2.clone()));
     assert_eq!(plays(&world), [r#"{"n":"Go"}"#, ""]);
 
+    // They hear of the wallet once it is known to be this device's own, and the account's.
     let wallet = |digit: char| format!("0x{}", String::from(digit).repeat(40));
-    world.act(0, |core| friends_tell_wallet(core, 143, &wallet('1')));
-    world.act(0, |core| friends_tell_wallet(core, 143, &wallet('1')));
+    world.act(0, |core| wallet_own(core, Some(&wallet('1'))));
+    let linked = json!({"chain": 10143, "token": wallet('9'), "wallet": wallet('1'), "balance": 1}).to_string();
+    world.act(0, |core| stardust_said(core, &linked));
+    world.act(0, |core| stardust_said(core, &linked));
     let told = |world: &World| world.phones[0].said.iter().filter(|it| it.2.starts_with(r#"{"s":"sw""#)).count();
     assert_eq!(told(&world), 1);
     let theirs = |world: &World| world.phones[1].rows[&world.id(0)].wallet.as_ref().map(|it| it.address.clone());
     assert_eq!(theirs(&world), Some(wallet('1')));
     let old = world.phones[0].said.last().unwrap().2.clone();
     world.now += 1000;
-    world.act(0, |core| friends_tell_wallet(core, 143, &wallet('2')));
+    world.act(0, |core| say_wallet(core, 143, &wallet('2')));
     assert_eq!(theirs(&world), Some(wallet('2')));
     // The one before, said again; the new one with another address in it; and somebody else's word.
     let new = world.phones[0].said.last().unwrap().2.clone();
