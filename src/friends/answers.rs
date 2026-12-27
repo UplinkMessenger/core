@@ -10,6 +10,7 @@ use super::{ANSWERS, Came, HAND_ON, SECOND, at_time, is_name, marks};
 use crate::chats::{CUT, HANDED, PastRow};
 use crate::json;
 use crate::json::{Json, Map};
+use crate::net::own::OwnHow;
 use crate::packets::envelope::Envelope;
 use crate::running::{Core, device_vouch, history_sent};
 use crate::time::{DAY, MINUTE};
@@ -158,7 +159,7 @@ pub fn history_asked(core: &mut Core, came: &Came) {
     if lately || had.is_some_and(|it| super::is_true(it.get("got"))) || !core.friends.answers.busy.insert(device.clone().into()) {
         return;
     }
-    let way = Way::back(came.via, "kept");
+    let way = Way::back(came.via, OwnHow::Kept);
     let (device, hub, asking) = (device.into_owned(), came.device.to_owned(), asking.into_owned());
     device_vouch(core, &device.clone(), &hub.clone(), move |core, name| {
         let Some(name) = name.flatten().filter(|_| core.friends.open) else {
@@ -365,7 +366,7 @@ fn give(core: &mut Core, asked: Asked) {
     let now = core.now;
     // The round before may be asked for again hours after it was cut, and one that is carried on is asked for by a device
     // that is there.
-    let way = Way::back(&asked.via, if asked.round == 0 { "kept" } else { "live" });
+    let way = Way::back(&asked.via, if asked.round == 0 { OwnHow::Kept } else { OwnHow::Live });
     if asked.round == 0 {
         marks::send_all(core, way);
         let answered = &mut core.friends.answers.answered;
@@ -514,7 +515,7 @@ fn hand_on(core: &mut Core) {
     let due: Vec<_> = due.filter_map(|it| (it.next = None, Some((it.left.front()?.clone(), it.way))).1).collect();
     for (one, way) in due {
         let id = one.id.clone();
-        to_own(core, &one, false, way, move |core, sent| went(core, &id, &sent));
+        to_own(core, one, false, way, move |core, sent| went(core, &id, &sent));
     }
     let next = core.friends.answers.handing.iter().filter_map(|it| it.next).min();
     at_time(core, HAND_ON, next, hand_on);

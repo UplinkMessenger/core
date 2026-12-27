@@ -2,11 +2,16 @@
 use super::packet::split;
 use super::prekeys::SECRETS;
 use super::*;
+use crate::chats::chats_begin;
 use crate::crypto::tests::fix;
+use crate::friends::friends_begin;
+use crate::friends::outside::{FriendRecords, Routes};
 use crate::json;
-use crate::net::board::{RouteHow, RouteIs, RouteTo, RouteTook};
+use crate::net::board::{Logged, RouteHow, RouteIs, RouteTo, RouteTook};
 use crate::net::tests::{ROUTE, Told, bytes, told};
 use crate::net::*;
+use crate::people::outside::AccountKey;
+use crate::people::{new_devices, people_begin};
 use crate::running::{Core, tests as running};
 use crate::text::base64;
 use std::collections::BTreeMap;
@@ -104,7 +109,7 @@ impl Store {
             let day = if name == "seen_env_tail" { self.get(name).split(':').next() } else { name.strip_prefix("seen_env_") };
             day.and_then(|day| day.parse::<i64>().ok()).is_some_and(|day| now / DAY - day > 40)
         };
-        let all = self.all.iter().filter(|(name, text)| !text.is_empty() && *name != SECRETS && !past(name));
+        let all = self.all.iter().filter(|(name, text)| !text.is_empty() && ![SECRETS, "friend_devices"].contains(&name.as_str()) && !past(name));
         all.map(|(name, text)| {
             let said = match name.as_str() {
                 "fs_old" => devices(text, &|at| new(Some(at))),
@@ -468,6 +473,10 @@ impl<'a> Device<'a> {
         let names: Vec<_> = self.pairs.iter().map(|(who, key)| (hex(who), *key)).collect();
         self.it.turn(|core| {
             net_post_quantum(core, self.wants_pq);
+            net_log(core, true);
+            chats_begin(core, None, None, 0, None, false).unwrap();
+            friends_begin(core, false, Routes { up: false, relay: String::new(), device: None });
+            people_begin(core, AccountKey { id: String::new(), key: String::new() }, "[]");
             net_keys(core, true, names.iter().map(|(who, key)| NetKey { who, key: Some(key) }).collect());
             core.net.moves.went(&gone);
             let one = RouteIs { id: "hub", up: true, max_packet: packet::MOST as u32, max_parts: 1, live: true, answer_within: 1_000, ..ROUTE };
@@ -516,15 +525,14 @@ impl<'a> Device<'a> {
                         }
                         answer = Some(bytes(RouteTook { how: RouteHow::Passed, why: String::new() }));
                     }
-                    Told::NewDevice(who, device, replaces, unnamed) => {
-                        self.said.push(json!(["device", who, device, replaces.map_or(Json::Null, Json::from), unnamed]));
+                    Told::Logged(Logged::Unopened, who, ..) => self.said.push(json!(["shut", who])),
+                    Told::Logged(Logged::Came, who, id, _) => self.said.push(json!(["came", who, id])),
+                    Told::Logged(Logged::Answered, _, id, _) => self.said.push(json!(["acked", id])),
+                    Told::Logged(..) | Told::Came(_) => {}
+                    Told::Other("friend_records") => {
+                        answer = Some(bytes(FriendRecords { all: Vec::new(), listed: Vec::new(), blocked: Vec::new() }));
                     }
-                    Told::OldDevice(who) => self.said.push(json!(["unnamed", who])),
-                    Told::Unopened(who, _) => self.said.push(json!(["shut", who])),
-                    Told::Greeting(it) => self.said.push(json!(["stranger", it.from, Envelope::read(&it.envelope).unwrap().id])),
-                    Told::Came(it) => self.said.push(json!(["came", it.from, Envelope::read(&it.envelope).unwrap().id])),
-                    Told::Answered(_, id) => self.said.push(json!(["acked", id])),
-                    Told::Handed(..) => {}
+                    Told::Other(_) => self.it.answer(one.ticket, None),
                     other => panic!("{other:?}"),
                 }
                 if let Some(answer) = answer {
@@ -533,6 +541,21 @@ impl<'a> Device<'a> {
             }
         }
         self.store.all = self.it.kept.iter().map(|(name, value)| (name.clone(), value.clone())).collect();
+    }
+}
+
+/// What was said in a step, of these sorts.
+fn said_of(step: &Json, sorts: &[&str]) -> Vec<Json> {
+    step.get("said").map(list).unwrap_or_default().iter().filter(|it| sorts.contains(&str(&list(it)[0]))).cloned().collect()
+}
+
+/// Has the devices of others that are recorded to have been told of noted, by a core that does nothing else.
+fn notes(core: &mut Core, now: i64, told: &Json) {
+    core.now = now;
+    match list(told) {
+        [_, who, device, replaces, unnamed_old] => new_devices::heard(core, str(who), str(device), replaces.str(), unnamed_old.bool().unwrap()),
+        [_, who] => new_devices::heard_unnamed(core, str(who)),
+        _ => panic!("{told:?}"),
     }
 }
 
@@ -545,6 +568,7 @@ fn what_comes_is_taken_and_what_goes_is_sealed_as_before() {
         let began_locked = part("locked").bool().unwrap();
         let mut locked = began_locked;
         let mut passed = Vec::new();
+        let mut noted = Core::default();
         let mut it = Device {
             me,
             device,
@@ -583,7 +607,9 @@ fn what_comes_is_taken_and_what_goes_is_sealed_as_before() {
                 it.makes();
             }
             it.said.clear();
-            let expected = step.get("said").map(list).unwrap_or_default();
+            let expected = said_of(step, &["sent", "passed", "came", "acked", "shut"]);
+            // What a stranger says waits for the list of people.
+            it.turn(|core| core.people.ready = said_of(step, &["stranger"]).is_empty());
             let at = format!("{n}.{i}: {op}");
             match (op, with) {
                 ("send", [to, by, envelope]) => {
@@ -647,6 +673,12 @@ fn what_comes_is_taken_and_what_goes_is_sealed_as_before() {
                 _ => panic!("{at}"),
             }
             assert!(it.made.is_none(), "{at}");
+            // What is not to be answered is not logged.
+            let taken = &it.it.core.net.board.packets.lately;
+            let lately = |who: &Json, id: &Json| taken.contains(&tag(super::name(&name(str(who)), str(id)).as_bytes()));
+            let quiet = |one: &&Json| !it.said.contains(one) && matches!(list(one), [_, who, id] if lately(who, id));
+            let quiet: Vec<_> = expected.iter().filter(quiet).cloned().collect();
+            it.said.extend(quiet);
             let sorted = |all: &[Json]| {
                 // Where the keys couldn't be read, what was passed on then could be again.
                 let again = |it: &String| began_locked && it.starts_with("[\"passed\"") && passed.contains(it);
@@ -654,7 +686,11 @@ fn what_comes_is_taken_and_what_goes_is_sealed_as_before() {
                 all.sort();
                 all
             };
-            assert_eq!(sorted(&it.said), sorted(expected), "{at}");
+            assert_eq!(sorted(&it.said), sorted(&expected), "{at}");
+            let of_others = |told: &&Json| list(told)[1].str() != Some(&hex(&me));
+            said_of(step, &["device", "unnamed"]).iter().filter(of_others).for_each(|told| notes(&mut noted, now, told));
+            assert_eq!(noted.kept("friend_devices"), it.it.core.kept("friend_devices"), "{at}");
+            assert!(said_of(step, &["stranger"]).iter().all(|told| it.it.core.net.board.waits.has_of(&name(str(&list(told)[1])))), "{at}");
             passed.extend(it.said.iter().map(Json::to_string));
         }
     }
@@ -732,6 +768,24 @@ fn form(packet: &[u8]) -> Form {
 
 fn is_new(taken: Option<Taken>) -> Option<bool> {
     if let What::Said { new, .. } = taken?.what { Some(new) } else { None }
+}
+
+#[test]
+fn waiting_for_friends_only_undoes_what_the_envelope_recorded() {
+    let (mut anna, mut ben) = (Phone::new(ANNA, 1), Phone::new(BEN, 2));
+    let message = text("1", START);
+    let sent = anna.it.seal_small(START, &BEN, &PAIR, &message);
+    assert_eq!(is_new(ben.take(START, &sent)), Some(true));
+    ben.start(START);
+
+    // The short list of recent names was lost at restart. A typing notice of the same name can wait for friends
+    // without disturbing the record of the text that was already delivered.
+    let typing = Envelope { kind: "typing".into(), ..message };
+    let notice = anna.it.seal_small(START, &BEN, &PAIR, &typing);
+    let taken = ben.take(START, &notice).unwrap();
+    assert!(matches!(taken.what, What::Said { new: true, .. }));
+    ben.it.untake(&ANNA, &typing, taken.once);
+    assert_eq!(is_new(ben.take(START, &sent)), Some(false));
 }
 
 #[test]

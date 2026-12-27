@@ -24,12 +24,13 @@ calls! {
         pub fn relay_host_is_here(here: RelayInUse, host: &str) -> bool {
             hub_of_host(host).is_some_and(|hub| here.is(&hub) || (official(here.url).is_some() && is_home(&hub)))
         }
-        /// The host whose names are meant by a username alone, where that is not the relay in use.
-        pub fn relay_names(here: RelayInUse) -> Option<String> {
-            let elsewhere = official(here.url).is_some() && !here.is(HOME);
-            elsewhere.then(|| super::address::bare_host(HOME))
-        }
     }
+}
+
+/// The host whose names are meant by a username alone, where that is not the relay in use.
+pub fn relay_names(here: RelayInUse) -> Option<String> {
+    let elsewhere = official(here.url).is_some() && !here.is(HOME);
+    elsewhere.then(|| super::address::bare_host(HOME))
 }
 
 impl RelayInUse<'_> {

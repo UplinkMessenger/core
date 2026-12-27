@@ -1,7 +1,7 @@
 //! Which relay the account uses: how those there are stand, and the nearest of Uplink's own, which the app moves to by
 //! itself unless the person chose another.
 use super::visits::RelayMet;
-use super::{fallback, outside, run, visits};
+use super::{fallback, outside, visits};
 use crate::relays::choice::{Do, Measured, NotAdded, OFFICIAL, Relays, Shown, official};
 use crate::relays::visit::{Answer, Why};
 use crate::relays::wire::RelayAt;
@@ -82,33 +82,28 @@ calls! {
             core.net.using = Using { relays: Relays::new(core.now, core.kept(ADDED), picks), ..Using::default() };
             is(core, using.as_deref());
             work(core, None);
-            run(core);
         }
         /// Which of them someone is looking at.
         pub fn relays_shown(core: &mut Core, shown: Shown) {
             let now = core.now;
             core.net.using.relays.show(now, shown);
             work(core, None);
-            run(core);
         }
         /// The app came into sight, or went.
         pub fn relays_sight(core: &mut Core, in_sight: bool) {
             let now = core.now;
             core.net.using.relays.sight(now, in_sight);
             work(core, None);
-            run(core);
         }
         /// Asks the one in use now, where anyone sees how it stands: the way to it is another.
         pub fn relays_ask(core: &mut Core) {
             let now = core.now;
             core.net.using.relays.ask_now(now);
             work(core, None);
-            run(core);
         }
         /// Looks for a nearer relay now, as the app does by itself from time to time.
         pub fn relays_look(core: &mut Core) {
             look(core);
-            run(core);
         }
         /// What came of measuring some of those that `relays_measure` named, each once.
         pub fn relays_measured(core: &mut Core, all: Vec<RelayMeasured>) {
@@ -121,7 +116,6 @@ calls! {
                 core.net.using.relays.measured(it.hub, &how);
             }
             work(core, None);
-            run(core);
         }
         /// Adds a relay at the address the person typed, once one answers there: `relay_added` says under `number` what came
         /// of it.
@@ -130,12 +124,10 @@ calls! {
             let address = using.relays.add(typed);
             using.adding.entry(address).or_default().push(number);
             work(core, None);
-            run(core);
         }
         pub fn relay_remove(core: &mut Core, address: &str) {
             core.net.using.relays.remove(address);
             work(core, None);
-            run(core);
         }
     }
     feed {

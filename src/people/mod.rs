@@ -9,7 +9,7 @@ pub mod homes;
 mod introductions;
 mod list;
 mod name_watch;
-mod new_devices;
+pub mod new_devices;
 pub mod outside;
 pub mod profile;
 mod requests;
@@ -18,7 +18,7 @@ mod tests;
 
 use crate::json::{Json, Map};
 use crate::money::spending;
-use crate::net::moves;
+use crate::net::{self, moves};
 use crate::running::{Core, Engine};
 use crate::signed::{Move, Vouches};
 use crate::time::MINUTE;
@@ -36,12 +36,13 @@ const BEGIN_AFTER: i64 = 15_000;
 const EVERY: i64 = 5 * MINUTE;
 const START: &str = "people: start";
 const AGAIN: &str = "people: again";
+const ARRIVE: &str = "people: at another relay";
 
 /// Everyone this account knows by username.
 #[derive(Default)]
 pub struct People {
     /// Whether what was kept has been read. Until then nothing is known, and nothing is kept over it.
-    ready: bool,
+    pub ready: bool,
     /// Whether they are nobody's: it is not known yet whose, or the account left this device. There are no introductions
     /// then, and no names are asked about.
     nobodys: bool,
@@ -226,6 +227,7 @@ calls! {
             homes::route_all(core);
             moves::tell_soon(core);
             spending::tell_friends(core);
+            relay_is(core);
         }
         /// Has what waits be said, in a moment and then every few minutes: the app runs with this account from now on.
         pub fn people_start(core: &mut Core) {
@@ -254,43 +256,6 @@ calls! {
         /// `picture`, `banner` or `callsign`. The account's other devices are told.
         pub fn people_changed_mine(core: &mut Core, part: &str) {
             devices::part_changed(core, part);
-        }
-        /// The relay this account is signed in to, whenever something of it changed; with no addresses where there is none.
-        pub fn people_relay(core: &mut Core, relay: RelayHere) {
-            let people = &mut *core.people;
-            let relay = Some(relay).filter(|it| !it.dialled.is_empty());
-            let had = std::mem::replace(&mut people.relay, relay);
-            people.place_all();
-            let Some(relay) = people.relay.as_ref() else { return };
-            let another = had.as_ref().is_none_or(|had| had.dialled != relay.dialled);
-            if relay.up && (another || had.is_some_and(|had| !had.up)) {
-                name_watch::signed_in(core);
-            }
-            if another {
-                homes::arrive(core);
-            }
-            homes::tell_soon(core);
-            list::changed(core);
-        }
-        /// Something came that is for here: an envelope's kind and body, and whether it was `sealed` by the account `from`.
-        pub fn person_said(core: &mut Core, from: &str, kind: &str, body: &str, sealed: bool) {
-            let Some(body) = Json::read(body).filter(|it| core.people.ready && it.map().is_some()) else { return };
-            let mine = from == core.people.me.id;
-            match kind {
-                "moved" => heard_move(core, &body),
-                "hello" if !sealed && !mine => requests::asked(core, from, &body),
-                _ if !sealed => {}
-                "vouch-mine" if mine => devices::heard_vouches(core, &body),
-                "profile-mine" if mine => devices::heard_profile(core, &body),
-                "home-mine" if mine => homes::heard_own(core, body.get("rec")),
-                outside::OWN_HELLO if mine => devices::came(core, body.get_str("d").unwrap_or_default()),
-                "buddy" => profile::heard(core, from, &body),
-                "home" => homes::heard(core, from, &body),
-                "vouch" => profile::heard_vouch(core, from, &body),
-                "name" => name_watch::heard(core, from, &body),
-                introductions::KIND => introductions::heard(core, from, &body),
-                _ => {}
-            }
         }
         /// Finds out who has a username, which [`outside::friend_did`] answers with their account, or why it has none.
         pub fn friend_find(core: &mut Core, number: u32, username: &str) {
@@ -334,6 +299,11 @@ calls! {
         pub fn friends_tell(core: &mut Core) {
             profile::share(core);
         }
+        /// Tells a friend in the clear that this account goes on under new keys, whose signed word is `statement`: nothing they
+        /// seal can be opened there yet.
+        pub fn friend_tell_move(core: &mut Core, number: u32, id: &str, statement: &str) {
+            requests::tell_move(core, number, id, statement);
+        }
         /// Tells every friend what this person plays or listens to, as a JSON object; nothing, where it is empty.
         pub fn friends_tell_playing(core: &mut Core, playing: &str) {
             profile::say_playing(core, playing);
@@ -356,15 +326,6 @@ calls! {
         }
         pub fn introduction_close(core: &mut Core, id: &str) {
             introductions::close(core, id);
-        }
-        /// A friend was heard from on a device: its name, 32 hex digits, which it takes the place of, where it says so, and
-        /// whether they had one before that said no name.
-        pub fn friend_device(core: &mut Core, id: &str, device: &str, replaces: Option<&str>, unnamed_old: bool) {
-            new_devices::heard(core, id, device, replaces, unnamed_old);
-        }
-        /// A friend was heard from on a device of an old version, which says no name.
-        pub fn friend_device_unnamed(core: &mut Core, id: &str) {
-            new_devices::heard_unnamed(core, id);
         }
         /// Lets go of what is only this account's own: its introductions and what the watch on names found.
         pub fn people_forget(core: &mut Core) {
@@ -405,6 +366,54 @@ calls! {
             (first || !friends.is_empty() || !people.left.is_empty()).then(|| FriendList { whole: first, friends, gone: people.left.clone() })
         }
     }
+}
+
+/// The kinds of envelope that are for here, besides what each device says as it comes.
+pub const KINDS: [&str; 10] = ["hello", "moved", "buddy", "home", "vouch", "name", introductions::KIND, "vouch-mine", "profile-mine", "home-mine"];
+
+/// Something came that is for here, and whether it was `sealed` by the account `from`.
+pub fn hear(core: &mut Core, from: &str, kind: &str, body: &Json, sealed: bool) {
+    let mine = from == core.people.me.id;
+    match kind {
+        "moved" => heard_move(core, body),
+        "hello" if !sealed && !mine => requests::asked(core, from, body),
+        _ if !sealed => {}
+        "vouch-mine" if mine => devices::heard_vouches(core, body),
+        "profile-mine" if mine => devices::heard_profile(core, body),
+        "home-mine" if mine => homes::heard_own(core, body.get("rec")),
+        outside::OWN_HELLO if mine => devices::came(core, body.get_str("d").unwrap_or_default()),
+        "buddy" => profile::heard(core, from, body),
+        "home" => homes::heard(core, from, body),
+        "vouch" => profile::heard_vouch(core, from, body),
+        "name" => name_watch::heard(core, from, body),
+        introductions::KIND => introductions::heard(core, from, body),
+        _ => {}
+    }
+}
+
+/// The relay this account is signed in to may be another, or may have come or gone.
+pub fn relay_is(core: &mut Core) {
+    let relay = net::homes::link(core).map(RelayHere::of);
+    if core.people.ready && core.people.relay != relay {
+        relay_now(core, relay);
+    }
+}
+
+fn relay_now(core: &mut Core, relay: Option<RelayHere>) {
+    let people = &mut *core.people;
+    let had = std::mem::replace(&mut people.relay, relay);
+    people.place_all();
+    let Some(relay) = people.relay.as_ref() else { return };
+    let another = had.as_ref().is_none_or(|had| had.dialled != relay.dialled);
+    if relay.up && (another || had.is_some_and(|had| !had.up)) {
+        name_watch::signed_in(core);
+    }
+    if another {
+        // Not as the list begins: what it is then is taken for what the phone keeps.
+        core.later(ARRIVE, 0, homes::arrive);
+    }
+    homes::tell_soon(core);
+    list::changed(core);
 }
 
 /// Every account known to have started over with new keys.

@@ -2,7 +2,7 @@
 //! circle's when all of Uplink's are away. A test is the relay, and says what one says.
 use super::*;
 use crate::net::fallback::{FallbackNow, circle_hop_holds, fallback, fallback_begin, fallback_said};
-use crate::net::homes::{HomesNow, Whois, WhoisNo, friend_gone, friend_lives, homes, homes_begin, homes_ensure, homes_move, homes_whois};
+use crate::net::homes::{HomesNow, WhoThere, friend_gone, friend_lives, homes, homes_begin, homes_ensure, homes_move, whois};
 use crate::net::moves::{AllMoved, MoveTook, StartedOver, move_chosen, moved, moves_begin, moves_heard};
 use crate::net::outside::{RelayOfCircle, RelaysOfCircle};
 use crate::net::own::{OwnHow, OwnSend, names_of, own_begin, own_room, own_send};
@@ -13,6 +13,7 @@ use crate::relays::choice::{HOME, OFFICIAL, Shown};
 use crate::relays::here::RelayInUse;
 use crate::signed::home_check;
 use crate::time::SECOND;
+use std::sync::{Arc, Mutex};
 
 const HERE: &str = "wss://here.test/hub";
 const THERE: &str = "wss://there.test/hub";
@@ -233,7 +234,7 @@ fn a_move_is_told_to_the_new_relay_then_to_the_old_and_then_to_friends() {
     let mut packet = vec![1; 1 + 16 + 40];
     packet[0] = 1;
     phone.turn(|core| link_heard(core, own, there, vec![LinkHeard { words: false, what: &packet }]));
-    assert!(phone.told.contains(&Told::Close(own, there)));
+    assert!(phone.told.contains(&Told::Close(own, there)), "{:?}", phone.told);
     let said = phone.records(link);
     assert_eq!((said.len(), names(&said[0])), (1, vec![THERE.to_owned()]));
     assert!(!phone.told.contains(&Told::HomesDone(9)));
@@ -279,40 +280,55 @@ fn a_relay_that_is_left_has_its_time_again_after_it_was_busy() {
 fn who_has_a_username_elsewhere_is_asked_of_the_own_relay_first() {
     let mut phone = Phone::at_home(1, HERE);
     let (link, line, _) = phone.is_let_in(None, 0);
-    let whois = |phone: &mut Phone, number, host: &str, through| {
+    let said = Arc::new(Mutex::new(None));
+    let ask = |phone: &mut Phone, host: &str, through| {
         phone.told();
-        phone.turn(|core| homes_whois(core, number, "maya", host, through));
+        let said = said.clone();
+        let then = Box::new(move |_: &mut Core, it| *said.lock().unwrap() = Some(it));
+        phone.turn(|core| whois(core, "maya", host, through, then));
     };
-    let said = |phone: &Phone| {
-        let is = |it: &Told| if let Told::Whois(number, said) = it { Some((*number, said.clone())) } else { None };
-        phone.told.iter().find_map(is).unwrap()
-    };
+    let said = || said.lock().unwrap().take().unwrap();
+    let no = |why: &str| Err(why.to_owned());
     let (maya, her) = someone(2);
     let key = base64::encode(&public_key(&maya).unwrap());
     let home = Json::read(&record(2, &[THERE], 5, NOW)).unwrap();
-    whois(&mut phone, 1, "there.test", false);
+    ask(&mut phone, "there.test", false);
     assert!(matches!(&phone.told[..], [Told::Say(1, _, words)] if words == r#"{"dir":"whois","name":"maya","at":"there.test"}"#), "{:?}", phone.told);
-    phone.hears(link, line, json!({"dir": "whois", "name": "maya", "at": "there.test", "id": &*her, "key": &*key, "home": home, "here": false}));
-    let (1, Whois { no: None, who: Some(who), .. }) = said(&phone) else { panic!("{:?}", phone.told) };
-    assert!(who.id == her && who.talks && who.home.is_some_and(|it| it.homes == [THERE]));
+    let found = json!({"dir": "whois", "name": "maya", "at": "there.test", "id": &*her, "key": &*key, "home": home.clone(), "here": false});
+    phone.hears(link, line, found);
+    let home = crate::signed::HomeRecord::read(&home);
+    assert_eq!(said(), Ok(Some(WhoThere { id: her, key, home, here: false, talks: true })));
+    ask(&mut phone, "there.test", false);
+    phone.hears(link, line, json!({"dir": "whois", "name": "maya", "at": "there.test", "none": true}));
+    assert_eq!(said(), Ok(None));
     // It passes nothing on to that one; and it does not know, so that one is asked itself, or nobody where that is not
     // wanted.
-    whois(&mut phone, 2, "there.test", false);
-    phone.hears(link, line, json!({"dir": "whois", "name": "maya", "at": "there.test", "why": "off"}));
-    assert_eq!(said(&phone).1.no, Some(WhoisNo::Off));
-    whois(&mut phone, 3, "there.test", true);
+    for (why, words) in [("off", "Your relay doesn't pass messages to there.test."), ("refused", "there.test doesn't take messages from your relay.")]
+    {
+        ask(&mut phone, "there.test", false);
+        phone.hears(link, line, json!({"dir": "whois", "name": "maya", "at": "there.test", "why": why}));
+        assert_eq!(said(), no(words));
+    }
+    ask(&mut phone, "there.test", false);
+    phone.hears(link, line, json!({"dir": "err", "about": "whois", "at": "there.test", "err": "Too many lookups."}));
+    assert_eq!(said(), no("Too many lookups."));
+    ask(&mut phone, "there.test", true);
     phone.wait(12 * SECOND);
-    assert_eq!(said(&phone).1.no, Some(WhoisNo::NotNow));
-    whois(&mut phone, 4, "there.test", false);
+    assert_eq!(said(), no("there.test can't be asked through your relay just now."));
+    ask(&mut phone, "there.test", false);
     phone.hears(link, line, json!({"dir": "whois", "name": "maya", "at": "there.test", "why": "silent"}));
     let (own, dial, url) = phone.dialled(None);
     assert_eq!(url, THERE);
     phone.turn(|core| link_failed(core, own, dial, "no way"));
-    assert_eq!(said(&phone).1.no, Some(WhoisNo::Unreached));
-    for (host, why) in [("not a host", WhoisNo::NoAddress), ("10.0.0.1", WhoisNo::MayNot)] {
-        whois(&mut phone, 5, host, false);
-        assert_eq!(said(&phone).1.no, Some(why));
-    }
+    assert_eq!(said(), no("That relay couldn't be reached."));
+    ask(&mut phone, "not a host", false);
+    assert_eq!(said(), no("\"not a host\" isn't a relay's address."));
+    ask(&mut phone, "10.0.0.1", false);
+    assert_eq!(said(), no("\"10.0.0.1\" isn't a relay this app can ask: a relay's address is a name on the internet, on the usual port."));
+    // One that is still asked for hears so where the account's relay is another from now on.
+    ask(&mut phone, "there.test", false);
+    phone.lives(HERE);
+    assert_eq!(said(), no("That relay closed the connection."));
 }
 
 #[test]
@@ -397,15 +413,25 @@ fn in_own_room(phone: &mut Phone, line: u32) -> String {
     room
 }
 
-/// The relay lets this device into the room it asks for, which has nothing for it. Gives the number of the join.
-fn is_in(phone: &mut Phone, line: u32, room: &str) -> u32 {
+/// The relay lets this device into the room it asks for. Gives the number of the join.
+fn let_in(phone: &mut Phone, line: u32, room: &str) -> u32 {
     let joins = |it: &Told| if let Told::Say(1, _, words) = it { Json::read(words)?.get("replay")?.int() } else { None };
     let tag = phone.told.iter().rev().find_map(joins).unwrap();
-    let ok = json!({"room": room, "ok": true, "members": Json::List(vec![]), "replay": tag, "at": phone.it.now, "count": 0});
-    phone.hears(1, line, ok);
-    let end = [&[10], &unhex(room).unwrap()[..], &(tag as u32).to_be_bytes()].concat();
-    phone.turn(|core| link_heard(core, 1, line, vec![LinkHeard { words: false, what: &end }]));
+    phone.hears(1, line, json!({"room": room, "ok": true, "members": Json::List(vec![]), "replay": tag, "at": phone.it.now, "count": 0}));
     tag as u32
+}
+
+/// The same, where the room has nothing for it.
+fn is_in(phone: &mut Phone, line: u32, room: &str) -> u32 {
+    let tag = let_in(phone, line, room);
+    all_handed(phone, line, room, tag);
+    tag
+}
+
+/// That was all the room had for this device.
+fn all_handed(phone: &mut Phone, line: u32, room: &str, tag: u32) {
+    let end = [&[10], &unhex(room).unwrap()[..], &tag.to_be_bytes()].concat();
+    phone.turn(|core| link_heard(core, 1, line, vec![LinkHeard { words: false, what: &end }]));
 }
 
 #[test]
@@ -556,16 +582,6 @@ fn the_accounts_own_room_is_the_same_for_all_its_devices_and_versions() {
     let (room, token, base) = names_of(&key, &[4; 65]);
     assert_eq!((&*base, &*room), ("afbe25bf1b070fdd63e88157d8de7b47", "4d3ceaa12cec189f2311fe23bab0b3d0"));
     assert_eq!(token, "eccb91fde09d7832e16566c345b0d54563c515d6df104330a88de1dbe5e3522b");
-}
-
-#[test]
-fn the_room_hands_it_all_over_again_where_it_was_not_kept() {
-    let mut phone = Phone::at_home(1, HERE);
-    let (_, line, _) = phone.is_let_in(None, 0);
-    phone.has_kept = false;
-    in_own_room(&mut phone, line);
-    assert!(phone.told.contains(&Told::OwnKept) && !own_room(&phone.it.core, true).unwrap().handing);
-    assert!(phone.it.kept.keys().all(|it| !it.starts_with("own_room_at|")), "{:?}", phone.it.kept);
 }
 
 /// Answers for all of Uplink's relays that were asked: `near` milliseconds for the one in Toronto, and 200 for the others;
@@ -911,4 +927,40 @@ fn a_relay_is_the_one_in_use_by_any_of_its_names() {
         let here = RelayInUse { url, id: None, own, via: None };
         assert!(names.iter().all(|it| here.is(it)) && !here.is(THERE) && !here.is(TORONTO), "{url}");
     }
+}
+
+#[test]
+fn the_own_room_goes_on_from_there_only_once_what_it_handed_over_is_taken() {
+    let (mut phone, mut desk) = (Phone::at_home(1, HERE), Phone::at_home(1, HERE));
+    let there = desk.is_let_in(None, 0).1;
+    let room = in_own_room(&mut desk, there);
+    put(&mut desk, there);
+    let body = Map(vec![
+        ("a".into(), "@ben".into()),
+        ("t".into(), "hi".into()),
+        ("i".into(), "c1".into()),
+        ("at".into(), NOW.into()),
+        ("o".into(), true.into()),
+    ]);
+    let envelope = Envelope { kind: "mine".into(), body, ..words("e1", NOW) }.write();
+    desk.turn(|core| {
+        own_send(core, OwnSend { number: 1, key: &[7; 32], envelope: &envelope, relay_only: true, room: Some(OwnHow::Live), room_only: true })
+    });
+    let copy = put(&mut desk, there).remove(0).split_off(17);
+
+    let me = phone.me.clone();
+    phone.turn(|core| {
+        net_keys(core, false, vec![NetKey { who: &me, key: Some(&[7; 32]) }]);
+        own_begin(core, Some(1), &[7; 32], "phone", None);
+    });
+    let line = phone.is_let_in(None, 0).1;
+    let tag = let_in(&mut phone, line, &room);
+    let frame = [&[2], &unhex(&room).unwrap()[..], &unhex(&phone.me).unwrap(), &[1, 4], b"desk", &copy[7..]].concat();
+    phone.turn(|core| link_heard(core, 1, line, vec![LinkHeard { words: false, what: &frame }]));
+    all_handed(&mut phone, line, &room, tag);
+    let goes_on = |phone: &Phone| phone.it.kept.keys().any(|it| it.starts_with("own_room_at|"));
+    assert!(!goes_on(&phone) && own_room(&phone.it.core, true).unwrap().handing);
+    phone.has_friends(&[2]);
+    assert!(goes_on(&phone) && !own_room(&phone.it.core, true).unwrap().handing);
+    assert_eq!(phone.chat("@ben").len(), 1);
 }

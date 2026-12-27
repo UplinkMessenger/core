@@ -969,6 +969,14 @@ fn a_phone_and_its_computer_tell_each_other_as_they_always_did() {
     assert_eq!(town.turn(OWNER, |core| circles_pair_says(core, r#"{"op":"circle"}"#)), r#"{"ok":false}"#);
 }
 
+/// An invite of a friend's by that name came. Whether it waits for the person.
+fn circle_invited(core: &mut Core, from: &str, body: &str) -> bool {
+    let circle = Json::read(body).as_ref().and_then(super::paired::invited);
+    let waits = circle.is_some_and(|it| super::engine::offer(core, it, from, false));
+    super::engine::finish(core);
+    waits
+}
+
 #[test]
 fn an_invite_waits_for_its_answer() {
     let (mut town, seed) = Town::with_circle();

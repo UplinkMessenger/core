@@ -6,6 +6,7 @@
 pub mod board;
 pub mod fallback;
 pub mod homes;
+pub(crate) mod kinds;
 pub mod links;
 pub mod moves;
 pub mod outside;
@@ -16,10 +17,12 @@ pub mod using;
 pub mod visits;
 
 use crate::blocks::Block;
+use crate::files::hex;
 use crate::packets::envelope::Envelope;
 use crate::packets::prekeys::SECRETS;
-use crate::packets::{Packets, digits};
-use crate::running::{Core, Engine, keep_secret, net_answered, net_sent};
+use crate::packets::{Name, Packets, digits};
+use crate::relays::link::Person;
+use crate::running::{Core, Engine, keep_secret, net_sent};
 use crate::{calls, wire};
 use board::{Board, Letter, Route, RouteIs, RouteUsed, RoutesUsed, Way};
 use fallback::Fallback;
@@ -99,7 +102,6 @@ calls! {
             let mut packets = Packets::read(me, device, core.now, |name| core.kept(name));
             packets.prekeys.replaced = replaced.and_then(digits).map(|name| (name, replaced_at));
             board::begin(core, Board::new(me, packets));
-            run(core);
             true
         }
         /// What the system's store has under `fs_prekeys`, empty where it has nothing. Never told while the store can't be
@@ -107,12 +109,10 @@ calls! {
         pub fn net_unlock(core: &mut Core, secrets: &str) {
             core.net.board.packets.prekeys.unlock(secrets);
             board::renew(core);
-            run(core);
         }
         /// Keeps now what would be kept in a while: the app is put away.
         pub fn net_save(core: &mut Core) {
             board::save(core);
-            run(core);
         }
         /// Forgets all that is kept, for signing out.
         pub fn net_forget(core: &mut Core) {
@@ -121,7 +121,6 @@ calls! {
             }
             board::begin(core, Board::default());
             keep_secret(core, SECRETS, "", |_, _| {});
-            run(core);
         }
         /// Whether this device is set to use post-quantum packets.
         pub fn net_post_quantum(core: &mut Core, on: bool) {
@@ -161,7 +160,6 @@ calls! {
                 Some(None) => {}
                 from => board::came(core, from.flatten(), way, it.packet),
             }
-            run(core);
         }
         /// What everyone was last reached by, from the last run, the one longest quiet first.
         pub fn routes_used_before(core: &mut Core, kept: Vec<RouteUsed>) {
@@ -187,7 +185,6 @@ calls! {
             let key = it.key.and_then(|key| key.try_into().ok());
             let NetSend { sealed, metered, urgent, only, links_only, quiet, .. } = it;
             board::send(core, Letter { to, key, envelope, sealed, metered, urgent, only, links_only, quiet, answers }, then);
-            run(core);
         }
         /// An envelope to someone that they haven't answered, as JSON, while it may still be sent again.
         pub fn net_unanswered(core: &mut Core, who: &str, id: &str) -> Option<Vec<u8>> {
@@ -197,16 +194,17 @@ calls! {
         pub fn net_has(core: &mut Core, who: &str, id: &str) {
             if let Some(who) = digits(who) {
                 board::answered(core, &who, id);
-                net_answered(core, &crate::files::hex(&who), id);
             }
-            run(core);
+        }
+        /// Whether someone keeps a ledger of what goes and comes: `net_logged` tells of it.
+        pub fn net_log(core: &mut Core, on: bool) {
+            core.net.board.logs = on;
         }
         /// Lets go of all that is held for someone, who is no friend any more.
         pub fn net_let_go(core: &mut Core, who: &str) {
             if let Some(who) = digits(who) {
                 board::let_go(core, &who);
             }
-            run(core);
         }
     }
     feed {
@@ -263,6 +261,18 @@ impl Engine for Net {
     }
 }
 
+/// What the relay that things are sent by says of someone.
+pub fn person<'a>(core: &'a Core, who: &Name) -> Option<&'a Person> {
+    let relay = core.net.board.route(board::RELAY)?;
+    core.net.links.link(relay.link?)?.person(&hex(who))
+}
+
+/// Whether a test of the parts alone stands for the network, which was never begun.
+#[cfg(test)]
+pub fn is_played(core: &Core) -> bool {
+    !core.net.board.is_begun()
+}
+
 /// The one time it is woken at.
 const WAKE: &str = "net";
 
@@ -297,5 +307,4 @@ fn woke(core: &mut Core) {
     own::woke(core);
     using::woke(core);
     fallback::woke(core);
-    run(core);
 }

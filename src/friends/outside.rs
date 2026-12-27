@@ -3,8 +3,13 @@
 //! themselves are in the list every part shares ([`crate::running::QUESTIONS`]).
 use crate::chats::on_a_calendar;
 use crate::json::{Json, Map};
+use crate::net;
+use crate::net::board::{self, Letter, NetWent};
+use crate::net::own::{self, By, OwnHow};
+use crate::packets::digits;
 use crate::packets::envelope::Envelope;
-use crate::running::{Core, net_send, net_send_own};
+use crate::running::Core;
+use crate::time::MINUTE;
 use crate::{names, wire};
 use std::borrow::Cow;
 use std::collections::BTreeMap;
@@ -99,8 +104,15 @@ impl Default for Routes {
     }
 }
 
+impl From<NetWent> for NetSent {
+    fn from(it: NetWent) -> Self {
+        let why = it.tried.iter().filter_map(|one| Some(format!("{}: {}", one.route, one.words()?))).collect();
+        Self { known: true, sent: it.via.is_some(), held: it.held, acked: it.acked, waits: false, why }
+    }
+}
+
 impl NetSent {
-    /// Nobody knows what became of it, so it goes again.
+    /// No route has taken it, or nobody knows what became of it.
     pub fn lost() -> Self {
         Self { known: true, sent: false, held: false, acked: false, waits: false, why: Vec::new() }
     }
@@ -115,28 +127,30 @@ impl NetSent {
     }
 }
 
-/// How something goes to the account's other devices: by the relay, by the account's own room or by both. In the room it is
-/// `kept` for those that are away too, or `live` for those that are there.
+/// How something goes to the account's other devices: by the relay, by the account's own room or by both.
 #[derive(Clone, Copy)]
 pub struct Way {
-    room: Option<&'static str>,
+    room: Option<OwnHow>,
     relay: bool,
 }
 
 impl Way {
     /// Kept for every device of the account.
-    pub const KEPT: Self = Self { room: Some("kept"), relay: true };
+    pub const KEPT: Self = Self { room: Some(OwnHow::Kept), relay: true };
     /// To the devices that are on this relay.
     pub const HERE: Self = Self { room: None, relay: true };
     /// Kept in the room alone, for the devices on other relays.
-    pub const ROOM: Self = Self { room: Some("kept"), relay: false };
+    pub const ROOM: Self = Self { room: Some(OwnHow::Kept), relay: false };
 
     /// Back to a device whose envelope came by `via`. One that came by the account's room is from a device on another
     /// relay, and this one would only keep the answer for nobody.
-    pub fn back(via: &str, room: &'static str) -> Self {
-        if matches!(via, "own" | "own-live") { Self { room: Some(room), relay: false } } else { Self::HERE }
+    pub fn back(via: &str, room: OwnHow) -> Self {
+        if matches!(via, own::LATER | own::LIVE) { Self { room: Some(room), relay: false } } else { Self::HERE }
     }
 }
+
+/// No route takes this long to say what it did.
+const SLEPT: i64 = MINUTE;
 
 /// `body` in an envelope that is to be answered.
 pub fn envelope(core: &Core, kind: &str, body: Json) -> Envelope {
@@ -152,13 +166,50 @@ pub fn again(id: &str, kind: &str, body: Json, at: i64) -> Envelope {
 
 /// Sends to an install by the name of its key. `metered`: by a route that costs something too. None where nobody knows what
 /// became of it: the computer slept while the routes had it.
-pub fn to_friend(core: &mut Core, id: &str, envelope: &Envelope, metered: bool, then: impl FnOnce(&mut Core, Option<NetSent>) + Send + 'static) {
-    net_send(core, id, &envelope.write(), metered, then);
+pub fn to_friend(core: &mut Core, id: &str, envelope: Envelope, metered: bool, then: impl FnOnce(&mut Core, Option<NetSent>) + Send + 'static) {
+    #[cfg(test)]
+    if net::is_played(core) {
+        return crate::running::net_send(core, id, &envelope.write(), metered, then);
+    }
+    let board = &core.net.board;
+    let Some((to, key)) = digits(id).and_then(|to| Some((to, *board.keys.get(&to)?))) else {
+        // Nobody can say who is known before the network has begun.
+        let known = !board.is_begun();
+        return core.soon(move |core| then(core, Some(NetSent { known, ..NetSent::lost() })));
+    };
+    let (letter, since) = (Letter { metered, ..Letter::new(to, Some(key), envelope) }, core.now);
+    let went = move |core: &mut Core, went: NetWent| {
+        let slept = went.via.is_none() && core.now - since >= SLEPT;
+        let waits = net::person(core, &to).is_some_and(|it| it.waiting);
+        then(core, (!slept).then(|| NetSent { waits, ..went.into() }));
+    };
+    board::send(core, letter, Box::new(went));
+}
+
+/// Sends to someone who is using the app now, and to nobody who is not.
+pub fn to_friend_now(core: &mut Core, id: &str, envelope: Envelope) {
+    #[cfg(test)]
+    if net::is_played(core) {
+        return crate::running::net_send_now(core, id, &envelope.write());
+    }
+    if digits(id).and_then(|id| net::person(core, &id)).is_some_and(|it| it.here && !it.away) {
+        to_friend(core, id, envelope, false, |_, _| {});
+    }
 }
 
 /// Sends to the account's other devices. `hub`: by nothing but the relay, which says which device it is from.
-pub fn to_own(core: &mut Core, envelope: &Envelope, hub: bool, way: Way, then: impl FnOnce(&mut Core, NetSent) + Send + 'static) {
-    net_send_own(core, &envelope.write(), hub, way.room, way.relay, |core, sent| then(core, sent.unwrap_or_else(NetSent::lost)));
+pub fn to_own(core: &mut Core, envelope: Envelope, hub: bool, way: Way, then: impl FnOnce(&mut Core, NetSent) + Send + 'static) {
+    #[cfg(test)]
+    if net::is_played(core) {
+        let then = |core: &mut Core, sent: Option<NetSent>| then(core, sent.unwrap_or_else(NetSent::lost));
+        return crate::running::net_send_own(core, &envelope.write(), hub, way.room, way.relay, then);
+    }
+    let by = match way {
+        Way { relay: false, .. } => By::No,
+        _ if hub => By::Relay,
+        _ => By::Any,
+    };
+    own::tell(core, envelope, by, way.room, |core, went| then(core, went.into()));
 }
 
 /// What a body has under `key`, where that is a text.

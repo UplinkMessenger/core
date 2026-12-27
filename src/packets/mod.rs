@@ -71,6 +71,8 @@ pub struct Taken {
     pub device: Option<Newer>,
     /// It shows that they have a device of a version from before prekeys, which can't say which it is.
     pub unnamed: bool,
+    /// It was sealed for this device, and so opens as new only once.
+    pub once: bool,
 }
 
 #[derive(Debug)]
@@ -189,7 +191,7 @@ impl Packets {
         }
         // It reads the same from either end, so whoever carries it could hand it back as theirs.
         if *to != self.me {
-            self.seen.note(&own(&format!("{}:{id}", hex(to))), now, false);
+            self.seen.note(&own(&name(to, id)), now, false);
         }
         wrap(&self.me, Form::Shared, &sealed::seal_pair(key, clear))
     }
@@ -205,7 +207,7 @@ impl Packets {
         }
         // Without a key it is in the clear, and none is asked for.
         let (body, opened) = self.open(now, packet, peer.as_ref().map_or(&[], |it| &it.key))?;
-        let mut taken = Taken { from, what: What::Dropped, device: None, unnamed: false };
+        let mut taken = Taken { from, what: What::Dropped, device: None, unnamed: false, once: form.for_devices() };
         let (clear, before) = match opened {
             Opened::Here { clear, before } => (clear, before),
             Opened::Elsewhere => {
@@ -220,7 +222,7 @@ impl Packets {
             sooner(&mut self.prekeys.save_at, now + SOON);
         }
         let envelope = envelope?;
-        let name = format!("{}:{}", hex(&from), envelope.id);
+        let name = name(&from, &envelope.id);
         if form == Form::Shared && self.seen.had(&own(&name)) {
             return None;
         }
@@ -254,6 +256,29 @@ impl Packets {
             }
         }
         Some(taken)
+    }
+
+    /// Forgets that the envelope came which was just taken, `once`: see [`Taken`]. Nobody here can do anything with it yet,
+    /// and it is to be new when it comes again.
+    pub fn untake(&mut self, from: &Name, envelope: &Envelope, once: bool) {
+        let tag = tag(name(from, &envelope.id).as_bytes());
+        self.lately.pop_back_if(|it| *it == tag);
+        // A typing notice and the like made no durable entry. Leave any older message of that name alone.
+        if !envelope.nobody_wrote() {
+            self.seen.unnote(tag);
+        }
+        if once {
+            self.prekeys.unnote();
+        }
+    }
+
+    /// Remembers one that was forgotten so: it is taken now.
+    pub fn take_after_all(&mut self, now: i64, from: &Name, envelope: &Envelope) {
+        let name = name(from, &envelope.id);
+        self.fresh(&name);
+        if !envelope.nobody_wrote() {
+            self.seen.note(&name, now, envelope.passing());
+        }
     }
 
     /// What is in a packet, whole or the last piece of one, and its body. Of the ways its pieces go together the one that
@@ -362,6 +387,11 @@ impl Packets {
             self.prekeys.mark_passed(now, tag);
         }
     }
+}
+
+/// What an envelope is remembered under.
+fn name(from: &Name, id: &str) -> String {
+    format!("{}:{id}", hex(from))
 }
 
 /// What this device sealed is remembered under a name that nothing that comes has.

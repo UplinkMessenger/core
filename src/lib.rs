@@ -119,6 +119,7 @@ static PARTS: &[&[&[calls::Call]]] = &[
     money::spending::CALLS,
     money::wallet::CALLS,
     net::CALLS,
+    net::board::CALLS,
     net::fallback::CALLS,
     net::homes::CALLS,
     net::links::CALLS,

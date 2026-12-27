@@ -397,13 +397,6 @@ calls! {
             finish(core);
             Some(seed)
         }
-        /// An invite a friend sent, as `circle_invite` made it. Whether it waits now for the person to answer.
-        pub fn circle_invited(core: &mut Core, from: &str, body: &str) -> bool {
-            let Some(circle) = Json::read(body).as_ref().and_then(paired::invited) else { return false };
-            let waits = engine::offer(core, circle, from, false);
-            finish(core);
-            waits
-        }
         /// Whether there was such an invite.
         pub fn circle_answer(core: &mut Core, seed: &str, answer: InviteAnswer) -> bool {
             let circles = &mut *core.circles;

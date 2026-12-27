@@ -5,7 +5,6 @@
 //! sees this device's address, without the keeper having let the circle do so and the person having said yes; two of a
 //! circle's relays are used one over the other, so that only the first sees the address and only the second who signs in.
 use super::outside::{self, CirclesReach, RelayOfCircle, RelaysOfCircle};
-use super::run;
 use super::using::{self, RelayUse, is_official};
 use crate::crypto::random;
 use crate::json;
@@ -58,7 +57,6 @@ calls! {
         pub fn fallback_begin(core: &mut Core) {
             let on = Json::read(core.kept(KEPT)).as_ref().and_then(OnCircle::read);
             core.net.fallback = Fallback { on, runs: true, new: true, next: Some(core.now + EVERY), ..Fallback::default() };
-            run(core);
         }
         /// The person was asked whether someone may see this device's address (`circle_ask`). None: nobody could be asked.
         pub fn fallback_said(core: &mut Core, yes: Option<bool>) {
@@ -75,7 +73,6 @@ calls! {
                     try_next(core, away);
                 }
             }
-            run(core);
         }
     }
     feed {
@@ -344,7 +341,6 @@ fn go(core: &mut Core, away: Away, plan: Plan) {
                 is_on(core, Some(on));
             }
             core.net.fallback.done();
-            run(core);
         });
     });
 }
@@ -376,7 +372,6 @@ fn back(core: &mut Core, on: &OnCircle, up: Vec<String>) {
                 core.net.fallback.calm();
             }
             core.net.fallback.done();
-            run(core);
         });
     });
 }

@@ -4,7 +4,6 @@
 //! The first move heard for an account stands, for good. It is nobody any more, whatever it signs afterwards, and no move
 //! may name it as new. A later one to another account makes it contested, since whoever copied its key may have signed
 //! either: neither is taken for it until the person says which.
-use super::run;
 use crate::circles::{self, circles_moved};
 use crate::files::hex;
 use crate::json;
@@ -66,7 +65,6 @@ calls! {
             let by = if checked { i64::MAX } else { core.now };
             let took = said.into_iter().map(|said| Json::read(said).map_or(MoveTook::Refused, |said| take(core, &said, by, old))).collect();
             keep(core);
-            run(core);
             took
         }
         /// The person says that `old` went to `to`, having compared a number with them. False where no such move was heard.

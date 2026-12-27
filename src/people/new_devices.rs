@@ -159,10 +159,18 @@ fn keep(core: &mut Core) {
     core.keep(KEPT, kept);
 }
 
+/// What was kept is read first, where the list has not begun.
+fn known(core: &mut Core) -> &mut Known {
+    if !core.people.ready && core.people.new_devices.0.is_empty() {
+        core.people.new_devices = read(core);
+    }
+    &mut core.people.new_devices
+}
+
 /// A friend was heard from on `device`, which `replaces` another, or comes from a version that did not name its devices.
 pub fn heard(core: &mut Core, id: &str, device: &str, replaces: Option<&str>, unnamed_old: bool) {
     let now = core.now;
-    if core.people.new_devices.heard(id, device, replaces, unnamed_old, now) {
+    if known(core).heard(id, device, replaces, unnamed_old, now) {
         keep(core);
     }
 }
@@ -170,7 +178,7 @@ pub fn heard(core: &mut Core, id: &str, device: &str, replaces: Option<&str>, un
 /// A friend was heard from on a device that says no name: one that was held as taking its place is one more.
 pub fn heard_unnamed(core: &mut Core, id: &str) {
     let now = core.now;
-    let Some(peer) = core.people.new_devices.0.get_mut(id) else { return };
+    let Some(peer) = known(core).0.get_mut(id) else { return };
     let lapsed = peer.lapse(now);
     if peer.note_held("") || lapsed {
         keep(core);

@@ -185,6 +185,13 @@ impl Phone {
     }
 }
 
+/// What the network does with something for here.
+fn person_said(core: &mut Core, from: &str, kind: &str, body: &str, sealed: bool) {
+    if let Some(body) = Json::read(body).filter(|it| it.map().is_some()) {
+        hear(core, from, kind, &body, sealed);
+    }
+}
+
 /// Everyone, one relay with its directory, and what is on its way.
 #[derive(Default)]
 struct World {
@@ -253,7 +260,7 @@ impl World {
         self.homes.insert(self.id(i), home.clone());
         self.phones[i].turn(|core| {
             core.net.homes.live(&home);
-            people_relay(core, relay);
+            relay_now(core, Some(relay));
         });
     }
 
@@ -503,23 +510,28 @@ fn what_is_lost_is_asked_again_and_a_no_is_heard() {
     assert_eq!(world.phones[0].said.len(), said);
 }
 
+fn hellos(world: &World) -> usize {
+    world.phones[0].said.iter().filter(|it| it.1 == "hello").count()
+}
+
+/// In which of the next turns the first says a request again.
+fn turns_asked(world: &mut World, turns: i64) -> Vec<i64> {
+    let mut asked = |_: &i64| {
+        let had = hellos(world);
+        world.wait(EVERY);
+        hellos(world) > had
+    };
+    (1..=turns).filter(|turn| asked(turn)).collect()
+}
+
 #[test]
 fn a_request_the_relay_holds_is_said_again_less_and_less() {
     let mut world = World::of(2);
     world.at_relay(0, HOME, 1);
     world.phones[1].on = false;
     world.add(0, "bnna");
-    let hellos = |world: &World| world.phones[0].said.iter().filter(|it| it.1 == "hello").count();
-    let mut turns = Vec::new();
-    for turn in 1..=40 {
-        let had = hellos(&world);
-        world.wait(EVERY);
-        if hellos(&world) > had {
-            turns.push(turn);
-        }
-    }
     // After 2, 4, 8 and then 12 turns.
-    assert_eq!(turns, [1, 3, 7, 15, 27, 39]);
+    assert_eq!(turns_asked(&mut world, 40), [1, 3, 7, 15, 27, 39]);
     // They come: said at once.
     world.phones[1].on = true;
     world.wait(EVERY);
@@ -528,6 +540,43 @@ fn a_request_the_relay_holds_is_said_again_less_and_less() {
     let had = hellos(&world);
     world.wait(DAY);
     assert_eq!(hellos(&world), had);
+}
+
+#[test]
+fn a_request_goes_at_the_next_turn_where_the_relay_or_its_words_are_others() {
+    let mut world = World::of(2);
+    let relay = |world: &mut World, address: &str, since: i64| {
+        let relay = RelayHere { address: address.into(), dialled: address.into(), up: true, since };
+        world.phones[0].turn(|core| relay_now(core, Some(relay)));
+    };
+    relay(&mut world, HOME, NOON);
+    world.phones[1].on = false;
+    world.add(0, "bnna");
+    assert_eq!(turns_asked(&mut world, 41), [1, 3, 7, 15, 27, 39]);
+    // It was started again, and what it kept is gone.
+    relay(&mut world, HOME, NOON + HOUR);
+    assert_eq!(turns_asked(&mut world, 4), [1, 3]);
+    // The same one, whose start is worked out anew as it is signed in to.
+    relay(&mut world, HOME, NOON + HOUR + 900);
+    assert_eq!(turns_asked(&mut world, 3), [3]);
+    relay(&mut world, ELSEWHERE, NOON + HOUR);
+    assert_eq!(turns_asked(&mut world, 2), [1]);
+    let changes: [fn(&mut MyProfile); 3] =
+        [|it| it.bio = "Back on Monday".into(), |it| it.status = "Out".into(), |it| it.pictures.as_mut().unwrap().picture = "CCCC".into()];
+    for change in changes {
+        let mut mine = world.phones[0].mine();
+        change(&mut mine);
+        world.phones[0].turn(|core| people_mine(core, mine));
+        assert_eq!(turns_asked(&mut world, 2), [1]);
+    }
+    // One that does not say since when it runs.
+    relay(&mut world, ELSEWHERE, 0);
+    assert_eq!(turns_asked(&mut world, 4), [1, 2, 3, 4]);
+    // One that takes nothing.
+    relay(&mut world, HOME, NOON);
+    let id = world.id(0);
+    world.lost.insert(id);
+    assert_eq!(turns_asked(&mut world, 4), [1, 2, 3, 4]);
 }
 
 #[test]
@@ -709,7 +758,7 @@ fn a_friend_who_starts_over_goes_on_under_the_new_keys() {
     let (old, new) = (world.phones[1].keys.clone(), Keys::new());
     let signed = |world: &World, id: &str| [world.phones[0].friends[id].home.is_some(), world.phones[0].friends[id].wallet.is_some()];
     assert_eq!(signed(&world, &old.id), [true, true]);
-    world.phones[0].turn(|core| friend_device(core, &old.id, &"d".repeat(32), None, false));
+    world.phones[0].turn(|core| new_devices::heard(core, &old.id, &"d".repeat(32), None, false));
     // A move is passed on to whoever keeps them, if it is of anyone known here, signed, and not of days to come.
     let (said, strange) = (old.goes_on(&new, world.now), new.goes_on(&old, world.now));
     let unsigned = json!({"m": json!({"o": old.id.as_str()})}).to_string();
@@ -1114,7 +1163,7 @@ fn devices_of_a_friend_are_told_of_after_the_first_day() {
     let heard = |world: &mut World, i: usize, replaces: Option<usize>, unnamed: bool| {
         let replaces = replaces.map(name);
         world.phones[0].device.now = world.now;
-        world.phones[0].turn(|core| friend_device(core, &friend, &name(i), replaces.as_deref(), unnamed));
+        world.phones[0].turn(|core| new_devices::heard(core, &friend, &name(i), replaces.as_deref(), unnamed));
         friend_devices(&world.phones[0].device.core, &friend)
     };
     assert_eq!((heard(&mut world, 1, None, false), heard(&mut world, 2, None, false)), (vec![], vec![]));
@@ -1129,7 +1178,7 @@ fn devices_of_a_friend_are_told_of_after_the_first_day() {
     world.now += 2 * DAY;
     assert_eq!(heard(&mut world, 6, None, true).len(), 2);
     let core = &mut world.phones[0].device;
-    core.turn(|core| friend_device_unnamed(core, &friend));
+    core.turn(|core| new_devices::heard_unnamed(core, &friend));
     assert_eq!(friend_devices(&core.core, &friend).len(), 3);
     world.phones[0].restart();
     assert_eq!(friend_devices(&world.phones[0].device.core, &friend).len(), 3);

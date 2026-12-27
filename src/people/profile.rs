@@ -86,16 +86,16 @@ pub fn tell(core: &mut Core, id: &str, word: &str, then: impl FnOnce(&mut Core) 
     let banner = people.mine.as_ref().and_then(|mine| mine.pictures.as_ref()).map(|it| &*it.banner).unwrap_or_default();
     let banner = if is_banner(banner) { banner } else { "" };
     let alone = !banner.is_empty() && units::length(&Json::from(body.clone()).to_string()) + banner.len() + 8 > ROOM;
-    let after = alone.then(|| json!({"s": "bn", "bp": banner}).to_string());
+    let after = alone.then(|| json!({"s": "bn", "bp": banner}));
     if !alone {
         body.set("bp", banner);
     }
-    let (id, body) = (id.to_owned(), Json::from(body).to_string());
-    say(core, &id.clone(), "buddy", &body, Way::Sealed, move |core, went| {
-        if went.is_some_and(|it| it.sent) {
+    let id = id.to_owned();
+    say(core, &id.clone(), "buddy", body, Way::Sealed, move |core, went| {
+        if went.sent {
             told_of_vouches(core, &id);
             if let Some(after) = after {
-                return say(core, &id, "buddy", &after, Way::Sealed, |core, _| then(core));
+                return say(core, &id, "buddy", after, Way::Sealed, |core, _| then(core));
             }
         }
         then(core);
@@ -113,8 +113,7 @@ pub fn say_playing(core: &mut Core, playing: &str) {
         Some(playing) => json!({"s": "ga", "ga": playing}),
         None => json!({"s": "ga"}),
     };
-    let body = body.to_string();
-    core.people.friend_ids().iter().for_each(|id| say(core, id, "buddy", &body, Way::Sealed, |_, _| {}));
+    core.people.friend_ids().iter().for_each(|id| say(core, id, "buddy", body.clone(), Way::Sealed, |_, _| {}));
 }
 
 /// Something of a friend, or of someone who was asked, that the seal says is from them.
@@ -212,10 +211,10 @@ pub fn tell_wallet(core: &mut Core) {
 
 fn tell_wallet_to(core: &mut Core, id: &str, next: Next) {
     let Some(word) = core.people.wallet.word.clone() else { return next(core) };
-    let (id, body) = (id.to_owned(), json!({"s": "sw", "sw": word.to_json()}).to_string());
-    say(core, &id.clone(), "buddy", &body, Way::Sealed, move |core, went| {
+    let (id, body) = (id.to_owned(), json!({"s": "sw", "sw": word.to_json()}));
+    say(core, &id.clone(), "buddy", body, Way::Sealed, move |core, went| {
         let wallet = &mut core.people.wallet;
-        if went.is_some_and(|it| it.sent) && wallet.word.as_ref() == Some(&word) && !wallet.told.contains(&id) {
+        if went.sent && wallet.word.as_ref() == Some(&word) && !wallet.told.contains(&id) {
             wallet.told.push(id);
             keep_wallet(core);
         }
@@ -257,8 +256,8 @@ fn tell_vouches(core: &mut Core) {
     for id in core.people.friend_ids() {
         let mut body = Map(vec![("s".into(), "vo".into())]);
         body.0.extend(core.people.vouches.to_tell(&id, core.now).0);
-        say(core, &id.clone(), "buddy", &Json::from(body).to_string(), Way::Sealed, move |core, went| {
-            if went.is_some_and(|it| it.sent) {
+        say(core, &id.clone(), "buddy", body, Way::Sealed, move |core, went| {
+            if went.sent {
                 told_of_vouches(core, &id);
             }
         });
@@ -279,11 +278,11 @@ pub fn vouch(core: &mut Core, number: u32, id: &str, on: bool) {
             return friend_did(core, number, Did::no(No::OnlyFriends));
         }
         word.signature = signature;
-        let body = word.whole().to_string();
+        let body = word.whole();
         core.people.vouches.give(word);
         keep_vouches(core);
         devices::tell_vouches(core, false, true);
-        say(core, &id.clone(), "vouch", &body, Way::Sealed, move |core, _| friend_did(core, number, Did::of(&id)));
+        say(core, &id.clone(), "vouch", body, Way::Sealed, move |core, _| friend_did(core, number, Did::of(&id)));
     });
 }
 

@@ -134,7 +134,7 @@ pub fn send(core: &mut Core) {
         let said = envelope(core, MARKS, json!({"r": written(&some)}));
         core.friends.marks.told.push(Told { id: said.id.clone(), marks: some, fresh, at: None });
         let id = said.id.clone();
-        to_own(core, &said, false, if fresh { Way::KEPT } else { Way::HERE }, move |core, sent| went(core, &id, &sent));
+        to_own(core, said, false, if fresh { Way::KEPT } else { Way::HERE }, move |core, sent| went(core, &id, &sent));
     }
 }
 
@@ -222,7 +222,7 @@ pub fn send_all(core: &mut Core, way: Way) {
         all.truncate(MOST);
         if !all.is_empty() {
             let said = envelope(core, MARKS, json!({"r": written(&all.into_iter().collect())}));
-            to_own(core, &said, false, way, |_, _| {});
+            to_own(core, said, false, way, |_, _| {});
         }
     });
 }

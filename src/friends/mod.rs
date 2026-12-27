@@ -18,13 +18,15 @@ mod texts;
 
 use crate::chats::NOTES;
 use crate::packets::envelope::Envelope;
-use crate::running::{Core, Engine, friend_typing, friends_did, friends_hear_again, net_send_now};
+use crate::people::outside::OWN_HELLO;
+use crate::running::{Core, Engine, friend_typing, friends_did};
 use crate::text::units;
 use crate::time::MINUTE;
 use crate::wire;
 use crate::{calls, json};
 pub use marks::read_here;
-use outside::{Routes, Stands, envelope, is_true};
+use outside::{Routes, Stands, envelope, is_true, to_friend_now};
+use std::collections::BTreeMap;
 
 wire! {
     pub struct FriendNow {
@@ -60,6 +62,9 @@ calls! {
         }
         pub fn friends_end(core: &mut Core) {
             texts::end(core);
+            let owed = LISTS.into_iter().filter(|(name, _)| core.is_later(name)).collect::<Vec<_>>();
+            core.friends.written.clear();
+            owed.into_iter().for_each(|(_, write)| write(core));
             *core.friends = Friends::default();
             [CHANGED, READ, WATCH, STORE, HAND_ON, SINCE, ANSWERS].iter().for_each(|timer| core.not_later(timer));
         }
@@ -82,39 +87,6 @@ calls! {
                 core.later(CHANGED, SETTLES, |core| standing::refresh(core, true));
             }
             groups::routes_changed(core);
-        }
-        /// An envelope came, sealed, from the install named `from`. `mine`: that is this account, on its device the relay calls
-        /// `device`. `via`: the route it came by. False where it can't be taken yet, as it is not known who is whose friend or
-        /// there is nowhere to keep it: it is to be given once more when [`friends_hear_again`] says so.
-        pub fn friends_heard(core: &mut Core, from: &str, mine: bool, device: Option<&str>, via: Option<&str>, envelope: &[u8]) -> bool {
-            let Some(mut envelope) = Envelope::read(envelope) else { return true };
-            envelope.at = crate::chats::on_a_calendar(envelope.at);
-            let friends = &*core.friends;
-            let ready = match envelope.kind.as_str() {
-                // Only the phone has groups.
-                "group" => !friends.phone || core.groups.are_read(),
-                "friend" | "typing" => true,
-                // What a friend by number writes is the phone's to keep.
-                _ => friends.open || friends.people.address_of(from).is_some_and(|it| !it.starts_with('@')),
-            };
-            if !friends.people.known || !ready {
-                return false;
-            }
-            let came = Came { device: device.unwrap_or_default(), via: via.unwrap_or_default(), envelope: &envelope };
-            if envelope.kind == "group" {
-                groups::heard(core, from, &envelope);
-            } else if !(mine && heard_own(core, &came)) {
-                standing::heard(core, from, envelope);
-            }
-            true
-        }
-        /// The app something was sent to says that it has it, however late.
-        pub fn friends_acked(core: &mut Core, id: &str) {
-            texts::came(core, id);
-            copies::came(core, id);
-            marks::came(core, id);
-            since::came(core, id);
-            watch(core);
         }
         /// What went to an install and is still waiting for its answer, as it went. It said that it never came.
         pub fn friends_held_for(core: &mut Core, to: &str, id: &str) -> Option<Vec<u8>> {
@@ -156,7 +128,7 @@ calls! {
         pub fn friend_types(core: &mut Core, address: &str, on: bool, here: Option<bool>) {
             let Some(id) = core.friends.to_reach(address) else { return };
             let said = Envelope { ack: false, ..envelope(core, "typing", json!({"on": on}).and("here", here)) };
-            net_send_now(core, &id, &said.write());
+            to_friend_now(core, &id, said);
         }
         /// The person has read a conversation up to `at`, or a space, which is `s:` and its seed.
         pub fn friends_read(core: &mut Core, key: &str, at: i64) {
@@ -191,6 +163,11 @@ const STORE: &str = "friends store";
 const HAND_ON: &str = "friends hand on";
 const SINCE: &str = "friends since";
 const ANSWERS: &str = "friends answers";
+
+/// The lists that are written out whole each time, and what writes each.
+const LISTS: [(&str, fn(&mut Core)); 3] = [(texts::OUT, texts::keep), (texts::IN, texts::keep_seen), (copies::OUT, copies::keep)];
+/// The longest that such a list is always written at once: see [`waits_to_be_written`].
+const SHORT: usize = 20;
 
 /// Many changes at once are one.
 const SETTLES: i64 = 120;
@@ -230,6 +207,8 @@ pub struct Friends {
     away: bool,
     /// When what waits for an answer was last looked at.
     looked: i64,
+    /// When each of the [`LISTS`] was last written out.
+    written: BTreeMap<&'static str, i64>,
     people: standing::People,
     texts: texts::Texts,
     copies: copies::Copies,
@@ -271,7 +250,6 @@ pub fn chats_opened(core: &mut Core) {
     copies::load(core);
     since::load(core);
     if core.friends.people.known {
-        friends_hear_again(core);
         all_that_waits(core);
     }
 }
@@ -284,6 +262,48 @@ pub fn chats_closed(core: &mut Core) {
         (friends.copies, friends.marks, friends.history, friends.since, friends.answers) = Default::default();
         [READ, HAND_ON, SINCE, ANSWERS].iter().for_each(|timer| core.not_later(timer));
     }
+}
+
+/// The kinds of envelope that are for here.
+pub const KINDS: [&str; 12] =
+    ["friend", "text", "typing", "group", copies::COPY, marks::MARKS, history::ASK, history::PAST, history::GOT, since::ASK, since::MORE, since::END];
+
+/// Whether an envelope of this kind from the install `from` can be taken: not before it is known who is whose friend and
+/// there is somewhere to keep it.
+pub fn can_hear(core: &Core, from: &str, kind: &str) -> bool {
+    let friends = &*core.friends;
+    friends.people.known
+        && match kind {
+            // Only the phone has groups.
+            "group" => !friends.phone || core.groups.are_read(),
+            "friend" | "typing" => true,
+            // What a friend by number writes is the phone's to keep.
+            _ => friends.open || friends.people.address_of(from).is_some_and(|it| !it.starts_with('@')),
+        }
+}
+
+/// An envelope came, sealed, from the install named `from`, by the route `via`. `mine`: that is this account, on its device
+/// the relay calls `device`.
+pub fn hear(core: &mut Core, from: &str, mine: bool, device: Option<&str>, via: &str, mut envelope: Envelope) {
+    envelope.at = crate::chats::on_a_calendar(envelope.at);
+    let came = Came { device: device.unwrap_or_default(), via, envelope: &envelope };
+    if envelope.kind == "group" {
+        groups::heard(core, from, &envelope);
+    } else if !(mine && heard_own(core, &came)) {
+        standing::heard(core, from, envelope);
+    }
+}
+
+/// The app something was sent to says that it has it, however late. `mine`: it is on one of the account's own devices.
+pub fn acked(core: &mut Core, who: &str, mine: bool, id: &str) {
+    if mine {
+        copies::came(core, id);
+        marks::came(core, id);
+        since::came(core, id);
+    } else if texts::is_for(core, who, id) {
+        texts::came(core, id);
+    }
+    watch(core);
 }
 
 /// An envelope of one of the account's own devices, and which the relay says it is.
@@ -305,7 +325,7 @@ fn heard_own(core: &mut Core, came: &Came) -> bool {
         since::MORE => answers::since_asked(core, came, true),
         since::END => since::take_end(core, came),
         // One of them is here. What this device asked goes to it again, where only the relay has it: that one may never look.
-        "mine-here" => {
+        OWN_HELLO => {
             since::ask_again(core, false, true);
             history::ask_again(core);
         }
@@ -363,6 +383,22 @@ fn at_time(core: &mut Core, name: &'static str, at: Option<i64>, then: fn(&mut C
         Some(at) => core.later(name, at - core.now, then),
         None => core.not_later(name),
     }
+}
+
+/// Whether the list `name`, of `len`, is to be written out later, by `write`: a long one is no more than once a second, or in
+/// a rush of messages each of them would have all the others written out too. An app that is ended within that second has
+/// lost none: the conversations keep a friend's messages themselves, and the account's other devices ask for what they
+/// missed.
+fn waits_to_be_written(core: &mut Core, name: &'static str, len: usize, write: fn(&mut Core)) -> bool {
+    let next = core.friends.written.get(name).map_or(0, |at| at + SECOND);
+    let waits = len > SHORT && (next - SECOND..next).contains(&core.now);
+    if waits {
+        core.later(name, next - core.now, write);
+    } else {
+        core.not_later(name);
+        core.friends.written.insert(name, core.now);
+    }
+    waits
 }
 
 /// How long something waits for its answer before it goes again: twenty seconds, then twice as long each time, five minutes

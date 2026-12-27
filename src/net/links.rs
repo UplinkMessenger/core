@@ -3,7 +3,7 @@
 //! gave it. What one wants done is asked of them, or done here where it is for the switchboard.
 use super::board::{self, NotSent, Way};
 use super::moves::{self, MoveTook};
-use super::{homes, own, run, using, visits};
+use super::{homes, own, using, visits};
 use crate::json::Json;
 use crate::packets::digits;
 use crate::relays::address::host_of;
@@ -214,7 +214,6 @@ calls! {
         /// Sends a packet to a name: `link_sent` says under `number` what became of it. A quiet one wakes no app that is closed.
         pub fn link_send(core: &mut Core, link: u32, number: u32, to: &str, packet: &[u8], quiet: bool) {
             send(core, link, to, packet, quiet, Box::new(move |core, how| link_sent(core, number, became(how))));
-            run(core);
         }
 
         /// The connection with this number is there. For a relay in someone's app, `node` is the device it was found on, as
@@ -222,7 +221,7 @@ calls! {
         pub fn link_opened(core: &mut Core, link: u32, line: u32, node: Option<&str>) {
             if core.net.visits.has(link) {
                 visits::opened(core, link);
-                return run(core);
+                return;
             }
             with(core, link, |it, _| it.opened(line, node));
         }
@@ -235,7 +234,7 @@ calls! {
             let all = all.into_iter().filter_map(said);
             if core.net.visits.has(link) {
                 all.for_each(|one| visits::heard(core, link, &one));
-                return run(core);
+                return;
             }
             with(core, link, |it, now| all.for_each(|one| it.heard(now, line, &one)));
         }
@@ -409,12 +408,13 @@ pub fn make(core: &mut Core, about: LinkAbout, set: impl FnOnce(&mut Link)) {
     set(&mut link);
     let one = One { link, keeps: about.keeps, touched: true, shown: None, people: HashSet::new() };
     core.net.links.all.insert(about.link, one);
-    run(core);
 }
 
 /// Ends a link, and forgets it.
 pub fn let_go(core: &mut Core, link: u32) {
     with(core, link, |it, _| it.stop());
+    // Those who wait for something of it are told while it is there.
+    work(core);
     core.net.links.all.remove(&link);
 }
 
@@ -432,17 +432,15 @@ pub fn keep(core: &mut Core, link: u32, room: &str, packet: &[u8], within: i64, 
 fn ended(core: &mut Core, link: u32, line: u32, code: Option<u16>, why: Option<&str>) {
     if core.net.visits.has(link) {
         visits::closed(core, link, why);
-        return run(core);
+        return;
     }
     with(core, link, |it, now| it.closed(now, line, code));
 }
 
-/// Does something to a link, and what comes of it.
+/// Does something to a link. What comes of it is done as the turn ends.
 pub fn with<T>(core: &mut Core, link: u32, what: impl FnOnce(&mut Link, i64) -> T) -> Option<T> {
     let now = core.now;
-    let said = core.net.links.get(link).map(|it| what(it, now));
-    run(core);
-    said
+    core.net.links.get(link).map(|it| what(it, now))
 }
 
 /// Does `then` once the relay has answered; now where nothing was asked.

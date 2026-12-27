@@ -7,7 +7,11 @@
 //!
 //! What is on the rail is the face's to say (`present`). A key kept for something not there now, a workspace whose
 //! network is signed out for the moment, keeps its place for when it comes back. Anything new goes to the end.
-use crate::running::{Core, Engine, send_mine};
+use crate::json::{Json, Map};
+use crate::net::own::{self, By, OwnHow};
+use crate::packets::envelope::Envelope;
+use crate::people::outside::OWN_HELLO;
+use crate::running::{Core, Engine};
 use crate::text::is_gap;
 use crate::{calls, wire};
 use serde::Serialize;
@@ -130,7 +134,7 @@ calls! {
             core.rail.speaks = true;
             say(core);
         }
-        /// What another device of the account said of its rail, and whether it asked for a newer one.
+        /// The rail as another device of the account has it, and whether that asked for a newer one.
         pub fn rail_heard(core: &mut Core, at: i64, order: &str, ask: bool) {
             let Some(entries) = read(order) else { return };
             whose(core);
@@ -146,7 +150,7 @@ calls! {
                         keep(core);
                     }
                 }
-                Ordering::Less if ask => send_mine(core, KIND, &core.rail.said(false), false, |_, _| {}),
+                Ordering::Less if ask => tell(core, core.rail.said(false), false, |_, _| {}),
                 _ => {}
             }
         }
@@ -164,7 +168,7 @@ const ORDER: &str = "rail_order";
 const SYNC: &str = "rail_order_sync";
 
 /// What an order is sent as.
-const KIND: &str = "rail-mine";
+pub const KIND: &str = "rail-mine";
 
 const SAY: &str = "rail";
 /// How long after a change it is said, so that a run of moves goes once.
@@ -290,12 +294,12 @@ impl Order {
     }
 
     /// The order as the other devices are told it, and whether they are asked for a newer one.
-    fn said(&self, ask: bool) -> String {
-        let mut said = json!({ "at": self.made, "order": self.written(false) });
+    fn said(&self, ask: bool) -> Map {
+        let mut said = Map(vec![("at".into(), self.made.into()), ("order".into(), self.written(false).into())]);
         if ask {
-            said["ask"] = 1.into();
+            said.set("ask", 1);
         }
-        said.to_string()
+        said
     }
 
     /// Takes another device's in place of this. A folder that is open here stays open.
@@ -469,13 +473,37 @@ fn whose(core: &mut Core) {
     keep_sync(core);
 }
 
+/// Another device of the account says that it is there, or how its rail is.
+pub fn hear(core: &mut Core, kind: &str, body: &Map) {
+    if !core.rail.speaks {
+        return;
+    }
+    if kind == OWN_HELLO {
+        return say(core);
+    }
+    if let (Some(at), Some(order)) = (body.get("at").and_then(Json::int), body.get("order").and_then(Json::str)) {
+        rail_heard(core, at, order, body.get("ask").is_some_and(Json::is_one));
+    }
+}
+
+/// Tells the account's other devices: kept for those that are away too, or those that are there now, in the account's room.
+fn tell(core: &mut Core, said: Map, keep: bool, then: impl FnOnce(&mut Core, bool) + Send + 'static) {
+    #[cfg(test)]
+    if crate::net::is_played(core) {
+        return crate::running::send_mine(core, KIND, &Json::from(said).to_string(), keep, |core, went| then(core, went == Some(true)));
+    }
+    let envelope = Envelope { ack: keep, ..Envelope::new(KIND, said, core.now) };
+    let (by, room) = if keep { (By::Any, OwnHow::Kept) } else { (By::No, OwnHow::Live) };
+    own::tell(core, envelope, by, Some(room), |core, went| then(core, went.via.is_some()));
+}
+
 fn say(core: &mut Core) {
     core.not_later(SAY);
     whose(core);
     let made = core.rail.made;
     let news = made > core.rail.told;
-    send_mine(core, KIND, &core.rail.said(!news), news, move |core, went| {
-        if went == Some(true) {
+    tell(core, core.rail.said(!news), news, move |core, went| {
+        if went {
             core.rail.failed = 0;
             if news && made > core.rail.told {
                 core.rail.told = made;

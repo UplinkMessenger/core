@@ -1,7 +1,7 @@
 //! Writes the Dart side of every call (dart/lib/src/core.g.dart) from the same table that answers them. `cargo test`
 //! fails where the file there is another than this would write; `make` writes it.
 use crate::calls::{Call, Said, Way, all, contract};
-use crate::running::QUESTIONS;
+use crate::running::questions;
 use crate::wire::{Book, Record, Shape};
 use std::collections::BTreeSet;
 use std::fmt::Write;
@@ -12,7 +12,7 @@ pub const DART: &str = "dart/lib/src/core.g.dart";
 pub fn dart() -> String {
     let mut book = Book::new();
     let calls: Vec<_> = all().map(|call| (call, (call.shape)(&mut book))).collect();
-    let questions: Vec<_> = QUESTIONS.iter().map(|question| (question, (question.shape)(&mut book))).collect();
+    let questions: Vec<_> = questions().map(|question| (question, (question.shape)(&mut book))).collect();
     let (mut given, mut answered) = (BTreeSet::new(), BTreeSet::new());
     let meet = |(args, answer): &Said, given: &mut BTreeSet<_>, answered: &mut BTreeSet<_>| {
         args.iter().for_each(|(_, shape)| reach(shape, &book, given));

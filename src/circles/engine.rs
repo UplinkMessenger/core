@@ -11,9 +11,10 @@ use super::relays::Relays;
 use super::room::{self, Answer, Room};
 use super::shown::{CircleDid, Fresh};
 use super::welcome::{Note, news};
-use super::{blends, doing, owner, people};
+use super::{blends, doing, owner, paired, people};
+use crate::account::profile::bare_name;
 use crate::json;
-use crate::json::Map;
+use crate::json::{Json, Map};
 use crate::running::{Core, Engine};
 use crate::time::{HOUR, MINUTE};
 use std::collections::{BTreeMap, BTreeSet};
@@ -276,6 +277,11 @@ pub(super) fn look_on(core: &mut Core) {
 }
 
 impl Circles {
+    /// Whether it is known whose they are.
+    pub fn is_somebodys(&self) -> bool {
+        self.me.is_some()
+    }
+
     pub(super) fn held(&self, seed: &str) -> Option<&Circle> {
         self.all.iter().find(|circle| circle.seed == seed)
     }
@@ -635,6 +641,15 @@ pub(super) fn join(core: &mut Core, circle: Circle) {
     circles.add(circle, now);
     changed(core);
     to_pair(core, &what);
+}
+
+/// The account `from` sent an invite to a circle, sealed. It waits for the person where that is a friend.
+pub fn invited(core: &mut Core, from: &str, body: &Json) {
+    let name = core.people.friend(from).map(|it| bare_name(if it.name.is_empty() { &it.username } else { &it.name }).to_owned());
+    if let Some((name, circle)) = name.zip(paired::invited(body)) {
+        offer(core, circle, &name, false);
+        finish(core);
+    }
 }
 
 /// Holds an invite for the person to answer, from a friend or a link; what is known of a circle that is held is taken in.

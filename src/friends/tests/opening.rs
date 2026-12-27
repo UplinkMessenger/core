@@ -129,10 +129,9 @@ fn friends_are_known_while_the_conversations_are_not_open() {
     world.wait(1000);
     world.write(sam, "5550001111", "and back");
     world.wait(1000);
-    assert_eq!(
-        world.all[sam].rows,
-        [("< 5550001111: by number".into(), ChatState::Received), ("> 5550001111: and back".into(), ChatState::Delivered)]
-    );
+    let rows = [("< 5550001111: meanwhile", ChatState::Received), ("< 5550001111: by number", ChatState::Received)];
+    let rows = rows.into_iter().chain([("> 5550001111: and back", ChatState::Delivered)]).map(|(words, state)| (words.to_owned(), state));
+    assert_eq!(world.all[sam].rows, rows.collect::<Vec<_>>());
     // What an older version would look for is still there.
     assert!(world.kept(sam, "friends_out").contains("mine"));
     world.all[sam].people[0].address = "@maya".into();
@@ -141,7 +140,7 @@ fn friends_are_known_while_the_conversations_are_not_open() {
     let file = world.all[sam].file.clone().unwrap();
     world.turn(sam, |core| crate::chats::chats_begin(core, file.to_str(), None, 0, None, false)).unwrap();
     world.wait(MINUTE);
-    assert_eq!(world.shown(sam, "@maya"), ["< before", "> mine Delivered", "< meanwhile"]);
+    assert_eq!(world.shown(sam, "@maya"), ["< before", "> mine Delivered"]);
     assert_eq!(world.shown(maya, "@sam").len(), 5);
     assert!(world.said(sam, "mine-read").last().unwrap().1.body.get("r").unwrap().get("s:seed").is_some());
 }
