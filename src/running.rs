@@ -700,6 +700,8 @@ engines! {
     work: crate::work::accounts::WorkSeats,
     /// The order of the rail.
     rail: rail::Order,
+    /// A linked account’s saved references and single-use plugin grants.
+    workspace: crate::linked::workspace::Workspaces,
     /// Conversations with friends.
     chats: Chats,
     /// The rooms of spaces.

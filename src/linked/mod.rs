@@ -28,6 +28,7 @@ pub mod start;
 #[cfg(test)]
 mod tests;
 mod workspaces;
+pub(crate) mod workspace;
 
 use crate::json::{Json, Map};
 pub use account::{Account, Ask};

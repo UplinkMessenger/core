@@ -1,0 +1,235 @@
+use super::*;
+use crate::linked::{LinkedChannel, LinkedKind};
+use collections::*;
+use page::*;
+
+fn access() -> WorkspaceAccess {
+    WorkspaceAccess {
+        provider: "slack".into(),
+        account: "U".into(),
+        team: "T".into(),
+        chat: "C".into(),
+        parent: String::new(),
+        synced: true,
+        hidden: false,
+        ready: true,
+        connected: true,
+        member: true,
+        thread: false,
+        threads: true,
+        muted: false,
+        channel_muted: false,
+        archived: false,
+        can_send: true,
+        slowmode: 10,
+    }
+}
+
+fn target() -> WorkspaceAddress {
+    workspace_capture(access(), "slack", "C", "root", "child", false).unwrap()
+}
+
+fn found() -> WorkspaceMessageState {
+    WorkspaceMessageState { root_present: true, message_root: Some("root".into()), sending: false, latest_mine: None }
+}
+
+#[test]
+fn saved_bytes_and_handles_match_the_device() {
+    let core = &mut Core::default();
+    core.now = 1_700_000_000_000;
+    let vectors = Json::read(include_str!("../../../vectors/workspace_v1.json")).unwrap();
+    workspace_session(core, "slack", Some("[]"));
+    for row in vectors.get("cases").unwrap().list().unwrap() {
+        let address = WorkspaceAddress::read(row.get("ref").unwrap()).unwrap();
+        assert_eq!(address.handle(), row.get_str("id").unwrap());
+        let outcome = workspace_save(core, "plugin", address, row.get_str("label").unwrap(), row.get("watch").unwrap().bool().unwrap());
+        assert_eq!(format!("{outcome:?}").to_ascii_lowercase(), row.get_str("result").unwrap());
+    }
+    assert_eq!(workspace_kept(core, "slack").unwrap(), vectors.get("sources").unwrap().to_string());
+    let collections = vectors.get_str("spaces").unwrap();
+    assert_eq!(workspace_serialize(workspace_collections(collections)), collections);
+}
+
+#[test]
+fn only_the_right_account_can_use_a_grant_and_only_once() {
+    let core = &mut Core::default();
+    workspace_session(core, "slack", Some("[]"));
+    let grant = workspace_grant(core, "plugin".into(), target(), WorkspaceEffect::Draft).unwrap();
+    let apply = |core: &mut Core, state| workspace_use(core, grant, "plugin", WorkspaceEffect::Draft, target(), true, state, found());
+    assert_eq!(apply(core, WorkspaceAccess { account: "different".into(), ..access() }), Denied);
+    assert_eq!(apply(core, WorkspaceAccess { archived: true, ..access() }), Denied);
+    assert_eq!(apply(core, WorkspaceAccess { connected: false, ..access() }), Unavailable);
+    assert_eq!(workspace_use(core, grant, "other", WorkspaceEffect::Draft, target(), true, access(), found()), Denied);
+    assert_eq!(apply(core, access()), Completed);
+    assert_eq!(apply(core, access()), Denied);
+    let second = workspace_grant(core, "plugin".into(), target(), WorkspaceEffect::Save).unwrap();
+    core.now = 15 * MINUTE;
+    assert_eq!(workspace_use(core, second, "plugin", WorkspaceEffect::Save, target(), true, access(), found()), Denied);
+    let third = workspace_grant(core, "plugin".into(), target(), WorkspaceEffect::Save).unwrap();
+    workspace_session(core, "slack", None);
+    assert_eq!(workspace_use(core, third, "plugin", WorkspaceEffect::Save, target(), true, access(), found()), Denied);
+}
+
+#[test]
+fn a_mute_stops_following_and_a_changed_thread_is_stale() {
+    let check = |effect, access, found| workspace_check(target(), effect, access, found, 20000);
+    assert_eq!(check(WorkspaceEffect::Follow, WorkspaceAccess { muted: true, ..access() }, found()), Denied);
+    assert_eq!(check(WorkspaceEffect::Save, access(), WorkspaceMessageState { root_present: false, ..found() }), Stale);
+    assert_eq!(check(WorkspaceEffect::Draft, access(), WorkspaceMessageState { latest_mine: Some(10000), ..found() }), Completed);
+    assert_eq!(check(WorkspaceEffect::Draft, access(), WorkspaceMessageState { latest_mine: Some(10001), ..found() }), Unavailable);
+    assert!(workspace_capture(access(), "discord", "C", "", "", false).is_none());
+    assert!(workspace_capture(access(), "slack", "C", "", "m", true).is_none());
+}
+
+#[test]
+fn capacity_is_per_tool_and_account_and_deletion_is_terminal() {
+    let core = &mut Core::default();
+    workspace_session(core, "slack", Some("[]"));
+    for i in 0..50 {
+        assert_eq!(workspace_save(core, "a", WorkspaceAddress { message: i.to_string(), ..target() }, "name", true), Completed);
+    }
+    assert_eq!(workspace_save(core, "a", target(), "name", true), Full);
+    assert_eq!(workspace_save(core, "b", target(), "name", true), Completed);
+    let observe = |core: &mut Core, change| workspace_observe(core, "slack", "U", "T", "C", "child", true, change, Some("1"));
+    let state = |core: &Core| workspace_saved(core, "slack", "U", "T", Some("b"))[0].change;
+    observe(core, WorkspaceChange::Edited);
+    observe(core, WorkspaceChange::Reply);
+    assert_eq!(state(core), WorkspaceChange::Edited);
+    let bytes = workspace_kept(core, "slack").unwrap();
+    workspace_session(core, "slack", Some(&bytes));
+    assert_eq!(state(core), WorkspaceChange::Gap);
+    observe(core, WorkspaceChange::Deleted);
+    observe(core, WorkspaceChange::Edited);
+    assert_eq!(state(core), WorkspaceChange::Deleted);
+    assert_eq!(workspace_save(core, "b", target(), "name", true), Stale);
+    core.now = 90 * DAY;
+    expire(core);
+    assert_eq!(workspace_kept(core, "slack").unwrap(), "[]");
+}
+
+#[test]
+fn editing_a_collection_checks_the_features_and_the_snapshot() {
+    let edit = |action, value: &str| WorkspaceEdit { action, space: 0, row: 0, value: value.into() };
+    let raw = workspace_edit("[]", "[]", true, vec![], edit(WorkspaceEditKind::Create, "name")).unwrap();
+    assert!(workspace_edit("[]", &raw, true, vec![], edit(WorkspaceEditKind::Remove, "")).is_none());
+    assert!(workspace_edit(&raw, &raw, true, vec![], edit(WorkspaceEditKind::Quiet, "")).is_none());
+    let channels = workspace_edit(&raw, &raw, true, vec![], edit(WorkspaceEditKind::Channel, "id")).unwrap();
+    let quiet = workspace_edit(&channels, &channels, true, vec!["quiet"], edit(WorkspaceEditKind::Quiet, "")).unwrap();
+    assert_eq!(workspace_quiet(vec![&channels, &quiet]), ["id"]);
+}
+
+fn channel(id: &str) -> LinkedChannel {
+    LinkedChannel {
+        chat: id.into(),
+        name: id.into(),
+        topic: String::new(),
+        purpose: String::new(),
+        private: false,
+        archived: false,
+        member: true,
+        members: 1,
+        unread: 0,
+        mentions: 0,
+        at: None,
+        category: "Group".into(),
+        category_id: "g".into(),
+        category_position: 0,
+        position: 1,
+        can_send: true,
+        can_start_thread: true,
+        can_start_private_thread: true,
+        can_browse_threads: true,
+        slowmode: 0,
+        nsfw: false,
+        announce: false,
+        muted: false,
+        thread: false,
+        parent: String::new(),
+        parent_name: String::new(),
+    }
+}
+
+#[test]
+fn threads_follow_their_parent_and_the_directory_never_restores_a_revoked_channel() {
+    let row = |ch: LinkedChannel, revoked| WorkspaceRow {
+        id: ch.chat.clone(),
+        name: ch.name.clone(),
+        kind: LinkedKind::Channel,
+        at: 0,
+        directory: true,
+        revoked,
+        channel: Some(ch),
+    };
+    let rows =
+        vec![row(channel("C"), false), row(LinkedChannel { thread: true, parent: "C".into(), ..channel("T") }, false), row(channel("D"), true)];
+    let page = workspace_page(r#"{"placed":{"C":"local"},"own":{"local":"Mine"}}"#, rows, vec![]);
+    assert_eq!(page.groups.len(), 1);
+    assert_eq!(page.groups[0].name, "Mine");
+    assert_eq!(page.groups[0].channels, ["C"]);
+    assert_eq!(page.children[0].threads, ["T"]);
+    assert_eq!(workspace_channel_name(" #New  Channel! "), "new-channel");
+    assert_eq!(workspace_menu("discord", vec!["browse"], LinkedChannel { announce: true, ..channel("C") }, true, true), ["archives"]);
+    assert_eq!(workspace_menu("slack", vec!["browse"], channel("C"), true, true), ["leave"]);
+    assert_eq!(workspace_voice(false, false, true, false, false), "listen");
+}
+
+#[test]
+fn group_members_are_not_allowed_to_edit_the_owner_or_themselves() {
+    let member = |id: &str, me, owner| WorkspaceMemberRow { id: id.into(), me, owner, admin: owner, phone: Some("number".into()) };
+    let members = vec![member("member", false, false), member("owner", false, true), member("me", true, false)];
+    let people = workspace_people(members.clone(), vec!["admins", "removePeople"], true, true, false);
+    assert_eq!(people[0].actions, ["copy"]);
+    assert_eq!(people[1].actions, ["admin", "remove", "copy"]);
+    assert_eq!(people[2].actions, ["copy"]);
+    let people = workspace_texted(members, Some("owner"), "me", "my number");
+    assert!(people[0].me);
+    assert!(people[1..].iter().all(|p| p.number.is_none()));
+}
+
+#[test]
+fn helper_projection_never_restores_a_watch_without_a_gap() {
+    let saved = workspace_projection(
+        "slack",
+        "[]",
+        10,
+        WorkspaceUpdate::Save,
+        Some("tool"),
+        None,
+        None,
+        None,
+        None,
+        None,
+        Some(target()),
+        Some("Label"),
+        true,
+        false,
+        None,
+        None,
+    );
+    assert_eq!(saved.result, Completed);
+    assert_eq!(saved.items[0].change, WorkspaceChange::Following);
+    let list = |provider: &str, update| {
+        workspace_projection(
+            provider,
+            &saved.kept,
+            11,
+            update,
+            Some("tool"),
+            Some("U"),
+            Some("T"),
+            None,
+            None,
+            None,
+            None,
+            None,
+            false,
+            false,
+            None,
+            None,
+        )
+        .items
+    };
+    assert_eq!(list("slack", WorkspaceUpdate::List)[0].change, WorkspaceChange::Following);
+    assert_eq!(list("slack", WorkspaceUpdate::Restore)[0].change, WorkspaceChange::Gap);
+    assert!(list("discord", WorkspaceUpdate::List).is_empty());
+}
