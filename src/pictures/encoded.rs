@@ -47,7 +47,20 @@ wire! {
     }
 }
 
+crate::names! {
+    pub enum PictureFit { Square, Banner, Manifest, Cut }
+}
+
 wire! {
+    /// Input in fractions of the original, output in pixels of the decoded image.
+    pub struct PictureArea { pub left: f64, pub top: f64, pub width: f64, pub height: f64, }
+    pub struct PictureFraming {
+        pub decode_width: u32,
+        pub decode_height: u32,
+        pub whole: bool,
+        pub area: PictureArea,
+        pub side: u32,
+    }
     pub struct PictureAttempt { pub width: u32, pub height: u32, }
     pub struct PictureEncoded { pub png: bool, pub jpeg: Option<Vec<u8>>, }
     pub struct PictureMotionLimits { pub bytes: u32, pub frames: u32, pub samples: u32, pub across: u32, }
@@ -71,6 +84,41 @@ fn transparent(rgba: &[u8], width: u32, height: u32, round: bool) -> bool {
     })
 }
 
+/// A profile square slides back inside the photo. A banner or circle instead
+/// intersects the chosen part with the photo before centering a band in it.
+fn square(w: f64, h: f64, crop: Option<&PictureArea>) -> (PictureArea, f64) {
+    let short = w.min(h);
+    let Some(c) = crop else {
+        return (PictureArea { left: (w - short) / 2.0, top: (h - short) / 2.0, width: short, height: short }, short);
+    };
+    let chosen = (c.width * w).min(c.height * h);
+    let side = chosen.clamp(1.0, short);
+    let left = (c.left * w).clamp(0.0, w - side);
+    let top = (c.top * h).clamp(0.0, h - side);
+    (PictureArea { left, top, width: side, height: side }, short * (chosen / short).clamp(0.02, 1.0))
+}
+
+fn band(w: f64, h: f64, crop: Option<&PictureArea>, shape: f64) -> PictureArea {
+    let (left, top, width, height) = if let Some(c) = crop {
+        let (x, y) = (c.left * w, c.top * h);
+        let (left, top) = (x.max(0.0), y.max(0.0));
+        (left, top, (x + c.width * w).min(w) - left, (y + c.height * h).min(h) - top)
+    } else {
+        (0.0, 0.0, w, h)
+    };
+    if width < 1.0 || height < 1.0 || !shape.is_finite() || shape <= 0.0 {
+        return PictureArea { left: 0.0, top: 0.0, width: 0.0, height: 0.0 };
+    }
+    let wide = if width / height > shape { height * shape } else { width };
+    let high = wide / shape;
+    PictureArea { left: left + (width - wide) / 2.0, top: top + (height - high) / 2.0, width: wide, height: high }
+}
+
+// Rect stores the right edge. Keep its rounding at both pixel boundaries.
+fn span(area: &PictureArea) -> f64 {
+    (area.left + area.width) - area.left
+}
+
 calls! {
     now {
         pub fn profile_layout() -> ProfileLayout {
@@ -87,6 +135,50 @@ calls! {
                 banner_qualities: vec![80, 68, 56],
                 banner_most: profile::MOST_BANNER as u32,
             }
+        }
+
+        /// Ask the codec for these dimensions, then frame again with the actual
+        /// dimensions it returns. The requested crop always refers to the original.
+        pub fn picture_framing(width: u32, height: u32, crop: Option<PictureArea>, fit: PictureFit, shape: f64, across: u32) -> PictureFraming {
+            let (w, h) = (f64::from(width.max(1)), f64::from(height.max(1)));
+            let crop = crop.as_ref();
+            let (area, source, limit) = match fit {
+                PictureFit::Square => {
+                    let (area, short) = square(w, h, crop);
+                    (area, short, f64::from(FULL_SIDE) * 2.0)
+                }
+                PictureFit::Banner => {
+                    let layout = profile_layout();
+                    let source = crop.map_or(w, |c| (c.width * w).clamp(1.0, w));
+                    (band(w, h, crop, layout.banner_shape), source, f64::from(layout.banner_widths[0]) * 2.0)
+                }
+                PictureFit::Manifest | PictureFit::Cut => {
+                    let area = band(w, h, crop, shape);
+                    let source = span(&area);
+                    let scale = if matches!(fit, PictureFit::Manifest) { 2.0 } else { 1.0 };
+                    (area, source, f64::from(across) * scale)
+                }
+            };
+            let scale = if source > limit { limit / source } else { 1.0 };
+            let decode = |size: u32| ((f64::from(size) * scale).round() as u32).clamp(1, size.max(1));
+            let side = (span(&area).round() as u32).clamp(SHARP_SIDE, FULL_SIDE);
+            PictureFraming { decode_width: decode(width), decode_height: decode(height), whole: scale >= 1.0, area, side }
+        }
+        pub fn profile_banner_attempts() -> Vec<PictureAttempt> {
+            let layout = profile_layout();
+            layout.banner_widths.into_iter().map(|width| PictureAttempt {
+                width, height: (f64::from(width) / layout.banner_shape).round() as u32
+            }).collect()
+        }
+        pub fn profile_banner_bytes(most: Option<u32>) -> u32 {
+            most.unwrap_or(profile::MOST_BANNER as u32) / 4 * 3
+        }
+        pub fn picture_motion_fits(bytes: u32, frames: u32) -> bool {
+            let limits = picture_motion_limits();
+            bytes <= limits.bytes && frames <= limits.frames
+        }
+        pub fn picture_frame_duration(ms: i64) -> u32 {
+            ms.clamp(1, 65535) as u32
         }
 
         pub fn picture_attempts(across: f64, shape: f64, widths: Vec<u32>) -> Vec<PictureAttempt> {
@@ -195,6 +287,39 @@ fn fitted(square: &RgbImage, sizes: &[u32], qualities: &[u8], most: usize) -> Op
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn framing_matches_the_platform_before_and_after_clipping() {
+        // Recorded from _openSquare, bannerPictureOf and _decodedFor on a 3765 x 2301 photo.
+        let frame = |fit, crop| picture_framing(3765, 2301, crop, fit, 2.5, 600);
+        let dimensions = |p: &PictureFraming| (p.decode_width, p.decode_height);
+        let square = frame(PictureFit::Square, None);
+        assert_eq!(dimensions(&square), (2094, 1280));
+        assert_eq!((square.area.left, square.area.width, square.side), (732.0, 2301.0, 640));
+        assert_eq!(dimensions(&frame(PictureFit::Banner, None)), (960, 587));
+        let cut = frame(PictureFit::Cut, None);
+        assert_eq!(dimensions(&cut), (600, 367));
+        assert_eq!((cut.area.top, cut.area.height), (397.5, 1506.0));
+        let outside = Some(PictureArea { left: -0.1, top: -0.4, width: 0.6, height: 0.8 });
+        let square = frame(PictureFit::Square, outside.clone());
+        assert_eq!(dimensions(&square), (2618, 1600));
+        assert_eq!(square.area.left, 0.0);
+        assert_eq!(dimensions(&frame(PictureFit::Banner, outside.clone())), (1600, 978));
+        let cut = frame(PictureFit::Cut, outside);
+        assert_eq!(dimensions(&cut), (1200, 733));
+        assert_eq!((cut.area.left, cut.area.top, cut.area.width, cut.area.height), (0.0, 83.70000000000005, 1882.5, 753.0));
+        let corner = Some(PictureArea { left: 0.9, top: 0.9, width: 0.4, height: 0.4 });
+        let square = frame(PictureFit::Square, corner.clone());
+        assert!(square.whole);
+        assert_eq!((square.area.left, square.area.top), (2844.6, 1380.6));
+        assert_eq!(dimensions(&frame(PictureFit::Banner, corner)), (2400, 1467));
+        let off = Some(PictureArea { left: 1.0, top: 1.0, width: 0.001, height: 0.002 });
+        assert_eq!(frame(PictureFit::Cut, off.clone()).area.width, 0.0);
+        assert_eq!(frame(PictureFit::Square, off).side, 256);
+        assert_eq!(profile_banner_bytes(Some(15)), 9);
+        assert_eq!(profile_banner_attempts()[0], PictureAttempt { width: 480, height: 160 });
+        assert_eq!((picture_frame_duration(0), picture_frame_duration(70000)), (1, 65535));
+    }
 
     /// A picture no encoder can do much with.
     fn busy(width: u32, height: u32) -> Vec<u8> {

@@ -72,8 +72,42 @@ wire! {
     }
 }
 
+wire! {
+
+    pub struct LockDisplay {
+        pub accept:bool, pub locked:bool, pub has_second:bool, pub after:i64, pub ask_finger:bool, pub ask_key:bool,
+    }
+    pub struct LockStorage {
+        pub delete:bool, pub keychain:bool, pub file:Option<String>,
+    }
+
+}
+
 calls! {
     now {
+
+        /// During recovery the initial empty feed cannot unlock a device that had a PIN.
+        pub fn lock_display(state: Option<LockState>, loading:bool, loaded:bool) -> LockDisplay {
+            let set=state.as_ref().is_some_and(|s|s.is_set);
+            let key=state.as_ref().is_some_and(|s|!s.keys.is_empty());
+            LockDisplay {
+                accept: !loading || set, locked: loading && loaded && set || state.as_ref().is_some_and(|s|s.locked),
+                has_second: key || state.as_ref().is_some_and(|s|s.has_code),
+                after:state.as_ref().map_or_else(||Lock::default().after(),|s|s.after), ask_finger:set, ask_key:set && key,
+            }
+        }
+        pub fn lock_pin_needed(is_set:bool, setting:bool) -> bool { is_set || setting }
+        pub fn lock_file_read(text:&str, keychain:bool) -> LockStorage {
+            let marker=crate::text::units::trim(text)=="keychain";
+            LockStorage{delete:false,keychain:marker && keychain,file:(!marker).then(||text.into())}
+        }
+        pub fn lock_file_write(value:&str,keychain:bool,saved:Option<bool>) -> LockStorage {
+            let delete=value.is_empty();
+            let file=if delete || (keychain && saved.is_none()) {None}
+                else if keychain && saved==Some(true) {Some("keychain".into())} else {Some(value.into())};
+            LockStorage{delete,keychain:keychain && saved.is_none(),file}
+        }
+
         pub fn lock_valid(pin: &str) -> bool {
             lock::is_pin(pin)
         }
@@ -264,4 +298,20 @@ fn run(core: &mut Core) {
         Some(when) => core.later("lock", when - core.now, lock_tick),
         None => core.not_later("lock"),
     }
+}
+
+#[test]
+fn the_keychain_marker_survives_reloads_and_failed_writes() {
+    let answers: serde_json::Value = serde_json::from_str(include_str!("../../vectors/device_adapters_v1.json")).unwrap();
+    for case in answers["lock"].as_array().unwrap() {
+        let text = case[0].as_str().unwrap();
+        let read = lock_file_read(text, true);
+        assert_eq!(read.keychain, case[1].as_bool().unwrap());
+        assert_eq!(read.file.is_some(), !read.keychain);
+    }
+    assert!(lock_file_write("", true, None).delete);
+    assert_eq!(lock_file_write("old", true, Some(true)).file.as_deref(), Some("keychain"));
+    assert_eq!(lock_file_write("old", true, Some(false)).file.as_deref(), Some("old"));
+    assert!(!lock_display(None, true, true).accept);
+    assert_eq!(lock_display(None, false, false).after, 60);
 }

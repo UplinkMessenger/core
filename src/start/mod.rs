@@ -1,9 +1,9 @@
 //! One device opening its records, then its connections. The same beginning is replayed after a failed turn.
+pub mod audio;
 pub mod browser;
 mod choices;
-pub mod audio;
-pub mod host;
 mod handover;
+pub mod host;
 #[cfg(test)]
 mod tests;
 
@@ -104,8 +104,20 @@ pub fn account_changed(core: &mut Core) {
     }
 }
 
+wire! {
+
+    pub struct StartupHost { pub on: StartOn, pub linked: bool, pub adopted: bool }
+
+}
+
 calls! {
     now {
+
+        pub fn startup_host(web:bool, desktop:bool, paired:bool, texts:bool, own:bool) -> StartupHost {
+            let on=if web {StartOn::Page} else if desktop {StartOn::Computer} else {StartOn::Phone};
+            StartupHost { on, linked:paired || texts, adopted:paired && own }
+        }
+
         /// Services whose hosts must finish attaching before the next one can start.
         pub fn start_services(adopted: bool) -> Vec<StartService> {
             use StartService::*;

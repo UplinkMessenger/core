@@ -32,9 +32,9 @@ pub const MOST_PICTURE: usize = 48_000;
 pub const MOST_SMALL: usize = 24_000;
 pub const MOST_LARGE: usize = 280_000;
 pub const MOST_BANNER: usize = 12_000;
-const MOST_PAST: usize = 6;
+pub(crate) const MOST_PAST: usize = 6;
 /// The longest line on how someone is now.
-pub(super) const MOST_STATUS: usize = 80;
+pub(crate) const MOST_STATUS: usize = 80;
 /// How much of a profile goes to a friend at once: a relay takes 60 KB, and the seals need room of it.
 const MOST_AT_ONCE: usize = 54 * 1024;
 

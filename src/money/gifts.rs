@@ -44,8 +44,93 @@ wire! {
     }
 }
 
+fn receipt(row: &Json) -> Option<GiftReceipt> {
+    Some(GiftReceipt {
+        id: row.get_text("id")?,
+        at: row.get("at")?.int()?,
+        from: row.get_text("from")?,
+        to: row.get_text("to")?,
+        souls: row.get("souls")?.int()?,
+    })
+}
+
+impl GiftReceipt {
+    fn matches(&self, claim: &GiftClaim<'_>) -> bool {
+        self.id == claim.id && self.souls == claim.count && self.from == claim.from && self.to == claim.to
+    }
+}
+
+wire! {
+
+    pub struct GiftReceipt { pub id:String, pub at:i64, pub from:String, pub to:String, pub souls:i64 }
+    pub struct GiftRoute { pub scheme:String, pub parts:Vec<String> }
+    pub struct GiftRequest { pub time:i64, pub body:Vec<u8>, pub words:Vec<u8> }
+    pub struct GiftAnswer { pub local:bool, pub receipt:Option<GiftReceipt>, pub balance:Option<i64>, pub error:Option<String>, pub message:Option<String> }
+    pub struct GiftClaim<'a> { pub id:&'a str, pub count:i64, pub from:&'a str, pub to:&'a str }
+    pub struct GiftLookup { pub state:GiftState, pub ask:bool }
+
+}
+
 calls! {
     now {
+
+        pub fn gift_route(scheme:&str, parts:Vec<String>, action:&str) -> GiftRoute {
+            let scheme=match scheme { "ws"=>"http", "wss"=>"https", other=>other }.into();
+            let mut parts:Vec<_>=parts.into_iter().filter(|part| !part.is_empty()).collect();
+            if parts.last().is_some_and(|s|s=="hub") { parts.pop(); }
+            parts.extend(["souls".into(), action.into()]);
+            GiftRoute {scheme,parts}
+        }
+        pub fn gift_request(path:&str, id:&str, to:Option<&str>, count:i64, now:i64, previous:i64) -> GiftRequest {
+            let body=outside::gift_body(to.map(|to|(to,count)), id).to_string().into_bytes();
+            let time=now.max(previous.saturating_add(1));
+            let words=crate::relays::request::words_to_sign("souls","POST",path,time,&hex(&crate::crypto::sha256(&body)));
+            GiftRequest {time,body,words}
+        }
+        pub fn gift_receipt(raw:&str) -> Option<GiftReceipt> { receipt(&Json::read(raw)?) }
+        pub fn gift_agrees(claim:GiftClaim, proof:GiftReceipt) -> bool {
+            !claim.from.is_empty() && !claim.to.is_empty() && proof.matches(&claim)
+        }
+        pub fn gift_answer(status:i64, body:&[u8], expected:Option<GiftClaim>) -> GiftAnswer {
+            let error=|code:&str,message:Option<String>| GiftAnswer {local:true,receipt:None,balance:None,error:Some(code.into()),message};
+            let data=std::str::from_utf8(body).ok().and_then(Json::read).unwrap_or_default();
+            let Some(ok)=data.get("ok").and_then(Json::bool) else {
+                return error(if status>=500 {"unreachable"} else {"not_here"},None);
+            };
+            if !ok || status!=200 {
+                return GiftAnswer { local:false, ..error(data.get_str("error").filter(|s|!s.is_empty()).unwrap_or("refused"),
+                    data.get_str("message").map(units::trim).filter(|v|!v.is_empty()).map(Into::into)) };
+            }
+            let receipt=data.get("receipt").and_then(receipt);
+            let balance=data.get("n").and_then(Json::int);
+            if let Some(expected)=expected && (balance.is_none() || receipt.as_ref().is_none_or(|proof|!proof.matches(&expected))) {
+                return error("unreachable",None);
+            }
+            GiftAnswer {local:false,receipt,balance,error:None,message:None}
+        }
+        /// The standalone transport keeps the same insertion order as the 0.16.6 receipt map.
+        pub fn gift_keep(kept:&str, proof:GiftReceipt) -> Option<String> {
+            let mut all=Json::read(kept).unwrap_or_default().into_map();
+            let line=Claim::new(&proof.id,proof.souls,&proof.from,&proof.to).line();
+            if all.get(&proof.id).and_then(Json::str)==Some(&line) {return None}
+            all.0.retain(|(_,it)| it.str().is_some());
+            all.set(&proof.id,line);
+            all.0.drain(..all.0.len().saturating_sub(MOST));
+            Some(Json::Map(all).to_string())
+        }
+        pub fn gift_lookup(kept:&str, claim:GiftClaim, refused:bool, asking:bool, failed:Option<i64>, now:i64) -> GiftLookup {
+            let c=Claim::new(claim.id,claim.count,claim.from,claim.to);
+            let named=!c.from.is_empty() && !c.to.is_empty();
+            let state=match Json::read(kept).as_ref().and_then(|j|j.get_str(&c.id)) {
+                Some(line) if named && line==c.line() => GiftState::Confirmed,
+                Some(_) => GiftState::Refused,
+                None if refused => GiftState::Refused,
+                None => GiftState::Unknown,
+            };
+            let ask=state==GiftState::Unknown && named && !asking && failed.is_none_or(|last|now>=last.saturating_add(MINUTE*1000));
+            GiftLookup{state,ask}
+        }
+
         pub fn gift_note(raw: &str) -> String { tidy_note(raw) }
         pub fn gift_saved(kept: &str, id: &str, count: i64, from: &str, to: &str) -> GiftState {
             let claim=Claim::new(id,count,from,to);
@@ -464,4 +549,27 @@ mod tests {
         assert_eq!(it.core.money.gifts.state(&claim), GiftState::Confirmed);
         assert_eq!(gift_state(&it.core, &id, 9, "me", "friend"), GiftState::Refused);
     }
+}
+
+#[test]
+fn receipt_and_send_round_trip_on_the_old_transport() {
+    let cases: serde_json::Value = serde_json::from_str(include_str!("../../vectors/device_adapters_v1.json")).unwrap();
+    let request = gift_request("/souls/send", "id", Some("b"), 3, 7, 8);
+    assert_eq!(request.body, cases["body"].as_str().unwrap().as_bytes());
+    assert_eq!(request.time, cases["time"].as_i64().unwrap());
+    let claim = GiftClaim { from: "a", to: "b", count: 3, id: "id" };
+    for row in cases["receipts"].as_array().unwrap() {
+        let read = gift_receipt(&row[0].to_string());
+        assert_eq!(read.map(|r| gift_agrees(claim.clone(), r)), row[1].as_bool());
+        let body = serde_json::json!({"ok":true,"n":1,"receipt":row[0]}).to_string();
+        let answer = gift_answer(200, body.as_bytes(), Some(claim.clone()));
+        assert_eq!(answer.error.is_none(), row[1].as_bool() == Some(true));
+    }
+    let proof = gift_receipt(&cases["receipts"][0][0].to_string()).unwrap();
+    let kept = gift_keep("{}", proof.clone()).unwrap();
+    assert!(gift_keep(&kept, proof).is_none());
+    assert_eq!(gift_lookup(&kept, claim.clone(), false, false, None, 0).state, GiftState::Confirmed);
+    assert!(!gift_lookup("", claim.clone(), false, false, Some(0), 59_999_999).ask);
+    assert!(gift_lookup("", claim, false, false, Some(0), 60_000_000).ask);
+    assert_eq!(gift_route("wss", vec!["root".into(), "hub".into()], "send").parts, ["root", "souls", "send"]);
 }

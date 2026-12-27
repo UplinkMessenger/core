@@ -46,6 +46,16 @@ wire! {
         pub before: u32,
         pub random: u32,
     }
+    pub struct KeptStart {
+        pub names: ListKeys,
+        pub before: u32,
+        pub phone: bool,
+        pub completed: ListEvent,
+    }
+    pub struct KeptCheck {
+        pub valid: bool,
+        pub link_failure: ListEvent,
+    }
     pub struct ListKeys {
         pub base: String,
         pub held: String,
@@ -97,6 +107,33 @@ calls! {
         /// Names of the observations for this account, shared across releases.
         pub fn kept_names(account: &str) -> ListKeys {
             ListKeys { base: format!("kept_base_{account}"), held: format!("kept_held_{account}"), pending: format!("kept_pending_{account}") }
+        }
+        /// Snapshot the edit number before any read. Only a push publishes this
+        /// phone's hidden rows. A pull can still restore rows for this phone.
+        pub fn kept_start(account: &str, writing: bool, edits: Option<u32>) -> KeptStart {
+            KeptStart {
+                names: kept_names(account), before: edits.unwrap_or_default(), phone: writing,
+                completed: if writing { ListEvent::Pushed } else { ListEvent::Pulled },
+            }
+        }
+        /// Queued writes belong to an address, an active exchange also to its
+        /// preference store, and signed-in links to this particular sign-in.
+        pub fn kept_check(account: &str, current: &str, same: Option<bool>, joined: Option<&str>, now: Option<&str>, ready: bool) -> KeptCheck {
+            let valid = ready && account == current && same != Some(false) && joined.is_none_or(|was| Some(was) == now);
+            KeptCheck { valid, link_failure: if valid { ListEvent::LinksFailed } else { ListEvent::LinksSkipped } }
+        }
+        /// Check each edit immediately before applying it. Even a preference
+        /// listener from the preceding edit may have changed the next one.
+        pub fn kept_apply(before: &str, current: &str) -> bool {
+            current == before
+        }
+        pub fn kept_problem(fault: ListFault) -> String {
+            match fault {
+                ListFault::Lost => "The relay has lost the saved lists.",
+                ListFault::Version => "Unsupported list version.",
+                ListFault::Recovery => "List recovery context changed.",
+                ListFault::Malformed => "Could not read the saved lists.",
+            }.into()
         }
         /// A paired computer may share only a subset. Ask it only about eligible lists.
         pub fn kept_candidates(remote: Option<&str>, local: &str, base: &str) -> Vec<String> {

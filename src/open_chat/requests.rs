@@ -1,5 +1,6 @@
 //! Requests that may outlive an open page: reading the phone, saving the
 //! previous draft revision, and choosing when a message will be delivered.
+use super::rows::{Reaction, Stage};
 use crate::text::units;
 use crate::{calls, names, wire};
 use std::collections::HashMap;
@@ -20,6 +21,26 @@ names! {
     }
 }
 wire! {
+    /// Phone-specific fields of a row. Text and files stay in the adapter until it sends the row.
+    pub struct PhoneMessageInfo<'a> {
+        pub outgoing: bool,
+        pub state: &'a str,
+        pub kind: &'a str,
+        pub via: Option<&'a str>,
+        pub notice: Option<&'a str>,
+        pub flat: bool,
+        pub handed: bool,
+        pub address: &'a str,
+        pub at: i64,
+        pub reactions: Vec<String>,
+    }
+    pub struct PhoneMessageMarks {
+        pub stage: Stage,
+        pub flat: bool,
+        pub line: bool,
+        pub writer: bool,
+        pub reactions: Vec<Reaction>,
+    }
     pub struct OpenReading {
         pub again: bool,
         pub queued_mark: bool,
@@ -61,6 +82,31 @@ wire! {
 
 calls! {
     now {
+        /// The page derives its layout from the route only for rows handed over by the phone.
+        /// A message just sent and a map preview already have an explicit layout.
+        pub fn chat_phone_marks(message: PhoneMessageInfo<'_>) -> PhoneMessageMarks {
+            let PhoneMessageInfo { outgoing, state, kind, via, notice, flat, handed, address, at, reactions } = message;
+            let stage = match (outgoing, state) {
+                (false, _) => Stage::Came,
+                (_, "sending") => Stage::Sending,
+                (_, "waiting") => Stage::Waiting,
+                (_, "delivered") => Stage::Delivered,
+                (_, "read") => Stage::Read,
+                (_, "failed") => Stage::Failed,
+                _ => Stage::Sent,
+            };
+            PhoneMessageMarks {
+                stage,
+                flat: flat || handed && (kind == "net" || via == Some("net")),
+                line: crate::recaps::maps::chat_map_notice(notice),
+                writer: !outgoing && !address.is_empty(),
+                reactions: reactions.into_iter().map(|emoji| Reaction { emoji, by: "?".into(), at, count: 1 }).collect(),
+            }
+        }
+        /// A restarted core was just repopulated, including the row to be deleted.
+        pub fn chat_retry_drop(failures: u32) -> bool {
+            failures == 1
+        }
         /// Overlapping reads collapse to one more. A read mark follows the
         /// replacement when a short response or failure was superseded.
         pub fn chat_reading(
@@ -176,6 +222,31 @@ mod tests {
     fn recordings() -> Json {
         Json::read(include_str!("../../vectors/chat_requests_v1.json")).unwrap()
     }
+    #[test]
+    fn phone_rows_as_drawn_before_the_move() {
+        let cases = Json::read(include_str!("../../vectors/chat_adapters_v1.json")).unwrap();
+        for row in cases.get("marks").unwrap().list().unwrap() {
+            let flag = |key| row.get(key).unwrap().bool().unwrap();
+            let marks = chat_phone_marks(PhoneMessageInfo {
+                outgoing: flag("outgoing"),
+                state: row.get_str("state").unwrap(),
+                kind: row.get_str("kind").unwrap(),
+                via: row.get_str("via"),
+                notice: Some("call"),
+                flat: flag("flat"),
+                handed: flag("handed"),
+                address: row.get_str("address").unwrap(),
+                at: 43,
+                reactions: vec!["🎉".into(), "👍".into()],
+            });
+            assert_eq!(marks.stage, Stage::named(row.get_str("stage").unwrap()).unwrap());
+            assert_eq!((marks.flat, marks.writer, marks.line), (flag("draw"), flag("writer"), true));
+            assert_eq!(marks.reactions, ["🎉", "👍"].map(|emoji| Reaction { emoji: emoji.into(), by: "?".into(), at: 43, count: 1 }));
+        }
+        assert!(chat_retry_drop(1));
+        assert!(!chat_retry_drop(2));
+    }
+
     #[test]
     fn overlapping_reads() {
         use PageReadEvent::*;

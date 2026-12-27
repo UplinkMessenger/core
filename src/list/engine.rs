@@ -2,8 +2,10 @@
 //! row goes back through the door, with its new place. A chat made of several gets its line here too.
 use super::pages::{Pages, PhoneLine, PhonePage, PhoneReading};
 use super::{List, Row, Section, Tab, people};
+use crate::linked::merged::merged_private;
 use crate::linked::{Linked, LinkedService};
 use crate::running::{Core, Engine};
+use crate::texts::channel::{SmsDisplay, sms_caption, sms_label};
 use crate::{calls, names, wire};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -40,6 +42,31 @@ wire! {
         pub links: Option<&'a str>,
         pub put: Vec<ListItem>,
         pub gone: Vec<String>,
+    }
+    /// What the phone may supply for this row. A username chat in this same
+    /// core already has its words and draft, so they need not cross again.
+    pub struct ListTextLine {
+        pub title: String,
+        pub names: Vec<String>,
+        pub numbers: Vec<String>,
+        pub address: Option<String>,
+        pub own: bool,
+        pub mine: bool,
+    }
+    pub struct ListReadRow {
+        pub key: String,
+        pub person: Option<String>,
+    }
+    pub struct PhoneLot {
+        pub archived: bool,
+        pub limit: u32,
+        pub offset: i64,
+        pub pinned: bool,
+        pub start: bool,
+    }
+    pub struct PhoneRecent {
+        pub whole: bool,
+        pub wanted: Vec<i64>,
     }
     /// The handset adapter holds this between page callbacks. A whole reading
     /// supersedes the previous one and drains a pending refresh on completion.
@@ -343,9 +370,53 @@ fn wake(core: &mut Core) {
 
 calls! {
     now {
+        pub fn list_text_line(people: Vec<SmsDisplay>, title: Option<String>, grouped: bool, friend: Option<&str>, snippet: &str) -> ListTextLine {
+            let names = people.iter().map(|p| sms_label(&p.address, p.name.as_deref(), p.business.as_deref())).collect();
+            let numbers: Vec<_> = people.iter().map(|p| p.address.clone()).collect();
+            let caption = sms_caption(people, title, grouped);
+            let peer = numbers.first().filter(|_| merged_private(numbers.len() as u32, caption.group));
+            let own = peer.is_some_and(|who| who.starts_with('@') && friend == Some(who.as_str()));
+            let address = peer.map(|who| format!("text:{who}"));
+            ListTextLine { title: caption.title, names, numbers, address, own, mine: snippet.starts_with("You: ") }
+        }
+        /// A private text may also contribute to a linked row on the opposite page.
+        pub fn list_linked_text(group: bool, people: u32, linked: bool, archived: bool, page: Option<bool>) -> bool {
+            merged_private(people, group) && linked && page != Some(archived)
+        }
+        pub fn list_chosen(archived: bool, section: Option<&str>) -> String {
+            if archived { name(&Tab::Archive) } else { section.unwrap_or_default().into() }
+        }
         /// How the device reads the phone: lot sizes and delays, in milliseconds.
         pub fn list_reading() -> PhoneReading {
             PhoneReading { first: 40, lot: 250, most_alone: 12, soon: 250, after_read: 60, latest: 1000, slow: 350 }
+        }
+        /// An archive is one unpaged request. The first regular lot also asks
+        /// for all pinned rows. Only a continuation offset can start another lot.
+        pub fn list_lot(archived: bool, first: bool, next: Option<i64>) -> Option<PhoneLot> {
+            if archived {
+                return first.then_some(PhoneLot { archived, limit: 0, offset: 0, pinned: false, start: false });
+            }
+            let offset = if first { 0 } else { next? };
+            let read = list_reading();
+            let start = offset == 0;
+            Some(PhoneLot { archived, limit: if start { read.first } else { read.lot }, offset, pinned: start, start })
+        }
+        /// A page short enough to be complete supersedes any individual refresh.
+        pub fn list_recent(wanted: Vec<i64>, seen: Vec<i64>, next: Option<i64>) -> PhoneRecent {
+            let whole = next.is_none();
+            PhoneRecent { whole, wanted: list_remaining(wanted, seen, whole) }
+        }
+        /// For an immediate edit return the positions to change, for removal those to keep.
+        /// An unloaded screen or an empty request needs no notification.
+        pub fn list_patch(held: Option<Vec<i64>>, requested: Vec<i64>, remove: bool) -> Option<Vec<u32>> {
+            let held = held?;
+            if requested.is_empty() { return None; }
+            let ids: HashSet<_> = requested.into_iter().collect();
+            Some(held.iter().enumerate().filter_map(|(i, id)| (ids.contains(id) != remove).then_some(i as u32)).collect())
+        }
+        /// Ask the screen about external changes only if these rows would otherwise stay put.
+        pub fn list_repaint(error: bool, before: bool, more: bool, shown: u32, today: u32, same: bool) -> bool {
+            list_notify(error, before != more, shown != today, same, false)
         }
         /// A burst of events asks for one read, even with a later change of kind.
         pub fn list_request(
@@ -510,6 +581,13 @@ calls! {
             v.list.hold.press_all(&rows, core.now);
             arm(core);
             rows
+        }
+        /// The screen may not have drawn a given person before marking the whole tab read.
+        pub fn list_read_rows(core: &mut Core, view: u32, chosen: &str) -> Vec<ListReadRow> {
+            list_read_all(core, view, chosen).into_iter().map(|key| {
+                let person = key.strip_prefix("n:linked:").map(String::from);
+                ListReadRow { key, person }
+            }).collect()
         }
         /// Conversations that can be selected as a group in this tab, regardless of its search.
         pub fn list_select(core: &mut Core, view: u32, chosen: &str) -> Vec<i64> {
@@ -808,6 +886,78 @@ fn requested(state: Option<PhoneProgress>, event: PhoneEvent, thread: Option<i64
 mod feed_tests {
     use super::*;
     use crate::json::Json;
+    #[test]
+    fn text_sources_and_other_pages() {
+        let cases = Json::read(include_str!("../../vectors/chat_adapters_v1.json")).unwrap();
+        for row in cases.get("rows").unwrap().list().unwrap() {
+            let flag = |key| row.get(key).unwrap().bool().unwrap();
+            let people: Vec<_> = row
+                .get("people")
+                .unwrap()
+                .list()
+                .unwrap()
+                .iter()
+                .map(|p| SmsDisplay { address: p.str().unwrap().into(), name: None, business: None, group: None })
+                .collect();
+            let linked = people.first().is_some_and(|p| matches!(p.address.as_str(), "@a" | "123"));
+            let include = !flag("other") || list_linked_text(flag("group"), people.len() as u32, linked, flag("archived"), Some(false));
+            assert_eq!(include, flag("include"));
+            let line = list_text_line(people, None, flag("group"), row.get_str("friend"), row.get_str("snippet").unwrap());
+            assert_eq!(line.names, line.numbers);
+            assert_eq!(line.address, row.get_str("person").map(|p| format!("text:{p}")));
+            assert_eq!((line.own, line.mine), (flag("own"), flag("mine")));
+        }
+        let group = SmsDisplay { address: "@amy".into(), name: Some("Amy Jo".into()), business: None, group: Some("group".into()) };
+        let line = list_text_line(vec![group], None, false, Some("@amy"), "");
+        assert_eq!(line.names, ["Amy Jo"]);
+        assert_eq!(line.numbers, ["@amy"]);
+        assert_eq!(line.address, None);
+        assert!(!line.own);
+        assert_eq!(list_chosen(true, Some("spam")), "*archive");
+        assert_eq!(list_chosen(false, None), "");
+        assert!(list_linked_text(false, 1, true, false, None));
+        assert!(!list_linked_text(false, 1, true, true, Some(true)));
+    }
+
+    #[test]
+    fn page_contract_and_optimistic_changes() {
+        let cases = Json::read(include_str!("../../vectors/chat_adapters_v1.json")).unwrap();
+        for row in cases.get("pages").unwrap().list().unwrap() {
+            let flag = |key| row.get(key).unwrap().bool().unwrap();
+            let archived = flag("archived");
+            let at = row.get("at").unwrap().int().unwrap();
+            let lot = list_lot(archived, at == 0, Some(at)).unwrap();
+            assert_eq!((lot.archived, lot.offset, lot.start, lot.pinned), (archived, at, flag("start"), flag("pinned")));
+            assert_eq!(Some(i64::from(lot.limit)), row.get("limit").unwrap().int());
+            let next = row.get("next").unwrap().int();
+            assert_eq!(list_lot(archived, false, next).is_none(), flag("last"));
+            if !archived {
+                let recent = list_recent(vec![1, 2], vec![2], next);
+                assert_eq!(recent.whole, flag("last"));
+                assert_eq!(recent.wanted, if recent.whole { vec![] } else { vec![1] });
+            }
+        }
+        for row in cases.get("patches").unwrap().list().unwrap() {
+            let ids = |key| row.get(key).unwrap().list().map(|items| items.iter().map(|it| it.int().unwrap()).collect::<Vec<_>>());
+            let held = ids("held");
+            let requested = ids("ids").unwrap();
+            let removed = list_patch(held.clone(), requested.clone(), true)
+                .map(|keep| keep.into_iter().map(|i| held.as_ref().unwrap()[i as usize]).collect::<Vec<_>>());
+            assert_eq!(removed, ids("removed"));
+            let changed = list_patch(held.clone(), requested, false).map(|patch| {
+                let mut held = held.unwrap();
+                for i in patch {
+                    held[i as usize] *= -1;
+                }
+                held
+            });
+            assert_eq!(changed, ids("changed"));
+        }
+        assert!(!list_repaint(false, true, true, 1, 1, true));
+        assert!(list_repaint(false, true, true, 1, 2, true));
+        assert!(list_repaint(false, true, false, 1, 1, true));
+    }
+
     #[test]
     fn requests_match_the_phone_trace() {
         let cases = Json::read(include_str!("../../vectors/chat_feed_v1.json")).unwrap();

@@ -108,6 +108,12 @@ fn watch_only_fresh_handles_in_batches() {
         let message = Json::read(words).unwrap();
         assert_eq!(message.get("add").unwrap().list().unwrap().len(), if i == 12 { 200 } else { 400 });
     }
+    let one = d.turn(|c| {
+        handle_remove(c, WatchedHandle { network: "github".into(), handle: "name2500".into() });
+        handle_rows(c, false).unwrap().watch.unwrap()
+    });
+    assert!(one.front.is_empty());
+    assert_eq!(one.keep, [handles::HandleSpan { start: 0, end: 2500 }, handles::HandleSpan { start: 2501, end: 5000 }]);
 }
 
 #[test]
@@ -420,4 +426,203 @@ fn isolated_chain_checks_wait_for_the_directory_answer() {
     d.turn(|c| profile_answer(c, name.ticket, None, Some(reply.to_string()), None));
     assert_eq!(results(&d), [(7, None)]);
     assert_eq!(profile_now(&d.core).unwrap().chain.as_deref(), Some("on"));
+}
+
+#[test]
+fn profile_transport_problems_keep_the_phone_and_sync_answers_distinct() {
+    use rules::{profile_kept_code, profile_phone_error, profile_phone_words, profile_problem};
+    // The pre-port _result and _askKept with the same reply and each reason.
+    let said = r#"{"err":"Too late","code":"later"}"#;
+    for (reason, code, unheard, kept) in [
+        ("connection", None, true, ""),
+        ("timeout", None, true, ""),
+        ("unreachable", None, true, ""),
+        ("busy", Some("busy"), false, ""),
+        ("login_timeout", None, false, "refused"),
+        ("lookup", None, false, "refused"),
+        ("taken", Some("taken"), false, "taken"),
+        ("relay", Some("later"), false, "later"),
+        ("odd", Some("odd"), false, "odd"),
+    ] {
+        let problem = profile_problem(reason, said);
+        assert_eq!((problem.code.as_deref(), problem.unheard), (code, unheard));
+        assert_eq!(profile_kept_code(unheard, code), kept);
+    }
+    assert_eq!(profile_problem("relay", said).detail.as_deref(), Some("Too late"));
+    assert_eq!(profile_problem("lookup", said).detail.as_deref(), Some(said));
+    assert_eq!(profile_problem("relay", "broken"), profile_problem("relay", "{}"));
+    assert_eq!(profile_phone_words("PlatformException(failed, first, second, null)"), "first");
+    assert_eq!(profile_phone_words("PlatformException(b, one\ntwo, three)"), "one\ntwo");
+    assert_eq!(profile_phone_error("bad", false, None), r#"{"dir":"err","err":"bad"}"#);
+    assert_eq!(profile_phone_error("bad", true, None), r#"{"dir":"err","err":"bad","code":null}"#);
+    assert_eq!(profile_phone_error("bad", true, Some("taken")), r#"{"dir":"err","err":"bad","code":"taken"}"#);
+}
+
+#[test]
+fn paired_computer_answers_keep_the_released_field_order() {
+    let ways = r#"{"phone":"text"}"#;
+    let links = r#"{"phone":"+12345","github":"git"}"#;
+    let reply = |action, handle| rules::handle_computer_reply(action, true, ways, links, action != "state", handle, 3);
+    assert_eq!(reply("state", ""), r#"{"ready":true,"ways":{"phone":"text"},"links":{"phone":"+12345","github":"git"},"listed":false}"#);
+    assert_eq!(reply("listed", ""), r#"{"dir":"listed","on":true}"#);
+    assert_eq!(reply("text", "+54321"), r#"{"dir":"text","p":"phone","handle":"+54321"}"#);
+    assert_eq!(reply("code", "+12345"), r#"{"dir":"linked","p":"phone","handle":"+12345"}"#);
+    assert_eq!(reply("unlink", ""), r#"{"dir":"unlinked","p":"phone"}"#);
+    assert_eq!(reply("invite-leave", ""), r#"{"left":3}"#);
+    assert_eq!(rules::handle_accounts(links), r#"{"github":"git"}"#);
+    assert_eq!(rules::handle_open_networks(), [0, 1, 2]);
+    assert!(rules::handle_can_follow(false, false));
+    assert!(!rules::handle_can_follow(false, true));
+    let login = json!({"handle":"h","about":json!({"z":"z","a":1i64,"b":true,"c":"c"})});
+    assert_eq!(rules::login(&login).to_string(), r#"{"handle":"h","about":{"z":"z","c":"c"}}"#);
+    assert_eq!(rules::profile_choice_ids(), ["galaxy", "lotus", "orbit", "star-spine"]);
+    let saved = ["wings", "blue", "with", "", "silver"].map(String::from).to_vec();
+    assert_eq!(rules::profile_choice_text(saved), r#"{"galaxy":"wings","lotus":"blue","orbit":"with"}"#);
+}
+
+#[test]
+fn a_local_border_survives_a_preview_but_never_goes_in_a_greeting() {
+    use rules::{WardrobeLook, wardrobe_read, wardrobe_wear, wardrobe_write};
+    let look = WardrobeLook {
+        decoration: "dec".into(),
+        border: "old".into(),
+        banner: "bnr".into(),
+        name: "name".into(),
+        effect: "eff".into(),
+        frame: "fr".into(),
+        nameplate: "plate".into(),
+    };
+    let text = wardrobe_write(look.clone());
+    assert_eq!(text, r#"{"d":"dec","fr":"fr","bn":"bnr","ne":"name","pe":"eff","np":"plate"}"#);
+    let read_back = wardrobe_read(&text).unwrap();
+    assert_eq!(read_back, wardrobe_wear(look.clone(), "r", ""));
+    let changed = wardrobe_wear(look, "fr", "");
+    assert_eq!(changed.border, "old");
+    assert_eq!(wardrobe_write(changed), r#"{"d":"dec","bn":"bnr","ne":"name","pe":"eff","np":"plate"}"#);
+    assert_eq!(rules::wardrobe_kinds(), ["d", "fr", "bn", "ne", "pe", "np"]);
+    assert!(wardrobe_read("[]").is_none());
+    let newer = wardrobe_read(r#"{"d":"future-art","r":"neon","ne":"?"}"#).unwrap();
+    assert_eq!(wardrobe_write(newer), r#"{"d":"future-art"}"#);
+}
+
+#[test]
+fn an_exact_cosmetic_wins_over_a_levelled_prefix_in_any_build() {
+    use rules::{WardrobePiece, wardrobe_find};
+    let piece = |kind: &str, id: &str| WardrobePiece {
+        kind: kind.into(), id: id.into(), pack: None, price: None, levels: vec![], defaults: vec![], retired: false,
+    };
+    let fixture = vec![
+        WardrobePiece { levels: vec![500], ..piece("np", "orbit") },
+        piece("np", "orbit-two"),
+        WardrobePiece { defaults: vec!["prismatic".into()], ..piece("np", "galaxy") },
+        piece("ne", "galaxy"),
+    ];
+    let find = |kind, id| wardrobe_find(kind, id, Some(fixture.clone()));
+    assert_eq!(find("np", "orbit-two").as_deref(), Some("orbit-two"));
+    assert_eq!(find("np", "orbit-2").as_deref(), Some("orbit"));
+    assert_eq!(find("np", "galaxy-3").as_deref(), Some("galaxy"));
+    assert!(find("ne", "galaxy-3").is_none());
+    assert!(find("np", "").is_none());
+    assert!(find("np", "unknown").is_none());
+    assert_eq!(wardrobe_find("np", "galaxy-3", None).as_deref(), Some("galaxy"));
+    assert!(wardrobe_find("ne", "galaxy-3", None).is_none());
+}
+
+#[test]
+fn startup_uses_the_empty_profile_and_the_real_edit_limits() {
+    let blanks = profile_defaults();
+    assert_eq!(blanks.now.mode, "online");
+    assert_eq!(blanks.now.owner, "");
+    assert_eq!(blanks.now.worn, "{}");
+    assert_eq!(blanks.now.own, "[]");
+    assert!(!blanks.now.seen && !blanks.now.shares);
+    assert!(blanks.photos.small.is_empty() && blanks.photos.past.is_empty());
+    assert_eq!(blanks.modes, ["online", "away", "busy", "invisible"]);
+    assert_eq!((blanks.past_most, blanks.status_most), (6, 80));
+}
+
+#[test]
+fn handle_rows_reuse_the_shown_slices_and_mark_only_old_arrivals_seen() {
+    use handles::HandleSpan;
+    let mut d = Device::new([
+        ("me_watch", r#"["github:amy","github:bob","github:cyd"]"#),
+        ("me_joined", r#"[{"p":"github","h":"bob","at":100},{"p":"github","h":"amy","at":100}]"#),
+    ]);
+    d.turn(start);
+    let who = |name: &str| WatchedHandle { network: "github".into(), handle: name.into() };
+    let join = |c: &mut Core, name| handles::arrived(c, &json!({"list":vec![rules::handle_key("github", name)]}));
+    let first = handle_rows(&d.core, true).unwrap();
+    assert_eq!(first.unseen, 2);
+    assert_eq!(first.watch.unwrap().front, [who("amy"), who("bob"), who("cyd")]);
+    let add = d.turn(|c| {
+        handle_watch(c, "github", vec!["dan"]);
+        join(c, "cyd");
+        handle_rows(c, false).unwrap()
+    });
+    let watch = add.watch.unwrap();
+    assert_eq!(watch.front, [who("dan")]);
+    assert_eq!(watch.keep, [HandleSpan { start: 0, end: 3 }]);
+    let arrived = add.joined.unwrap();
+    assert_eq!(arrived.front[0].who, who("cyd"));
+    assert_eq!(arrived.keep, [HandleSpan { start: 0, end: 2 }]);
+    assert_eq!(add.unseen, 3);
+    let remove = d.turn(|c| {
+        handle_remove(c, who("bob"));
+        handle_rows(c, false).unwrap()
+    });
+    assert_eq!(remove.watch.unwrap().keep, [HandleSpan { start: 0, end: 2 }, HandleSpan { start: 3, end: 4 }]);
+    assert_eq!(remove.joined.unwrap().keep, [HandleSpan { start: 0, end: 1 }, HandleSpan { start: 2, end: 3 }]);
+    assert_eq!(remove.unseen, 2);
+    let seen = d.turn(|c| {
+        handle_seen(c);
+        join(c, "dan");
+        handle_rows(c, false).unwrap()
+    });
+    assert!(seen.watch.is_none());
+    let arrivals = seen.joined.unwrap();
+    assert!(arrivals.mark_seen);
+    assert_eq!(arrivals.keep, [HandleSpan { start: 0, end: 2 }]);
+    assert_eq!(arrivals.front[0].who, who("dan"));
+    assert!(!arrivals.front[0].seen);
+    assert_eq!(seen.unseen, 1);
+    let mixed = d.turn(|c| {
+        handle_watch(c, "github", vec!["eve"]);
+        handle_remove(c, who("dan"));
+        handle_remove(c, who("eve"));
+        handle_remove(c, who("cyd"));
+        handle_rows(c, false).unwrap()
+    });
+    let last = mixed.watch.unwrap();
+    assert!(last.front.is_empty());
+    assert_eq!(last.keep, [HandleSpan { start: 1, end: 2 }]);
+    assert_eq!(mixed.joined.unwrap().keep, [HandleSpan { start: 2, end: 3 }]);
+    let empty = d.turn(|c| {
+        handles::clear(c);
+        handle_rows(c, false).unwrap()
+    });
+    assert!(empty.watch.unwrap().keep.is_empty());
+    assert!(empty.joined.unwrap().keep.is_empty());
+    assert_eq!(empty.unseen, 0);
+    assert!(handle_rows(&d.core, false).is_none());
+}
+
+#[test]
+fn silence_only_the_cancelled_operation_and_ignore_repeated_vpn_balances() {
+    use rules::{profile_balance_change, profile_cancelled};
+    for (unheard, code, sync, login) in [(true, None, true, false), (false, Some("browser"), false, true), (false, Some("busy"), false, false)] {
+        assert_eq!(profile_cancelled("sync", unheard, code), sync);
+        assert_eq!(profile_cancelled("signin", unheard, code), login);
+        assert!(!profile_cancelled("proof", unheard, code));
+    }
+    assert_eq!(profile_balance_change(3, 3), None);
+    assert_eq!(profile_balance_change(3, 0).as_deref(), Some(r#"{"dir":"hello","n":0}"#));
+    assert_eq!(profile_balance_change(0, 42).as_deref(), Some(r#"{"dir":"hello","n":42}"#));
+    assert_eq!(profile_balance_change(42, 42), None);
+    assert!(rules::handle_texts(Some("text")));
+    assert!(!rules::handle_texts(Some("proof")));
+    assert!(!rules::handle_texts(None));
+    assert_eq!(rules::handle_limit(), 5000);
+    assert!(rules::profile_intro_seen("me", "me", true));
+    assert!(!rules::profile_intro_seen("you", "me", true));
+    assert!(!rules::profile_intro_seen("me", "me", false));
 }

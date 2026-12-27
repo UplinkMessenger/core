@@ -19,6 +19,7 @@ use crate::{calls, names, wire};
 pub use guard::CALLS as GUARD;
 pub use inbox::CALLS as INBOX;
 pub use menu::CALLS as MENU;
+pub(crate) use menu::{OutgoingRoute, outgoing_route};
 pub use phone::CALLS as PHONE;
 use std::collections::BTreeMap;
 

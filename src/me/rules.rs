@@ -1,6 +1,6 @@
 //! What a face needs when somebody types a name, adds a link, or signs a statement.
 use crate::account::profile::{self, accounts, call_sign, links, proof, usernames, worn};
-use crate::json::Json;
+use crate::json::{Json, Map};
 use crate::signed::tidy_username;
 use crate::text::is_gap;
 use crate::{calls, wire};
@@ -11,6 +11,17 @@ crate::names! {
 }
 
 wire! {
+    /// A local preview can still carry a legacy picture border. Its id
+    /// must not cross the wire to friends or the relay.
+    pub struct WardrobeLook {
+        pub decoration: String,
+        pub border: String,
+        pub banner: String,
+        pub name: String,
+        pub effect: String,
+        pub frame: String,
+        pub nameplate: String,
+    }
     pub struct WardrobePiece {
         pub kind: String,
         pub id: String,
@@ -38,6 +49,11 @@ wire! {
         pub n: i64,
         pub why: String,
         pub friend: Option<String>,
+    }
+    pub struct ProfileProblem {
+        pub unheard: bool,
+        pub code: Option<String>,
+        pub detail: Option<String>,
     }
     pub struct ComputerRequest {
         pub action: String,
@@ -93,6 +109,36 @@ wire! {
 
 }
 
+impl WardrobeLook {
+    fn read(worn: &worn::Worn, border: String) -> Self {
+        use worn::Kind::*;
+        Self {
+            decoration: worn.of(Decoration).into(),
+            border,
+            banner: worn.of(Banner).into(),
+            name: worn.of(Name).into(),
+            effect: worn.of(Effect).into(),
+            frame: worn.of(Frame).into(),
+            nameplate: worn.of(Nameplate).into(),
+        }
+    }
+
+    fn worn(&self) -> worn::Worn {
+        use worn::Kind::*;
+        worn::Worn::default()
+            .with(Decoration, &self.decoration)
+            .with(Frame, &self.frame)
+            .with(Banner, &self.banner)
+            .with(Name, &self.name)
+            .with(Effect, &self.effect)
+            .with(Nameplate, &self.nameplate)
+    }
+}
+
+fn worn_kind(key: &str) -> Option<worn::Kind> {
+    worn::Kind::ALL.into_iter().find(|it| it.key() == key)
+}
+
 impl WardrobePiece {
     fn style(&self) -> worn::Style<'_> {
         worn::Style {
@@ -107,8 +153,42 @@ impl WardrobePiece {
     }
 }
 
+/// The browser only hands back the account name and the string-valued
+/// public details. The relay can include other fields in the same answer.
+pub(super) fn login(said: &Json) -> Json {
+    let about = said.get("about").map(super::handles::strings).unwrap_or_default();
+    crate::json!({"handle":said.get_str("handle"),"about":Json::Map(about)})
+}
+
 calls! {
     now {
+        pub fn wardrobe_kinds() -> Vec<String> {
+            worn::Kind::ALL.into_iter().map(|it| it.key().to_owned()).collect()
+        }
+        pub fn wardrobe_read(text: &str) -> Option<WardrobeLook> {
+            Some(WardrobeLook::read(&worn::Worn::read(&Json::read(text)?)?, String::new()))
+        }
+        pub fn wardrobe_write(look: WardrobeLook) -> String {
+            look.worn().to_json().to_string()
+        }
+        pub fn wardrobe_wear(look: WardrobeLook, kind: &str, id: &str) -> WardrobeLook {
+            match worn_kind(kind) {
+                Some(slot) => WardrobeLook::read(&look.worn().with(slot, id), look.border),
+                None if kind == "r" => WardrobeLook { border: id.into(), ..look },
+                None => look,
+            }
+        }
+        /// Look up a worn id in the bundled catalog, or a build's supplied
+        /// pieces. An exact id wins over another piece's level or option.
+        pub fn wardrobe_find(kind: &str, id: &str, pieces: Option<Vec<WardrobePiece>>) -> Option<String> {
+            if id.is_empty() { return None; }
+            let Some(pieces) = pieces else {
+                return worn::find(worn_kind(kind)?, id).map(|it|it.id.to_owned());
+            };
+            let all = || pieces.iter().filter(|it|it.kind == kind);
+            let piece = all().find(|it|it.id == id).or_else(||all().find(|it|it.style().is_worn_as(id)))?;
+            Some(piece.id.clone())
+        }
         /// Stock and prices for the device's matching artwork, read once.
         pub fn wardrobe_stock() -> Vec<WardrobePiece> {
             worn::catalog().map(|it| WardrobePiece {
@@ -167,6 +247,92 @@ calls! {
         pub fn profile_time(at: i64) -> String {
             proof::time(at)
         }
+        /// Only a transport failure counts as unheard. A server refusal can
+        /// carry its own message and code, independently of one another.
+        pub fn profile_problem(error: &str, said: &str) -> ProfileProblem {
+            let unheard = matches!(error, "connection" | "timeout" | "unreachable");
+            let (code, detail) = match error {
+                "relay" => {
+                    let reply = Json::read(said).unwrap_or_default();
+                    (reply.get_text("code"), reply.get_text("err"))
+                }
+                "lookup" => (None, Some(said.to_owned())),
+                "login_timeout" => (None, None),
+                _ if unheard => (None, None),
+                _ => (Some(error.to_owned()), None),
+            };
+            ProfileProblem { unheard, code, detail }
+        }
+        /// An operation can end at the platform boundary too, e.g. if a
+        /// connection disappears while a background merge awaits an answer.
+        pub fn profile_cancelled(op: &str, unheard: bool, code: Option<&str>) -> bool {
+            match op {
+                "sync" => unheard,
+                "signin" => code == Some("browser"),
+                _ => false,
+            }
+        }
+        /// A balance reported by a standalone VPN has the same effect as a
+        /// greeting, preserving held items and chain data already in the shop.
+        pub fn profile_balance_change(current: i64, reported: i64) -> Option<String> {
+            (reported != current).then(|| crate::json!({"dir":"hello","n":reported}).to_string())
+        }
+        pub fn profile_intro_seen(owner: &str, current: &str, seen: bool) -> bool {
+            owner == current && seen
+        }
+        pub fn handle_texts(way: Option<&str>) -> bool {
+            way == Some("text")
+        }
+        pub fn handle_limit() -> u32 {
+            super::handles::MOST as u32
+        }
+        pub fn profile_kept_code(unheard: bool, code: Option<&str>) -> String {
+            if unheard || code == Some("busy") { String::new() } else { code.unwrap_or("refused").to_owned() }
+        }
+        /// Android's exception wrapper is PlatformException(code, message, details, ...).
+        pub fn profile_phone_words(text: &str) -> String {
+            text.strip_prefix("PlatformException(").and_then(|it|it.strip_suffix(')'))
+                .and_then(|it|it.split_once(',')).and_then(|(_, it)|it.strip_prefix(' '))
+                .and_then(|it|it.split_once(", ")).map_or(text, |(message,_)|message).to_owned()
+        }
+        pub fn profile_phone_error(text: &str, known: bool, code: Option<&str>) -> String {
+            crate::json!({"dir":"err","err":profile_phone_words(text)}).and("code",known.then_some(code)).to_string()
+        }
+        /// Responses to the paired computer keep their released field order.
+        /// A text request returns the number accepted by the relay. A code
+        /// returns the number from the original request.
+        pub fn handle_computer_reply(action: &str, ready: bool, ways: &str, links: &str, listed: bool, handle: &str, left: i64) -> String {
+            let map = |value| Json::Map(Json::read(value).unwrap_or_default().into_map());
+            match action {
+                "state" => crate::json!({"ready":ready,"ways":map(ways),"links":map(links),"listed":listed}),
+                "listed" => crate::json!({"dir":"listed","on":listed}),
+                "text" => crate::json!({"dir":"text","p":"phone","handle":handle}),
+                "code" => crate::json!({"dir":"linked","p":"phone","handle":handle}),
+                "unlink" => crate::json!({"dir":"unlinked","p":"phone"}),
+                "invite-leave" => crate::json!({"left":left}),
+                _ => Json::Null,
+            }.to_string()
+        }
+        pub fn handle_accounts(links: &str) -> String {
+            let mut accounts = Json::read(links).unwrap_or_default().into_map();
+            accounts.remove("phone");
+            Json::Map(accounts).to_string()
+        }
+        pub fn handle_can_follow(sign_in: bool, soon: bool) -> bool {
+            !sign_in && !soon
+        }
+        pub fn handle_open_networks() -> Vec<u32> {
+            handle_networks().iter().enumerate().filter_map(|(n, it)| (!it.soon).then_some(n as u32)).collect()
+        }
+        pub fn profile_choice_ids() -> Vec<String> {
+            let mut used = HashSet::new();
+            worn::catalog().filter(|it| !it.choices.is_empty() && used.insert(it.id)).map(|it|it.id.to_owned()).collect()
+        }
+        pub fn profile_choice_text(saved: Vec<String>) -> String {
+            let choices = profile_choice_ids().into_iter().zip(saved)
+                .filter(|(_, value)| !value.is_empty()).map(|(id, value)| (id, Json::from(value))).collect();
+            Json::Map(Map(choices)).to_string()
+        }
         /// The phone exposes a small set of operations to a computer. Even an
         /// unrecognised nested request must never turn into a raw relay frame.
         pub fn handle_computer(text: &str) -> Option<ComputerRequest> {
@@ -218,7 +384,7 @@ calls! {
                 .enumerate()
                 .map(|(i, id)| {
                     let (sign_in, soon) = (i < 3, i >= 3);
-                    HandleNetwork { network: id.into(), sign_in, soon, follows: !sign_in && !soon }
+                    HandleNetwork { network: id.into(), sign_in, soon, follows: handle_can_follow(sign_in, soon) }
                 })
                 .collect()
         }

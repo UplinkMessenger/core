@@ -64,6 +64,7 @@ wire! {
         pub looping: Option<&'a str>,
         pub action: &'a str,
     }
+    pub struct SoundMotionChange { pub write:bool, pub restart:bool }
     pub struct SoundPlan {
         pub motion: String, pub quiet: i64, pub loud: bool, pub volume: f64,
         pub play: bool, pub preview: bool, pub stop_preview: bool, pub stop_loop: bool, pub start_loop: bool,
@@ -75,6 +76,10 @@ wire! {
 }
 
 impl ShortcutKey {
+    fn chord(&self) -> bool {
+        self.primary || self.alt || self.control
+    }
+
     fn new(key: i64, mods: u32) -> Self {
         Self { key, primary: mods & PRIMARY != 0, shift: mods & SHIFT != 0, alt: mods & ALT != 0, control: mods & CONTROL != 0 }
     }
@@ -105,6 +110,17 @@ fn chosen(kept: &str) -> Map {
     out
 }
 
+fn marker(name: &str) -> Option<&'static str> {
+    match name {
+        "bold" => Some("**"),
+        "italic" => Some("*"),
+        "code" => Some("`"),
+        "strike" => Some("~~"),
+        "spoiler" => Some("||"),
+        _ => None,
+    }
+}
+
 fn rows(kept: &Map, device: &ShortcutDevice) -> Vec<ShortcutRow> {
     DEFAULTS
         .iter()
@@ -117,15 +133,8 @@ fn rows(kept: &Map, device: &ShortcutDevice) -> Vec<ShortcutRow> {
                 "plugins" => !device.browser,
                 _ => true,
             };
-            let marker = match name {
-                "bold" => Some("**"),
-                "italic" => Some("*"),
-                "code" => Some("`"),
-                "strike" => Some("~~"),
-                "spoiler" => Some("||"),
-                _ => None,
-            };
-            let typing = bound.as_ref().is_some_and(|b| b.primary || b.alt || b.control);
+            let marker = marker(name);
+            let typing = bound.as_ref().is_some_and(ShortcutKey::chord);
             ShortcutRow {
                 name: name.into(),
                 changed: bound.as_ref() != Some(&usual),
@@ -145,12 +154,52 @@ impl KeyStroke {
         (self.key == binding.key || (enter(self.key) && enter(binding.key)))
             && self.meta == (self.mac && binding.primary)
             && self.ctrl == (if self.mac { binding.control } else { binding.primary })
-            && self.shift == binding.shift && self.alt == binding.alt
+            && self.shift == binding.shift
+            && self.alt == binding.alt
     }
+}
+
+wire! {
+
+    pub struct SoundFinish { pub preview:bool, pub clear_preview:bool, pub clear_loop:bool }
+
 }
 
 calls! {
     now {
+
+        /// Logical key ids are stable across the platform adapters.
+        pub fn shortcut_capture(stroke:KeyStroke) -> Option<ShortcutKey> {
+            match stroke.key {
+                0x00100000104 | 0x00100000106 | 0x00200000100..=0x00200000107 |
+                0x002000001f0 | 0x002000001f2 | 0x002000001f4 | 0x002000001f6 => None,
+                _ => Some(shortcut_pressed(stroke)),
+            }
+        }
+        pub fn shortcut_chord(key:ShortcutKey) -> bool { key.chord() }
+        pub fn shortcut_format(name:&str) -> Option<String> {
+            match name { "quote"=>Some(String::new()), _=>marker(name).map(Into::into) }
+        }
+        pub fn sound_asset(motion:&str, sound:&str) -> String {
+            if motion=="bounce" { sound.into() } else {format!("{motion}/{sound}")}
+        }
+        pub fn sound_motion_change(value:&str,motion:&str,playing:Option<&str>) -> SoundMotionChange {
+            let write = value != motion;
+            SoundMotionChange { write, restart:write && playing.is_some() }
+        }
+        pub fn sound_stop_preview(playing:Option<&str>,callsign:bool) -> bool { playing.is_some() || callsign }
+        pub fn sound_stop_loop(playing:Option<&str>,only:Option<&str>) -> bool {
+            playing.is_some() && (only.is_none() || playing==only)
+        }
+        pub fn sound_finish(current:bool,preview:bool,ring:bool,success:bool) -> SoundFinish {
+            SoundFinish { preview:current && preview && success,
+                clear_preview:current && preview && !success, clear_loop:current && ring && !success }
+        }
+        pub fn sound_ready(current:bool,preview:bool,ring:bool) -> Option<String> {
+            if !current && (preview || ring) {return None;}
+            Some(if preview {"resumePreview"} else {"play"}.into())
+        }
+
         pub fn shortcut_pressed(stroke: KeyStroke) -> ShortcutKey {
             ShortcutKey { key: stroke.key, primary: if stroke.mac { stroke.meta } else { stroke.ctrl },
                 shift: stroke.shift, alt: stroke.alt, control: stroke.mac && stroke.ctrl }
@@ -238,13 +287,13 @@ mod tests {
     use super::*;
     #[test]
     fn typing_keeps_single_keys_and_both_enters_match() {
-        let device = ShortcutDevice {calls:true, mini:true, browser:false};
-        let mut event = KeyStroke {key:96, meta:false, ctrl:false, alt:false, shift:false, mac:true};
-        assert_eq!(shortcut_command("{}",device.clone(),event.clone(),true),None);
-        assert_eq!(shortcut_command("{}",device,event.clone(),false).as_deref(),Some("pushToTalk"));
+        let device = ShortcutDevice { calls: true, mini: true, browser: false };
+        let mut event = KeyStroke { key: 96, meta: false, ctrl: false, alt: false, shift: false, mac: true };
+        assert_eq!(shortcut_command("{}", device.clone(), event.clone(), true), None);
+        assert_eq!(shortcut_command("{}", device, event.clone(), false).as_deref(), Some("pushToTalk"));
         event.key = 0x0020000020d;
         event.meta = true;
-        assert!(event.matches(&ShortcutKey::new(0x0010000000d,PRIMARY)));
+        assert!(event.matches(&ShortcutKey::new(0x0010000000d, PRIMARY)));
     }
 
     #[test]
@@ -313,4 +362,28 @@ mod tests {
     fn reordering_networks_does_not_restart_the_service() {
         assert!(!stay_running(vec!["b".into()], Some("a".into()), false, Some(vec!["a".into(), "b".into()]), false).tell);
     }
+}
+
+#[test]
+fn recording_a_key_and_stopping_a_ring() {
+    let cases: serde_json::Value = serde_json::from_str(include_str!("../../vectors/device_adapters_v1.json")).unwrap();
+    for row in cases["chords"].as_array().unwrap() {
+        let b = |i: usize| row[i].as_bool().unwrap();
+        let key = ShortcutKey { key: 42, primary: b(0), alt: b(1), control: b(2), shift: true };
+        assert_eq!(shortcut_chord(key), b(3));
+    }
+    for row in cases["motion"].as_array().unwrap() {
+        let next = sound_motion_change(row[0].as_str().unwrap(), row[1].as_str().unwrap(), row[2].as_str());
+        assert_eq!(next.write, row[3].as_bool().unwrap());
+        assert_eq!(next.restart, row[4].as_bool().unwrap());
+    }
+    for row in cases["previewStop"].as_array().unwrap() {
+        assert_eq!(sound_stop_preview(row[0].as_str(), row[1].as_bool().unwrap()), row[2].as_bool().unwrap());
+    }
+    for row in cases["stop"].as_array().unwrap() {
+        assert_eq!(sound_stop_loop(row[0].as_str(), row[1].as_str()), row[2].as_bool().unwrap());
+    }
+    assert_eq!(sound_ready(false, false, true), None);
+    assert_eq!(sound_ready(false, false, false).as_deref(), Some("play"));
+    assert!(!sound_finish(false, true, true, false).clear_loop);
 }

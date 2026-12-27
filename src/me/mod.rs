@@ -78,6 +78,13 @@ wire! {
         pub past: Vec<String>,
         pub banner: String,
     }
+    pub struct ProfileDefaults {
+        pub now: ProfileNow,
+        pub photos: ProfilePhotos,
+        pub modes: Vec<String>,
+        pub past_most: u32,
+        pub status_most: u32,
+    }
     pub struct HandlesNow {
         pub ready: bool,
         pub numbers: bool,
@@ -109,12 +116,53 @@ fn own(profile: &Profile) -> String {
 fn seen_key(owner: &str) -> String {
     format!("me_callsign_seen_{owner}")
 }
+const MODES: [&str; 4] = ["online", "away", "busy", "invisible"];
+
 fn is_mode(s: &str) -> bool {
-    matches!(s, "online" | "away" | "busy" | "invisible")
+    MODES.contains(&s)
+}
+
+fn portrait(profile: &Profile, names: Option<&usernames::Usernames>, mode: &str, seen: bool) -> ProfileNow {
+    let (taken, taken_at) = names.and_then(usernames::Usernames::taken).unzip();
+    let username = names.map(usernames::Usernames::name).unwrap_or_default();
+    let shown = if profile.name().is_empty() { username } else { profile.name() };
+    ProfileNow {
+        username: username.into(),
+        taken,
+        taken_at,
+        chain: names.and_then(usernames::Usernames::on_chain).map(Into::into),
+        shown: profile::bare_name(shown).into(),
+        name: profile.name().into(),
+        bio: profile.about().into(),
+        status: profile.status().into(),
+        mode: if is_mode(mode) { mode } else { MODES[0] }.into(),
+        owner: profile.owner().into(),
+        notes: profile.notes_key().into(),
+        seen,
+        shares: profile.shares_accounts(),
+        own: own(profile),
+        worn: profile.worn().to_json().to_string(),
+        parts: parts(profile),
+    }
+}
+
+fn photos(p: &Profile) -> ProfilePhotos {
+    ProfilePhotos { small: p.small().into(), sharp: p.picture().into(), large: p.large().into(), past: p.past(), banner: p.banner().into() }
 }
 
 calls! {
     now {
+        /// Before the first watch, show the profile with no choices made.
+        pub fn profile_defaults() -> ProfileDefaults {
+            let empty = Profile::new("", "", |_| String::new());
+            ProfileDefaults {
+                now: portrait(&empty, None, "", false),
+                photos: photos(&empty),
+                modes: MODES.into_iter().map(str::to_owned).collect(),
+                past_most: profile::MOST_PAST as u32,
+                status_most: profile::MOST_STATUS as u32,
+            }
+        }
         /// The choices the profile reads before it begins.
         pub fn profile_keys(address: &str, username: &str) -> Vec<String> {
             let profile = Profile::new(address, username, |_| String::new());
@@ -309,27 +357,7 @@ calls! {
         pub fn profile_now(core: &Core) -> Option<ProfileNow> {
             let profile = core.own_profile.profile.as_ref()?;
             let names = core.own_profile.directory.names.as_ref()?;
-            let (taken, taken_at) = names.taken().unzip();
-            let shown = if profile.name().is_empty() { names.name() } else { profile.name() };
-            let mode = core.own_profile.mode.as_str();
-            Some(ProfileNow {
-                username: names.name().into(),
-                taken,
-                taken_at,
-                chain: names.on_chain().map(Into::into),
-                shown: profile::bare_name(shown).into(),
-                name: profile.name().into(),
-                bio: profile.about().into(),
-                status: profile.status().into(),
-                mode: if is_mode(mode) { mode } else { "online" }.into(),
-                owner: profile.owner().into(),
-                notes: profile.notes_key().into(),
-                seen: core.own_profile.notes_seen,
-                shares: profile.shares_accounts(),
-                own: own(profile),
-                worn: profile.worn().to_json().to_string(),
-                parts: parts(profile),
-            })
+            Some(portrait(profile, Some(names), &core.own_profile.mode, core.own_profile.notes_seen))
         }
         pub fn profile_choices(core: &Core, kind: &str) -> Vec<WornChoice> {
             let Some(profile) = core.own_profile.profile.as_ref() else { return vec![] };
@@ -375,14 +403,10 @@ calls! {
             if !first && !core.own_profile.pictures {
                 return None;
             }
-            let p = core.own_profile.profile.as_ref()?;
-            Some(ProfilePhotos {
-                small: p.small().into(),
-                sharp: p.picture().into(),
-                large: p.large().into(),
-                past: p.past(),
-                banner: p.banner().into(),
-            })
+            core.own_profile.profile.as_ref().map(photos)
+        }
+        pub fn handle_rows(core: &Core, first: bool) -> Option<handles::HandleRows> {
+            core.own_profile.handles.rows(first)
         }
         pub fn handle_changes(core: &Core, first: bool) -> Option<HandleChanges> {
             core.own_profile.handles.changes(first)

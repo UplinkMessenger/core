@@ -1,8 +1,9 @@
 //! The steps a person sees while making, opening or replacing an account. The
 //! entry itself owns the words, password and key. A page knows none of them.
-use super::{entry, profile, words};
+use super::{entry, install, profile, words};
 use crate::running::{Core, Engine};
 use crate::signed::{is_username, tidy_username};
+use crate::start::host::{SignupCode, signup_code};
 use crate::text::units;
 use crate::time::DAY;
 use crate::{calls, names, wire};
@@ -37,6 +38,31 @@ wire! {
         pub ticket: u32,
         pub problem: String,
         pub automatic: bool,
+    }
+    /// Only the length in UTF-16 code units is needed to check a new password.
+    pub struct WelcomeInput<'a> {
+        pub typed: &'a str,
+        pub password_units: u32,
+        pub referral: &'a str,
+        pub browser: bool,
+        pub store: bool,
+    }
+    pub struct WelcomeAttempt {
+        pub username: Option<String>,
+        pub password: bool,
+        pub short_password: bool,
+        pub code: Option<SignupCode>,
+    }
+    pub struct WelcomeReferral {
+        pub accepted: Option<String>,
+        pub event: EntryEvent,
+    }
+    pub struct WelcomeCallsign<'a> {
+        pub made: bool,
+        pub ended: bool,
+        pub signed_in: bool,
+        pub username: Option<&'a str>,
+        pub claimed: &'a str,
     }
     pub struct SignupPhoto {
         pub connect: u32,
@@ -128,6 +154,34 @@ calls! {
         /// The code both devices compare when approving a request by password.
         pub fn entry_comparison(request: &str, by: &str) -> String {
             entry::code_of(request,by)
+        }
+        /// Without locally kept recovery words the password is needed to sign in again.
+        pub fn entry_ask_password(browser: bool) -> bool {
+            !install::account_keeps_words(browser)
+        }
+        /// Validate before claiming. Use the same password requirement during creation, even if
+        /// the claim itself replaced the welcome page. A bad username is reported first.
+        pub fn entry_signup(input: WelcomeInput) -> WelcomeAttempt {
+            let username = entry_name(input.typed);
+            let password = entry_ask_password(input.browser);
+            let short_password = username.is_some() && password && (input.password_units as usize) < MIN_PASSWORD;
+            WelcomeAttempt { username, password, short_password, code: signup_code(input.referral, input.store) }
+        }
+        /// A profile already named while the relay was answering keeps that exact name.
+        pub fn entry_claimed_name(claimed: &str, display: &str) -> Option<String> {
+            display.is_empty().then(|| claimed.to_owned())
+        }
+        /// A failed referral never cancels a successful username claim.
+        pub fn entry_referral(success: Option<bool>, accepted: Option<String>) -> WelcomeReferral {
+            if success == Some(true) {
+                WelcomeReferral { accepted, event: EntryEvent::Referred }
+            } else {
+                WelcomeReferral { accepted: None, event: EntryEvent::Failed }
+            }
+        }
+        /// After leaving the welcome page an account may have ended or changed underneath it.
+        pub fn entry_callsign(state: WelcomeCallsign) -> bool {
+            state.made && !state.ended && state.signed_in && state.username == Some(state.claimed)
         }
         /// The account name, or nothing if it cannot be claimed.
         pub fn entry_name(typed: &str) -> Option<String> {

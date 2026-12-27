@@ -80,11 +80,16 @@ fn ask_chain(core: &mut Core, question: &Question, server: &str, then: Then) {
     });
 }
 
+pub(super) fn gift_body(to: Option<(&str, i64)>, id: &str) -> Json {
+    match to {
+        Some((to, count)) => crate::json!({"to":to,"souls":count,"id":id}),
+        None => crate::json!({"id":id}),
+    }
+}
+
 pub(super) fn gift(core: &mut Core, to: Option<(&str, i64)>, id: &str, time: i64, then: Then) {
-    let (path, body) = match to {
-        Some((to, count)) => ("/send", crate::json!({"to": to, "souls": count, "id": id})),
-        None => ("/receipt", crate::json!({"id": id})),
-    };
+    let path = if to.is_some() { "/send" } else { "/receipt" };
+    let body = gift_body(to, id);
     ask_relay(core, "souls", Request { path: path.into(), body: Some(body.to_string()), time }, then);
 }
 

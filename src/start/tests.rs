@@ -215,3 +215,13 @@ fn an_adopted_computer_uses_the_phones_rooms() {
     start(&mut core, device).unwrap();
     assert_eq!(footing(&core), Footing::Waiting);
 }
+
+#[test]
+fn host_pairing_matches_the_previous_start() {
+    let cases: serde_json::Value = serde_json::from_str(include_str!("../../vectors/device_adapters_v1.json")).unwrap();
+    for row in cases["startup"].as_array().unwrap() {
+        let b = |i: usize| row[i].as_bool().unwrap();
+        let host = startup_host(false, true, b(0), b(1), b(2));
+        assert_eq!((host.on, host.linked, host.adopted), (StartOn::Computer, b(3), b(4)));
+    }
+}

@@ -200,3 +200,27 @@ fn never_overwrite_an_unreadable_or_missing_copy() {
         assert!(plan.remote.is_none() && plan.saving.is_empty() && plan.edits.is_empty());
     }
 }
+
+#[test]
+fn account_changes_and_late_edits() {
+    let cases = Json::read(include_str!("../../vectors/chat_adapters_v1.json")).unwrap();
+    for row in field(&cases, "kept").list().unwrap() {
+        let account = row.get_str("account").unwrap();
+        let joined = row.get_str("joined");
+        let same = Some(flag(row, "same"));
+        assert_eq!(kept_check("amy", account, same, None, joined, true).valid, flag(row, "valid"));
+        let check = kept_check("amy", account, same, Some("1"), joined, true);
+        assert_eq!(check.valid, flag(row, "links"));
+        assert_eq!(check.link_failure, if check.valid { ListEvent::LinksFailed } else { ListEvent::LinksSkipped });
+        assert_eq!(kept_apply(row.get_str("before").unwrap(), row.get_str("current").unwrap()), flag(row, "apply"));
+        let start = kept_start(account, flag(row, "writing"), Some(7));
+        assert_eq!(start.before, 7);
+        assert_eq!(start.phone, flag(row, "writing"));
+        assert_eq!(start.completed, ListEvent::named(row.get_str("event").unwrap()).unwrap());
+    }
+    assert_eq!(kept_start("amy", false, None).before, 0);
+    assert!(!kept_check("amy", "amy", None, None, None, false).valid);
+    assert!(!kept_check("amy", "bob", None, None, None, true).valid);
+    assert!(kept_check("amy", "amy", None, None, None, true).valid);
+    assert_eq!(kept_problem(ListFault::Recovery), "List recovery context changed.");
+}

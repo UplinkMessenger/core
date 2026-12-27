@@ -373,7 +373,11 @@ fn finish(core: &mut Core, network: &str, action: Action, said: Option<&Json>, e
                 }
             });
         }
-        Action::Request(n) | Action::Login(n) | Action::Account(n, _) => profile_done(core, n, error, &body()),
+        Action::Login(n) => {
+            let account = success.map(super::rules::login);
+            profile_done(core, n, error, &account.map_or_else(body, |it| it.to_string()))
+        }
+        Action::Request(n) | Action::Account(n, _) => profile_done(core, n, error, &body()),
         Action::Unlink(n) => {
             if error.is_some() {
                 let dropped = core.kept("me_dropped");

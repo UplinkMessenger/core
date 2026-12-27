@@ -119,6 +119,10 @@ wire! {
         pub request_phone: bool,
         pub retry: bool,
     }
+    pub struct SettingsChatKeys {
+        pub background: String,
+        pub bubble: Option<String>,
+    }
     pub struct SettingsBackground {
         pub kind: String,
         pub value: String,
@@ -372,6 +376,44 @@ calls! {
             lines.into_iter().rev().take(120).collect()
         }
 
+        /// These names belong to the preferences written by older phones too.
+        pub fn settings_chat_keys(thread: Option<i64>) -> SettingsChatKeys {
+            SettingsChatKeys {
+                background: thread.map_or_else(|| "chat_bg".into(), |id| format!("chat_bg_{id}")),
+                bubble: thread.map(|id| format!("bubble_{id}")),
+            }
+        }
+
+        /// An absent or empty choice inherits. A broken one, like an explicit
+        /// "none", is still this conversation's own and draws a plain page.
+        pub fn settings_chat_background(own: &str, every: Option<&str>) -> Option<SettingsBackground> {
+            let chosen = if own.is_empty() { every? } else { own };
+            Some(settings_background(Some(chosen)))
+        }
+
+        pub fn settings_chat_bubble(own: Option<&str>, every: &str) -> String {
+            own.filter(|id| !id.is_empty()).unwrap_or(every).into()
+        }
+
+        /// Other choices travel unchanged. A wallpaper is private to its phone,
+        /// so without both pairs of colours there is nothing to send.
+        pub fn settings_shared_background(kind: &str, value: &str, palette: Vec<u32>) -> Option<SettingsBackground> {
+            if kind != "wallpaper" {
+                return Some(SettingsBackground { kind: kind.into(), value: value.into() });
+            }
+            let raw = settings_background_text(kind, value, Some(palette))?;
+            Some(settings_background(Some(&raw)))
+        }
+
+        /// A saved theme bubble remains selectable when switching back to Uplink.
+        pub fn settings_bubble_swatches(ids: Vec<&str>, palette: bool, ghost: bool, chosen: &str) -> Vec<u32> {
+            ids.into_iter().enumerate().filter_map(|(i, id)| match id {
+                "wallpaper" if !palette => None,
+                "theme" if ghost && chosen != "theme" => None,
+                _ => Some(i as u32),
+            }).collect()
+        }
+
         /// On an unknown or broken choice a chat gets the plain background.
         pub fn settings_background(raw: Option<&str>) -> SettingsBackground {
             let (kind,value) = raw.and_then(background).unwrap_or(("none",""));
@@ -579,6 +621,39 @@ mod tests {
                 }
                 kind => panic!("unknown recording {kind}"),
             }
+        }
+    }
+
+    #[test]
+    fn per_chat_choices_and_shared_wallpaper_follow_the_device_recording() {
+        let cases = Json::read(include_str!("../../vectors/chat_backgrounds_v1.json")).unwrap();
+        let all = settings_chat_keys(None);
+        assert_eq!(all.background, "chat_bg");
+        assert_eq!(all.bubble, None);
+        assert_eq!(settings_chat_bubble(None, "theme"), "theme");
+        for row in cases.get("choices").unwrap().list().unwrap() {
+            let keys = settings_chat_keys(row.get("id").unwrap().int());
+            assert_eq!(Some(keys.background.as_str()), row.get_str("key"));
+            assert_eq!(keys.bubble.as_deref(), row.get_str("bubbleKey"));
+            let raw = row.get_str("raw").unwrap();
+            assert_eq!(settings_chat_background(raw, None), row.get_str("own").map(|own| settings_background(Some(own))));
+            assert_eq!(settings_chat_background(raw, row.get_str("every")), Some(settings_background(row.get_str("chosen"))));
+            assert_eq!(settings_chat_bubble(row.get_str("ownBubble"), row.get_str("bubble").unwrap()), row.get_str("shown").unwrap());
+        }
+        for row in cases.get("shares").unwrap().list().unwrap() {
+            let bg = settings_background(row.get_str("choice"));
+            let palette = row.get("palette").unwrap().list().unwrap().iter().map(|n| n.int().unwrap() as u32).collect();
+            let shared = settings_shared_background(&bg.kind, &bg.value, palette);
+            let raw = shared.and_then(|it| settings_background_text(&it.kind, &it.value, None));
+            assert_eq!(raw.as_deref(), row.get_str("share"));
+        }
+        let ids = ["theme", "ghost", "ink", "wallpaper", "white"];
+        for row in cases.get("swatches").unwrap().list().unwrap() {
+            let flag = |name| row.get(name).unwrap().bool().unwrap();
+            let indices = settings_bubble_swatches(ids.to_vec(), flag("palette"), flag("ghost"), row.get_str("chosen").unwrap());
+            let shown: Vec<_> = indices.into_iter().map(|i| ids[i as usize]).collect();
+            let expected: Vec<_> = row.get("visible").unwrap().list().unwrap().iter().map(|it| it.str().unwrap()).collect();
+            assert_eq!(shown, expected);
         }
     }
 

@@ -32,8 +32,50 @@ fn local(scheme: &str, host: &str) -> bool {
 fn roster(text: &str) -> Option<Roster> {
     Roster::read(&Json::read(text)?)
 }
+
+wire! {
+
+    pub struct ReviewRequest {
+        pub path:String, pub body:Option<String>, pub connect_ms:u32, pub wait_ms:u32,
+    }
+
+}
+
 calls! {
     now {
+
+        /// A missing prompt asks for models. Never send held messages to a non-local endpoint.
+        pub fn space_review_request(scheme:&str,host:&str,path:&str,model:&str,prompt:Option<&str>) -> Option<ReviewRequest> {
+            if !local(scheme,host) { return None; }
+            let base = path.trim_end_matches('/');
+            let Some(prompt) = prompt else {
+                return Some(ReviewRequest{path:format!("{base}/models"),body:None,connect_ms:3000,wait_ms:5000});
+            };
+            let messages=vec![
+                crate::json!({"role":"system","content":automod::QUESTION}),
+                crate::json!({"role":"user","content":prompt}),
+            ];
+            let body=crate::json!({"model":model,"temperature":0,"max_tokens":80,"messages":messages});
+            Some(ReviewRequest{path:format!("{base}/chat/completions"),body:Some(body.to_string()),connect_ms:5000,wait_ms:60000})
+        }
+        pub fn space_review_ok(status:i64) -> bool { status==200 }
+        pub fn space_review_models(raw:&str) -> Vec<String> {
+            let body=Json::read(raw).unwrap_or_default();
+            body.get("data").and_then(Json::list).unwrap_or_default().iter().filter_map(|m|m.get_text("id")).collect()
+        }
+        pub fn space_review_reply(raw:&str) -> Option<Review> {
+            let body=Json::read(raw)?;
+            let text=body.get("choices")?.list()?.first()?.get("message")?.get_str("content")?;
+            automod::review(text)
+        }
+        pub fn space_review_action(automatic:bool,known:bool,answered:bool,available:bool,pending:bool) -> String {
+            if automatic && (known || pending) { "skip" }
+            else if answered { "show" }
+            else if !available { "skip" }
+            else if pending { "wait" }
+            else { "ask" }.into()
+        }
+
         /// A single roster read for the people on a page. The role includes fields a newer app may have written.
         pub fn space_rights(text: &str, actor: &str, ids: Vec<&str>) -> Vec<SpaceRights> {
             let Some(book) = roster(text) else { return vec![] };
@@ -186,4 +228,19 @@ mod tests {
         assert!(!space_review_choice("server", false, "http", "localhost.example", "a"));
         assert!(!space_review_approve(true, true, true, false, space_review_answer("FINE - yes")));
     }
+}
+
+#[test]
+fn local_review_transport_matches_the_device() {
+    let cases: serde_json::Value = serde_json::from_str(include_str!("../../vectors/device_adapters_v1.json")).unwrap();
+    assert_eq!(serde_json::json!(space_review_models(&cases["models"][0].to_string())), cases["models"][1]);
+    assert!(space_review_request("https", "example.org", "/v1", "model", Some("private")).is_none());
+    for it in cases["review"].as_array().unwrap() {
+        let req = space_review_request("http", "127.0.0.1", it[0].as_str().unwrap(), "model", Some("text")).unwrap();
+        assert_eq!(req.path, it[1].as_str().unwrap());
+        let data: serde_json::Value = serde_json::from_str(&req.body.unwrap()).unwrap();
+        assert_eq!(data["messages"][1]["content"], "text");
+    }
+    assert_eq!(space_review_action(true, true, false, true, false), "skip");
+    assert_eq!(space_review_action(false, true, false, true, false), "ask");
 }

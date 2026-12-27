@@ -8,7 +8,7 @@ use crate::signed::tidy_username;
 use crate::{json, wire};
 use std::collections::HashSet;
 
-const MOST: usize = 5000;
+pub(super) const MOST: usize = 5000;
 const BATCH: usize = 400;
 pub const KEYS: [&str; 7] = ["me_links", "me_watch", "me_joined", "me_listed", "me_listed_chosen", "me_used", "me_dropped"];
 
@@ -21,6 +21,24 @@ wire! {
         pub who: WatchedHandle,
         pub at: i64,
         pub seen: bool,
+    }
+    /// A run of rows already shown on this device. End is exclusive.
+    pub struct HandleSpan { pub start: u32, pub end: u32, }
+    pub struct WatchRows {
+        pub front: Vec<WatchedHandle>,
+        pub keep: Vec<HandleSpan>,
+    }
+    pub struct ArrivalRows {
+        pub front: Vec<JoinedHandle>,
+        pub keep: Vec<HandleSpan>,
+        pub mark_seen: bool,
+    }
+    /// Unchanged lists are absent. Each changed list is the new rows followed
+    /// by the indicated runs of old ones, still in their original order.
+    pub struct HandleRows {
+        pub watch: Option<WatchRows>,
+        pub joined: Option<ArrivalRows>,
+        pub unseen: u32,
     }
     /// New rows come before the old ones. Removing a handle removes its arrival too.
     pub struct HandleChanges {
@@ -54,8 +72,42 @@ pub struct Handles {
     whole: bool,
     new: usize,
     arrivals: usize,
+    keep_watch: Option<Vec<HandleSpan>>,
+    keep_joined: Option<Vec<HandleSpan>>,
     removed: Vec<WatchedHandle>,
     seen: bool,
+}
+
+fn all_rows(count: usize) -> Vec<HandleSpan> {
+    if count == 0 { vec![] } else { vec![HandleSpan { start: 0, end: count as u32 }] }
+}
+
+/// Only removals need to split a run. Compose successive removals in the
+/// coordinate system the observer last saw, even after a prepend this turn.
+fn withdraw<T>(rows: &mut Vec<T>, fresh: &mut usize, keep: &mut Option<Vec<HandleSpan>>, remove: impl Fn(&T) -> bool) {
+    let (changed, count) = (keep.is_some(), rows.len());
+    let before = keep.take().unwrap_or_else(|| all_rows(count - *fresh));
+    let mut prior = before.iter().flat_map(|span| span.start..span.end);
+    let mut spans: Vec<HandleSpan> = Vec::new();
+    let mut front = *fresh;
+    rows.retain(|row| {
+        let retain = !remove(row);
+        if front > 0 {
+            front -= 1;
+            if !retain {
+                *fresh -= 1;
+            }
+        } else if let Some(index) = prior.next()
+            && retain
+        {
+            match spans.last_mut() {
+                Some(span) if span.end == index => span.end += 1,
+                _ => spans.push(HandleSpan { start: index, end: index + 1 }),
+            }
+        }
+        retain
+    });
+    *keep = (changed || rows.len() != count).then_some(spans);
 }
 
 impl Handles {
@@ -104,11 +156,30 @@ impl Handles {
             unseen: self.joined.iter().filter(|j| !j.seen).count() as u32,
         })
     }
+    pub fn rows(&self, first: bool) -> Option<HandleRows> {
+        let whole = first || self.whole;
+        let watch = (whole || self.new > 0 || self.keep_watch.is_some()).then(|| WatchRows {
+            front: if whole { self.watch.clone() } else { self.watch[..self.new].to_vec() },
+            keep: if whole { vec![] } else { self.keep_watch.clone().unwrap_or_else(|| all_rows(self.watch.len() - self.new)) },
+        });
+        let joined = (whole || self.arrivals > 0 || self.keep_joined.is_some() || self.seen).then(|| ArrivalRows {
+            front: if whole { self.joined.clone() } else { self.joined[..self.arrivals].to_vec() },
+            keep: if whole { vec![] } else { self.keep_joined.clone().unwrap_or_else(|| all_rows(self.joined.len() - self.arrivals)) },
+            mark_seen: self.seen,
+        });
+        (watch.is_some() || joined.is_some()).then(|| HandleRows {
+            watch,
+            joined,
+            unseen: self.joined.iter().filter(|j| !j.seen).count() as u32,
+        })
+    }
     pub fn settle(&mut self) {
         self.whole = false;
         self.new = 0;
         self.arrivals = 0;
         self.removed.clear();
+        self.keep_watch = None;
+        self.keep_joined = None;
         self.seen = false;
     }
 }
@@ -158,6 +229,7 @@ pub fn clear(core: &mut Core) {
     h.listed = false;
     h.watch.clear();
     h.joined.clear();
+    h.settle();
     h.whole = true;
     core.keep("me_used", "off".into());
     keep(core)
@@ -263,8 +335,8 @@ pub fn add<'a>(core: &mut Core, network: &str, handles: impl IntoIterator<Item =
 
 pub fn remove(core: &mut Core, who: WatchedHandle) {
     let h = &mut core.own_profile.handles;
-    h.watch.retain(|it| it != &who);
-    h.joined.retain(|it| it.who != who);
+    withdraw(&mut h.watch, &mut h.new, &mut h.keep_watch, |it| *it == who);
+    withdraw(&mut h.joined, &mut h.arrivals, &mut h.keep_joined, |it| it.who == who);
     let key = who.hash();
     h.removed.push(who);
     keep(core);

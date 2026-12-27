@@ -103,10 +103,14 @@ impl Report {
     }
 
     pub fn text(&self) -> String {
+        self.text_with_kind(if self.of_message { "message" } else { "person" })
+    }
+
+    fn text_with_kind(&self, kind: &str) -> String {
         let there = |it: &str| Some(it.to_owned()).filter(|it| !it.is_empty());
         let mut out = Map::default();
         out.set("v", 1);
-        out.set("k", if self.of_message { "message" } else { "person" });
+        out.set("k", kind);
         out.set("why", &*self.reason);
         put(&mut out, "note", there(&self.note));
         out.set("who", json!({"i": &*self.id, "u": &*self.username, "n": &*self.name}));
@@ -348,12 +352,56 @@ wire! {
     }
 }
 
+impl From<ReportLine> for Message {
+    fn from(it: ReportLine) -> Self {
+        Self { from: it.from, name: it.name, at: it.at, text: it.text, is_reported: it.reported, is_mine: it.mine }
+    }
+}
+impl From<Message> for ReportLine {
+    fn from(it: Message) -> Self {
+        Self { from: it.from, name: it.name, at: it.at, text: it.text, reported: it.is_reported, mine: it.is_mine }
+    }
+}
+
+wire! {
+
+    pub struct ReportDraft {
+        pub kind:String, pub reason:String, pub note:String,
+        pub id:String, pub username:String, pub name:String,
+        pub place:String, pub place_name:String, pub messages:Vec<ReportLine>,
+        pub by:String, pub at:i64, pub platform:String, pub version:String,
+    }
+
+}
+
 calls! {
     now {
+
+        pub fn report_line(raw:&str) -> Option<ReportLine> {
+            Message::read(&Json::read(raw)?).map(Into::into)
+        }
+        pub fn report_line_text(line:ReportLine) -> String {
+            Message::from(line).json().to_string()
+        }
+        pub fn report_draft(raw:&str) -> Option<ReportDraft> {
+            let it=Report::read(&Json::read(raw)?)?;
+            Some(ReportDraft {
+                kind:if it.of_message {"message"} else {"person"}.into(), reason:it.reason, note:it.note,
+                id:it.id, username:it.username, name:it.name, place:it.place, place_name:it.place_name,
+                messages:it.messages.into_iter().map(Into::into).collect(), by:it.by, at:it.at, platform:it.platform, version:it.version,
+            })
+        }
+        pub fn report_draft_text(it:ReportDraft) -> String {
+            let report = Report { of_message:it.kind=="message", reason:it.reason, note:it.note, id:it.id, username:it.username, name:it.name,
+                place:it.place, place_name:it.place_name, messages:it.messages.into_iter().map(Into::into).collect(),
+                by:it.by, at:it.at, platform:it.platform, version:it.version };
+            report.text_with_kind(&it.kind)
+        }
+
         pub fn report_context(lines: Vec<ReportLine>, index: i64) -> Vec<ReportLine> {
             let Some(index) = usize::try_from(index).ok().filter(|i| *i < lines.len()) else { return vec![] };
-            let all: Vec<_> = lines.into_iter().map(|it| Message { from: it.from, name: it.name, at: it.at, text: it.text, is_reported: false, is_mine:it.mine }).collect();
-            around(&all,index).into_iter().map(|it| ReportLine { from: it.from, name: it.name, at: it.at, text: it.text, reported: it.is_reported, mine: it.is_mine }).collect()
+            let all: Vec<_> = lines.into_iter().map(Message::from).collect();
+            around(&all,index).into_iter().map(ReportLine::from).collect()
         }
         pub fn report_text(raw: &str, fit: bool) -> Option<String> {
             let one = Report::read(&Json::read(raw)?)?;
@@ -412,5 +460,15 @@ calls! {
             let words = request_words("feedback","POST",&base.path,time,&hex(&sha256(&body)));
             FeedbackRequest { problem:None, body, url:format!("{}{}",base.origin,base.path),words }
         }
+    }
+}
+
+#[test]
+fn draft_round_trip_matches_the_phone() {
+    let answers: serde_json::Value = serde_json::from_str(include_str!("../../vectors/device_adapters_v1.json")).unwrap();
+    for case in answers["reports"].as_array().unwrap() {
+        let draft = report_draft(&case[0].to_string());
+        let shown = if let Some(draft) = draft { serde_json::from_str(&report_draft_text(draft)).unwrap() } else { serde_json::Value::Null };
+        assert_eq!(shown, case[1]);
     }
 }

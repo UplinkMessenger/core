@@ -18,6 +18,12 @@ wire! {
         pub name: String,
         pub value: String,
     }
+    pub struct ListsKeyChange {
+        pub save_before: bool,
+        pub save_own: bool,
+        pub checked: String,
+        pub announce: bool,
+    }
     pub struct ThingsTurned {
         /// Whether another account was here before.
         pub other: bool,
@@ -41,6 +47,25 @@ calls! {
         /// never treat one of these answers as permission to replace that record.
         pub fn kept_quiet(problem: KeptNot) -> bool {
             matches!(problem, KeptNot::Unreadable | KeptNot::Old | KeptNot::Lost | KeptNot::NoAccount)
+        }
+        pub fn kept_optional(problem: KeptNot, strict: bool) -> bool {
+            !strict && kept_quiet(problem)
+        }
+        pub fn lists_key_checked(checked: &str, current: &str) -> String {
+            if checked == current { current.into() } else { String::new() }
+        }
+        /// Tell the other installs only when the key proven to open these
+        /// lists changes. The previous key is kept quietly for recovery.
+        pub fn lists_key_change(checked: &str, current: &str, previous: &str, own: &str, before: &str, good: bool) -> ListsKeyChange {
+            let was = lists_key_checked(checked, current);
+            let next = if good { own } else { "" };
+            ListsKeyChange { save_before: previous != before, save_own: current != own, checked: next.to_owned(), announce: next != was }
+        }
+        pub fn lists_lent(paired: bool, address: &str) -> bool {
+            paired && address.is_empty()
+        }
+        pub fn profile_callsign(owner: &str, current: &str, notes: &str, saved: &str) -> String {
+            if owner == current { notes.into() } else { profile_saved_notes(owner, saved) }
         }
         pub fn profile_saved_notes(owner: &str, saved: &str) -> String {
             if !saved.is_empty() && super::profile::is_notes(saved) { saved.into() } else { owner.into() }
@@ -194,5 +219,33 @@ calls! {
         pub fn carried_drafts(core: &Core) -> Vec<CarriedDraft> {
             carried::drafts(core)
         }
+    }
+}
+
+#[cfg(test)]
+mod profile_bridge_tests {
+    use super::*;
+
+    #[test]
+    fn lists_only_announce_a_change_of_the_checked_key() {
+        // Recorded writes, onListsKey notifications and checked values from Me._listsKey.
+        let write = lists_key_change("", "", "", "a", "", false);
+        assert!(write.save_own && !write.save_before && !write.announce);
+        let opened = lists_key_change("", "a", "", "a", "", true);
+        assert!(opened.announce && !opened.save_own);
+        assert_eq!(opened.checked, "a");
+        let again = lists_key_change("a", "a", "", "a", "", true);
+        assert!(!again.announce && !again.save_own && !again.save_before);
+        let taken = lists_key_change("a", "a", "", "b", "a", false);
+        assert!(taken.announce && taken.save_own && taken.save_before);
+        assert_eq!(taken.checked, "");
+        assert_eq!(lists_key_checked("b", "different"), "");
+        assert!(lists_lent(true, ""));
+        assert!(!lists_lent(true, "account"));
+        assert!(kept_optional(KeptNot::NoAccount, false));
+        assert!(!kept_optional(KeptNot::NoAccount, true));
+        assert!(!kept_optional(KeptNot::Conflict, false));
+        assert_eq!(profile_callsign("me", "me", "orbit-1", "orbit-2"), "orbit-1");
+        assert_eq!(profile_callsign("you", "me", "orbit-1", "orbit-2"), "orbit-2");
     }
 }

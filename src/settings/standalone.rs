@@ -3,14 +3,62 @@
 use super::record::{self, SettingsDelta, SettingsPatches};
 use crate::json::Json;
 use crate::running::{Core, Engine, Kept};
-use crate::{calls, crypto, files, json, patterns, wire};
+use crate::{calls, crypto, files, json, names, patterns, wire};
 use std::collections::{HashMap, HashSet};
 
 patterns! {
     OURS = r"^(standalone\.json(\.history)?(\.new|\.unreadable-[0-9]+)?|secret-chats\.key(\.unreadable-[0-9]+)?(-wal|-shm)?|identity\.key(\.new)?|secret-names\.json|secret-[a-z0-9_]+\.key(\.new)?)(\.[0-9]+\.[0-9]+\.[0-9a-f]{16}\.tmp)?$";
 }
 
+names! {
+    pub enum StandaloneAction {
+        Updates, Identity, Sign, Peers, ExportIdentity, ImportIdentity, DeleteSecret, KeepSecret, ReadSecret,
+        Wipe, Restart, KeepBuddies, GetBuddies, Prefs, SetPref, Status, Unavailable, Empty, Nothing,
+        Link, Photo, Pick, VoiceLength, VoiceStart, VoiceLevel, VoiceCancel, VoiceFinish, Chats,
+    }
+    pub enum StandaloneEvent {
+        Opening, Loaded, Migrating, Choice, Directory, Block, Queue, Writing, BlocksDone, SnapshotSaved, Failed, Close,
+    }
+}
+
 wire! {
+    /// The host supplies only the presence of a secret. Its value stays with the key store.
+    pub struct StandaloneRequest<'a> {
+        pub method: &'a str,
+        pub closed: bool,
+        pub secret: bool,
+        pub quiet: bool,
+        pub uri: Option<&'a str>,
+        pub most: Option<i64>,
+    }
+    pub struct StandaloneCommand {
+        pub action: StandaloneAction,
+        pub announce: bool,
+        pub most: i64,
+    }
+    pub struct StandaloneStatus {
+        pub is_default: bool,
+        pub contacts: bool,
+        pub notifications: bool,
+        pub phone: bool,
+        pub sms: bool,
+    }
+    /// Travels with the host's outstanding file handles across a core restart.
+    pub struct StandalonePending {
+        pub closed: bool,
+        pub queued: bool,
+        pub due: bool,
+        pub within: bool,
+        pub directory: bool,
+    }
+    pub struct StandaloneStep {
+        pub next: StandalonePending,
+        pub accept: bool,
+        pub queue: bool,
+        pub defer: bool,
+        /// None means no snapshot. Some says whether to send the entire directory with it.
+        pub write_directory: Option<bool>,
+    }
     /// Strings cross the regular wire as UTF-8. Only an isolated UTF-16
     /// surrogate needs the original code units as well.
     pub struct ChoiceUnits {
@@ -23,6 +71,12 @@ wire! {
         pub within: bool,
         pub ours: bool,
         pub halves: Vec<ChoiceUnits>,
+    }
+    pub struct StandaloneOpened {
+        pub record: StandaloneRead,
+        pub event: StandaloneEvent,
+        pub unreadable: bool,
+        pub old_blocks: bool,
     }
     pub struct StandaloneWrite {
         pub bytes: Option<Vec<u8>>,
@@ -112,6 +166,96 @@ impl Store {
 
 calls! {
     now {
+        /// Service calls answered on a device without an attached phone. The rest use the shared chat adapter.
+        pub fn standalone_command(request: StandaloneRequest) -> StandaloneCommand {
+            use StandaloneAction::*;
+            let action = match request.method {
+                "update" | "updateCheck" | "updateInstall" | "updatePage" | "updateBackground" => Updates,
+                "netIdentity" => Identity,
+                "netSign" => Sign,
+                "netPeers" => Peers,
+                "identityExport" => ExportIdentity,
+                "identityImport" | "secretKeep" if request.closed => Nothing,
+                "identityImport" => ImportIdentity,
+                "secretKeep" if request.secret => KeepSecret,
+                "secretKeep" => DeleteSecret,
+                "secretRead" => ReadSecret,
+                "wipeHere" => Wipe,
+                "restartApp" => Restart,
+                "buddiesKeep" => KeepBuddies,
+                "buddiesKept" => GetBuddies,
+                "prefs" => Prefs,
+                "setPref" => SetPref,
+                "status" => Status,
+                "netSmsAvailable" => Unavailable,
+                "netSmsDrain" | "groups" | "deskList" | "blockedNumbers" => Empty,
+                "ownNumber" => Nothing,
+                "openLink" => Link,
+                "photo" if request.uri.is_some_and(|path| path.starts_with('/')) => Photo,
+                "photo" => Nothing,
+                "pickImages" => Pick,
+                "voiceLength" => VoiceLength,
+                "voiceStart" => VoiceStart,
+                "voiceLevel" => VoiceLevel,
+                "voiceCancel" => VoiceCancel,
+                "voiceFinish" => VoiceFinish,
+                _ => Chats,
+            };
+            StandaloneCommand { action, announce: action == KeepBuddies && !request.quiet, most: request.most.unwrap_or(5) }
+        }
+
+        /// No default messaging role or carrier is needed for username conversations.
+        pub fn standalone_status() -> StandaloneStatus {
+            StandaloneStatus { is_default: true, contacts: true, notifications: true, phone: false, sms: false }
+        }
+
+        pub fn standalone_idle() -> StandalonePending {
+            StandalonePending { closed: false, queued: false, due: false, within: false, directory: false }
+        }
+
+        /// Coalesce choices until the next event-loop turn. Blocks go first so a failed browser write
+        /// never removes the only readable copy of messages kept in the old record.
+        pub fn standalone_step(pending: StandalonePending, event: StandaloneEvent, blocks: bool) -> StandaloneStep {
+            use StandaloneEvent::*;
+            let mut next = pending;
+            let mut accept = true;
+            let mut defer = false;
+            let mut queue = false;
+            let mut write_directory = None;
+            match event {
+                Opening => {
+                    next.due = false;
+                    next.directory = false;
+                }
+                Loaded | Migrating => next.within = event == Migrating,
+                Directory | Choice | Block if next.closed => accept = false,
+                Directory | Choice => {
+                    next.due = true;
+                    next.directory |= event == Directory;
+                    defer = !next.queued;
+                }
+                Block => {
+                    queue = !next.queued;
+                    next.queued = true;
+                }
+                Queue => next.queued = true,
+                Writing => next.queued = false,
+                BlocksDone if standalone_due(next.due, next.within, blocks) => {
+                    write_directory = Some(next.directory);
+                    next.directory = false;
+                    next.due = false;
+                }
+                BlocksDone => {}
+                SnapshotSaved => next.within = false,
+                Failed => {
+                    next.due = true;
+                    next.directory = true;
+                }
+                Close => next.closed = true,
+            }
+            StandaloneStep { next, accept, queue, defer, write_directory }
+        }
+
         /// The account's other files in this folder are not ours to remove.
         pub fn standalone_files(names: Vec<String>) -> Vec<String> {
             names.into_iter().filter(|name| OURS.is_in(name)).collect()
@@ -153,6 +297,18 @@ calls! {
         }
     }
     turn {
+        /// Missing files start clean. Put malformed records aside and try the older blocks
+        /// before any save, keeping the host's last good data intact on an I/O error.
+        pub fn standalone_open(core: &mut Core, text: Option<&str>, marks: Option<&str>, activity: Option<&str>) -> StandaloneOpened {
+            let parsed = standalone_read(core, text, marks, activity);
+            let unreadable = parsed.is_none();
+            let record = parsed.unwrap_or_else(|| StandaloneRead {
+                prefs: vec![], buddies: "[]".into(), within: false, ours: false, halves: vec![],
+            });
+            let event = if record.within { StandaloneEvent::Migrating } else { StandaloneEvent::Loaded };
+            StandaloneOpened { unreadable, old_blocks: !record.ours, event, record }
+        }
+
         pub fn standalone_read(core: &mut Core, text: Option<&str>, marks: Option<&str>, activity: Option<&str>) -> Option<StandaloneRead> {
             let store = &mut *core.standalone;
             *store = Store::default();
@@ -212,6 +368,107 @@ calls! {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn request(method: &str) -> StandaloneRequest<'_> {
+        StandaloneRequest { method, closed: false, quiet: false, secret: false, uri: None, most: None }
+    }
+
+    /// Captured by running the Dart adapter from 5450b89 against a fake phone, key store and write queue.
+    #[test]
+    fn replay_phone_secrets_and_batching() {
+        use StandaloneAction::*;
+        let cases = Json::read(include_str!("../../vectors/standalone_adapter_v1.json")).unwrap();
+        for case in cases.list().unwrap() {
+            let row = case.list().unwrap();
+            let yes = |i: usize| row[i].bool().unwrap();
+            match row[0].str().unwrap() {
+                "secret" => {
+                    let action = standalone_command(StandaloneRequest {
+                        closed: yes(1), secret: !row[2].str().unwrap().is_empty(), ..request("secretKeep")
+                    }).action;
+                    let expected = match row[3].str() {
+                        Some("keep") => KeepSecret,
+                        Some("delete") => DeleteSecret,
+                        None if row[3].is_null() => Nothing,
+                        _ => panic!("unexpected secret operation"),
+                    };
+                    assert_eq!(action, expected);
+                }
+                "phone" => {
+                    let method = row[1].str().unwrap();
+                    let result = &row[2];
+                    match standalone_command(request(method)).action {
+                        Unavailable => assert_eq!(result.bool(), Some(false)),
+                        Empty => assert!(result.list().unwrap().is_empty()),
+                        Nothing => assert!(result.is_null()),
+                        Chats => {
+                            assert_eq!(method, "unknown");
+                            assert!(result.is_null());
+                        }
+                        Status => {
+                            let status = standalone_status();
+                            for (key, actual) in [
+                                ("isDefault", status.is_default), ("contacts", status.contacts),
+                                ("notifications", status.notifications), ("sms", status.sms), ("phone", status.phone),
+                            ] {
+                                assert_eq!(result.get(key).unwrap().bool(), Some(actual));
+                            }
+                        }
+                        _ => panic!("unexpected standalone call: {method}"),
+                    }
+                }
+                "queue" => {
+                    let pending = StandalonePending { closed: yes(1), queued: yes(2), due: yes(3), ..standalone_idle() };
+                    let event = if yes(4) { StandaloneEvent::Block } else { StandaloneEvent::Choice };
+                    let step = standalone_step(pending, event, false);
+                    assert_eq!((step.next.queued, step.next.due, yes(4) && step.accept, step.defer),
+                               (yes(5), yes(6), yes(7), yes(8)));
+                    assert_eq!(step.queue, !yes(2) && yes(5));
+                }
+                _ => {}
+            }
+        }
+    }
+
+    #[test]
+    fn migration_waits_for_blocks_and_replays_the_directory_on_failure() {
+        use StandaloneEvent::*;
+        let pending = standalone_step(standalone_idle(), Migrating, false).next;
+        let pending = standalone_step(pending, Directory, false).next;
+        let step = standalone_step(pending, BlocksDone, true);
+        assert_eq!(step.write_directory, None);
+        let step = standalone_step(step.next, BlocksDone, false);
+        assert_eq!(step.write_directory, Some(true));
+        let pending = standalone_step(step.next, Failed, false).next;
+        let retry = standalone_step(pending, BlocksDone, false);
+        assert_eq!(retry.write_directory, Some(true));
+        let pending = standalone_step(retry.next, SnapshotSaved, false).next;
+        let pending = standalone_step(pending, Choice, false).next;
+        assert_eq!(standalone_step(pending, BlocksDone, true).write_directory, Some(false));
+    }
+
+    #[test]
+    fn loading_and_platform_guards() {
+        use StandaloneAction::*;
+        let mut core = Core::default();
+        assert!(!standalone_open(&mut core, None, None, None).unreadable);
+        let older = standalone_open(&mut core, Some(r#"{"threads":[]}"#), None, None);
+        assert_eq!(older.event, StandaloneEvent::Migrating);
+        assert!(older.old_blocks);
+        let current = standalone_open(&mut core, Some(r#"{"core":1}"#), None, None);
+        assert_eq!(current.event, StandaloneEvent::Loaded);
+        assert!(!current.old_blocks);
+        let unreadable = standalone_open(&mut core, Some("{"), None, None);
+        assert!(unreadable.unreadable && unreadable.old_blocks);
+        assert_eq!(unreadable.record.buddies, "[]");
+        assert!(unreadable.record.prefs.is_empty());
+        assert_eq!(standalone_command(StandaloneRequest { closed: true, ..request("identityImport") }).action, Nothing);
+        assert_eq!(standalone_command(StandaloneRequest { uri: Some("/file"), ..request("photo") }).action, Photo);
+        assert_eq!(standalone_command(StandaloneRequest { uri: Some("file"), ..request("photo") }).action, Nothing);
+        assert_eq!(standalone_command(request("pickImages")).most, 5);
+        assert!(standalone_command(request("buddiesKeep")).announce);
+        assert!(!standalone_command(StandaloneRequest { quiet: true, ..request("buddiesKeep") }).announce);
+    }
 
     #[test]
     fn a_failed_patch_is_replaced_and_the_base_changes() {

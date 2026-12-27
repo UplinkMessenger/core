@@ -72,6 +72,78 @@ fn advance(d: &mut Device, event: EntryEvent) -> EntryPageStep {
     d.turn(|c| entry_advance(c, 1, old.ticket, event)).unwrap()
 }
 
+/// Recorded from the standalone welcome adapter at 237e126 using fake profiles and accounts.
+#[test]
+fn welcome_preserves_names_and_only_greets_the_account_just_made() {
+    let cases = Json::read(include_str!("../../vectors/standalone_welcome_v1.json")).unwrap();
+    for case in cases.list().unwrap() {
+        let row = case.list().unwrap();
+        let flag = |i: usize| row[i].bool().unwrap();
+        let text = |i: usize| row[i].str().unwrap();
+        match text(0) {
+            "password" => {
+                let browser = !flag(1);
+                let attempt = entry_signup(WelcomeInput {
+                    typed: "maya", password_units: 10, referral: "", browser, store: false,
+                });
+                assert_eq!(entry_ask_password(browser), flag(2));
+                assert_eq!(attempt.password, text(3) == "password");
+            }
+            "name" => assert_eq!(entry_claimed_name(text(2), text(1)).as_deref(), row[3].str()),
+            "callsign" => {
+                let state = WelcomeCallsign {
+                    made: flag(1), ended: flag(2), signed_in: flag(3), username: row[4].str(), claimed: text(5),
+                };
+                assert_eq!(entry_callsign(state), flag(6));
+            }
+            "referral" => {
+                let reply = entry_referral(row[1].bool(), Some("CODE".into()));
+                assert_eq!(reply.accepted.as_deref(), row[2].str());
+                assert_eq!(Some(reply.event), EntryEvent::named(text(3)));
+            }
+            _ => panic!("unknown welcome case"),
+        }
+    }
+}
+
+#[test]
+fn welcome_validates_before_claiming_and_does_not_offer_store_referrals() {
+    let input = WelcomeInput { typed: " @Maya ", password_units: 9, referral: "  Ab1 ", browser: true, store: false };
+    let attempt = entry_signup(input.clone());
+    assert_eq!(attempt.username.as_deref(), Some("maya"));
+    assert!(attempt.password && attempt.short_password);
+    assert_eq!(attempt.code.unwrap().accepted, "AB1");
+    let invalid = entry_signup(WelcomeInput { typed: "ab", ..input });
+    assert!(invalid.username.is_none() && !invalid.short_password);
+    let phone = entry_signup(WelcomeInput { browser: false, store: true, ..input });
+    assert!(!phone.password && !phone.short_password && phone.code.is_none());
+    let browser = entry_signup(WelcomeInput { password_units: 10, referral: " ", ..input });
+    assert!(browser.password && !browser.short_password && browser.code.is_none());
+
+    let mut d = Device::new([]);
+    d.turn(|c| entry_begin(c, 1, EntryPage::Welcome, browser.code.is_some(), browser.password, false));
+    assert_eq!(advance(&mut d, EntryEvent::Submit).action, EntryAction::Claim);
+    assert_eq!(advance(&mut d, EntryEvent::Claimed).action, EntryAction::Make);
+    let done = advance(&mut d, EntryEvent::Created);
+    assert_eq!((done.page, done.action), (EntryPage::Done, EntryAction::None));
+}
+
+#[test]
+fn welcome_rejects_an_old_claim_and_finishes_even_if_creation_failed() {
+    let mut d = Device::new([]);
+    begin(&mut d, EntryPage::Welcome);
+    let old = advance(&mut d, EntryEvent::Submit);
+    d.turn(|c| entry_begin(c, 2, EntryPage::Credentials, false, false, false));
+    assert!(d.turn(|c| entry_advance(c, 1, old.ticket, EntryEvent::Claimed)).is_none());
+    assert_eq!(entry_page(&d.core, 2).unwrap().page, EntryPage::Credentials);
+    d.turn(|c| entry_begin(c, 1, EntryPage::Welcome, false, false, false));
+    advance(&mut d, EntryEvent::Submit);
+    assert_eq!(advance(&mut d, EntryEvent::Claimed).action, EntryAction::Make);
+    let done = advance(&mut d, EntryEvent::Failed);
+    assert_eq!((done.page, done.action), (EntryPage::Done, EntryAction::None));
+    assert_eq!(done.problem, "account");
+}
+
 #[test]
 fn welcome_keeps_the_claim_when_the_referral_does_not_go() {
     use EntryAction as A;
