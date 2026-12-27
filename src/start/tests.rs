@@ -121,13 +121,35 @@ fn a_restored_installation_and_a_locked_store() {
 
 #[test]
 fn texts_and_first_launch() {
-    let open = first_screen(false, false, false, false, false, false, false, "", "", "0.16.6");
+    let open = first_screen(OpeningChoices {
+        usable: false,
+        skipped: false,
+        setting_up: false,
+        onboarded: false,
+        pass: false,
+        started: false,
+        store: false,
+        alpha: "",
+        seen: "",
+        version: "0.16.6",
+    });
     assert!(open.opens && open.first);
     assert_eq!(
         open.changes.iter().map(|it| &*it.name).collect::<Vec<_>>(),
         ["texts_skipped", "account_due", "alpha_invite", "onboarded", "changelog_seen"]
     );
-    let wait = first_screen(false, false, true, false, false, false, false, "", "", "0.16.6");
+    let wait = first_screen(OpeningChoices {
+        usable: false,
+        skipped: false,
+        setting_up: true,
+        onboarded: false,
+        pass: false,
+        started: false,
+        store: false,
+        alpha: "",
+        seen: "",
+        version: "0.16.6",
+    });
     assert!(!wait.opens && wait.changes.is_empty());
     assert!(username_due(true, false));
     assert!(!username_due(true, true));
@@ -150,8 +172,32 @@ fn wakes_as_the_computers_clock_did() {
 fn a_phone_hands_over_only_what_is_missing() {
     assert!(computer_alone(true, false, true));
     assert!(!computer_alone(true, true, true));
-    assert_eq!(handover_step(false, true, true, true, false, Some(1000), true, true), HandoverStep::Idle);
-    assert_eq!(handover_step(false, true, true, true, true, Some(1000), true, true), HandoverStep::Check);
+    assert_eq!(
+        handover_step(PhoneHandover {
+            busy: false,
+            online: true,
+            supported: true,
+            adopted: true,
+            asked: false,
+            since: Some(1000),
+            marked: true,
+            same: true
+        }),
+        HandoverStep::Idle
+    );
+    assert_eq!(
+        handover_step(PhoneHandover {
+            busy: false,
+            online: true,
+            supported: true,
+            adopted: true,
+            asked: true,
+            since: Some(1000),
+            marked: true,
+            same: true
+        }),
+        HandoverStep::Check
+    );
     let changes = handover_profile(r#"{"me_username":"july"}"#, vec![], r#"{"u":"july","n":"July","b":"Hello"}"#, true);
     assert_eq!(changes.len(), 3);
     assert_eq!(changes[2].value, r#"{"me_username":"july","me_display":"July","me_bio":"Hello"}"#);

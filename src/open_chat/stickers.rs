@@ -45,13 +45,10 @@ calls! {
                 }
             }
             let mut packs = vec![];
-            for (id, name) in [("uplink", "Uplink")] {
-                let prefix = format!("assets/stickers/{id}/");
-                let mut stickers: Vec<_> = assets.iter().filter(|s| s.asset.starts_with(&prefix)).map(|s| s.asset.clone()).collect();
+            let mut stickers: Vec<_> = assets.iter().filter(|s| s.asset.starts_with("assets/stickers/uplink/")).map(|s| s.asset.clone()).collect();
+            if !stickers.is_empty() {
                 stickers.sort_by(|l, r| order(l, r));
-                if !stickers.is_empty() {
-                    packs.push(ChatStickerPack { id: id.into(), name: name.into(), stickers });
-                }
+                packs.push(ChatStickerPack { id: "uplink".into(), name: "Uplink".into(), stickers });
             }
             StickerCatalogue { assets, packs }
         }

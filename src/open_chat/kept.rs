@@ -26,6 +26,26 @@ names! {
     }
 }
 wire! {
+    pub struct KeptMerge<'a> {
+        pub account: &'a str,
+        pub remote: Option<&'a str>,
+        pub local: &'a str,
+        pub base: &'a str,
+        pub held: &'a str,
+        pub writing: bool,
+        pub keys: Vec<String>,
+        pub phone: &'a str,
+    }
+    pub struct KeptChange<'a> {
+        pub clock: Option<ListClock>,
+        pub event: ListEvent,
+        pub account: &'a str,
+        pub active: bool,
+        pub linking: bool,
+        pub pending: &'a str,
+        pub before: u32,
+        pub random: u32,
+    }
     pub struct ListKeys {
         pub base: String,
         pub held: String,
@@ -96,17 +116,8 @@ calls! {
         pub fn kept_recover(home: Option<&str>, edge: &str, keys: Vec<String>) -> ListExchange {
             plan(recover(home, edge, &keys))
         }
-        pub fn kept_merge(
-            account: &str,
-            remote: Option<&str>,
-            local: &str,
-            base: &str,
-            held: &str,
-            writing: bool,
-            keys: Vec<String>,
-            phone: &str,
-        ) -> ListExchange {
-            plan(merge(kept_names(account), remote, local, base, held, writing, &keys, phone))
+        pub fn kept_merge(input: KeptMerge<'_>) -> ListExchange {
+            plan(merge(input))
         }
         /// Only this phone's identifiers refer to conversations and messages in its own store.
         pub fn kept_restore(phones: &str, phone: Option<&str>) -> Option<HiddenOnPhone> {
@@ -144,17 +155,8 @@ calls! {
         pub fn kept_retry(attempt: u32, code: Option<&str>) -> bool {
             attempt < 3 && code == Some("conflict")
         }
-        pub fn kept_next(
-            clock: Option<ListClock>,
-            event: ListEvent,
-            account: &str,
-            active: bool,
-            linking: bool,
-            pending: &str,
-            before: u32,
-            random: u32,
-        ) -> ListWork {
-            next(clock, event, account, active, linking, pending, before, random)
+        pub fn kept_next(change: KeptChange<'_>) -> ListWork {
+            next(change)
         }
     }
 }
@@ -257,17 +259,9 @@ fn remember_phone(doc: &mut Map, phone: Map) -> Result<(), ListFault> {
     Ok(())
 }
 
-#[allow(clippy::too_many_arguments)]
-fn merge(
-    names: ListKeys,
-    remote: Option<&str>,
-    local: &str,
-    base: &str,
-    held: &str,
-    writing: bool,
-    keys: &[String],
-    phone: &str,
-) -> Result<ListExchange, ListFault> {
+fn merge(input: KeptMerge<'_>) -> Result<ListExchange, ListFault> {
+    let KeptMerge { account, remote, local, base, held, writing, keys, phone } = input;
+    let names = kept_names(account);
     let base = object(base)?;
     if remote.is_none() && !base.0.is_empty() {
         return Err(ListFault::Lost);
@@ -312,9 +306,9 @@ fn merge(
     Ok(out)
 }
 
-#[allow(clippy::too_many_arguments)]
-fn next(clock: Option<ListClock>, event: ListEvent, account: &str, active: bool, linking: bool, pending: &str, before: u32, random: u32) -> ListWork {
+fn next(change: KeptChange<'_>) -> ListWork {
     use ListEvent::*;
+    let KeptChange { clock, event, account, active, linking, pending, before, random } = change;
     let clock = clock.unwrap_or(ListClock { scheduled: None, failures: 0, edits: 0, again: false, link_failures: 0 });
     let mut work = ListWork { clock, push_ms: None, links_ms: None, start_links: false, saving: None };
     let c = &mut work.clock;

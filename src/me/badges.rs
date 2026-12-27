@@ -36,16 +36,18 @@ wire! {
     }
 }
 
+type RankedBadges = (Vec<String>, Option<String>);
+
 #[derive(Default)]
 pub struct Book {
     numbers: Badges,
-    extras: [HashMap<String, (Vec<String>, Option<String>)>; 2],
+    extras: [HashMap<String, RankedBadges>; 2],
     faces: BTreeMap<(String, String), FaceBadges>,
     changed: Vec<(String, String)>,
     cleared: bool,
 }
 
-fn ranked(all: &[String], chosen: Option<&String>) -> (Vec<String>, Option<String>) {
+fn ranked(all: &[String], chosen: Option<&String>) -> RankedBadges {
     let badges: Vec<String> = ORDER.into_iter().filter(|id| all.iter().any(|it| it == id)).map(Into::into).collect();
     let shown = chosen.filter(|it| badges.contains(it)).or_else(|| badges.first()).cloned();
     (badges, shown)

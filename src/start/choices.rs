@@ -10,6 +10,18 @@ names! {
 }
 
 wire! {
+    pub struct OpeningChoices<'a> {
+        pub usable: bool,
+        pub skipped: bool,
+        pub setting_up: bool,
+        pub onboarded: bool,
+        pub pass: bool,
+        pub started: bool,
+        pub store: bool,
+        pub alpha: &'a str,
+        pub seen: &'a str,
+        pub version: &'a str,
+    }
     pub struct FirstScreen {
         pub opens: bool,
         pub first: bool,
@@ -43,8 +55,8 @@ calls! {
         pub fn username_due(due: bool, named: bool) -> bool { due && !named }
 
         /// A phone without texts passes them by unless the person is still setting them up.
-        pub fn first_screen(usable: bool, skipped: bool, setting_up: bool, onboarded: bool, pass: bool, started: bool, store: bool,
-                            alpha: &str, seen: &str, version: &str) -> FirstScreen {
+        pub fn first_screen(choices: OpeningChoices) -> FirstScreen {
+            let OpeningChoices { usable, skipped, setting_up, onboarded, pass, started, store, alpha, seen, version } = choices;
             let skip = pass || (!started && !usable && !skipped && !setting_up);
             let first = (skip || started) && !onboarded;
             let mut changes = Vec::new();

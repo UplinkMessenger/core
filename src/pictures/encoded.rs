@@ -28,6 +28,16 @@ wire! {
         pub banner_qualities: Vec<u8>,
         pub banner_most: u32,
     }
+    pub struct MotionCropRequest {
+        pub first: u8,
+        pub width: u32,
+        pub height: u32,
+        pub across: f64,
+        pub high: f64,
+        pub shape: f64,
+        pub most: u32,
+        pub frames: u32,
+    }
     pub struct MotionCrop { pub width:u32, pub height:u32, pub reuse:Option<String>, }
     /// A profile picture at its three sizes, each a square JPEG. Empty where none is small enough.
     pub struct ProfileSizes {
@@ -91,7 +101,8 @@ calls! {
         }
         /// Preserve the original frames when there is no crop. Otherwise cap the
         /// pixel count before allocating the first frame of the new animation.
-        pub fn picture_motion_crop(first: u8, width: u32, height: u32, across: f64, high: f64, shape: f64, most: u32, frames: u32) -> Option<MotionCrop> {
+        pub fn picture_motion_crop(request: MotionCropRequest) -> Option<MotionCrop> {
+            let MotionCropRequest { first, width, height, across, high, shape, most, frames } = request;
             let limits = picture_motion_limits();
             if !high.is_finite() || high < 1.0 || frames == 0 || frames > limits.frames {return None}
             let kind = match first {0x89=>Some("apng"),0x47=>Some("gif"),0x52=>Some("webp"),_=>None};
@@ -205,11 +216,14 @@ mod tests {
 
     #[test]
     fn preserve_the_animation_only_without_a_crop() {
-        let whole = picture_motion_crop(0x89, 120, 40, 120.0, 40.0, 3.0, 120, 2).unwrap();
+        let image = MotionCropRequest { first: 0x89, width: 120, height: 40, across: 120.0, high: 40.0, shape: 3.0, most: 120, frames: 2 };
+        let half = MotionCropRequest { across: 60.0, high: 20.0, ..image };
+        let whole = picture_motion_crop(image).unwrap();
         assert_eq!(whole.reuse.as_deref(), Some("apng"));
-        let crop = picture_motion_crop(0x89, 120, 40, 60.0, 20.0, 3.0, 120, 2).unwrap();
+        let crop = picture_motion_crop(half).unwrap();
         assert_eq!((crop.width, crop.height, crop.reuse), (60, 20, None));
-        assert!(picture_motion_crop(0x47, 1280, 1280, 1200.0, 1200.0, 1.0, 1200, 100).is_none());
+        let large = MotionCropRequest { first: 0x47, width: 1280, height: 1280, across: 1200.0, high: 1200.0, shape: 1.0, most: 1200, frames: 100 };
+        assert!(picture_motion_crop(large).is_none());
     }
 
     #[test]

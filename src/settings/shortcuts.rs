@@ -53,6 +53,17 @@ wire! {
     pub struct KeyStroke {
         pub key: i64, pub meta: bool, pub ctrl: bool, pub shift: bool, pub alt: bool, pub mac: bool,
     }
+    /// The requested action, the sound's settings and what is already playing.
+    pub struct SoundRequest<'a> {
+        pub sound: &'a str,
+        pub motion: &'a str,
+        pub quiet: &'a str,
+        pub on: bool,
+        pub enabled: bool,
+        pub previewing: Option<&'a str>,
+        pub looping: Option<&'a str>,
+        pub action: &'a str,
+    }
     pub struct SoundPlan {
         pub motion: String, pub quiet: i64, pub loud: bool, pub volume: f64,
         pub play: bool, pub preview: bool, pub stop_preview: bool, pub stop_loop: bool, pub start_loop: bool,
@@ -190,7 +201,8 @@ calls! {
             if at<0 { if by>0 {0} else {last} } else {at.saturating_add(by).clamp(0,last)}
         }
         /// A preview can play a disabled sound, but cannot talk over a ring.
-        pub fn sound_plan(sound:&str, motion:&str, quiet:&str, on:bool, enabled:bool, previewing:Option<&str>, looping:Option<&str>, action:&str) -> SoundPlan {
+        pub fn sound_plan(request: SoundRequest) -> SoundPlan {
+            let SoundRequest { sound, motion, quiet, on, enabled, previewing, looping, action } = request;
             let quiet=quiet.trim().parse::<i64>().unwrap_or(33).clamp(0,100);
             let motion=match motion {"center"|"orbit"=>motion,_=>"bounce"}.into();
             let loud=matches!(sound,"new-message"|"incoming-call");
@@ -233,8 +245,24 @@ mod tests {
         event.key = 0x0020000020d;
         event.meta = true;
         assert!(event.matches(&ShortcutKey::new(0x0010000000d,PRIMARY)));
-        assert!(sound_plan("notification","bounce","50",true,false,None,None,"callsign").preview);
-        assert!(!sound_plan("notification","bounce","0",true,false,None,None,"callsign").preview);
+    }
+
+    #[test]
+    fn a_callsign_previews_a_disabled_sound_at_the_chosen_volume() {
+        let request = SoundRequest {
+            sound: "notification",
+            motion: "bounce",
+            quiet: "50",
+            on: true,
+            enabled: false,
+            previewing: None,
+            looping: None,
+            action: "callsign",
+        };
+        let plan = sound_plan(request.clone());
+        assert!(plan.preview);
+        assert_eq!(plan.volume, 0.5);
+        assert!(!sound_plan(SoundRequest { quiet: "0", ..request }).preview);
     }
 
     fn keys(text: &str, name: &str, b: Option<ShortcutKey>, reset: bool) -> ShortcutList {
@@ -251,11 +279,38 @@ mod tests {
     }
     #[test]
     fn rings_take_priority_over_previews() {
-        let plan = sound_plan("mute", "", "0", true, true, Some("mute"), Some("incoming-call"), "change");
+        let plan = sound_plan(SoundRequest {
+            sound: "mute",
+            motion: "",
+            quiet: "0",
+            on: true,
+            enabled: true,
+            previewing: Some("mute"),
+            looping: Some("incoming-call"),
+            action: "change",
+        });
         assert!(plan.stop_preview && !plan.stop_loop && !plan.play);
-        assert!(!sound_plan("mute", "orbit", "34", true, true, None, Some("outgoing-call"), "preview").preview);
-        assert!(sound_plan("mute", "orbit", "34", true, false, None, None, "preview").preview);
+        let request = SoundRequest {
+            sound: "mute",
+            motion: "orbit",
+            quiet: "34",
+            on: true,
+            enabled: true,
+            previewing: None,
+            looping: Some("outgoing-call"),
+            action: "preview",
+        };
+        assert!(!sound_plan(request.clone()).preview);
+        assert!(sound_plan(SoundRequest { enabled: false, looping: None, ..request }).preview);
+    }
+
+    #[test]
+    fn unfinished_text_setup_blocks_first_opening() {
         assert!(!first_opening(false, false, true, false, false, false, false).open);
+    }
+
+    #[test]
+    fn reordering_networks_does_not_restart_the_service() {
         assert!(!stay_running(vec!["b".into()], Some("a".into()), false, Some(vec!["a".into(), "b".into()]), false).tell);
     }
 }

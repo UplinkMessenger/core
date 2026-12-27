@@ -28,6 +28,19 @@ names! {
 }
 
 wire! {
+    pub struct ListUpdate<'a> {
+        pub view: u32,
+        pub chosen: &'a str,
+        pub typed: &'a str,
+        pub watching: bool,
+        pub open: Option<&'a str>,
+        pub floor: Option<i64>,
+        pub kinds: Option<Vec<ListKind>>,
+        pub others: bool,
+        pub links: Option<&'a str>,
+        pub put: Vec<ListItem>,
+        pub gone: Vec<String>,
+    }
     /// The handset adapter holds this between page callbacks. A whole reading
     /// supersedes the previous one and drains a pending refresh on completion.
     pub struct PhoneProgress {
@@ -420,8 +433,8 @@ calls! {
         }
 
         /// All the rows on the first turn and then those that changed. None for a choice or links that stayed as they were.
-        pub fn list_show(core: &mut Core, view: u32, chosen: &str, typed: &str, watching: bool, open: Option<&str>, floor: Option<i64>,
-            kinds: Option<Vec<ListKind>>, others: bool, links: Option<&str>, put: Vec<ListItem>, gone: Vec<String>) {
+        pub fn list_show(core: &mut Core, update: ListUpdate<'_>) {
+            let ListUpdate { view, chosen, typed, watching, open, floor, kinds, others, links, put, gone } = update;
             let now = core.now;
             let v = core.lists.views.entry(view).or_default();
             let list = &mut v.list;
@@ -439,9 +452,11 @@ calls! {
             }
             if let Some(links) = links { list.read_links(links, now); }
             for key in gone { list.remove(&key, now); }
-            let own: HashMap<_, _> = put.iter().any(|it| it.address.starts_with("text:@")).then(|| {
+            let own: HashMap<_, _> = if put.iter().any(|it| it.address.starts_with("text:@")) {
                 core.chats.list_texts().map(|(id, address, last, draft)| (id, (address, last, draft))).collect()
-            }).unwrap_or_default();
+            } else {
+                HashMap::new()
+            };
             for mut item in put {
                 let key = item.key.clone();
                 if let Some(thread) = key.strip_prefix("t:").and_then(|it| it.parse::<i64>().ok())
@@ -579,8 +594,11 @@ mod tests {
         assert_eq!(d.seen.len(), 1);
         ListNews::take(&mut In::new(&d.seen.pop().unwrap().what)).unwrap()
     }
+    fn update<'a>(view: u32, chosen: &'a str, links: Option<&'a str>, put: Vec<ListItem>) -> ListUpdate<'a> {
+        ListUpdate { view, chosen, typed: "", watching: true, open: None, floor: None, kinds: None, others: true, links, put, gone: vec![] }
+    }
     fn show(d: &mut Device, put: Vec<ListItem>) {
-        d.turn(|core| list_show(core, 1, "", "", true, None, None, None, true, None, put, vec![]));
+        d.turn(|core| list_show(core, update(1, "", None, put)));
     }
 
     #[test]
@@ -622,17 +640,12 @@ mod tests {
         d.turn(|core| {
             list_show(
                 core,
-                1,
-                "",
-                "nothing",
-                true,
-                None,
-                Some(25),
-                Some(kinds),
-                true,
-                None,
-                vec![hidden, pending, channel, old, item("s:here", 5, 1)],
-                vec![],
+                ListUpdate {
+                    typed: "nothing",
+                    floor: Some(25),
+                    kinds: Some(kinds),
+                    ..update(1, "", None, vec![hidden, pending, channel, old, item("s:here", 5, 1)])
+                },
             )
         });
         assert_eq!(chat_list(&d.core, true, 1).unwrap().total, 0);
@@ -653,7 +666,7 @@ mod tests {
         b.address = "y:b".into();
         let mut d = Device::new([]);
         let items = vec![a.clone(), b.clone()];
-        d.turn(|core| list_show(core, 1, "", "", true, None, None, None, true, Some(links), items.clone(), vec![]));
+        d.turn(|core| list_show(core, update(1, "", Some(links), items.clone())));
         assert_eq!(list_unread("", vec![], true, links, items, 0), 1);
         a.unread = 4;
         let items = vec![a, b, item("n:x:c", 3, 1)];
@@ -695,7 +708,7 @@ mod tests {
         chat.address = "x:hi".into();
         chat.archived = true;
         for (id, tab) in [(1, ""), (2, "*archive")] {
-            d.turn(|core| list_show(core, id, tab, "", true, None, None, None, true, Some(links), vec![text.clone(), chat.clone()], vec![]));
+            d.turn(|core| list_show(core, update(id, tab, Some(links), vec![text.clone(), chat.clone()])));
         }
         let shown = chat_list(&d.core, true, 1).unwrap();
         let person = shown.put[0].person.as_ref().unwrap();
@@ -703,7 +716,7 @@ mod tests {
         assert_eq!(chat_list(&d.core, true, 2).unwrap().total, 0);
         text.archived = true;
         for (id, tab) in [(2, "*archive"), (1, "")] {
-            d.turn(|core| list_show(core, id, tab, "", true, None, None, None, true, None, vec![text.clone()], vec![]));
+            d.turn(|core| list_show(core, update(id, tab, None, vec![text.clone()])));
         }
         assert_eq!(chat_list(&d.core, true, 1).unwrap().total, 0);
         assert_eq!(chat_list(&d.core, true, 2).unwrap().put[0].person.as_ref().unwrap().unread, 1);
@@ -739,10 +752,11 @@ fn requested(state: Option<PhoneProgress>, event: PhoneEvent, thread: Option<i64
         Changed | Refresh => {
             let refresh = event == Refresh && thread != Some(-1);
             s.newest |= !refresh;
-            if let Some(id) = thread.filter(|id| *id != -1) {
-                if s.wanted.len() <= read.most_alone as usize && !s.wanted.contains(&id) {
-                    s.wanted.push(id);
-                }
+            if let Some(id) = thread.filter(|id| *id != -1)
+                && s.wanted.len() <= read.most_alone as usize
+                && !s.wanted.contains(&id)
+            {
+                s.wanted.push(id);
             }
             ask.wait = Some(if refresh { read.after_read } else { read.soon });
         }

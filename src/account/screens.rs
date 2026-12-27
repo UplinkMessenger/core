@@ -60,6 +60,16 @@ wire! {
         pub offers_erase: bool,
         pub erase_on_exit: bool,
     }
+    pub struct EntrySetupState<'a> {
+        pub kept: &'a str,
+        pub computer: bool,
+        pub browser: bool,
+        pub named: bool,
+        pub ended: bool,
+        pub locked: bool,
+        pub in_call: bool,
+        pub current: bool,
+    }
     pub struct PairPage {
         pub poll: u32,
         pub page: String,
@@ -187,7 +197,8 @@ calls! {
             keeps_words && now.saturating_sub(moved) < DAY
         }
         /// What to do with the computer's first setup, without displacing a call, a prompt or another page.
-        pub fn entry_setup(kept: &str, computer: bool, browser: bool, named: bool, ended: bool, locked: bool, in_call: bool, current: bool) -> String {
+        pub fn entry_setup(state: EntrySetupState<'_>) -> String {
+            let EntrySetupState { kept, computer, browser, named, ended, locked, in_call, current } = state;
             if kept.is_empty() && computer && !browser { "due" }
             else if kept == "due" && named && !ended && !locked && !in_call && current { "show" }
             else { "" }.into()
@@ -199,7 +210,7 @@ calls! {
         }
         pub fn entry_sources(discord: bool, telegram: bool, signal: bool) -> Vec<String> {
             [("discord",discord),("telegram",telegram),("signal",signal)].into_iter()
-                .filter_map(|(id,offered)| offered.then(|| id.into())).collect()
+                .filter(|&(_, offered)| offered).map(|(id, _)| id.into()).collect()
         }
         /// A starting profile made from another account's own public fields.
         pub fn entry_profile(source: &str, name: &str, handle: &str, status: &str, bio: &str) -> SignupProfile {

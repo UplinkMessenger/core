@@ -6,6 +6,16 @@ use crate::{calls, wire};
 use std::cmp::Reverse;
 
 wire! {
+    pub struct MentionPick<'a> {
+        pub text: &'a str,
+        pub names: Vec<Named>,
+        pub start: u32,
+        pub end: u32,
+        pub prefix: &'a str,
+        pub id: String,
+        pub display: &'a str,
+        pub insert: bool,
+    }
     pub struct NameQuery {
         pub start: u32,
         pub text: String,
@@ -109,7 +119,8 @@ calls! {
         }
 
         /// The name picked for the query at the cursor or inserted in place of a selection.
-        pub fn name_pick(text: &str, names: Vec<Named>, start: u32, end: u32, prefix: &str, id: String, display: &str, insert: bool) -> Option<NameEdit> {
+        pub fn name_pick(pick: MentionPick<'_>) -> Option<NameEdit> {
+            let MentionPick { text, names, start, end, prefix, id, display, insert } = pick;
             let name = name_in_words(display);
             let (before, after) = edges(text, start, end)?;
             if name.is_empty() { return None; }
@@ -250,7 +261,17 @@ mod tests {
         assert_eq!((marked.text.as_str(), marked.start, marked.end), ("> 🍊\n> b", 2, 8));
         let plain = mark_selection(&marked.text, marked.start, marked.end, "", "", true).unwrap();
         assert_eq!((plain.text.as_str(), plain.start, plain.end), ("🍊\nb", 0, 4));
-        let picked = name_pick("🍊 @s hi", vec![], 3, 5, "@", "sam".into(), "Sam", false).unwrap();
+        let picked = name_pick(MentionPick {
+            text: "🍊 @s hi",
+            names: vec![],
+            start: 3,
+            end: 5,
+            prefix: "@",
+            id: "sam".into(),
+            display: "Sam",
+            insert: false,
+        })
+        .unwrap();
         assert_eq!(picked.text.as_deref(), Some("🍊 @Sam hi"));
         assert_eq!(picked.cursor, Some(7));
         assert_eq!(picked.names[0].start, 3);

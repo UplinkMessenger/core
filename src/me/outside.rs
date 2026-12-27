@@ -280,7 +280,7 @@ fn request(core: &mut Core, what: &Json, answer: &str, network: &str, within: i6
     if paired {
         let generation = core.own_profile.generation;
         tasks::profile_phone(core, &what.to_string(), move |core, answer| {
-            if generation != core.own_profile.generation || !core.own_profile.directory.waiting.get(&key).is_some_and(|it| it.serial == serial) {
+            if generation != core.own_profile.generation || core.own_profile.directory.waiting.get(&key).is_none_or(|it| it.serial != serial) {
                 return;
             }
             let said = answer.as_deref().and_then(Json::read);

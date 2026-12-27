@@ -12,6 +12,16 @@ names! {
 }
 
 wire! {
+    pub struct TextAlert<'a> {
+        pub thread: i64,
+        pub open: bool,
+        pub muted: bool,
+        pub bubble: bool,
+        pub latest: Option<&'a str>,
+        pub hush: &'a str,
+        pub senders: Vec<&'a str>,
+        pub stranger: bool,
+    }
     pub struct RecentCode {
         pub code: String,
         pub at: i64,
@@ -38,8 +48,8 @@ calls! {
         }
 
         /// An open bubble needs an updated notification even when there is nothing for the shade.
-        pub fn text_notice(thread: i64, open: bool, muted: bool, bubble: bool, latest: Option<&str>, hush: &str,
-                           senders: Vec<&str>, stranger: bool) -> TextNotice {
+        pub fn text_notice(alert: TextAlert) -> TextNotice {
+            let TextAlert { thread, open, muted, bubble, latest, hush, senders, stranger } = alert;
             if thread == -1 { return TextNotice::Ignore; }
             if muted { return TextNotice::Held; }
             if open { return TextNotice::Open; }

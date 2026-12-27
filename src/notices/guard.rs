@@ -10,6 +10,17 @@ names! {
 }
 
 wire! {
+    pub struct GuardRequest<'a> {
+        pub network: &'a str,
+        pub kept: &'a str,
+        pub pending: Vec<GuardPending>,
+        pub now: i64,
+        pub step: GuardStep,
+        pub chat: &'a str,
+        pub chats: Vec<LinkedChat>,
+        pub policy: GuardPolicy<'a>,
+        pub lines: Option<Vec<GuardLine<'a>>>,
+    }
     pub struct GuardSnapshot {
         pub since: Option<i64>,
         pub chats: Vec<GuardRecord>,
@@ -77,8 +88,8 @@ calls! {
             personal && !chat.service && (groups || !chat.group) && (!marks || chat.stranger) && !contact
         }
         /// The record travels unchanged between versions. Pending requests live only until the app closes.
-        pub fn guard_step(network: &str, kept: &str, pending: Vec<GuardPending>, now: i64, step: GuardStep, chat: &str,
-                          chats: Vec<LinkedChat>, policy: GuardPolicy, lines: Option<Vec<GuardLine>>) -> GuardChange {
+        pub fn guard_step(request: GuardRequest) -> GuardChange {
+            let GuardRequest { network, kept, pending, now, step, chat, chats, policy, lines } = request;
             let mut guard = HumanCheck::default();
             guard.guard(network, kept);
             guard.restore(network, pending);

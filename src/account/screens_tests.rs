@@ -41,6 +41,28 @@ fn a_backup_and_its_reminder() {
     assert!(!entry_may_contest(10 + DAY, 10, true));
 }
 
+#[test]
+fn desk_setup_waits_for_a_named_account_and_an_unobstructed_window() {
+    let due = EntrySetupState {
+        kept: "due",
+        computer: true,
+        browser: false,
+        named: true,
+        ended: false,
+        locked: false,
+        in_call: false,
+        current: true,
+    };
+    assert_eq!(entry_setup(EntrySetupState { kept: "", ..due }), "due");
+    assert_eq!(entry_setup(EntrySetupState { kept: "", browser: true, ..due }), "");
+    assert_eq!(entry_setup(EntrySetupState { named: false, ..due }), "");
+    assert_eq!(entry_setup(EntrySetupState { ended: true, ..due }), "");
+    assert_eq!(entry_setup(EntrySetupState { locked: true, ..due }), "");
+    assert_eq!(entry_setup(EntrySetupState { in_call: true, ..due }), "");
+    assert_eq!(entry_setup(EntrySetupState { current: false, ..due }), "");
+    assert_eq!(entry_setup(due), "show");
+}
+
 fn begin(d: &mut Device, page: EntryPage) -> EntryPageStep {
     d.turn(|c| entry_begin(c, 1, page, true, false, false))
 }

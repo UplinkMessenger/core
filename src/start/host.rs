@@ -39,6 +39,16 @@ names! {
 }
 
 wire! {
+    pub struct ReleaseRequest<'a> {
+        pub versions: Vec<&'a str>,
+        pub seen: &'a str,
+        pub current: &'a str,
+        pub most: u32,
+        pub automatic: bool,
+        pub store: bool,
+        pub remote: bool,
+        pub onboarded: bool,
+    }
     /// Asks the device for one round of local clock offsets. Once there
     /// are no more questions, keep contains the finished calendar.
     pub struct ClockSamples {
@@ -76,8 +86,8 @@ calls! {
 
         /// Build numbers are local to the store. An unmarked, already set-up phone
         /// sees just this update. Other new installs only remember their version.
-        pub fn release_window(versions: Vec<&str>, seen: &str, current: &str, most: u32,
-                              automatic: bool, store: bool, remote: bool, onboarded: bool) -> ReleaseWindow {
+        pub fn release_window(request: ReleaseRequest) -> ReleaseWindow {
+            let ReleaseRequest { versions, seen, current, most, automatic, store, remote, onboarded } = request;
             if automatic && (store || seen == current) {
                 return ReleaseWindow { remember: false, places: vec![] };
             }
@@ -186,7 +196,18 @@ mod tests {
 
     #[test]
     fn only_notes_for_installed_versions() {
-        let window = |seen, remote, used| release_window(vec!["0.16.7", "0.16.6", "0.16.5"], seen, "0.16.6+346", 5, true, false, remote, used);
+        let window = |seen, remote, used| {
+            release_window(ReleaseRequest {
+                versions: vec!["0.16.7", "0.16.6", "0.16.5"],
+                seen,
+                current: "0.16.6+346",
+                most: 5,
+                automatic: true,
+                store: false,
+                remote,
+                onboarded: used,
+            })
+        };
         assert_eq!(window("0.16.4", true, true).places, [1, 2]);
         assert_eq!(window("", false, true).places, [1]);
         assert!(window("", true, true).places.is_empty());
@@ -218,7 +239,16 @@ mod tests {
             for (j, b) in versions.iter().enumerate() {
                 assert_eq!(cases["later"][i][j], later(a, b), "{a} after {b}");
             }
-            let shown = release_window(versions.clone(), a, "0.16.6", 3, false, false, false, false);
+            let shown = release_window(ReleaseRequest {
+                versions: versions.clone(),
+                seen: a,
+                current: "0.16.6",
+                most: 3,
+                automatic: false,
+                store: false,
+                remote: false,
+                onboarded: false,
+            });
             let notes = shown.places.iter().map(|&n| versions[n as usize]).collect::<Vec<_>>();
             assert_eq!(cases["windows"][i], serde_json::json!(notes));
         }

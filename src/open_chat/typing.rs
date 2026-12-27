@@ -140,7 +140,7 @@ fn heard(people: &mut Vec<WhoTypes>, signal: Option<TypingSignal>, now: i64, lif
     if let Some(TypingSignal { who, on, at }) = signal {
         if !on {
             people.retain(|person| person.who != who);
-        } else if !at.is_some_and(|at| now.abs_diff(at) > STALE) && life > 0 {
+        } else if at.is_none_or(|at| now.abs_diff(at) <= STALE) && life > 0 {
             let until = now.saturating_add(life);
             if let Some(person) = people.iter_mut().find(|person| person.who == who) {
                 person.until = until;

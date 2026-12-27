@@ -2,7 +2,7 @@
 use crate::json::Json;
 use crate::running::Kept;
 use crate::time::MINUTE;
-use crate::{calls, names};
+use crate::{calls, names, wire};
 use std::collections::HashSet;
 
 names! {
@@ -11,11 +11,24 @@ names! {
     pub enum CatchUpWith { Nobody, Account, Friends }
 }
 
+wire! {
+    pub struct PhoneHandover {
+        pub busy: bool,
+        pub online: bool,
+        pub supported: bool,
+        pub adopted: bool,
+        pub asked: bool,
+        pub since: Option<i64>,
+        pub marked: bool,
+        pub same: bool,
+    }
+}
+
 calls! {
     now {
         /// A matching mark can stand for both lists only while this list too is unchanged.
-        pub fn handover_step(busy: bool, online: bool, supported: bool, adopted: bool, asked: bool, since: Option<i64>,
-                             marked: bool, same: bool) -> HandoverStep {
+        pub fn handover_step(state: PhoneHandover) -> HandoverStep {
+            let PhoneHandover { busy, online, supported, adopted, asked, since, marked, same } = state;
             use HandoverStep::*;
             if busy { return Idle; }
             if !online { return if adopted { Idle } else { Waiting }; }

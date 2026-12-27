@@ -2,7 +2,7 @@
 // ignore_for_file: type=lint
 part of '../uplink_core.dart';
 
-const _contract = 0xf9125f8e;
+const _contract = 0x1e8cd997;
 
 enum AccessPrice { free, once, period }
 
@@ -5125,6 +5125,27 @@ typedef EntryPageStep = ({
 });
 EntryPageStep _readEntryPageStep(In i) => (page: EntryPage.values[i.u8()], action: EntryAction.values[i.u8()], ticket: i.u32(), problem: i.text(), automatic: i.flag());
 
+typedef EntrySetupState = ({
+  String kept,
+  bool computer,
+  bool browser,
+  bool named,
+  bool ended,
+  bool locked,
+  bool inCall,
+  bool current,
+});
+void _putEntrySetupState(Out o, EntrySetupState v) {
+  o.text(v.kept);
+  o.flag(v.computer);
+  o.flag(v.browser);
+  o.flag(v.named);
+  o.flag(v.ended);
+  o.flag(v.locked);
+  o.flag(v.inCall);
+  o.flag(v.current);
+}
+
 /// The order in a batch matters. Ask, stretch and wait are answered before the next batch.
 typedef EntryStep = ({
   EntryAct act,
@@ -6687,6 +6708,31 @@ void _putGameSeen(Out o, GameSeen v) {
   o.i64(v.at);
 }
 
+typedef GatheringAlert = ({
+  String kept,
+  String id,
+  int until,
+  int now,
+  bool mine,
+  bool ready,
+  bool on,
+  bool snoozed,
+  bool inCall,
+  bool showing,
+});
+void _putGatheringAlert(Out o, GatheringAlert v) {
+  o.text(v.kept);
+  o.text(v.id);
+  o.i64(v.until);
+  o.i64(v.now);
+  o.flag(v.mine);
+  o.flag(v.ready);
+  o.flag(v.on);
+  o.flag(v.snoozed);
+  o.flag(v.inCall);
+  o.flag(v.showing);
+}
+
 typedef GatheringAlertsInput = ({
   int now,
   String kept,
@@ -7186,6 +7232,29 @@ typedef GuardRecord = ({
   int tried,
 });
 GuardRecord _readGuardRecord(In i) => (id: i.text(), title: i.text(), stand: CheckStand.values[i.u8()], held: i.flag(), question: i.maybe(() => _readGuardQuestion(i)), tries: i.u32(), at: i.i64(), judged: i.i64(), tried: i.i64());
+
+typedef GuardRequest = ({
+  String network,
+  String kept,
+  List<GuardPending> pending,
+  int now,
+  GuardStep step,
+  String chat,
+  List<LinkedChat> chats,
+  GuardPolicy policy,
+  List<GuardLine>? lines,
+});
+void _putGuardRequest(Out o, GuardRequest v) {
+  o.text(v.network);
+  o.text(v.kept);
+  o.list(v.pending, (v) => _putGuardPending(o, v));
+  o.i64(v.now);
+  o.u8(v.step.index);
+  o.text(v.chat);
+  o.list(v.chats, (v) => _putLinkedChat(o, v));
+  _putGuardPolicy(o, v.policy);
+  o.maybe(v.lines, (v) => o.list(v, (v) => _putGuardLine(o, v)));
+}
 
 typedef GuardSnapshot = ({
   int? since,
@@ -8187,6 +8256,27 @@ void _putInbox(Out o, Inbox v) {
   o.text(v.about);
 }
 
+typedef IncomingAlert = ({
+  String network,
+  LinkedChat chat,
+  int was,
+  int since,
+  AlertLine? event,
+  bool quiet,
+  String? prior,
+  NoticeScreen screen,
+});
+void _putIncomingAlert(Out o, IncomingAlert v) {
+  o.text(v.network);
+  _putLinkedChat(o, v.chat);
+  o.u32(v.was);
+  o.i64(v.since);
+  o.maybe(v.event, (v) => _putAlertLine(o, v));
+  o.flag(v.quiet);
+  o.maybe(v.prior, (v) => o.text(v));
+  _putNoticeScreen(o, v.screen);
+}
+
 typedef IncomingEffects = ({
   bool mute,
   bool read,
@@ -8476,6 +8566,48 @@ Kept _readKept(In i) => (name: i.text(), value: i.text());
 void _putKept(Out o, Kept v) {
   o.text(v.name);
   o.text(v.value);
+}
+
+typedef KeptChange = ({
+  ListClock? clock,
+  ListEvent event,
+  String account,
+  bool active,
+  bool linking,
+  String pending,
+  int before,
+  int random,
+});
+void _putKeptChange(Out o, KeptChange v) {
+  o.maybe(v.clock, (v) => _putListClock(o, v));
+  o.u8(v.event.index);
+  o.text(v.account);
+  o.flag(v.active);
+  o.flag(v.linking);
+  o.text(v.pending);
+  o.u32(v.before);
+  o.u32(v.random);
+}
+
+typedef KeptMerge = ({
+  String account,
+  String? remote,
+  String local,
+  String base,
+  String held,
+  bool writing,
+  List<String> keys,
+  String phone,
+});
+void _putKeptMerge(Out o, KeptMerge v) {
+  o.text(v.account);
+  o.maybe(v.remote, (v) => o.text(v));
+  o.text(v.local);
+  o.text(v.base);
+  o.text(v.held);
+  o.flag(v.writing);
+  o.list(v.keys, (v) => o.text(v));
+  o.text(v.phone);
 }
 
 /// Why something the relay keeps for the account was not read or written.
@@ -9790,6 +9922,33 @@ typedef ListTotal = ({
   int failed,
 });
 ListTotal _readListTotal(In i) => (read: i.u32(), failed: i.u32());
+
+typedef ListUpdate = ({
+  int view,
+  String chosen,
+  String typed,
+  bool watching,
+  String? open,
+  int? floor,
+  List<ListKind>? kinds,
+  bool others,
+  String? links,
+  List<ListItem> put,
+  List<String> gone,
+});
+void _putListUpdate(Out o, ListUpdate v) {
+  o.u32(v.view);
+  o.text(v.chosen);
+  o.text(v.typed);
+  o.flag(v.watching);
+  o.maybe(v.open, (v) => o.text(v));
+  o.maybe(v.floor, (v) => o.i64(v));
+  o.maybe(v.kinds, (v) => o.list(v, (v) => _putListKind(o, v)));
+  o.flag(v.others);
+  o.maybe(v.links, (v) => o.text(v));
+  o.list(v.put, (v) => _putListItem(o, v));
+  o.list(v.gone, (v) => o.text(v));
+}
 
 typedef ListWork = ({
   ListClock clock,
@@ -11239,6 +11398,27 @@ void _putMentionLine(Out o, MentionLine v) {
   o.flag(v.mentionsMe);
 }
 
+typedef MentionPick = ({
+  String text,
+  List<Named> names,
+  int start,
+  int end,
+  String prefix,
+  String id,
+  String display,
+  bool insert,
+});
+void _putMentionPick(Out o, MentionPick v) {
+  o.text(v.text);
+  o.list(v.names, (v) => _putNamed(o, v));
+  o.u32(v.start);
+  o.u32(v.end);
+  o.text(v.prefix);
+  o.text(v.id);
+  o.text(v.display);
+  o.flag(v.insert);
+}
+
 enum MenuAction { newMessage, topics, markRead, plugins, feedback, voiceCall, videoCall, dial, archive, mute, unmute, callKeys, tor, vpn, search, nextChat, previousChat, closePage, toggleSidebar, back, forward }
 
 typedef MenuChoice = ({
@@ -11844,6 +12024,27 @@ typedef MotionCrop = ({
   String? reuse,
 });
 MotionCrop _readMotionCrop(In i) => (width: i.u32(), height: i.u32(), reuse: i.maybe(() => i.text()));
+
+typedef MotionCropRequest = ({
+  int first,
+  int width,
+  int height,
+  double across,
+  double high,
+  double shape,
+  int most,
+  int frames,
+});
+void _putMotionCropRequest(Out o, MotionCropRequest v) {
+  o.u8(v.first);
+  o.u32(v.width);
+  o.u32(v.height);
+  o.f64(v.across);
+  o.f64(v.high);
+  o.f64(v.shape);
+  o.u32(v.most);
+  o.u32(v.frames);
+}
 
 /// That an account goes on under another key, as both keys signed it.
 typedef MoveIs = ({
@@ -13165,6 +13366,31 @@ typedef OpenRow = ({
 OpenRow _readOpenRow(In i) => (index: i.u32(), key: i.text(), message: i.text(), own: i.maybe(() => _readChatRow(i)), look: _readRowLook(i), formatted: i.maybe(() => _readFormatted(i)));
 
 enum OpenWhen { ignore, holdCircle, holdAdd, now }
+
+typedef OpeningChoices = ({
+  bool usable,
+  bool skipped,
+  bool settingUp,
+  bool onboarded,
+  bool pass,
+  bool started,
+  bool store,
+  String alpha,
+  String seen,
+  String version,
+});
+void _putOpeningChoices(Out o, OpeningChoices v) {
+  o.flag(v.usable);
+  o.flag(v.skipped);
+  o.flag(v.settingUp);
+  o.flag(v.onboarded);
+  o.flag(v.pass);
+  o.flag(v.started);
+  o.flag(v.store);
+  o.text(v.alpha);
+  o.text(v.seen);
+  o.text(v.version);
+}
 
 /// What a model makes of a held message.
 enum Opinion { fine, breaks, unsure }
@@ -14554,6 +14780,27 @@ PhoneAsk _readPhoneAsk(In i) => (state: _readPhoneProgress(i), fetch: PhoneFetch
 enum PhoneEvent { begin, slow, changed, refresh, catchUp, finished, page, failed, updated }
 
 enum PhoneFetch { wait, load, recent, singles }
+
+typedef PhoneHandover = ({
+  bool busy,
+  bool online,
+  bool supported,
+  bool adopted,
+  bool asked,
+  int? since,
+  bool marked,
+  bool same,
+});
+void _putPhoneHandover(Out o, PhoneHandover v) {
+  o.flag(v.busy);
+  o.flag(v.online);
+  o.flag(v.supported);
+  o.flag(v.adopted);
+  o.flag(v.asked);
+  o.maybe(v.since, (v) => o.i64(v));
+  o.flag(v.marked);
+  o.flag(v.same);
+}
 
 /// Enough of a conversation to know its place in the phone's own list.
 typedef PhoneLine = ({
@@ -17209,6 +17456,27 @@ void _putRelaysOfCircle(Out o, RelaysOfCircle v) {
   o.list(v.relays, (v) => _putRelayOfCircle(o, v));
 }
 
+typedef ReleaseRequest = ({
+  List<String> versions,
+  String seen,
+  String current,
+  int most,
+  bool automatic,
+  bool store,
+  bool remote,
+  bool onboarded,
+});
+void _putReleaseRequest(Out o, ReleaseRequest v) {
+  o.list(v.versions, (v) => o.text(v));
+  o.text(v.seen);
+  o.text(v.current);
+  o.u32(v.most);
+  o.flag(v.automatic);
+  o.flag(v.store);
+  o.flag(v.remote);
+  o.flag(v.onboarded);
+}
+
 typedef ReleaseWindow = ({
   bool remember,
   List<int> places,
@@ -19115,6 +19383,28 @@ typedef SettingsAndroid = ({
 });
 SettingsAndroid _readSettingsAndroid(In i) => (beside: i.flag(), explainRcs: i.flag(), fewTexts: i.flag(), requestDefault: i.flag(), requestContacts: i.flag(), requestPhone: i.flag(), retry: i.flag());
 
+/// Phone permissions and delivery readings. An unanswered request stays unknown.
+typedef SettingsAndroidInput = ({
+  bool beside,
+  bool? defaultApp,
+  bool gm,
+  bool? contacts,
+  bool? phone,
+  bool rcs,
+  int? recent,
+  int waiting,
+});
+void _putSettingsAndroidInput(Out o, SettingsAndroidInput v) {
+  o.flag(v.beside);
+  o.maybe(v.defaultApp, (v) => o.flag(v));
+  o.flag(v.gm);
+  o.maybe(v.contacts, (v) => o.flag(v));
+  o.maybe(v.phone, (v) => o.flag(v));
+  o.flag(v.rcs);
+  o.maybe(v.recent, (v) => o.i64(v));
+  o.i64(v.waiting);
+}
+
 typedef SettingsBackground = ({
   String kind,
   String value,
@@ -19271,6 +19561,34 @@ enum SettingsModelAction { stop, use, retry, resume, download }
 
 enum SettingsModelDetail { verifying, progress, active, summaries, local, description }
 
+/// One model, including the device's download and its selection for summaries.
+typedef SettingsModelInput = ({
+  SettingsDownload file,
+  bool canRun,
+  bool active,
+  bool busy,
+  bool summaryOnly,
+  bool chosen,
+  bool ollama,
+  bool forSummaries,
+  bool summary,
+  int got,
+  int size,
+});
+void _putSettingsModelInput(Out o, SettingsModelInput v) {
+  _putSettingsDownload(o, v.file);
+  o.flag(v.canRun);
+  o.flag(v.active);
+  o.flag(v.busy);
+  o.flag(v.summaryOnly);
+  o.flag(v.chosen);
+  o.flag(v.ollama);
+  o.flag(v.forSummaries);
+  o.flag(v.summary);
+  o.i64(v.got);
+  o.i64(v.size);
+}
+
 enum SettingsModelPress { summaries, use, download }
 
 typedef SettingsModelRow = ({
@@ -19394,6 +19712,36 @@ typedef SettingsSummaries = ({
   bool summaryModels,
 });
 SettingsSummaries _readSettingsSummaries(In i) => (status: i.text(), canSummarize: i.flag(), mapEnabled: i.flag(), mapChecked: i.flag(), syncing: i.flag(), sendSwitch: i.maybe(() => i.flag()), receiveSwitch: i.maybe(() => i.flag()), qualityDisabled: i.flag(), summaryModels: i.flag());
+
+/// The local model, sync choices and capabilities used by the summaries pane.
+typedef SettingsSummaryInput = ({
+  String status,
+  bool ready,
+  bool web,
+  bool own,
+  bool desktop,
+  bool send,
+  bool receive,
+  bool chosen,
+  bool map,
+  bool canRun,
+  bool busy,
+  bool unsupported,
+});
+void _putSettingsSummaryInput(Out o, SettingsSummaryInput v) {
+  o.text(v.status);
+  o.flag(v.ready);
+  o.flag(v.web);
+  o.flag(v.own);
+  o.flag(v.desktop);
+  o.flag(v.send);
+  o.flag(v.receive);
+  o.flag(v.chosen);
+  o.flag(v.map);
+  o.flag(v.canRun);
+  o.flag(v.busy);
+  o.flag(v.unsupported);
+}
 
 typedef SettingsUpdate = ({
   String host,
@@ -20443,6 +20791,28 @@ typedef SoundPlan = ({
 });
 SoundPlan _readSoundPlan(In i) => (motion: i.text(), quiet: i.i64(), loud: i.flag(), volume: i.f64(), play: i.flag(), preview: i.flag(), stopPreview: i.flag(), stopLoop: i.flag(), startLoop: i.flag());
 
+/// The requested action, the sound's settings and what is already playing.
+typedef SoundRequest = ({
+  String sound,
+  String motion,
+  String quiet,
+  bool on,
+  bool enabled,
+  String? previewing,
+  String? looping,
+  String action,
+});
+void _putSoundRequest(Out o, SoundRequest v) {
+  o.text(v.sound);
+  o.text(v.motion);
+  o.text(v.quiet);
+  o.flag(v.on);
+  o.flag(v.enabled);
+  o.maybe(v.previewing, (v) => o.text(v));
+  o.maybe(v.looping, (v) => o.text(v));
+  o.text(v.action);
+}
+
 typedef SpaceActions = ({
   bool tip,
   bool edit,
@@ -21377,6 +21747,27 @@ typedef TextActions = ({
   List<String> signals,
 });
 TextActions _readTextActions(In i) => (texts: i.list(() => _readTextRecipients(i)), posts: i.list(() => i.text()), signals: i.list(() => i.text()));
+
+typedef TextAlert = ({
+  int thread,
+  bool open,
+  bool muted,
+  bool bubble,
+  String? latest,
+  String hush,
+  List<String> senders,
+  bool stranger,
+});
+void _putTextAlert(Out o, TextAlert v) {
+  o.i64(v.thread);
+  o.flag(v.open);
+  o.flag(v.muted);
+  o.flag(v.bubble);
+  o.maybe(v.latest, (v) => o.text(v));
+  o.text(v.hush);
+  o.list(v.senders, (v) => o.text(v));
+  o.flag(v.stranger);
+}
 
 typedef TextFiling = ({
   int thread,
@@ -22592,6 +22983,29 @@ typedef VaultSelection = ({
   bool shown,
 });
 VaultSelection _readVaultSelection(In i) => (selected: i.maybe(() => i.text()), shown: i.flag());
+
+typedef VaultTickState = ({
+  int now,
+  int last,
+  bool active,
+  bool card,
+  bool verified,
+  int? expires,
+  bool once,
+  int elapsed,
+  bool reading,
+});
+void _putVaultTickState(Out o, VaultTickState v) {
+  o.i64(v.now);
+  o.i64(v.last);
+  o.flag(v.active);
+  o.flag(v.card);
+  o.flag(v.verified);
+  o.maybe(v.expires, (v) => o.i64(v));
+  o.flag(v.once);
+  o.i64(v.elapsed);
+  o.flag(v.reading);
+}
 
 /// What becomes of a message, and why.
 typedef Verdict = ({
@@ -25150,30 +25564,10 @@ int? mentionToTell({required bool on, required bool showing, required int readAt
     }, (i) => i.maybe(() => i.u32()));
 
 /// A ready invitation is consumed even while muted or on screen.
-GatheringNotice gatheringNotice({required String kept, required String id, required int until, required int now, required bool mine, required bool ready, required bool on, required bool snoozed, required bool inCall, required bool showing}) => _door.call(263, (o) {
-      o.text(kept);
-      o.text(id);
-      o.i64(until);
-      o.i64(now);
-      o.flag(mine);
-      o.flag(ready);
-      o.flag(on);
-      o.flag(snoozed);
-      o.flag(inCall);
-      o.flag(showing);
-    }, (i) => _readGatheringNotice(i));
+GatheringNotice gatheringNotice(GatheringAlert alert) => _door.call(263, (o) => _putGatheringAlert(o, alert), (i) => _readGatheringNotice(i));
 
 /// A changed count from a synchronous list. The host keeps the previous count and the last target.
-AlertUpdate inboxChange({required String network, required LinkedChat chat, required int was, required int since, AlertLine? event, required bool quiet, String? prior, required NoticeScreen screen}) => _door.call(268, (o) {
-      o.text(network);
-      _putLinkedChat(o, chat);
-      o.u32(was);
-      o.i64(since);
-      o.maybe(event, (v) => _putAlertLine(o, v));
-      o.flag(quiet);
-      o.maybe(prior, (v) => o.text(v));
-      _putNoticeScreen(o, screen);
-    }, (i) => _readAlertUpdate(i));
+AlertUpdate inboxChange(IncomingAlert alert) => _door.call(268, (o) => _putIncomingAlert(o, alert), (i) => _readAlertUpdate(i));
 
 /// The timeline and each thread as places in the original rows. No message body crosses.
 ThreadPositions threadPositions(List<ThreadItem> messages) => _door.call(269, (o) => o.list(messages, (v) => _putThreadItem(o, v)), (i) => _readThreadPositions(i));
@@ -25235,17 +25629,7 @@ bool guardCandidate({required LinkedChat chat, required bool groups, required bo
     }, (i) => i.flag());
 
 /// The record travels unchanged between versions. Pending requests live only until the app closes.
-GuardChange guardStep({required String network, required String kept, required List<GuardPending> pending, required int now, required GuardStep step, required String chat, required List<LinkedChat> chats, required GuardPolicy policy, List<GuardLine>? lines}) => _door.call(290, (o) {
-      o.text(network);
-      o.text(kept);
-      o.list(pending, (v) => _putGuardPending(o, v));
-      o.i64(now);
-      o.u8(step.index);
-      o.text(chat);
-      o.list(chats, (v) => _putLinkedChat(o, v));
-      _putGuardPolicy(o, policy);
-      o.maybe(lines, (v) => o.list(v, (v) => _putGuardLine(o, v)));
-    }, (i) => _readGuardChange(i));
+GuardChange guardStep(GuardRequest request) => _door.call(290, (o) => _putGuardRequest(o, request), (i) => _readGuardChange(i));
 
 /// A username is sent as a direct message even on a phone with texts turned off.
 OutgoingRoute outgoingRoute({required List<String> addresses, required bool sending, required bool textsOff}) => _door.call(291, (o) {
@@ -25311,16 +25695,7 @@ bool noticePreview({required bool enabled, required String lock, required bool u
     }, (i) => i.flag());
 
 /// An open bubble needs an updated notification even when there is nothing for the shade.
-TextNotice textNotice({required int thread, required bool open, required bool muted, required bool bubble, String? latest, required String hush, required List<String> senders, required bool stranger}) => _door.call(302, (o) {
-      o.i64(thread);
-      o.flag(open);
-      o.flag(muted);
-      o.flag(bubble);
-      o.maybe(latest, (v) => o.text(v));
-      o.text(hush);
-      o.list(senders, (v) => o.text(v));
-      o.flag(stranger);
-    }, (i) => TextNotice.values[i.u8()]);
+TextNotice textNotice(TextAlert alert) => _door.call(302, (o) => _putTextAlert(o, alert), (i) => TextNotice.values[i.u8()]);
 
 bool quietText({required bool plugin, required bool hours, required bool everyone, required bool stranger, required int hour, required String words}) => _door.call(303, (o) {
       o.flag(plugin);
@@ -25628,16 +26003,7 @@ PictureMotionLimits pictureMotionLimits() => _door.call(361, (o) {}, (i) => _rea
 
 /// Preserve the original frames when there is no crop. Otherwise cap the
 /// pixel count before allocating the first frame of the new animation.
-MotionCrop? pictureMotionCrop({required int first, required int width, required int height, required double across, required double high, required double shape, required int most, required int frames}) => _door.call(362, (o) {
-      o.u8(first);
-      o.u32(width);
-      o.u32(height);
-      o.f64(across);
-      o.f64(high);
-      o.f64(shape);
-      o.u32(most);
-      o.u32(frames);
-    }, (i) => i.maybe(() => _readMotionCrop(i)));
+MotionCrop? pictureMotionCrop(MotionCropRequest request) => _door.call(362, (o) => _putMotionCropRequest(o, request), (i) => i.maybe(() => _readMotionCrop(i)));
 
 /// Probe alpha and encode JPEG in a single transfer of the pixel buffer.
 /// The platform encodes PNG itself if the visible region is transparent.
@@ -26196,16 +26562,7 @@ int shortcutStep({required int length, required int at, required int by}) => _do
     }, (i) => i.i64());
 
 /// A preview can play a disabled sound, but cannot talk over a ring.
-SoundPlan soundPlan({required String sound, required String motion, required String quiet, required bool on, required bool enabled, String? previewing, String? looping, required String action}) => _door.call(467, (o) {
-      o.text(sound);
-      o.text(motion);
-      o.text(quiet);
-      o.flag(on);
-      o.flag(enabled);
-      o.maybe(previewing, (v) => o.text(v));
-      o.maybe(looping, (v) => o.text(v));
-      o.text(action);
-    }, (i) => _readSoundPlan(i));
+SoundPlan soundPlan(SoundRequest request) => _door.call(467, (o) => _putSoundRequest(o, request), (i) => _readSoundPlan(i));
 
 /// Reasons for the Android service. A different order alone does not restart it.
 StayUp stayRunning({required List<String> networks, String? signing, required bool calls, List<String>? before, required bool rang}) => _door.call(468, (o) {
@@ -28002,18 +28359,7 @@ bool usernameDue(bool due, bool named) => _door.call(863, (o) {
     }, (i) => i.flag());
 
 /// A phone without texts passes them by unless the person is still setting them up.
-FirstScreen firstScreen({required bool usable, required bool skipped, required bool settingUp, required bool onboarded, required bool pass, required bool started, required bool store, required String alpha, required String seen, required String version}) => _door.call(864, (o) {
-      o.flag(usable);
-      o.flag(skipped);
-      o.flag(settingUp);
-      o.flag(onboarded);
-      o.flag(pass);
-      o.flag(started);
-      o.flag(store);
-      o.text(alpha);
-      o.text(seen);
-      o.text(version);
-    }, (i) => _readFirstScreen(i));
+FirstScreen firstScreen(OpeningChoices choices) => _door.call(864, (o) => _putOpeningChoices(o, choices), (i) => _readFirstScreen(i));
 
 /// An install restored here replaces a device only when the key store answered.
 Installation installation({required String device, required String previous, required String nodeId, bool? hasNode, required String fresh, required int now}) => _door.call(865, (o) {
@@ -28041,16 +28387,7 @@ RouteStart routesStart({required bool on, required bool peers, required bool wan
     }, (i) => RouteStart.values[i.u8()]);
 
 /// A matching mark can stand for both lists only while this list too is unchanged.
-HandoverStep handoverStep({required bool busy, required bool online, required bool supported, required bool adopted, required bool asked, int? since, required bool marked, required bool same}) => _door.call(868, (o) {
-      o.flag(busy);
-      o.flag(online);
-      o.flag(supported);
-      o.flag(adopted);
-      o.flag(asked);
-      o.maybe(since, (v) => o.i64(v));
-      o.flag(marked);
-      o.flag(same);
-    }, (i) => HandoverStep.values[i.u8()]);
+HandoverStep handoverStep(PhoneHandover state) => _door.call(868, (o) => _putPhoneHandover(o, state), (i) => HandoverStep.values[i.u8()]);
 
 /// Once adopted, take only fields still missing and never the same value that was cleared here.
 List<Kept> handoverProfile({required String kept, required List<Kept> current, required String phone, required bool onlyMissing}) => _door.call(869, (o) {
@@ -28091,16 +28428,7 @@ bool releaseLater(String a, String b) => _door.call(873, (o) {
 
 /// Build numbers are local to the store. An unmarked, already set-up phone
 /// sees just this update. Other new installs only remember their version.
-ReleaseWindow releaseWindow({required List<String> versions, required String seen, required String current, required int most, required bool automatic, required bool store, required bool remote, required bool onboarded}) => _door.call(874, (o) {
-      o.list(versions, (v) => o.text(v));
-      o.text(seen);
-      o.text(current);
-      o.u32(most);
-      o.flag(automatic);
-      o.flag(store);
-      o.flag(remote);
-      o.flag(onboarded);
-    }, (i) => _readReleaseWindow(i));
+ReleaseWindow releaseWindow(ReleaseRequest request) => _door.call(874, (o) => _putReleaseRequest(o, request), (i) => _readReleaseWindow(i));
 
 /// -1 opens the list. Other negative ids belong to bridged conversations.
 int? bubbleTarget(String? argument) => _door.call(875, (o) => o.maybe(argument, (v) => o.text(v)), (i) => i.maybe(() => i.i64()));
@@ -28733,20 +29061,7 @@ SettingsUpdate settingsUpdate({required String phase, required bool available, d
     }, (i) => _readSettingsUpdate(i));
 
 /// A paired client cannot sync independently, even with a switch kept before pairing.
-SettingsSummaries settingsSummaries({required String status, required bool ready, required bool web, required bool own, required bool desktop, required bool send, required bool receive, required bool chosen, required bool map, required bool canRun, required bool busy, required bool unsupported}) => _door.call(1033, (o) {
-      o.text(status);
-      o.flag(ready);
-      o.flag(web);
-      o.flag(own);
-      o.flag(desktop);
-      o.flag(send);
-      o.flag(receive);
-      o.flag(chosen);
-      o.flag(map);
-      o.flag(canRun);
-      o.flag(busy);
-      o.flag(unsupported);
-    }, (i) => _readSettingsSummaries(i));
+SettingsSummaries settingsSummaries(SettingsSummaryInput input) => _door.call(1033, (o) => _putSettingsSummaryInput(o, input), (i) => _readSettingsSummaries(i));
 
 /// Keep a removal page on a device now using only its built-in AI.
 bool settingsOldModels({required bool canRun, required bool manages, required List<SettingsDownload> files}) => _door.call(1034, (o) {
@@ -28756,19 +29071,7 @@ bool settingsOldModels({required bool canRun, required bool manages, required Li
     }, (i) => i.flag());
 
 /// Stop is its own control. Pressing the row must never stop an active download.
-SettingsModelRow settingsModel({required SettingsDownload file, required bool canRun, required bool active, required bool busy, required bool summaryOnly, required bool chosen, required bool ollama, required bool forSummaries, required bool summary, required int got, required int size}) => _door.call(1035, (o) {
-      _putSettingsDownload(o, file);
-      o.flag(canRun);
-      o.flag(active);
-      o.flag(busy);
-      o.flag(summaryOnly);
-      o.flag(chosen);
-      o.flag(ollama);
-      o.flag(forSummaries);
-      o.flag(summary);
-      o.i64(got);
-      o.i64(size);
-    }, (i) => _readSettingsModelRow(i));
+SettingsModelRow settingsModel(SettingsModelInput input) => _door.call(1035, (o) => _putSettingsModelInput(o, input), (i) => _readSettingsModelRow(i));
 
 /// Routes offered on the open switchboard, including Direct before its carrier is running.
 bool settingsRoute({required String id, required bool own, required bool browser, required bool board, required bool direct, required bool host, required List<String> carriers}) => _door.call(1036, (o) {
@@ -28804,16 +29107,7 @@ SettingsPhoneMenu settingsPhoneMenu({required bool remote, required bool store, 
     }, (i) => _readSettingsPhoneMenu(i));
 
 /// Unknown permission state is not a refusal. Never re-request a permission already granted.
-SettingsAndroid settingsAndroid({required bool beside, bool? defaultApp, required bool gm, bool? contacts, bool? phone, required bool rcs, int? recent, required int waiting}) => _door.call(1040, (o) {
-      o.flag(beside);
-      o.maybe(defaultApp, (v) => o.flag(v));
-      o.flag(gm);
-      o.maybe(contacts, (v) => o.flag(v));
-      o.maybe(phone, (v) => o.flag(v));
-      o.flag(rcs);
-      o.maybe(recent, (v) => o.i64(v));
-      o.i64(waiting);
-    }, (i) => _readSettingsAndroid(i));
+SettingsAndroid settingsAndroid(SettingsAndroidInput input) => _door.call(1040, (o) => _putSettingsAndroidInput(o, input), (i) => _readSettingsAndroid(i));
 
 /// Only show the newest part of the log. Reports still carry the entire original.
 List<String> settingsLog(List<String> lines) => _door.call(1041, (o) => o.list(lines, (v) => o.text(v)), (i) => i.list(() => i.text()));
@@ -29279,16 +29573,7 @@ List<int> namesMatching({required String query, required List<NameChoice> people
 String nameInWords(String name) => _door.call(1168, (o) => o.text(name), (i) => i.text());
 
 /// The name picked for the query at the cursor or inserted in place of a selection.
-NameEdit? namePick({required String text, required List<Named> names, required int start, required int end, required String prefix, required String id, required String display, required bool insert}) => _door.call(1169, (o) {
-      o.text(text);
-      o.list(names, (v) => _putNamed(o, v));
-      o.u32(start);
-      o.u32(end);
-      o.text(prefix);
-      o.text(id);
-      o.text(display);
-      o.flag(insert);
-    }, (i) => i.maybe(() => _readNameEdit(i)));
+NameEdit? namePick(MentionPick pick) => _door.call(1169, (o) => _putMentionPick(o, pick), (i) => i.maybe(() => _readNameEdit(i)));
 
 /// Put signs around selected words, or toggle a quote at every line they touch.
 MarkedSelection? markSelection({required String text, required int start, required int end, required String open, required String close, required bool quote}) => _door.call(1170, (o) {
@@ -29430,16 +29715,7 @@ ListExchange keptRecover({String? home, required String edge, required List<Stri
       o.list(keys, (v) => o.text(v));
     }, (i) => _readListExchange(i));
 
-ListExchange keptMerge({required String account, String? remote, required String local, required String base, required String held, required bool writing, required List<String> keys, required String phone}) => _door.call(1193, (o) {
-      o.text(account);
-      o.maybe(remote, (v) => o.text(v));
-      o.text(local);
-      o.text(base);
-      o.text(held);
-      o.flag(writing);
-      o.list(keys, (v) => o.text(v));
-      o.text(phone);
-    }, (i) => _readListExchange(i));
+ListExchange keptMerge(KeptMerge input) => _door.call(1193, (o) => _putKeptMerge(o, input), (i) => _readListExchange(i));
 
 /// Only this phone's identifiers refer to conversations and messages in its own store.
 HiddenOnPhone? keptRestore(String phones, String? phone) => _door.call(1194, (o) {
@@ -29459,16 +29735,7 @@ bool keptRetry(int attempt, String? code) => _door.call(1196, (o) {
       o.maybe(code, (v) => o.text(v));
     }, (i) => i.flag());
 
-ListWork keptNext({ListClock? clock, required ListEvent event, required String account, required bool active, required bool linking, required String pending, required int before, required int random}) => _door.call(1197, (o) {
-      o.maybe(clock, (v) => _putListClock(o, v));
-      o.u8(event.index);
-      o.text(account);
-      o.flag(active);
-      o.flag(linking);
-      o.text(pending);
-      o.u32(before);
-      o.u32(random);
-    }, (i) => _readListWork(i));
+ListWork keptNext(KeptChange change) => _door.call(1197, (o) => _putKeptChange(o, change), (i) => _readListWork(i));
 
 /// Device-supplied midnight, hour and weekday are local. Durations advance
 /// in elapsed hours even on a day the local clock changes.
@@ -35552,16 +35819,7 @@ bool entryMayContest({required int now, required int moved, required bool keepsW
     }, (i) => i.flag());
 
 /// What to do with the computer's first setup, without displacing a call, a prompt or another page.
-String entrySetup({required String kept, required bool computer, required bool browser, required bool named, required bool ended, required bool locked, required bool inCall, required bool current}) => _door.call(3107, (o) {
-      o.text(kept);
-      o.flag(computer);
-      o.flag(browser);
-      o.flag(named);
-      o.flag(ended);
-      o.flag(locked);
-      o.flag(inCall);
-      o.flag(current);
-    }, (i) => i.text());
+String entrySetup(EntrySetupState state) => _door.call(3107, (o) => _putEntrySetupState(o, state), (i) => i.text());
 
 /// The networks still to connect after the last page of setup.
 List<String> entryConnect({required List<String> picked, required List<String> connected, required bool finished}) => _door.call(3108, (o) {
@@ -35661,17 +35919,7 @@ bool vaultRecent(int now, int last) => _door.call(3135, (o) {
     }, (i) => i.flag());
 
 /// The periodic check seals first. Reading again must never consume a one-time grant.
-String vaultTick({required int now, required int last, required bool active, required bool card, required bool verified, int? expires, required bool once, required int elapsed, required bool reading}) => _door.call(3136, (o) {
-      o.i64(now);
-      o.i64(last);
-      o.flag(active);
-      o.flag(card);
-      o.flag(verified);
-      o.maybe(expires, (v) => o.i64(v));
-      o.flag(once);
-      o.i64(elapsed);
-      o.flag(reading);
-    }, (i) => i.text());
+String vaultTick(VaultTickState state) => _door.call(3136, (o) => _putVaultTickState(o, state), (i) => i.text());
 
 /// Reveal applies to one item and one value. Compare values in place to avoid copying a secret to the page model.
 VaultSelection vaultSelection({required List<String> items, String? previous, required bool sameValue, required bool shown}) => _door.call(3137, (o) {
@@ -39822,19 +40070,7 @@ Future<PhonePage> listPage({required int view, required List<PhoneLine> lot, req
 Future<void> listPagesEnd(int view) => _turn(1096, (o) => o.u32(view), (i) {});
 
 /// All the rows on the first turn and then those that changed. None for a choice or links that stayed as they were.
-Future<void> listShow({required int view, required String chosen, required String typed, required bool watching, String? open, int? floor, List<ListKind>? kinds, required bool others, String? links, required List<ListItem> put, required List<String> gone}) => _turn(1097, (o) {
-      o.u32(view);
-      o.text(chosen);
-      o.text(typed);
-      o.flag(watching);
-      o.maybe(open, (v) => o.text(v));
-      o.maybe(floor, (v) => o.i64(v));
-      o.maybe(kinds, (v) => o.list(v, (v) => _putListKind(o, v)));
-      o.flag(others);
-      o.maybe(links, (v) => o.text(v));
-      o.list(put, (v) => _putListItem(o, v));
-      o.list(gone, (v) => o.text(v));
-    }, (i) {});
+Future<void> listShow(ListUpdate update) => _turn(1097, (o) => _putListUpdate(o, update), (i) {});
 
 /// The list is gone.
 Future<void> listEnd(int view) => _turn(1098, (o) => o.u32(view), (i) {});

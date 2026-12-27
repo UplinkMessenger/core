@@ -11,6 +11,16 @@ use crate::{calls, wire};
 use std::collections::{HashMap, HashSet};
 
 wire! {
+    pub struct IncomingAlert<'a> {
+        pub network: &'a str,
+        pub chat: LinkedChat,
+        pub was: u32,
+        pub since: i64,
+        pub event: Option<AlertLine<'a>>,
+        pub quiet: bool,
+        pub prior: Option<String>,
+        pub screen: NoticeScreen<'a>,
+    }
     pub struct NoticeScreen<'a> {
         pub front: bool,
         pub chat: Option<&'a str>,
@@ -115,8 +125,8 @@ impl InThread for ThreadItem<'_> {
 calls! {
     now {
         /// A changed count from a synchronous list. The host keeps the previous count and the last target.
-        pub fn inbox_change(network: &str, chat: LinkedChat, was: u32, since: i64, event: Option<AlertLine>,
-                            quiet: bool, prior: Option<String>, screen: NoticeScreen) -> AlertUpdate {
+        pub fn inbox_change(alert: IncomingAlert) -> AlertUpdate {
+            let IncomingAlert { network, chat, was, since, event, quiet, prior, screen } = alert;
             let mut update = AlertUpdate { clear: None, tell: None };
             let key = format!("{network}:{}", chat.id);
             if chat.unread == 0 && was > 0 {

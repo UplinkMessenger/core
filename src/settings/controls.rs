@@ -31,6 +31,21 @@ wire! {
         pub percent: Option<i64>,
         pub action: SettingsUpdateAction,
     }
+    /// The local model, sync choices and capabilities used by the summaries pane.
+    pub struct SettingsSummaryInput<'a> {
+        pub status: &'a str,
+        pub ready: bool,
+        pub web: bool,
+        pub own: bool,
+        pub desktop: bool,
+        pub send: bool,
+        pub receive: bool,
+        pub chosen: bool,
+        pub map: bool,
+        pub can_run: bool,
+        pub busy: bool,
+        pub unsupported: bool,
+    }
     pub struct SettingsSummaries {
         pub status: String,
         pub can_summarize: bool,
@@ -45,6 +60,20 @@ wire! {
     pub struct SettingsDownload {
         pub state: String,
         pub partial: i64,
+    }
+    /// One model, including the device's download and its selection for summaries.
+    pub struct SettingsModelInput {
+        pub file: SettingsDownload,
+        pub can_run: bool,
+        pub active: bool,
+        pub busy: bool,
+        pub summary_only: bool,
+        pub chosen: bool,
+        pub ollama: bool,
+        pub for_summaries: bool,
+        pub summary: bool,
+        pub got: i64,
+        pub size: i64,
     }
     pub struct SettingsModelRow {
         pub action: Option<SettingsModelAction>,
@@ -69,6 +98,17 @@ wire! {
     pub struct SettingsPhoneMenu {
         pub texts: bool,
         pub rcs: bool,
+    }
+    /// Phone permissions and delivery readings. An unanswered request stays unknown.
+    pub struct SettingsAndroidInput {
+        pub beside: bool,
+        pub default_app: Option<bool>,
+        pub gm: bool,
+        pub contacts: Option<bool>,
+        pub phone: Option<bool>,
+        pub rcs: bool,
+        pub recent: Option<i64>,
+        pub waiting: i64,
     }
     pub struct SettingsAndroid {
         pub beside: bool,
@@ -227,8 +267,8 @@ calls! {
         }
 
         /// A paired client cannot sync independently, even with a switch kept before pairing.
-        pub fn settings_summaries(status: &str, ready: bool, web: bool, own: bool, desktop: bool, send: bool, receive: bool, chosen: bool,
-            map: bool, can_run: bool, busy: bool, unsupported: bool) -> SettingsSummaries {
+        pub fn settings_summaries(input: SettingsSummaryInput) -> SettingsSummaries {
+            let SettingsSummaryInput { status, ready, web, own, desktop, send, receive, chosen, map, can_run, busy, unsupported } = input;
             let status = if ready { "available" } else { status };
             let sync = !web && own;
             let send_switch = (sync && desktop).then_some(send && chosen);
@@ -247,16 +287,17 @@ calls! {
         }
 
         /// Stop is its own control. Pressing the row must never stop an active download.
-        pub fn settings_model(file: SettingsDownload, can_run: bool, active: bool, busy: bool, summary_only: bool,
-            chosen: bool, ollama: bool, for_summaries: bool, summary: bool, got: i64, size: i64) -> SettingsModelRow {
+        pub fn settings_model(input: SettingsModelInput) -> SettingsModelRow {
             use SettingsModelAction as Action;
             use SettingsModelDetail as Detail;
             use SettingsModelPress as Press;
+            let SettingsModelInput { file, can_run, active, busy, summary_only, chosen, ollama, for_summaries, summary, got, size } = input;
             let state = file.state.as_str();
             let partial = file.partial > 0;
             let installed = state == "ready";
             let downloading = state == "downloading";
-            let offered = can_run && !active && !(summary_only && chosen && !ollama);
+            let selected_for_summaries = summary_only && chosen && !ollama;
+            let offered = can_run && !active && !selected_for_summaries;
             let action = offered.then_some(match state {
                 "downloading" => Action::Stop,
                 "ready" => Action::Use,
@@ -316,8 +357,8 @@ calls! {
         }
 
         /// Unknown permission state is not a refusal. Never re-request a permission already granted.
-        pub fn settings_android(beside: bool, default_app: Option<bool>, gm: bool, contacts: Option<bool>, phone: Option<bool>,
-            rcs: bool, recent: Option<i64>, waiting: i64) -> SettingsAndroid {
+        pub fn settings_android(input: SettingsAndroidInput) -> SettingsAndroid {
+            let SettingsAndroidInput { beside, default_app, gm, contacts, phone, rcs, recent, waiting } = input;
             SettingsAndroid {
                 beside:default_app.is_some() && (beside || (default_app == Some(false) && gm)),
                 explain_rcs:rcs && !beside, few_texts:rcs && recent.is_some_and(|n| n < 10),
@@ -437,7 +478,20 @@ mod tests {
                 }
                 "summaries" => {
                     let f = |mask: i64| n(2) & mask != 0;
-                    let s = settings_summaries(text(1), false, f(1), f(2), f(4), f(8), f(16), f(32), true, true, false, false);
+                    let s = settings_summaries(SettingsSummaryInput {
+                        status: text(1),
+                        ready: false,
+                        web: f(1),
+                        own: f(2),
+                        desktop: f(4),
+                        send: f(8),
+                        receive: f(16),
+                        chosen: f(32),
+                        map: true,
+                        can_run: true,
+                        busy: false,
+                        unsupported: false,
+                    });
                     assert_eq!(s.syncing, yes(3) || yes(4));
                     assert_eq!(s.can_summarize, yes(5));
                     assert_eq!(s.send_switch, yes(6).then(|| yes(8)));
@@ -448,7 +502,19 @@ mod tests {
                     let f = |mask: i64| n(2) & mask != 0;
                     let file = SettingsDownload { state: text(1).into(), partial: if f(4) { 8 } else { 0 } };
                     assert_eq!(settings_old_models(false, true, vec![file.clone()]), yes(8));
-                    let m = settings_model(file, f(1), f(2), f(8), f(16), f(32), f(64), f(128), f(256), if f(512) { 12 } else { 0 }, 12);
+                    let m = settings_model(SettingsModelInput {
+                        file,
+                        can_run: f(1),
+                        active: f(2),
+                        busy: f(8),
+                        summary_only: f(16),
+                        chosen: f(32),
+                        ollama: f(64),
+                        for_summaries: f(128),
+                        summary: f(256),
+                        got: if f(512) { 12 } else { 0 },
+                        size: 12,
+                    });
                     let label = if text(3) == "Try again" { "Retry" } else { text(3) };
                     assert_eq!(m.action, yes(4).then(|| SettingsModelAction::named(label).unwrap()));
                     assert_eq!((m.disabled, m.can_remove, m.show_size, m.show_summary), (yes(5), yes(6), yes(7), yes(9)));
@@ -484,16 +550,16 @@ mod tests {
                 "android" => {
                     let f = |mask: i64| n(1) & mask != 0;
                     let s = |mask| f(1).then(|| f(mask));
-                    let a = settings_android(
-                        s(4).unwrap_or(false),
-                        s(2),
-                        s(8).unwrap_or(false),
-                        s(16),
-                        s(32),
-                        f(64),
-                        f(128).then(|| if f(256) { 10 } else { 9 }),
-                        1,
-                    );
+                    let a = settings_android(SettingsAndroidInput {
+                        beside: s(4).unwrap_or(false),
+                        default_app: s(2),
+                        gm: s(8).unwrap_or(false),
+                        contacts: s(16),
+                        phone: s(32),
+                        rcs: f(64),
+                        recent: f(128).then(|| if f(256) { 10 } else { 9 }),
+                        waiting: 1,
+                    });
                     assert_eq!((a.beside, a.explain_rcs, a.few_texts), (yes(2), yes(3), yes(4)));
                     assert_eq!((!a.request_default, !a.request_contacts, !a.request_phone), (yes(5), yes(6), yes(7)));
                     assert!(a.retry);

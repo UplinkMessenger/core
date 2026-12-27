@@ -70,16 +70,47 @@ fn phones_and_codes() {
     assert_eq!(peek_action(0, 3, true, true), PeekAction::Reset);
     assert_eq!(peek_action(2, 1, true, true), PeekAction::Settle);
     assert_eq!(peek_action(2, 1, false, true), PeekAction::Fetch);
-    assert_eq!(text_notice(1, false, false, true, Some("ok"), "", vec![], false), TextNotice::Bubble);
-    assert_eq!(text_notice(1, false, false, false, None, "", vec![], false), TextNotice::Clear);
+    assert_eq!(
+        text_notice(TextAlert { thread: 1, open: false, muted: false, bubble: true, latest: Some("ok"), hush: "", senders: vec![], stranger: false }),
+        TextNotice::Bubble
+    );
+    assert_eq!(
+        text_notice(TextAlert { thread: 1, open: false, muted: false, bubble: false, latest: None, hush: "", senders: vec![], stranger: false }),
+        TextNotice::Clear
+    );
 }
 
 #[test]
 fn a_gathering_is_consumed_once() {
-    let first = gathering_notice(r#"{"old":50}"#, "new", 200, 100, true, true, false, false, false, false);
+    let first = gathering_notice(GatheringAlert {
+        kept: r#"{"old":50}"#,
+        id: "new",
+        until: 200,
+        now: 100,
+        mine: true,
+        ready: true,
+        on: false,
+        snoozed: false,
+        in_call: false,
+        showing: false,
+    });
     assert!(!first.tell);
     assert_eq!(first.kept, r#"{"new":200}"#);
-    assert!(!gathering_notice(&first.kept, "new", 200, 101, true, true, true, false, false, false).tell);
+    assert!(
+        !gathering_notice(GatheringAlert {
+            kept: &first.kept,
+            id: "new",
+            until: 200,
+            now: 101,
+            mine: true,
+            ready: true,
+            on: true,
+            snoozed: false,
+            in_call: false,
+            showing: false
+        })
+        .tell
+    );
     let m = |at| NoticeMention { at, mine: false, names_me: true };
     assert_eq!(mention_to_tell(true, false, 1, vec![m(1), m(5), m(5), m(3)]), Some(1));
 }
@@ -171,7 +202,7 @@ fn a_review_that_remembered_an_older_chat_expires_immediately() {
     use super::guard::*;
     let review = |kept: &str, chats| {
         let policy = GuardPolicy { groups: false, marks_strangers: false, contacts: vec![], non_personal: vec![], gone: vec![] };
-        guard_step("signal", kept, vec![], 10, GuardStep::Review, "", chats, policy, None)
+        guard_step(GuardRequest { network: "signal", kept, pending: vec![], now: 10, step: GuardStep::Review, chat: "", chats, policy, lines: None })
     };
     let initial = review("", vec![]);
     let changed = review(&initial.kept.unwrap(), vec![row(1, 5)]);
@@ -186,8 +217,28 @@ fn a_review_that_remembered_an_older_chat_expires_immediately() {
 fn a_synchronous_list_holds_a_new_chat_before_asking_and_drops_late_answers() {
     use super::guard::*;
     let policy = GuardPolicy { groups: false, marks_strangers: false, contacts: vec![], non_personal: vec![], gone: vec![] };
-    let old = guard_step("signal", "", vec![], 1, GuardStep::Review, "", vec![], policy.clone(), None);
-    let new = guard_step("signal", &old.kept.unwrap(), vec![], 5, GuardStep::Review, "", vec![row(1, 4)], policy.clone(), None);
+    let old = guard_step(GuardRequest {
+        network: "signal",
+        kept: "",
+        pending: vec![],
+        now: 1,
+        step: GuardStep::Review,
+        chat: "",
+        chats: vec![],
+        policy: policy.clone(),
+        lines: None,
+    });
+    let new = guard_step(GuardRequest {
+        network: "signal",
+        kept: &old.kept.unwrap(),
+        pending: vec![],
+        now: 5,
+        step: GuardStep::Review,
+        chat: "",
+        chats: vec![row(1, 4)],
+        policy: policy.clone(),
+        lines: None,
+    });
     assert_eq!(new.wake, Some(5));
     assert_eq!(new.fetch, ["one"]);
     assert_eq!(new.pending.len(), 1);
@@ -196,8 +247,28 @@ fn a_synchronous_list_holds_a_new_chat_before_asking_and_drops_late_answers() {
     assert!(saved.chats[0].held);
     assert_eq!(saved.chats[0].id, "one");
     assert_eq!(guard_order(vec![4, 7, 4, 5]), [1, 3, 0, 2]);
-    let released = guard_step("signal", &held, new.pending, 6, GuardStep::Release, "one", vec![], policy.clone(), None);
-    let later = guard_step("signal", &released.kept.unwrap(), released.pending, 7, GuardStep::Fetched, "one", vec![row(1, 4)], policy, Some(vec![]));
+    let released = guard_step(GuardRequest {
+        network: "signal",
+        kept: &held,
+        pending: new.pending,
+        now: 6,
+        step: GuardStep::Release,
+        chat: "one",
+        chats: vec![],
+        policy: policy.clone(),
+        lines: None,
+    });
+    let later = guard_step(GuardRequest {
+        network: "signal",
+        kept: &released.kept.unwrap(),
+        pending: released.pending,
+        now: 7,
+        step: GuardStep::Fetched,
+        chat: "one",
+        chats: vec![row(1, 4)],
+        policy,
+        lines: Some(vec![]),
+    });
     assert!(later.say.is_none());
     assert!(later.pending.is_empty());
     let question = guard_question("signal", "one", 0);
@@ -218,11 +289,33 @@ fn the_directory_has_separate_lists_for_routes_and_faces() {
 fn a_thread_target_replaces_the_previous_message_only_once() {
     let event = AlertLine { id: "new", thread: Some("root"), mine: false, at: 3, text: "text", broadcast: false, blocked: false, visible: true };
     let screen = NoticeScreen { front: true, chat: Some("signal:one"), thread: None, links: "" };
-    let change = inbox_change("signal", row(2, 2), 1, 1, Some(event.clone()), false, Some("previous".into()), screen.clone());
+    let change = inbox_change(IncomingAlert {
+        network: "signal",
+        chat: row(2, 2),
+        was: 1,
+        since: 1,
+        event: Some(event.clone()),
+        quiet: false,
+        prior: Some("previous".into()),
+        screen: screen.clone(),
+    });
     let target = change.tell.unwrap().key;
     assert_eq!(target, "signal:one\u{1e}new\u{1f}root");
     assert_eq!(change.clear.as_deref(), Some("previous"));
-    assert!(inbox_change("signal", row(3, 2), 2, 1, Some(event), false, Some(target), screen).tell.is_none());
+    assert!(
+        inbox_change(IncomingAlert {
+            network: "signal",
+            chat: row(3, 2),
+            was: 2,
+            since: 1,
+            event: Some(event),
+            quiet: false,
+            prior: Some(target),
+            screen
+        })
+        .tell
+        .is_none()
+    );
 }
 
 #[test]

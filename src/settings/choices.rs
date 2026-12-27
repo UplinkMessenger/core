@@ -328,7 +328,9 @@ pub fn display(theme: &str, dark: bool, chosen: &str, bubble: &str, scale: &str,
 
 pub fn look_changes(current: &str, next: &str, prefs: &[Kept], custom: bool) -> Vec<SettingsLookChange> {
     let value = |name: &str| prefs.iter().find(|k| k.name == name).map(|k| k.value.as_str());
-    if !next.is_empty() && !(LOOKS.contains(&next) && LOOKS.contains(&current)) {
+    let settle = next.is_empty();
+    let preset = LOOKS.contains(&next) && LOOKS.contains(&current);
+    if !settle && !preset {
         return vec![];
     }
     look::changes(
@@ -337,7 +339,7 @@ pub fn look_changes(current: &str, next: &str, prefs: &[Kept], custom: bool) -> 
         value("bubble").unwrap_or_default(),
         value("bubble_before_look").unwrap_or("white"),
         custom,
-        if next.is_empty() { "settle" } else { "preset" },
+        if settle { "settle" } else { "preset" },
         next,
     )
     .into_iter()

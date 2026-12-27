@@ -54,7 +54,16 @@ fn lists_and_hidden_messages() {
         let mut changed = false;
         let mut restore = None;
         loop {
-            let plan = kept_merge("", remote.as_deref(), &local, &base, &held, writing, keys.clone(), &field(example, "phone").to_string());
+            let plan = kept_merge(KeptMerge {
+                account: "",
+                remote: remote.as_deref(),
+                local: &local,
+                base: &base,
+                held: &held,
+                writing,
+                keys: keys.clone(),
+                phone: &field(example, "phone").to_string(),
+            });
             assert_eq!(plan.fault, None);
             if plan.remote.is_some() {
                 writes += 1;
@@ -128,26 +137,30 @@ fn mirrored_links() {
     }
 }
 
+fn change(clock: Option<ListClock>, event: ListEvent) -> KeptChange<'static> {
+    KeptChange { clock, event, account: "amy", active: false, linking: false, pending: "", before: 0, random: 0 }
+}
+
 #[test]
 fn pending_edits_and_unchanged_relay_failures() {
     use ListEvent::*;
-    let first = kept_next(None, Edited, "amy", false, false, "", 0, 0);
+    let first = kept_next(change(None, Edited));
     assert_eq!(first.push_ms, Some(5_000));
     assert_eq!(first.saving.unwrap(), SavedList { key: "kept_pending_amy".into(), value: "yes".into() });
-    let second = kept_next(Some(first.clock), Edited, "amy", true, false, "yes", 0, 0);
+    let second = kept_next(KeptChange { active: true, pending: "yes", ..change(Some(first.clock), Edited) });
     assert_eq!(second.push_ms, None);
     assert_eq!(second.clock.edits, 2);
-    let race = kept_next(Some(second.clock), Pushed, "amy", false, false, "yes", 1, 0);
+    let race = kept_next(KeptChange { pending: "yes", before: 1, ..change(Some(second.clock), Pushed) });
     assert_eq!(race.saving, None);
     let mut clock = race.clock;
     for seconds in [5, 10, 20, 40, 80, 160, 320, 320] {
-        let retry = kept_next(Some(clock), Failed, "amy", false, false, "yes", 0, seconds - 1);
+        let retry = kept_next(KeptChange { pending: "yes", random: seconds - 1, ..change(Some(clock), Failed) });
         assert_eq!(retry.push_ms, Some((seconds * 2 - 1) * 1000));
         clock = retry.clock;
     }
-    let edited = kept_next(Some(clock), Edited, "amy", true, false, "yes", 0, 0);
+    let edited = kept_next(KeptChange { active: true, pending: "yes", ..change(Some(clock), Edited) });
     assert_eq!(edited.push_ms, Some(5_000));
-    let written = kept_next(Some(edited.clock), Pushed, "amy", true, false, "yes", 3, 0);
+    let written = kept_next(KeptChange { active: true, pending: "yes", before: 3, ..change(Some(edited.clock), Pushed) });
     assert_eq!(written.saving.unwrap().value, "");
     assert!(!kept_retry(1, None));
     assert!(!kept_retry(1, Some("other")));
@@ -157,16 +170,16 @@ fn pending_edits_and_unchanged_relay_failures() {
 #[test]
 fn links_coalesce_and_back_off() {
     use ListEvent::*;
-    assert!(!kept_next(None, LinksBegin, "", false, false, "", 0, 0).start_links);
-    let begin = kept_next(None, LinksBegin, "amy", false, false, "", 0, 0);
+    assert!(!kept_next(KeptChange { account: "", ..change(None, LinksBegin) }).start_links);
+    let begin = kept_next(change(None, LinksBegin));
     assert!(begin.start_links);
-    let again = kept_next(Some(begin.clock), LinksBegin, "amy", false, true, "", 0, 0);
+    let again = kept_next(KeptChange { linking: true, ..change(Some(begin.clock), LinksBegin) });
     assert!(!again.start_links);
-    let done = kept_next(Some(again.clock), LinksDone, "amy", false, true, "", 0, 0);
+    let done = kept_next(KeptChange { linking: true, ..change(Some(again.clock), LinksDone) });
     assert_eq!(done.links_ms, Some(350));
     let mut clock = done.clock;
     for seconds in [2, 4, 8, 16, 32, 64, 128, 256, 256] {
-        let retry = kept_next(Some(clock), LinksFailed, "amy", false, true, "", 0, 0);
+        let retry = kept_next(KeptChange { linking: true, ..change(Some(clock), LinksFailed) });
         assert_eq!(retry.links_ms, Some(seconds * 1000));
         clock = retry.clock;
     }
@@ -182,7 +195,7 @@ fn never_overwrite_an_unreadable_or_missing_copy() {
         (Some(r#"{"v":1,"phones":false}"#), "{}", ListFault::Malformed),
         (Some(r#"{"v":1}"#), "broken", ListFault::Malformed),
     ] {
-        let plan = kept_merge("amy", doc, "{}", base, "{}", true, vec![], "{}");
+        let plan = kept_merge(KeptMerge { account: "amy", remote: doc, local: "{}", base, held: "{}", writing: true, keys: vec![], phone: "{}" });
         assert_eq!(plan.fault, Some(why));
         assert!(plan.remote.is_none() && plan.saving.is_empty() && plan.edits.is_empty());
     }

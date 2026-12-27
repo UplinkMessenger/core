@@ -8,6 +8,17 @@ wire! {
         pub count: i64,
         pub minutes: bool,
     }
+    pub struct VaultTickState {
+        pub now: i64,
+        pub last: i64,
+        pub active: bool,
+        pub card: bool,
+        pub verified: bool,
+        pub expires: Option<i64>,
+        pub once: bool,
+        pub elapsed: i64,
+        pub reading: bool,
+    }
     pub struct VaultSelection {
         pub selected: Option<String>,
         pub shown: bool,
@@ -78,7 +89,8 @@ calls! {
             now >= last && now.saturating_sub(last) < 60_000
         }
         /// The periodic check seals first. Reading again must never consume a one-time grant.
-        pub fn vault_tick(now: i64, last: i64, active: bool, card: bool, verified: bool, expires: Option<i64>, once: bool, elapsed: i64, reading: bool) -> String {
+        pub fn vault_tick(state: VaultTickState) -> String {
+            let VaultTickState { now, last, active, card, verified, expires, once, elapsed, reading } = state;
             if !active || !vault_recent(now,last) || card && !verified || expires.is_some_and(|t| t != 0 && t <= now) {"seal"}
             else if expires.is_some() && !once && elapsed >= 10_000 && !reading {"read"}
             else {"keep"}.into()
@@ -161,7 +173,19 @@ mod tests {
 
     #[test]
     fn expiry_beats_a_refresh_and_a_new_item_stays_hidden() {
-        let tick = |now, expires, once| vault_tick(now, 1, true, true, true, Some(expires), once, 10_000, false);
+        let tick = |now, expires, once| {
+            vault_tick(VaultTickState {
+                now,
+                last: 1,
+                active: true,
+                card: true,
+                verified: true,
+                expires: Some(expires),
+                once,
+                elapsed: 10_000,
+                reading: false,
+            })
+        };
         assert_eq!(tick(0, 0, false), "seal");
         assert_eq!(tick(60_000, 0, false), "read");
         assert_eq!(tick(60_001, 0, false), "seal");

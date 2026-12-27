@@ -26,6 +26,18 @@ names! {
     pub enum Chime { Silent, Message, Callsign, Activity }
 }
 wire! {
+    pub struct GatheringAlert<'a> {
+        pub kept: &'a str,
+        pub id: &'a str,
+        pub until: i64,
+        pub now: i64,
+        pub mine: bool,
+        pub ready: bool,
+        pub on: bool,
+        pub snoozed: bool,
+        pub in_call: bool,
+        pub showing: bool,
+    }
     pub struct ForegroundNotice {
         pub banner: bool,
         pub island: bool,
@@ -135,8 +147,8 @@ calls! {
         }
 
         /// A ready invitation is consumed even while muted or on screen.
-        pub fn gathering_notice(kept: &str, id: &str, until: i64, now: i64, mine: bool, ready: bool,
-                                on: bool, snoozed: bool, in_call: bool, showing: bool) -> GatheringNotice {
+        pub fn gathering_notice(alert: GatheringAlert) -> GatheringNotice {
+            let GatheringAlert { kept, id, until, now, mine, ready, on, snoozed, in_call, showing } = alert;
             let mut seen = Json::read(kept).unwrap_or_default().into_map();
             if !mine || !ready || until <= now || seen.get(id).is_some() {
                 return GatheringNotice {kept:kept.into(),tell:false};
