@@ -19,13 +19,17 @@ pub fn token(one: &SignIn) -> String {
 }
 
 /// A network on a device: the sign-ins in it, one for each workspace, the first the one it goes by.
-#[derive(Default)]
 pub struct Net {
     pub state: State,
     pub inside: Vec<SignIn>,
     pub on: bool,
     pub off: Off,
     pub asks_passcode: bool,
+}
+impl Default for Net {
+    fn default() -> Self {
+        Self { state: State::Unavailable, inside: vec![], on: false, off: Off::No, asks_passcode: false }
+    }
 }
 
 #[derive(Default)]

@@ -225,3 +225,79 @@ impl Taking {
         }
     }
 }
+
+crate::wire! {
+    pub struct InviteTo {
+        pub number: String,
+        pub key: Option<Vec<u8>>,
+        pub signature: Option<Vec<u8>>,
+    }
+    pub struct InviteOffered {
+        pub id: String, pub invite: String, pub at: Option<i64>, pub signer: Option<String>,
+    }
+    pub struct InviteOffers {
+        pub offer: Vec<InviteOffered>, pub drop: Vec<String>,
+    }
+}
+
+crate::calls! {
+    now {
+        pub fn invite_number(raw: &str) -> Option<String> { number(raw) }
+        pub fn invite_hash(proved: &str) -> String { handle_key("phone", proved) }
+        pub fn invite_read(text: &str) -> Option<String> {
+            Some(Invite::read(&Json::read(text)?)?.to_json().to_string())
+        }
+        pub fn invite_numbers(texted: Vec<&str>, own: Option<&str>) -> Vec<String> {
+            whom_for(&texted, own)
+        }
+        pub fn invite_words(number: &str, invite: &str) -> Option<Vec<u8>> {
+            Some(Invite::read(&Json::read(invite)?)?.words_to_sign(number).into_bytes())
+        }
+        /// Whether it is time to check this number again. A direct request has no previous number.
+        pub fn invites_ask(proved: &str, last: Option<&str>, at: i64, now: i64) -> Option<String> {
+            let mut it = Taking { asked: last.and_then(number).map(|it| (it, at)), ..Taking::default() };
+            it.tick(Some(proved), now);
+            let Do::Ask(ask) = it.todo().pop()? else { return None };
+            Some(ask.to_string())
+        }
+        pub fn invites_held(proved: &str, ids: Vec<&str>) -> Option<String> {
+            let mut it = Taking { asked: Some((number(proved)?, 0)), ..Taking::default() };
+            it.held(&ids);
+            let Do::Ask(ask) = it.todo().pop()? else { return None };
+            Some(ask.to_string())
+        }
+    }
+    aside {
+        pub fn invite_key(proved: &str, salt: &[u8]) -> Vec<u8> { key_of(proved, salt).to_vec() }
+        pub fn invite_seal(invite: &str, to: InviteTo) -> Option<String> {
+            let invite = Invite::read(&Json::read(invite)?)?;
+            Some(invite.seal(&to.number, to.key.as_deref().zip(to.signature.as_deref())))
+        }
+        /// One request per batch, signed where this device has a key.
+        pub fn invites_leave(invite: &str, to: Vec<InviteTo>) -> Vec<String> {
+            let Some(invite) = Json::read(invite).as_ref().and_then(Invite::read) else { return vec![] };
+            let copies = to.iter().map(|one| {
+                let signed = one.key.as_deref().zip(one.signature.as_deref());
+                (&*one.number, invite.seal(&one.number, signed))
+            }).collect::<Vec<_>>();
+            invite.leave(&copies).into_iter().map(|it| it.to_string()).collect()
+        }
+        /// Opens no more than one number can have waiting.
+        pub fn invites_open(proved: &str, answer: &str) -> InviteOffers {
+            let mut it = Taking::default();
+            it.tick(Some(proved), 0);
+            it.todo();
+            it.heard(Json::read(answer).as_ref());
+            let mut result = InviteOffers { offer: vec![], drop: vec![] };
+            if let Some(Do::Open(copies)) = it.todo().pop() {
+                for copy in copies {
+                    match copy.open() {
+                        Ok(Waited { id, invite, at, signer }) => result.offer.push(InviteOffered { id, invite: invite.to_json().to_string(), at, signer }),
+                        Err(NotOpen(id)) => result.drop.push(id),
+                    }
+                }
+            }
+            result
+        }
+    }
+}

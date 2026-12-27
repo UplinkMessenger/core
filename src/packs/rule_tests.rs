@@ -6,7 +6,6 @@ use super::market::{EVERY, Fetch, Market, Own};
 use super::phrases::{Phrase, Text};
 use super::portable::{Document, Not, Topic, connection, settings, workspace};
 use super::review::{Approval, Revocation, Trusted};
-use super::switched::{Line, Step, Switched, is_told, step, wait};
 use crate::crypto::p256;
 use crate::json;
 use crate::json::{Json, Map};
@@ -328,54 +327,6 @@ fn a_pack_somebody_makes_is_agreed_to_again_once_it_does_more() {
 }
 
 #[test]
-fn of_two_switches_the_newer_counts_then_the_one_on_then_the_higher_version() {
-    let line = |on, at, version: Option<&str>| Line { on, at, version: version.map(Into::into) };
-    let order = [
-        line(true, 1, Some("9.0.0")),
-        line(false, 2, Some("9.0.0")),
-        line(true, 2, None),
-        line(true, 2, Some("1.9.0")),
-        line(true, 2, Some("1.10.0")),
-        line(false, 3, None),
-    ];
-    for (at, one) in order.iter().enumerate() {
-        for (other_at, other) in order.iter().enumerate() {
-            assert_eq!(one.order(other), at.cmp(&other_at));
-        }
-    }
-    assert!(is_told("xbills") && !is_told("performance") && !is_told("Bills") && !is_told(&"x".repeat(41)));
-    // A switch is later than the one before it, whatever the clock says.
-    let mut list = Switched::default();
-    list.switch("spam", true, None, 500);
-    list.switch("spam", false, None, 9);
-    assert_eq!(list.line("spam"), Some(&line(false, 501, None)));
-    assert_eq!([0, 1, 4, 99].map(wait), [60, 120, 960, 960]);
-}
-
-#[test]
-fn nobody_is_signed_out_by_what_they_did_on_another_device() {
-    let line = |on| Line { on, at: 5, version: None };
-    assert_eq!(step("netslack", &line(false), Some((true, true))), Step::Nothing);
-    assert_eq!(step("netslack", &line(false), Some((true, false))), Step::Turn(false));
-    assert_eq!(step("netslack", &line(true), Some((false, false))), Step::Turn(true));
-    assert_eq!(step("xbills", &line(true), None), Step::Add("bills".into()));
-    assert_eq!(step("later", &line(true), None), Step::Wait);
-    assert_eq!(step("xbills", &line(false), None), Step::Nothing);
-}
-
-#[test]
-fn a_blob_of_a_later_version_is_neither_read_nor_written_and_the_rest_of_one_stays() {
-    let mut list = Switched::default();
-    list.switch("spam", true, None, 500);
-    assert!(!list.join(json!({ "v": 2 }).map()));
-    let blob = json!({ "v": 1, "entries": json!({ "a": 1 }), "more": "x" });
-    assert!(list.join(blob.map()));
-    let next = list.to_write(blob.map()).unwrap();
-    assert_eq!((next.get("entries"), next.get("more")), (blob.get("entries"), blob.get("more")));
-    assert_eq!(list.to_write(Some(&next)), None);
-}
-
-#[test]
 fn the_accounts_own_lines_go_through_a_document_untouched() {
     let own = json!({ "n": 1, "d": 7, "odd": "x", "value": json!({ "until": 1 }) });
     let read = json!({ "v": 1, "more": 5, "items": json!({ "own:profile": own.clone() }) }).into_map();
@@ -411,7 +362,7 @@ fn unfinished_messages_that_are_too_many_stay_on_the_device() {
         document.write(("a", &chat.to_string()), &long, None, "new", "phone", NOW).unwrap();
     }
     assert_eq!(document.meet(Topic::Drafts, &Map::default(), "0", "", NOW), Err(Not::Full));
-    assert!(document.is_pending && document.drafts("a", "3", NOW).len() == 1);
+    assert!(document.is_pending && document.drafts(NOW).len() == 12);
 }
 
 #[test]
@@ -605,12 +556,10 @@ fn no_file_brings_the_app_down_or_is_read_for_what_it_is_not() {
 fn what_a_relay_or_another_device_says_is_never_too_much() {
     let mut chance = Chance(9);
     let approval = approval(1, "bills", "1.0.0", &hash(b"x"));
-    let lines =
-        json!({ "v": 1, "list": json!({ "spam": json!({ "on": true, "at": 5, "ver": "1.0.0" }), "xbills": json!({ "on": false, "at": 9 }) }) });
     let rows = json!({ "v": 1, "items": json!({ "a:b": json!({ "n": 1, "d": "phone", "value": json!({ "text": "x", "until": 5 }) }) }) });
     let items = rows.get("items").unwrap().clone();
     let whole = json!({ "v": 1, "plugins": vec![approval.clone()], "revoked": vec![approval], "retired": json!([]), "items": items });
-    let texts = [whole.to_string(), json!({ "v": 1, "plugins": lines.clone() }).to_string(), rows.to_string()];
+    let texts = [whole.to_string(), rows.to_string()];
     for round in 0..6000 {
         let mut it = texts[round % texts.len()].clone().into_bytes();
         for _ in 0..=chance.below(3) {
@@ -623,11 +572,6 @@ fn what_a_relay_or_another_device_says_is_never_too_much() {
         }
         let Some(said) = std::str::from_utf8(&it).ok().and_then(Json::read) else { continue };
         let Some(map) = said.map() else { continue };
-        let mut list = Switched::default();
-        list.switch("spam", true, None, i64::MAX);
-        list.switch("spam", false, None, i64::MAX);
-        list.join(Some(map));
-        assert_eq!(Switched::read(&list.to_keep()), list);
         for topic in [Topic::Drafts, Topic::Connections] {
             let mut document = Document::default();
             if let Ok(Some(next)) = document.meet(topic, map, "1", "e", NOW) {

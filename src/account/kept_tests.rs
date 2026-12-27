@@ -78,7 +78,7 @@ impl Relay<'_> {
     }
 }
 
-fn why(not: Not) -> String {
+fn why(not: KeptNot) -> String {
     format!("{not:?}").to_lowercase()
 }
 
@@ -86,12 +86,12 @@ impl Device {
     fn read_blob(&mut self, relay: &mut Relay) -> Result<Option<Map>, String> {
         let answer = relay.answer(self.blob.ask(Some(0)))?;
         let it = self.blob.blob(answer, &blob(), &mut self.seen, &self.relay, self.now);
-        self.lost = if it == Err(Not::Gap) { self.lost } else { it == Err(Not::Lost) };
+        self.lost = if it == Err(KeptNot::Gap) { self.lost } else { it == Err(KeptNot::Lost) };
         it.map_err(why)
     }
     fn write_blob(&mut self, relay: &mut Relay, whole: &Map, from_read: bool) -> Result<Json, String> {
         let mut to = self.blob.write_blob(whole, from_read, &blob(), &self.seen, Some(0));
-        if to == Err(Not::Unread) {
+        if to == Err(KeptNot::Unread) {
             self.read_blob(relay)?;
             to = self.blob.write_blob(whole, from_read, &blob(), &self.seen, Some(0));
         }
@@ -220,11 +220,11 @@ fn the_relay_means_a_thing_by_its_number() {
 fn a_blob_older_than_one_seen_is_refused() {
     let (key, mut seen) = (blob(), Seen { n: 7, at: "a".into() });
     let mut read = |it: &Json, now| Held::new(Thing::Blob).blob(&answer("3", Some(sealed(&key, it))), &key, &mut seen, "a", now);
-    assert_eq!(read(&whole(6), 0), Err(Not::Old));
+    assert_eq!(read(&whole(6), 0), Err(KeptNot::Old));
     assert_eq!(read(&whole(7), 0), Ok(Some(map(whole(7)))));
     // One that says no number was written by an older version, and is taken until all of them say one.
     assert!(read(&json!({"v": 1_i64}), NEEDED_FROM - 1).is_ok());
-    assert_eq!(read(&json!({"v": 1_i64}), NEEDED_FROM), Err(Not::Old));
+    assert_eq!(read(&json!({"v": 1_i64}), NEEDED_FROM), Err(KeptNot::Old));
     assert!(read(&whole(9), NEEDED_FROM).is_ok());
     assert_eq!(seen, Seen { n: 9, at: "a".into() });
 }
@@ -233,7 +233,7 @@ fn a_blob_older_than_one_seen_is_refused() {
 fn that_nothing_is_kept_is_not_believed_where_something_was_seen() {
     let mut seen = Seen { n: 7, at: "a".into() };
     let mut read = |relay| Held::new(Thing::Blob).blob(&answer("0", None), &blob(), &mut seen, relay, 0);
-    assert_eq!(read("a"), Err(Not::Lost));
+    assert_eq!(read("a"), Err(KeptNot::Lost));
     assert_eq!(read("b"), Ok(None), "nothing is kept yet at a relay moved to");
 }
 
@@ -241,16 +241,16 @@ fn that_nothing_is_kept_is_not_believed_where_something_was_seen() {
 fn the_blob_is_written_over_what_was_read_and_nothing_else() {
     let (key, mut seen, mut held) = (blob(), Seen { n: 7, at: "a".into() }, Held::new(Thing::Blob));
     let to = |held: &Held, seen: &Seen, n, from_read| held.write_blob(&map(whole(n)), from_read, &blob(), seen, None).map(|(_, n)| n);
-    assert_eq!(to(&held, &seen, 7, true), Err(Not::Conflict));
-    assert_eq!(to(&held, &seen, 7, false), Err(Not::Unread));
+    assert_eq!(to(&held, &seen, 7, true), Err(KeptNot::Conflict));
+    assert_eq!(to(&held, &seen, 7, false), Err(KeptNot::Unread));
     held.blob(&answer("3", Some(sealed(&key, &whole(8)))), &key, &mut seen, "a", 0).unwrap();
-    assert_eq!(to(&held, &seen, 7, false), Err(Not::Conflict), "it was written meanwhile");
-    assert_eq!(to(&held, &seen, 7, true), Err(Not::Conflict));
+    assert_eq!(to(&held, &seen, 7, false), Err(KeptNot::Conflict), "it was written meanwhile");
+    assert_eq!(to(&held, &seen, 7, true), Err(KeptNot::Conflict));
     assert_eq!(to(&held, &seen, 8, true), Ok(9));
     assert_eq!(seen.n, 8, "the number is seen only once the relay has it");
     held.blob_written(&json!({"ok": true, "rev": "4", "epoch": "e"}), 9, &mut seen, "a").unwrap();
     assert_eq!(seen.n, 9);
-    assert_eq!(to(&held, &seen, 9, true), Err(Not::Conflict), "what was read is out of date");
+    assert_eq!(to(&held, &seen, 9, true), Err(KeptNot::Conflict), "what was read is out of date");
     assert_eq!(held.ask(None), json!({"dir": "curl-kept", "v": 2_i64}), "and is read whole again");
     // One made of nothing goes above all that was seen.
     assert_eq!(held.write_blob(&Map::default(), false, &key, &seen, None).unwrap().1, 10);
@@ -261,13 +261,13 @@ fn a_slot_is_read_for_what_it_is() {
     let key = slot_key(&blob(), 5);
     let read = |answer: Json| Held::new(Thing::Slot(5)).slot(&answer, &key);
     assert_eq!(read(answer("0", None)), Ok(Map::default()));
-    assert_eq!(read(answer("4", None)), Err(Not::Unreadable), "written once, and gone");
-    assert_eq!(read(answer("4", Some(sealed(&key, &json!({"v": 2_i64}))))), Err(Not::Newer));
-    assert_eq!(read(answer("4", Some(sealed(&slot_key(&blob(), 4), &whole(1))))), Err(Not::Unreadable), "another slot's");
-    assert_eq!(read(json!({"rev": "0", "epoch": "e"})), Err(Not::Passing));
+    assert_eq!(read(answer("4", None)), Err(KeptNot::Unreadable), "written once, and gone");
+    assert_eq!(read(answer("4", Some(sealed(&key, &json!({"v": 2_i64}))))), Err(KeptNot::Newer));
+    assert_eq!(read(answer("4", Some(sealed(&slot_key(&blob(), 4), &whole(1))))), Err(KeptNot::Unreadable), "another slot's");
+    assert_eq!(read(json!({"rev": "0", "epoch": "e"})), Err(KeptNot::Passing));
     let mut held = Held::new(Thing::Slot(5));
-    assert_eq!(held.written(&json!({"rev": "0"})), Err(Not::Refused));
-    assert_eq!(held.written(&json!({"ok": true, "rev": "1"})), Err(Not::Passing));
+    assert_eq!(held.written(&json!({"rev": "0"})), Err(KeptNot::Refused));
+    assert_eq!(held.written(&json!({"ok": true, "rev": "1"})), Err(KeptNot::Passing));
 }
 
 #[test]
@@ -292,7 +292,7 @@ fn a_key_that_opens_the_lists_is_not_given_up() {
     assert!(read(&mut key, &lists(&own)).is_ok());
     assert_eq!((key.own.as_str(), key.good()), (own.as_str(), Some(own.as_str())));
     assert!(!key.take(&other));
-    assert_eq!(read(&mut key, &lists(&"c3".repeat(32))), Err(Not::Unreadable));
+    assert_eq!(read(&mut key, &lists(&"c3".repeat(32))), Err(KeptNot::Unreadable));
     assert!(key.good().is_none() && key.take(&other));
 }
 
@@ -317,7 +317,7 @@ fn what_a_satellite_has_newer_is_taken_back_and_nothing_else() {
     assert_eq!(edge::recovered(Some(&next), &edge, true, |_| 0), Ok(None), "and only once");
     assert_eq!(edge::recovered(Some(&next), &home, true, |_| 0), Ok(None));
     assert_eq!(edge::recovered(Some(&home), &edge, false, |_| 6), Ok(None), "this device has as new a profile");
-    assert_eq!(edge::recovered(Some(&read(r#"{"v":2}"#)), &edge, true, |_| 0), Err(Not::Newer));
+    assert_eq!(edge::recovered(Some(&read(r#"{"v":2}"#)), &edge, true, |_| 0), Err(KeptNot::Newer));
 }
 
 #[test]
@@ -327,7 +327,7 @@ fn a_satellites_copy_is_read_without_the_sign_ins() {
     let want = map(json!({"v": 1_i64, "plugins": 1_i64, "profile": 2_i64}));
     assert_eq!(read(answer("4", Some(sealed(&self::blob(), &blob)))), Ok(Some(("e:4".into(), want))));
     assert_eq!(read(answer("0", None)), Ok(None));
-    assert_eq!(read(answer("4", None)), Err(Not::Unreadable));
+    assert_eq!(read(answer("4", None)), Err(KeptNot::Unreadable));
 }
 
 /// An answer made of odd things. Nothing is ever read of it, nothing falls over, and what was seen stays seen.

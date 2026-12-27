@@ -101,7 +101,7 @@ impl Strangers {
     /// that is to be written, as it says so each time the two meet.
     pub fn linked(&mut self, hub: &str, now: i64) -> Option<String> {
         is_name(hub).then_some(())?;
-        self.linked.retain(|(_, at)| now - at < FORGET);
+        self.linked.retain(|(_, at)| now.saturating_sub(*at) < FORGET);
         let was = self.linked.iter_mut().find(|(it, _)| it == hub).map(|(_, at)| std::mem::replace(at, now));
         if was.is_none() {
             self.linked.push((hub.into(), now));
@@ -111,7 +111,7 @@ impl Strangers {
             self.linked.remove(oldest);
         }
         self.seen.retain(|it| it.hub != hub);
-        was.is_none_or(|was| now - was > HOUR)
+        was.is_none_or(|was| now.saturating_sub(was) > HOUR)
             .then(|| Json::Map(Map(self.linked.iter().map(|(it, at)| (it.clone(), (*at).into())).collect())).to_string())
     }
 
@@ -134,7 +134,7 @@ impl Strangers {
             let seen = self.seen.iter().find(|it| it.hub == hub);
             hub == self.here || self.is_listed(hub) || self.is_linked(hub) || seen.is_some_and(|it| it.is_mine || it.warned > 0)
         };
-        self.asked.is_none_or(|at| now - at >= ASK) && heard.iter().any(|(hub, _)| !known(hub))
+        self.asked.is_none_or(|at| now.saturating_sub(at) >= ASK) && heard.iter().any(|(hub, _)| !known(hub))
     }
 
     pub fn listed(&mut self, list: Vec<Device>, now: i64) {
@@ -152,7 +152,7 @@ impl Strangers {
             if self.is_listed(hub) || self.is_linked(hub) {
                 self.seen.retain(|it| it.hub != *hub);
             } else if let Some(it) = self.seen.iter_mut().find(|it| it.hub == *hub) {
-                if *made > it.made || now - it.last > HOUR {
+                if *made > it.made || now.saturating_sub(it.last) > HOUR {
                     (it.made, it.last) = (it.made.max(*made), now);
                 }
             } else {
@@ -160,13 +160,14 @@ impl Strangers {
                 self.seen.push(Seen { hub, first: now, last: now, first_made: made, made, warned: 0, is_mine: false });
             }
         }
-        self.seen.retain(|it| now - it.last < FORGET);
+        self.seen.retain(|it| now.saturating_sub(it.last) < FORGET);
         while self.seen.len() > MOST {
             let oldest = (0..self.seen.len()).min_by_key(|at| self.seen[*at].last).unwrap_or(0);
             self.seen.remove(oldest);
         }
         let is_heard = |hub: &str| heard.iter().any(|(it, _)| it == hub);
-        let is_due = |it: &&mut Seen| !it.is_mine && it.warned == 0 && it.made > it.first_made && now - it.first >= SETTLE && is_heard(&it.hub);
+        let is_due =
+            |it: &&mut Seen| !it.is_mine && it.warned == 0 && it.made > it.first_made && now.saturating_sub(it.first) >= SETTLE && is_heard(&it.hub);
         let mut due: Vec<_> = self.seen.iter_mut().filter(is_due).collect();
         if due.len() <= unnamed {
             return vec![];

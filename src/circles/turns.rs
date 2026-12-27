@@ -87,17 +87,6 @@ wire! {
         pub up: i64,
         pub down: i64,
     }
-    /// A circle another device of the account is in, by its link.
-    pub struct CircleStands<'a> {
-        pub link: &'a str,
-        pub mine: bool,
-        /// When the person last came into it.
-        pub at: i64,
-    }
-    pub struct CircleLeftAt<'a> {
-        pub seed: &'a str,
-        pub at: i64,
-    }
     pub struct SeenPerson<'a> {
         pub id: &'a str,
         pub name: &'a str,
@@ -842,13 +831,6 @@ calls! {
             can
         }
 
-        /// What the account's other devices say of the circles that were left, and of those they are in.
-        pub fn circles_stand(core: &mut Core, left: Vec<CircleLeftAt>, held: Vec<CircleStands>) {
-            let circle = |it: CircleStands| Some((Circle { mine: it.mine, ..Circle::from_link(it.link)? }, it.at));
-            let left = left.into_iter().map(|it| (it.seed.to_owned(), it.at)).collect();
-            paired::take_standings(core, left, held.into_iter().filter_map(circle).collect());
-            finish(core);
-        }
         /// The circles another device of the account has, a list as JSON. How many are new here.
         pub fn circles_shared(core: &mut Core, circles: &str) -> u32 {
             let new = paired::take_all(core, paired::circles(Json::read(circles).as_ref()));
@@ -917,6 +899,25 @@ fn empty(core: &mut Core, work: u32, seed: String, mut hosts: Vec<String>) {
             circle_done(core, work, CircleDid::Refused, "");
         }
     });
+}
+
+/// A circle another device of the account is in, by its link.
+pub struct CircleStands<'a> {
+    pub link: &'a str,
+    pub mine: bool,
+    /// When the person last came into it.
+    pub at: i64,
+}
+pub struct CircleLeftAt<'a> {
+    pub seed: &'a str,
+    pub at: i64,
+}
+/// What the account's other devices say of the circles that were left, and of those they are in.
+pub fn circles_stand(core: &mut Core, left: Vec<CircleLeftAt>, held: Vec<CircleStands>) {
+    let circle = |it: CircleStands| Some((Circle { mine: it.mine, ..Circle::from_link(it.link)? }, it.at));
+    let left = left.into_iter().map(|it| (it.seed.to_owned(), it.at)).collect();
+    paired::take_standings(core, left, held.into_iter().filter_map(circle).collect());
+    finish(core);
 }
 
 /// Makes a change and tells how it came out.

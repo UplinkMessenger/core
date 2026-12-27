@@ -4,10 +4,13 @@ use super::friend::{ASKED, BLOCKED, CONTESTED, Friend, INVITED, WAS_MOST, YES};
 use super::outside::{AccountKey, FriendNews, RelayHere, friend_news};
 use super::requests::Waits;
 use super::{FriendRow, People, WalletSaid, introductions, name_watch, new_devices, numbers, profile, write_numbers};
-use crate::json::Json;
+use crate::crypto::name_of;
+use crate::json;
+use crate::json::{Json, Map};
 use crate::net::homes;
 use crate::running::Core;
 use crate::signed::tidy_username;
+use crate::text::base64;
 use std::collections::{HashMap, HashSet};
 
 const GONE: &str = "buddies_gone";
@@ -94,6 +97,12 @@ impl Held {
 #[derive(Default)]
 pub struct Gone(Vec<(String, i64)>);
 
+impl From<Vec<(String, i64)>> for Gone {
+    fn from(all: Vec<(String, i64)>) -> Self {
+        Self(all)
+    }
+}
+
 impl Gone {
     pub fn read(kept: &str) -> Self {
         let kept = Json::read(kept).unwrap_or(Json::Null);
@@ -179,6 +188,11 @@ impl People {
     /// Whether the account `id` started over with new keys, or is one that a friend was before.
     fn is_past(&self, id: &str) -> bool {
         self.moved.iter().any(|it| it.old == id) || self.all.iter().any(|it| it.friend.was.iter().any(|was| was == id))
+    }
+
+    /// Whether a friend in an older backup can still be taken in.
+    pub fn takes_back(&self, one: &Json) -> bool {
+        Friend::read(one).is_some_and(|it| self.gone.at(&it.id).is_none_or(|gone| gone < it.at) && !self.is_past(&it.id))
     }
 
     pub fn is_retired(&self, id: &str) -> bool {
@@ -328,6 +342,40 @@ pub fn block(core: &mut Core, id: &str, key: &str, username: &str, at: i64) {
         *held = Held { friend: std::mem::take(&mut held.friend), news: std::mem::take(&mut held.news), ..Held::default() };
     }
     forget(core, id);
+}
+
+/// A friend as the account's record says of them: since when, with what they are known by.
+fn stands(friend: &Friend) -> Option<(String, Json)> {
+    if !friend.is(YES) && !friend.is(BLOCKED) {
+        return None;
+    }
+    let mut line = Map(vec![("at".into(), friend.at.into()), ("u".into(), (*friend.username).into()), ("k".into(), (*friend.key).into())]);
+    if friend.is(BLOCKED) {
+        line.set("s", BLOCKED);
+    } else if let Some(home) = friend.home.as_ref().filter(|_| friend.username.contains('@')) {
+        line.set("h", home.clone());
+    }
+    Some((friend.id.clone(), line.into()))
+}
+
+/// The friend that a line of the record is about; none where the key is not the one their id is made of, or something else
+/// would be sealed to than was agreed on.
+pub fn stood(id: &str, line: &Json, at: i64) -> Option<Friend> {
+    let (key, username) = (line.get_str("k")?, line.get_str("u")?);
+    if name_of(&base64::decode(key)?)? != id {
+        return None;
+    }
+    let state = if line.get_str("s") == Some(BLOCKED) { BLOCKED } else { YES };
+    let home = line.get("h").filter(|it| it.map().is_some()).cloned();
+    Some(Friend { id: id.into(), key: key.into(), username: username.into(), state: state.into(), at, home, ..Friend::default() })
+}
+
+impl People {
+    /// Lines for the account's record: of those let go of when, and of friends and who is blocked. None before they are known.
+    pub fn standings(&self) -> Option<Map> {
+        let gone = self.gone.0.iter().map(|(id, at)| (id.clone(), json!({"gone": *at})));
+        self.ready.then(|| Map(gone.chain(self.all.iter().filter_map(|it| stands(&it.friend))).collect()))
+    }
 }
 
 /// Joins what another device or a copy of the account held to the list here. How many friends are new.

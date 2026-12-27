@@ -12,6 +12,11 @@ use crate::json::{Json, Map};
 use std::collections::BTreeMap;
 use world::{OWN, PAIRED, PHONE, SERVICES, World, sign_in, token};
 
+/// Slack, on a device that hasn't started it.
+fn slack_here() -> Network {
+    Network { id: "slack".into(), state: State::Unavailable, on: false, off: Off::No, can_connect: false, passcode: false, held: None }
+}
+
 const HOUR: i64 = 60 * MINUTE;
 /// A day like any other.
 const NOW: i64 = 1_790_000_000_000;
@@ -317,9 +322,6 @@ fn a_phone_signs_in_by_itself_and_a_computer_where_it_is_switched_on() {
     world.switches_on(PAIRED, "slack");
     world.pull(PAIRED);
     assert_eq!(world.devices[PAIRED].did, ["slack a"]);
-    for (words, off) in [(("off", "hand"), Off::ByHand), (("off", ""), Off::Settled), (("on", "hand"), Off::No), (("", ""), Off::No)] {
-        assert_eq!(Off::read(words.0, words.1), off);
-    }
 }
 
 #[test]
@@ -428,7 +430,7 @@ fn one_signed_out_of_here_is_not_used_again_whatever_its_time() {
 fn coming_up() -> SignIns {
     let mut ins = SignIns::default();
     ins.phone = true;
-    ins.networks = vec![Network { id: "slack".into(), can_connect: true, ..Network::default() }];
+    ins.networks = vec![Network { can_connect: true, ..slack_here() }];
     let mut switches = Switches::new("", "", "");
     switches.switched("netslack", true, None, NOW);
     ins.pull(NOW);
@@ -505,7 +507,7 @@ fn a_computer_that_asks_is_answered_in_six_seconds() {
     let mut phone = SignIns::default();
     phone.phone = true;
     let held = SignIn { at: NOW, ..sign_in("a", "") };
-    phone.networks = vec![Network { id: "slack".into(), state: State::Ready, held: Some(held), ..Network::default() }];
+    phone.networks = vec![Network { state: State::Ready, held: Some(held), ..slack_here() }];
     phone.took("slack", &SignIn { at: NOW, ..sign_in("a", "") });
     phone.asked(&json!({"held": Map::default()}), &Switches::default(), NOW);
     // Another that asks meanwhile does not make it wait for longer.
@@ -546,7 +548,7 @@ fn a_computer_without_the_accounts_words_has_its_phone_tell() {
 fn holding(one: SignIn, words: &[(&str, String)]) -> SignIns {
     let mut ins = SignIns::new(words.iter().map(|(name, word)| (name.to_string(), word.clone())));
     ins.name = "Mac".into();
-    ins.networks = vec![Network { id: "slack".into(), state: State::Ready, on: true, held: Some(one), ..Network::default() }];
+    ins.networks = vec![Network { state: State::Ready, on: true, held: Some(one), ..slack_here() }];
     ins
 }
 /// What it writes once it has read these entries: nothing where they stand.
@@ -636,7 +638,7 @@ fn a_phone_uses_what_its_computer_holds_where_the_person_has_the_network_on() {
     for (off, at, takes_part, used) in [(Off::ByHand, NOW, true, true), (Off::ByHand, Switches::SEED_ON, true, false), (Off::No, NOW, false, false)] {
         let mut ins = SignIns::default();
         ins.phone = true;
-        ins.networks = vec![Network { id: "slack".into(), can_connect: true, off, ..Network::default() }];
+        ins.networks = vec![Network { can_connect: true, off, ..slack_here() }];
         let mut switches = Switches::new("", "", "");
         switches.switched("netslack", true, None, at);
         switches.set_on(takes_part, NOW);
@@ -679,7 +681,7 @@ fn a_computer_waits_for_both_its_phone_and_the_account() {
     for phone_first in [true, false] {
         let mut ins = SignIns::default();
         ins.follows = true;
-        ins.networks = vec![Network { id: "slack".into(), state: State::SignedOut, on: true, ..Network::default() }];
+        ins.networks = vec![Network { state: State::SignedOut, on: true, ..slack_here() }];
         ins.pull(NOW);
         assert!(matches!(ins.todo()[..], [Do::AskPhone(_), Do::Read]));
         let (older, newer) = (json!({"slack": slack("old", NOW - 9)}), json!({"slack": slack("new", NOW - 1)}));
@@ -1535,4 +1537,22 @@ fn nothing_said_or_kept_upsets_a_device() {
         let _ = (lets_in(&mut approval), says(&mut codes), checks.stands("a", NOW));
         Approval::new("on", any(&mut dice, 0).text().unwrap_or_default().as_ref()).say();
     }
+}
+
+#[test]
+fn of_two_switches_the_newer_counts_then_the_one_on_then_the_higher_version() {
+    let line = |on, at, version: Option<&str>| switches::Line { on, at, version: version.map(Into::into) };
+    let order = [
+        line(true, 1, Some("9.0.0")),
+        line(false, 2, Some("9.0.0")),
+        line(true, 2, None),
+        line(true, 2, Some("1.9.0")),
+        line(true, 2, Some("1.10.0")),
+        line(false, 3, None),
+    ];
+    for (at, one) in order.iter().enumerate() {
+        assert!(order.iter().enumerate().all(|(other_at, other)| one.wins(other) == (at > other_at)));
+    }
+    let is_told = |id: &str| switches::has_line(id);
+    assert!(is_told("xbills") && !is_told("performance") && !is_told("Bills") && !is_told(&"x".repeat(41)));
 }

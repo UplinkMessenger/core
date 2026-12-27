@@ -8,14 +8,20 @@
 //!
 //! Each is told what happened and when, and queues what is to be done about it. Whoever runs it starts programs, asks the
 //! services and draws the screens.
-#![allow(dead_code)] // until the app asks it
+#[allow(dead_code)] // until the app asks it
 pub mod checks;
+#[allow(dead_code)] // until the app asks it
 pub mod exchanges;
 pub mod kept;
 pub mod rules;
 pub mod switches;
 #[cfg(test)]
 mod tests;
+pub mod turns;
+#[cfg(test)]
+mod turns_tests;
+
+pub use turns::{CALLS, Elsewhere};
 
 use crate::json::{Json, Map};
 

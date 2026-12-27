@@ -10,6 +10,7 @@ use crate::crypto::sha256;
 use crate::files::hex;
 use crate::json;
 use crate::json::{Json, Map};
+use crate::names;
 use crate::text::units;
 use std::collections::{BTreeMap, HashMap};
 use std::mem::take;
@@ -122,40 +123,28 @@ fn sign_ins(entries: Option<&Map>) -> impl Iterator<Item = (String, SignIn)> {
     entries.into_iter().flat_map(|all| &all.0).filter_map(|(id, one)| Some((id.clone(), SignIn::read(one)?)))
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub enum State {
-    /// Its helper doesn't run: switched off, not started yet, or not in this build.
-    #[default]
-    Unavailable,
-    SignedOut,
-    SigningIn,
-    Ready,
-}
-
-/// Whether a network is switched off on this device.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub enum Off {
-    #[default]
-    No,
-    /// The app settled it off by itself, as it does each one it finds no session of the first time it starts. That is
-    /// nothing the person chose.
-    Settled,
-    ByHand,
-}
-
-impl Off {
-    /// By the words kept as `inbox_on_<network>` and `inbox_off_<network>`.
-    pub fn read(on: &str, off: &str) -> Self {
-        match (on, off) {
-            ("off", "hand") => Self::ByHand,
-            ("off", _) => Self::Settled,
-            _ => Self::No,
-        }
+names! {
+    pub enum NetworkState {
+        /// Its helper doesn't run: switched off, not started yet, or not in this build.
+        Unavailable,
+        SignedOut,
+        SigningIn,
+        Ready,
+    }
+    /// Whether a network is switched off on this device.
+    pub enum NetworkOff {
+        No,
+        /// The app settled it off by itself, as it does each one it finds no session of the first time it starts. That is
+        /// nothing the person chose.
+        Settled,
+        ByHand,
     }
 }
+pub use NetworkOff as Off;
+pub use NetworkState as State;
 
 /// How a network is on this device now.
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub struct Network {
     pub id: String,
     pub state: State,
@@ -238,6 +227,8 @@ pub struct SignIns {
     pub name: String,
     /// The relay tells when the record has changed.
     pub told: bool,
+    /// Who waits until nothing is under way, by the work.
+    pub askers: Vec<u32>,
     /// What is kept on this device, each under `curl_…`.
     kept: HashMap<String, String>,
     /// When each network's sign-in was made, and when each was signed out of, as the record last had it.
@@ -263,6 +254,10 @@ impl SignIns {
     }
     pub fn todo(&mut self) -> Vec<Do> {
         take(&mut self.out)
+    }
+    /// Whether nothing is under way.
+    pub fn rests(&self) -> bool {
+        self.step == Step::Idle && self.turn.is_none() && !self.asking_phone && self.offers.is_empty()
     }
     /// When `tick` is to be called next.
     pub fn wake(&self) -> Option<i64> {

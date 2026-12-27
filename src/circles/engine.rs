@@ -12,6 +12,7 @@ use super::shown::{CircleDid, Fresh};
 use super::welcome::{Note, news};
 use super::{blends, doing, owner, people};
 use crate::json;
+use crate::json::Map;
 use crate::running::{Core, Engine};
 use crate::time::{HOUR, MINUTE};
 use std::collections::{BTreeMap, BTreeSet};
@@ -113,6 +114,8 @@ pub(super) struct Loading {
 
 #[derive(Default)]
 pub struct Circles {
+    /// Whether they are those that were kept: none are known before.
+    pub(super) begun: bool,
     /// Whose they are. Nobody's before the account's key is known.
     pub(super) me: Option<Signer>,
     /// The name the person goes by, said as they come into a circle.
@@ -245,6 +248,7 @@ pub(super) fn begin(core: &mut Core, keys: Option<&str>, device: &str, quantum: 
     (circles.me, circles.my_name, circles.moves, circles.quantum) = (before.me, before.my_name, before.moves, quantum);
     circles.keys = keys.and_then(|keys| CircleKeys::read(keys, device, now));
     circles.fresh = Fresh::all(&circles.all);
+    circles.begun = true;
     *core.circles = circles;
     enter(core);
 }
@@ -277,6 +281,21 @@ impl Circles {
     }
     pub(super) fn is_loading(&self, circle: &Circle) -> bool {
         circle.is_waiting() || self.loading.contains_key(&circle.seed)
+    }
+    /// Lines for the account's record: of those the person left when, and of those they are in since when, with the end of its
+    /// link. None before they are known.
+    pub fn standings(&self) -> Option<Map> {
+        let left = self.left.iter().filter(|(_, at)| **at > 0).map(|(seed, at)| (seed.clone(), json!({"gone": *at})));
+        let line = |circle: &Circle| {
+            let link = circle.link(None);
+            let mut line = Map(vec![("at".into(), self.joined_at(&circle.seed).into())]);
+            line.set("l", link.split_once("#c.").map_or("", |(_, end)| end));
+            if circle.mine {
+                line.set("mine", 1_i64);
+            }
+            (circle.seed.clone(), line.into())
+        };
+        self.begun.then(|| Map(left.chain(self.all.iter().map(line)).collect()))
     }
     pub(super) fn joined_at(&self, seed: &str) -> i64 {
         self.joined.get(seed).copied().unwrap_or(0)
@@ -319,7 +338,7 @@ impl Circles {
     }
 
     /// Whether the person left it, or was put out, at `at` or later.
-    pub(super) fn left_since(&self, seed: &str, at: i64) -> bool {
+    pub fn left_since(&self, seed: &str, at: i64) -> bool {
         self.left.get(seed).is_some_and(|left| left.abs() >= at)
     }
 

@@ -5,6 +5,8 @@
 //!
 //! A turn that fails takes its core with it, half changed as it may be. Whoever runs it opens another from what was
 //! kept, which has everything but that turn.
+use crate::account::outside::{AccountHere, OwnWordsAt, RecordHere, RecordLines, RelayWords};
+use crate::account::{self, Account, KeptNot};
 use crate::assistant::{Assistant, Assistants, TaskWay};
 use crate::blocks::Block;
 use crate::calls::Outcome;
@@ -32,6 +34,8 @@ use crate::search::{self, Search, SearchMessage};
 use crate::shared_files::book::{FileAnswer, FileFailure, FileRequest};
 use crate::shared_files::receive::DownloadJob;
 use crate::shared_files::send::{UploadPiece, UploadView};
+use crate::sign_ins::Elsewhere;
+use crate::sign_ins::turns::{NetworksHere, SwitchesHere};
 use crate::spaces::room::{RoomKey, RoomMessage, RoomSent, RoomWay, Rooms};
 use crate::talk::{Gate, MediaStep, PeerStep, Sound, Talk, Why};
 use crate::wire::{In, Out, Put, Take};
@@ -425,6 +429,46 @@ questions! {
     /// What a person did is done, by the ticket it was given: whether it went, why not, or which group it made.
     pub fn friends_did(ticket: u32, went: bool, said: Option<&str>);
 
+    /// How the account stands on this device now.
+    pub fn account_here() -> AccountHere;
+    /// Asks the relay something of what it keeps for the account, a JSON object, and gives its answer; it has `within`
+    /// milliseconds for that.
+    pub fn relay_ask(ask: &str, within: i64) -> RelayWords;
+    /// Keeps the key of the lists, with the one before it. `good`: it is known to open them. `taken`: it is another device's, and
+    /// they may be read at last.
+    pub fn lists_key(own: &str, before: &str, good: bool, taken: bool);
+    /// Whether the relay has nothing for the account where this device has seen something: then nothing is written there.
+    pub fn kept_lost(lost: bool);
+    /// How the parts of a record that the app keeps itself stand now; or, `carried`, the one part of what is carried in it for
+    /// whoever asks for that.
+    pub fn record_here(slot: u8, carried: bool) -> RecordHere;
+    /// Puts the account's lines where the parts are, unless anything in them is not as that look at them found it; and how
+    /// they stand then.
+    pub fn record_put(slot: u8, carried: bool, look: u32, parts: Vec<RecordLines>) -> RecordHere;
+    /// Joins a satellite's copy of the lists, a JSON object, with the lists. Whether that went.
+    pub fn lists_recover(copy: &str) -> bool;
+    pub fn own_words_at() -> OwnWordsAt;
+    /// What came of what was asked as `work`: what it gave, or why it could not be done.
+    pub fn account_said(work: u32, said: Option<&str>, not: Option<KeptNot>);
+
+    /// How the plugins stand here.
+    pub fn switches_here() -> SwitchesHere;
+    /// Switches a plugin, as the person did on another device; `plugin_done` says when it is. A network that has yet to fetch
+    /// what it runs on is left off: a sign-in that comes for it has it fetched.
+    pub fn plugin_turn(id: &str, on: bool);
+    /// Fetches a pack from the marketplace at this version or a newer one and switches it on; `plugin_done` says when.
+    pub fn pack_fetch(id: &str, version: Option<&str>);
+    /// How the networks stand here.
+    pub fn networks_here() -> NetworksHere;
+    /// Tells the phone this computer follows of the sign-ins here, by the network, and gives those there.
+    pub fn phone_ask(held: &str) -> Option<String>;
+    /// Switches a network on, fetches what it runs on where it isn't here and starts it; `network_started` says when.
+    pub fn network_start(id: &str);
+    /// The network has all it needs but its passcode, which its screen asks the person for.
+    pub fn passcode_ask(id: &str);
+    /// Signs in to a network with this sign-in, a JSON object; `network_signed_in` says whether that went.
+    pub fn network_sign_in(id: &str, sign_in: &str);
+
     /// The groups the phone keeps.
     pub fn groups_kept() -> Vec<GroupRecord>;
     /// A group of the person's making, with them as its admin, and a friend as a member of one.
@@ -540,6 +584,10 @@ engines! {
     friends: Friends,
     /// Groups of friends.
     groups: Groups,
+    /// What the account's devices keep the same.
+    account: Account,
+    /// What it is signed in to and has switched on.
+    elsewhere: Elsewhere,
     /// The chats that are open in front of the person.
     open_chats: OpenChats,
     /// Messages that go later, and what is put away until then.
@@ -669,6 +717,10 @@ impl Core {
         if self.files.mark.changed.get() || self.rooms.mark.changed.get() || self.circles.mark.changed.get() || self.circle_pages.mark.changed.get() {
             crate::circles::pages::follow(self);
         }
+        // What the core itself has of the records that the account's devices share.
+        if [&self.rail.mark, &self.people.mark, &self.circles.mark].iter().any(|mark| mark.changed.get()) {
+            account::touched(self);
+        }
         open_chat::follow(self);
         search::follow(self);
         let blocks = self.commit();
@@ -731,7 +783,6 @@ pub fn watch(from: &mut In<'_>, out: &mut Out, feed: bool, show: Show) -> Outcom
 pub mod tests {
     use super::*;
     use crate::calls::{HEAD, all, answer};
-    use crate::rail::Rail;
 
     /// Someone who runs a core: keeps what it says, and notes what it asks.
     pub struct Device {
@@ -842,8 +893,8 @@ pub mod tests {
         parcel
     }
 
-    fn seen(parcel: &Parcel) -> Vec<(u32, Rail)> {
-        parcel.seen.iter().map(|seen| (seen.watch, Rail::take(&mut In::new(&seen.what)).unwrap())).collect()
+    fn seen(parcel: &Parcel) -> Vec<(u32, String)> {
+        parcel.seen.iter().map(|seen| (seen.watch, String::take(&mut In::new(&seen.what)).unwrap())).collect()
     }
 
     const DONE: u8 = Outcome::Done as u8;
@@ -861,12 +912,12 @@ pub mod tests {
     fn a_turn_hands_over_what_it_changed_and_no_more() {
         begin(1);
         let (_, said) = ask(1, 6, "rail", |out| 9u32.put(out));
-        assert_eq!(seen(&parcel(&said)), [(9, Rail { order: ORDER.into(), shared: ORDER.into(), at: 1 })]);
+        assert_eq!(seen(&parcel(&said)), [(9, ORDER.into())]);
         assert_eq!(parcel(&ask(1, 7, "_wake", |_| {}).1), Parcel { kept: vec![], blocks: vec![], seen: vec![], asked: vec![], wake: None });
 
         let (went, said) = ask(1, 8, "rail_move", |out| (vec!["c:a", "c:b"].put(out), "c:b".put(out), (-1i32).put(out)).2);
         let (moved, parcel) = (r#"["c:b","c:a"]"#, parcel(&said));
-        assert_eq!((went, seen(&parcel)), (DONE, vec![(9, Rail { order: moved.into(), shared: moved.into(), at: 8 })]));
+        assert_eq!((went, seen(&parcel)), (DONE, vec![(9, moved.into())]));
         assert_eq!(parcel.kept[0], Kept { name: "rail_order".into(), value: moved.into() });
 
         ask(1, 9, "_unwatch", |out| 9u32.put(out));
@@ -883,7 +934,7 @@ pub mod tests {
         9u32.put(&mut request);
         let mut said = Out::default();
         watch(&mut In::new(&request.0), &mut said, true, |core, first, _, out| {
-            let order = rail::rail(core).order;
+            let order = rail::rail(core);
             match (first, core.now) {
                 (true, 6) => {}
                 (true, _) => order.put(out),

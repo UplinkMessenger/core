@@ -2,7 +2,7 @@
 //! business, whether one that is missing was taken away, and which of two values is the newer by their own word.
 use super::rows::{Row, same};
 use crate::json::Json;
-use crate::rail::rail_newer;
+use crate::rail;
 use std::cmp::Ordering;
 
 /// The records an account's devices share, by the number of the slot the relay keeps each in. The numbers are every
@@ -45,7 +45,7 @@ pub fn newer(part: &str, line: &str, mine: &Row, theirs: &Row) -> Ordering {
         _ if a.is_null() || b.is_null() => Ordering::Equal,
         "assistant_read" => a.int().unwrap_or(0).cmp(&b.int().unwrap_or(0)),
         "rail" => match (order(a), order(b)) {
-            (Some((at, order)), Some((other_at, other))) => rail_newer(at, order, other_at, other).cmp(&0),
+            (Some((at, order)), Some((other_at, other))) => rail::newer((at, order), (other_at, other)),
             (a, b) => a.is_some().cmp(&b.is_some()),
         },
         _ if standing(part) => said(part, a).cmp(&said(part, b)),

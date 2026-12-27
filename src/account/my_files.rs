@@ -90,3 +90,51 @@ impl Going {
         is_over
     }
 }
+
+crate::wire! {
+    pub struct RecoveryFile {
+        pub id: String, pub name: String, pub folder: Option<String>, pub size: i64,
+    }
+    pub struct RecoveryDrive {
+        pub files: Vec<RecoveryFile>, pub folders: Vec<String>,
+    }
+    pub struct RecoveryFiles {
+        pub folders: Vec<String>, pub copy: Vec<String>, pub delete: Vec<String>,
+    }
+    pub struct RecoveryCopied {
+        pub kept: String, pub done: bool,
+    }
+}
+
+impl RecoveryDrive {
+    fn drive(self) -> Drive {
+        let files = self.files.into_iter().map(|it| File { id: it.id, name: it.name, folder: it.folder, size: it.size }).collect();
+        Drive { files, folders: self.folders }
+    }
+}
+
+crate::calls! {
+    now {
+        pub fn recovery_files(kept: &str, old: RecoveryDrive, next: RecoveryDrive) -> RecoveryFiles {
+            let mut it = Going::read(&Json::read(kept).unwrap_or_default());
+            let mut result = RecoveryFiles { folders: vec![], copy: vec![], delete: vec![] };
+            for step in it.next(&old.drive(), &next.drive()) {
+                match step {
+                    Do::Folder(name) => result.folders.push(name),
+                    Do::Copy(id) => result.copy.push(id),
+                    Do::Delete(id) => result.delete.push(id),
+                }
+            }
+            result
+        }
+        pub fn recovery_copied(kept: &str, old: RecoveryDrive, queued: Vec<&str>, gone: Vec<&str>) -> RecoveryCopied {
+            let mut it = Going::read(&Json::read(kept).unwrap_or_default());
+            let old = old.drive();
+            it.of = old.files.len() + it.gone.len();
+            for id in queued { it.is_going(id); }
+            for id in gone { it.is_gone(id); }
+            let done = it.is_over(&old);
+            RecoveryCopied { kept: Json::from(it.to_json()).to_string(), done }
+        }
+    }
+}

@@ -420,6 +420,31 @@ impl Afresh {
             self.set(key, Json::List(told.into_iter().map(Into::into).collect()));
             self.set(of, all.len() as i64);
         }
+        self.complete(computers, files, is_all, now);
+    }
+
+    /// A host that counts all the recipients but only gives back the names it reached.
+    pub(super) fn report(
+        &mut self,
+        friends: (Vec<String>, i64, i64),
+        circles: (Vec<String>, i64, i64),
+        computers: bool,
+        files: (Map, bool),
+        now: i64,
+    ) {
+        if self.text("step") != "switched" || self.get("acct").is_none() {
+            return;
+        }
+        let mut is_all = files.1;
+        for (key, of, (all, count, total)) in [("friends", "friendsOf", friends), ("circles", "circlesOf", circles)] {
+            is_all &= count >= total;
+            self.set(key, Json::List(all.into_iter().map(Into::into).collect()));
+            self.set(of, total);
+        }
+        self.complete(computers, files, is_all, now);
+    }
+
+    fn complete(&mut self, computers: bool, files: (Map, bool), is_all: bool, now: i64) {
         if computers {
             self.set("computers", true);
         }

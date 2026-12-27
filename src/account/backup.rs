@@ -46,6 +46,11 @@ impl Stretch {
         Some(Self { salt: base64::decode(said.get_str("s")?)?, memory, passes, lanes: number("p", 1, MOST_LANES)? })
     }
 
+    pub(super) fn settings_text(&self) -> String {
+        json!({"v": 1, "k": "argon2id", "s": base64::encode(&self.salt), "m": self.memory as i64, "t": self.passes as i64, "p": self.lanes as i64})
+            .to_string()
+    }
+
     /// Slow: to be done aside.
     pub fn work(self, password: &str) -> PasswordKey {
         let key = argon2id(password.as_bytes(), &self.salt, self.memory, self.passes, self.lanes);
@@ -147,7 +152,6 @@ impl Backup {
         (fits && Words::read(it.0.get_str("w")?).is_some() && unhex(it.0.get_str("i")?).is_some_and(|key| key_fits(&key))).then_some(it)
     }
 
-    #[cfg(test)]
     pub(super) fn json(&self) -> &Json {
         &self.0
     }
@@ -260,7 +264,13 @@ impl Backup {
 
     /// Which friends and circles it has, as one short word: whether this device has others than it sealed last.
     pub fn holds(&self) -> String {
-        let own = self.carried();
+        self.carried().holds()
+    }
+}
+
+impl Carried {
+    pub(super) fn holds(&self) -> String {
+        let own = self;
         let ids = |all: &Json, key: &str| {
             let said = |one: &Json| one.map().map(|it| it.get(key).map_or("null".into(), |id| id.text().map_or_else(|| id.to_string(), Into::into)));
             let mut ids: Vec<String> = all.list().unwrap_or_default().iter().filter_map(said).collect();

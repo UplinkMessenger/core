@@ -1,7 +1,7 @@
 //! Plugin packs: what somebody else made and a person put in their app. A pack is one file that says what it does
 //! ([`format`]) and is never code. This reads it, runs what it says on texts ([`run`]), keeps the ones that are in
-//! ([`installed`]), knows the marketplace they come from ([`market`]), and has which plugins are on ([`switched`]) and what
-//! else belongs to a person ([`portable`]) the same on every device of an account.
+//! ([`installed`]), knows the marketplace they come from ([`market`]), and has what belongs to a person ([`portable`]) the
+//! same on every device of an account. Which plugins are on is in [`crate::sign_ins::switches`].
 //!
 //! What is wrong is said by codes. The words for people are the app's.
 #![allow(dead_code)] // until the app asks it
@@ -30,7 +30,6 @@ pub mod run;
 #[cfg(test)]
 mod run_tests;
 pub mod shop;
-pub mod switched;
 #[cfg(test)]
 mod sync_tests;
 #[cfg(test)]

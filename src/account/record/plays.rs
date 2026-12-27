@@ -14,64 +14,68 @@ static RECORDED: LazyLock<Json> = LazyLock::new(|| {
 const NAMES: [&str; 8] = ["a", "b", "c", "d", "?e", "f:g", "é🚀", "\"q\""];
 const ACCOUNTS: [&str; 2] = ["one", "two"];
 
-fn list(it: &Json) -> &[Json] {
+/// The recorded runs.
+pub fn runs() -> &'static [Json] {
+    list(RECORDED.get("runs").unwrap())
+}
+pub fn list(it: &Json) -> &[Json] {
     it.list().unwrap()
 }
-fn text(it: &Json) -> &str {
+pub fn text(it: &Json) -> &str {
     it.str().unwrap()
 }
-fn number(it: &Json) -> usize {
+pub fn number(it: &Json) -> usize {
     it.int().unwrap() as usize
 }
 /// The start of the hash of what came out then.
-fn mark(it: &Json) -> String {
+pub fn mark(it: &Json) -> String {
     hex(&sha256(it.to_string().as_bytes())[..4])
 }
 /// `{"fill": n}` stands for a text of n letters.
-fn full(it: &Json) -> Json {
+pub fn full(it: &Json) -> Json {
     match it {
         Json::Map(it) if it.get("fill").is_some() => "x".repeat(number(it.get("fill").unwrap())).into(),
         Json::Map(it) => Map(it.0.iter().map(|(key, one)| (key.clone(), full(one))).collect()).into(),
         _ => it.clone(),
     }
 }
-fn sorted(mut it: Map) -> Json {
+pub fn sorted(mut it: Map) -> Json {
     it.0.sort_by(|a, b| units::order(&a.0, &b.0));
     it.into()
 }
 
 /// The records of two accounts, and how often each was written.
-struct World {
-    records: [Json; 2],
-    revs: [usize; 2],
+pub struct World {
+    pub records: [Json; 2],
+    pub revs: [usize; 2],
 }
 
 impl World {
-    fn new() -> Self {
+    pub fn new() -> Self {
         Self { records: [Map::default().into(), Map::default().into()], revs: [0; 2] }
     }
 }
 
-struct Write {
+pub struct Write {
     base: usize,
     record: Json,
     tries: usize,
 }
 
-struct Device {
+pub struct Device {
     name: String,
     skew: i64,
-    parts: Vec<Part>,
+    pub parts: Vec<Part>,
     record: Record,
     account: usize,
     kept: String,
-    writing: Option<Write>,
+    pub writing: Option<Write>,
     /// Whether it lives by today's rule of what to leave out ([`today`]).
     old: bool,
 }
 
 impl Device {
-    fn new(name: String, ids: &[&str], skew: i64, covered: usize) -> Self {
+    pub fn new(name: String, ids: &[&str], skew: i64, covered: usize) -> Self {
         let part = |id: &&str| {
             let covers = matches!(*id, "look" | "css" | "set" | "keys" | "audience" | "vouches").then_some(covered).unwrap_or(0);
             Part { id: id.to_string(), ready: true, covers: covers_of(covers), ..Part::default() }
@@ -82,7 +86,7 @@ impl Device {
     fn part(&mut self, id: &str) -> &mut Part {
         self.parts.iter_mut().find(|part| part.id == id).unwrap()
     }
-    fn open(&mut self) {
+    pub fn open(&mut self) {
         self.record = Record::open(&self.kept, ACCOUNTS[self.account], "");
         self.record.mend(&self.parts);
         if self.parts.iter().any(|part| part.ready && part.damaged) {
@@ -90,7 +94,7 @@ impl Device {
         }
         self.writing = None;
     }
-    fn look(&mut self, now: i64) {
+    pub fn look(&mut self, now: i64) {
         if self.record.look(&self.parts, &self.name, now + self.skew) {
             self.kept = self.record.to_keep();
         }
@@ -117,7 +121,7 @@ impl Device {
         self.writing = record.map(|record| Write { base: world.revs[self.account], record, tries });
     }
     /// Goes one step on: a write under way arrives, or else the record is read.
-    fn go(&mut self, world: &mut World, now: i64) {
+    pub fn go(&mut self, world: &mut World, now: i64) {
         match self.writing.take() {
             None => self.read(world, now, 0),
             Some(write) if write.base == world.revs[self.account] => {
@@ -193,7 +197,7 @@ fn today(it: &mut Record, parts: &[Part], read: &Json) -> Option<Json> {
 }
 
 /// Lays what others wrote over a record.
-fn lay(world: &mut World, more: &Json, later: bool) {
+pub fn lay(world: &mut World, more: &Json, later: bool) {
     let mut whole = world.records[0].map().cloned().unwrap();
     let mut items = whole.get("items").and_then(Json::map).cloned().unwrap_or_default();
     more.map().unwrap().0.iter().for_each(|(name, row)| items.set(name, row.clone()));
@@ -216,68 +220,80 @@ fn meaning(kept: &str) -> (Option<Json>, bool, BTreeSet<String>, Option<Json>, O
     (kept.get("who").cloned(), is_another(&kept), unsent, of_doc("items"), seen)
 }
 
+/// The device of a recorded run with this number.
+pub fn recorded(i: usize, one: &Json) -> Device {
+    let ids: Vec<_> = list(&list(one)[0]).iter().map(text).collect();
+    Device::new(format!("d{i}"), &ids, list(one)[1].int().unwrap(), number(&list(one)[2]))
+}
+
+/// What the run says of a device's parts as it is opened again.
+pub fn reopen(parts: &mut [Part], op: &[Json]) {
+    let Some(broken) = op.get(2) else { return };
+    let mut more = list(&op[3]).iter().map(number);
+    for part in parts {
+        part.damaged = broken.str() == Some(&part.id);
+        if part.damaged {
+            part.lines = Map::default();
+        }
+        if !part.covers.is_empty() {
+            part.covers = covers_of(more.next().unwrap());
+        }
+    }
+}
+
+impl Device {
+    /// What the run says of it. A step that is marked gives what is to be written, and its lines.
+    pub fn does(&mut self, op: &[Json], world: &mut World) -> Option<Json> {
+        match text(&op[0]) {
+            "set" => {
+                let part = self.part(text(&op[2]));
+                if op[4].is_null() { drop(part.lines.remove(text(&op[3]))) } else { part.lines.set(text(&op[3]), full(&op[4])) }
+            }
+            "look" => self.look(op[2].int().unwrap()),
+            "go" => {
+                self.go(world, op[2].int().unwrap());
+                let written = self.writing.as_ref().map_or(Json::Null, |write| write.record.to_string().into());
+                return Some(Json::List(vec![written, self.lines()]));
+            }
+            "away" => self.writing = None,
+            "ready" => self.part(text(&op[2])).ready = op[3] == Json::Bool(true),
+            "open" => {
+                reopen(&mut self.parts, op);
+                if let Some(kept) = op.get(4).and_then(Json::str).filter(|kept| !kept.is_empty()) {
+                    // It goes on from what the Dart kept, which says what this did.
+                    assert_eq!(meaning(&self.kept), meaning(kept), "{op:?}");
+                    self.kept = kept.into();
+                }
+                self.open();
+            }
+            "in" => {
+                let to = number(&op[2]);
+                self.kept = match op[3] == Json::Bool(true) {
+                    true => moved(&self.kept, ACCOUNTS[self.account], ACCOUNTS[to]).unwrap_or(self.kept.clone()),
+                    false => signed_out(&self.kept),
+                };
+                self.account = to;
+                self.open();
+            }
+            other => panic!("{other}"),
+        }
+        None
+    }
+}
+
 fn replay(run: &Json) {
     let seed = run.get("seed").and_then(Json::int).unwrap();
     let mut world = World::new();
-    let device = |(i, one): (usize, &Json)| {
-        let ids: Vec<_> = list(&list(one)[0]).iter().map(text).collect();
-        Device::new(format!("d{i}"), &ids, list(one)[1].int().unwrap(), number(&list(one)[2]))
-    };
-    let mut devices: Vec<_> = list(run.get("devices").unwrap()).iter().enumerate().map(device).collect();
+    let mut devices: Vec<_> = list(run.get("devices").unwrap()).iter().enumerate().map(|(i, one)| recorded(i, one)).collect();
     let marks = text(run.get("marks").unwrap());
     let mut step = 0;
     for (at, op) in list(run.get("ops").unwrap()).iter().enumerate() {
         let op = list(op);
         if text(&op[0]) == "theirs" {
             lay(&mut world, &op[1], op[2] == Json::Bool(true));
-            continue;
-        }
-        let it = &mut devices[number(&op[1])];
-        match text(&op[0]) {
-            "set" => {
-                let part = it.part(text(&op[2]));
-                if op[4].is_null() { drop(part.lines.remove(text(&op[3]))) } else { part.lines.set(text(&op[3]), full(&op[4])) }
-            }
-            "look" => it.look(op[2].int().unwrap()),
-            "go" => {
-                it.go(&mut world, op[2].int().unwrap());
-                let written = it.writing.as_ref().map_or(Json::Null, |write| write.record.to_string().into());
-                let now = Json::List(vec![written, it.lines()]);
-                assert_eq!(mark(&now), marks[step * 8..][..8], "run {seed}, op {at}: {op:?}: {now}");
-                step += 1;
-            }
-            "away" => it.writing = None,
-            "ready" => it.part(text(&op[2])).ready = op[3] == Json::Bool(true),
-            "open" => {
-                if let Some(broken) = op.get(2) {
-                    let mut more = list(&op[3]).iter().map(number);
-                    for part in &mut it.parts {
-                        part.damaged = broken.str() == Some(&part.id);
-                        if part.damaged {
-                            part.lines = Map::default();
-                        }
-                        if !part.covers.is_empty() {
-                            part.covers = covers_of(more.next().unwrap());
-                        }
-                    }
-                    if let Some(kept) = op.get(4).and_then(Json::str).filter(|kept| !kept.is_empty()) {
-                        // It goes on from what the Dart kept, which says what this did.
-                        assert_eq!(meaning(&it.kept), meaning(kept), "run {seed}, op {at}");
-                        it.kept = kept.into();
-                    }
-                }
-                it.open();
-            }
-            "in" => {
-                let to = number(&op[2]);
-                it.kept = match op[3] == Json::Bool(true) {
-                    true => moved(&it.kept, ACCOUNTS[it.account], ACCOUNTS[to]).unwrap_or(it.kept.clone()),
-                    false => signed_out(&it.kept),
-                };
-                it.account = to;
-                it.open();
-            }
-            other => panic!("{other}"),
+        } else if let Some(now) = devices[number(&op[1])].does(op, &mut world) {
+            assert_eq!(mark(&now), marks[step * 8..][..8], "run {seed}, op {at}: {op:?}: {now}");
+            step += 1;
         }
     }
     assert_eq!(step * 8, marks.len());
@@ -286,11 +302,11 @@ fn replay(run: &Json) {
 
 #[test]
 fn devices_go_the_way_they_went() {
-    list(RECORDED.get("runs").unwrap()).iter().for_each(replay);
+    runs().iter().for_each(replay);
 }
 
 /// The same numbers for the same seed, everywhere.
-pub(super) struct Dice(pub u64);
+pub struct Dice(pub u64);
 
 impl Dice {
     pub fn below(&mut self, n: usize) -> usize {

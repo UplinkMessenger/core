@@ -223,7 +223,7 @@ pub fn forgotten(address: &str, me: &str) -> Vec<Do> {
 pub struct Asking {
     /// The relay's name for it, and for the connection it came by. The answer is signed for both.
     pub request: String,
-    by: String,
+    pub(super) by: String,
     /// What the device said of itself. Nothing vouches for it.
     pub name: String,
     pub platform: String,
@@ -265,8 +265,8 @@ impl Asking {
 /// The sign-ins that wait for this device, and what came of those it asked for itself.
 #[derive(Default)]
 pub struct SignIns {
-    asking: Vec<Asking>,
-    answered: Vec<(String, bool)>,
+    pub(super) asking: Vec<Asking>,
+    pub(super) answered: Vec<(String, bool)>,
 }
 
 impl SignIns {

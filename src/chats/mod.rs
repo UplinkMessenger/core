@@ -12,6 +12,7 @@ mod database;
 mod marks;
 mod shelf;
 
+use crate::account;
 use crate::blocks::{Block, take_own};
 use crate::calls::Refusal;
 use crate::friends::{chats_closed, chats_opened, read_here};
@@ -99,13 +100,6 @@ wire! {
         pub address: String,
         /// Oldest first.
         pub rows: Vec<PastRow>,
-    }
-    /// The person's word on a conversation.
-    pub struct ChatSaid {
-        /// The mark and the address, as in `pinned:@maya`.
-        pub name: String,
-        /// When it was said; below 0 where it was taken off.
-        pub at: i64,
     }
 }
 
@@ -371,24 +365,6 @@ calls! {
                 keep_marks(core);
             }
         }
-        /// Takes the account's words on the conversations, the newer of each and this device's being what stands.
-        pub fn chats_take_marks(core: &mut Core, said: Vec<ChatSaid>) {
-            let chats = &mut *core.chats;
-            let fresh: HashSet<_> = said.into_iter().filter(|it| chats.marks.take(&it.name, on_a_calendar(it.at))).map(|it| it.name).collect();
-            if fresh.is_empty() {
-                return;
-            }
-            let mut changed = false;
-            for t in 0..chats.all.len() {
-                let address = &chats.all[t].head.address;
-                if ChatMark::ALL.iter().any(|mark| fresh.contains(&marks::name(*mark, address))) && chats.marked(t) {
-                    chats.set(t);
-                    changed = true;
-                }
-            }
-            chats.rev += u32::from(changed);
-            keep_marks(core);
-        }
         /// Keeps what is half written in a conversation; nothing, where it is empty.
         pub fn chat_draft(core: &mut Core, thread: i64, text: &str) {
             let Some(t) = core.chats.at(thread) else { return };
@@ -473,6 +449,32 @@ calls! {
             (first || !chats.is_empty() || !gone.is_empty()).then(|| ChatList { whole: first, rev: *rev, chats, gone: gone.clone() })
         }
     }
+}
+
+/// The person's word on a conversation.
+pub struct ChatSaid {
+    /// The mark and the address, as in `pinned:@maya`.
+    pub name: String,
+    /// When it was said; below 0 where it was taken off.
+    pub at: i64,
+}
+/// Takes the account's words on the conversations, the newer of each and this device's being what stands.
+pub fn chats_take_marks(core: &mut Core, said: Vec<ChatSaid>) {
+    let chats = &mut *core.chats;
+    let fresh: HashSet<_> = said.into_iter().filter(|it| chats.marks.take(&it.name, on_a_calendar(it.at))).map(|it| it.name).collect();
+    if fresh.is_empty() {
+        return;
+    }
+    let mut changed = false;
+    for t in 0..chats.all.len() {
+        let address = &chats.all[t].head.address;
+        if ChatMark::ALL.iter().any(|mark| fresh.contains(&marks::name(*mark, address))) && chats.marked(t) {
+            chats.set(t);
+            changed = true;
+        }
+    }
+    chats.rev += u32::from(changed);
+    keep_marks(core);
 }
 
 /// What a line about a call says it is about, which is all a conversation has beside messages.
@@ -598,6 +600,7 @@ fn flag(head: &mut Head, mark: ChatMark) -> &mut bool {
 
 fn keep_marks(core: &mut Core) {
     core.keep(MARKS, core.chats.marks.to_keep());
+    account::touched(core);
 }
 
 fn keep_old_form(core: &mut Core) {
@@ -1067,6 +1070,11 @@ impl Chats {
         }
         all.truncate(most);
         all
+    }
+    /// When the person said each thing of a conversation, by the mark and the address: below 0 where it was taken off. None
+    /// before they are open.
+    pub fn marks_said(&self) -> Option<Vec<(String, i64)>> {
+        self.are_open().then(|| self.marks.all().map(|(name, at)| (name.to_owned(), at)).collect())
     }
     /// How far each conversation with a friend by username has been read.
     pub fn read_marks(&self) -> impl Iterator<Item = (&str, i64)> {
