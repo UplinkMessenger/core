@@ -9,6 +9,7 @@ mod key;
 mod lock;
 pub mod outside;
 mod record;
+pub mod screens;
 #[cfg(test)]
 pub mod tests;
 mod vault;

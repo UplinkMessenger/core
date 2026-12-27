@@ -34,7 +34,7 @@ pub const MOST_LARGE: usize = 280_000;
 pub const MOST_BANNER: usize = 12_000;
 const MOST_PAST: usize = 6;
 /// The longest line on how someone is now.
-const MOST_STATUS: usize = 80;
+pub(super) const MOST_STATUS: usize = 80;
 /// How much of a profile goes to a friend at once: a relay takes 60 KB, and the seals need room of it.
 const MOST_AT_ONCE: usize = 54 * 1024;
 
@@ -518,6 +518,6 @@ pub fn bare_name(name: &str) -> &str {
 }
 
 /// A text without gaps around it, and one space for each in it.
-fn one_line(text: &str) -> String {
+pub(super) fn one_line(text: &str) -> String {
     units::trim(text).split(is_gap).filter(|it| !it.is_empty()).collect::<Vec<_>>().join(" ")
 }

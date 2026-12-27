@@ -708,6 +708,10 @@ engines! {
     shown: crate::text::shown::Shown,
     /// Conversations with friends.
     chats: Chats,
+    /// The step being shown while making or opening an account.
+    entry_page: crate::account::screens::Entry,
+    /// Signing in by comparing a code with another device.
+    transfer: crate::account::transfer::Transfer,
     /// The rooms of spaces.
     space_list: crate::spaces::list::List,
     text_spaces: crate::spaces::texts::Texts,

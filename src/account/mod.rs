@@ -44,6 +44,7 @@ pub mod rows;
 mod shared;
 #[cfg(test)]
 mod shared_tests;
+pub mod screens;
 mod standings;
 mod strangers;
 #[cfg(test)]
@@ -52,6 +53,7 @@ mod testing;
 mod tests;
 mod things;
 mod turns;
+pub mod transfer;
 mod words;
 #[cfg(test)]
 mod words_tests;
