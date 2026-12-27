@@ -8,6 +8,7 @@ mod ask;
 mod database;
 mod emoji;
 mod index;
+pub mod linked;
 mod people;
 mod query;
 mod rows;

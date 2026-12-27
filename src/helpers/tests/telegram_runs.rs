@@ -2,9 +2,10 @@
 //! recording: what it was asked, what it said before it answered, and its answer.
 use super::content::pointer;
 use super::runs::{change, details, person_was};
-use super::telegram::{LinkedCodeWay, LinkedRough, LinkedStep, Setup, Telegram};
+use super::telegram::{LinkedClient, LinkedCodeWay, LinkedRough, LinkedSeen, LinkedStep, Telegram};
 use super::*;
 use crate::linked::file_number;
+use crate::linked::runs::Files;
 use std::collections::BTreeMap;
 
 /// What a kind of file was called where a message has no words. Some had several names.
@@ -63,6 +64,7 @@ struct Run {
     step: String,
     rows: BTreeMap<String, Json>,
     messages: BTreeMap<String, Vec<Json>>,
+    files: BTreeMap<i64, Files>,
 }
 
 impl Run {
@@ -99,12 +101,14 @@ impl Run {
                     );
                 }
                 self.hear(&with(answer, "@extra", extra));
+                Files::go_on(&mut self.files, &mut self.it.account);
+                self.it.settle();
             }
         }
     }
 
     /// A message as it is, in the way the one before was written. `all` are those of its chat, as they were.
-    fn message(&mut self, chat: &str, m: &LinkedMessage, was: &Json, all: &[Json]) -> Json {
+    fn message(&mut self, m: &LinkedMessage, was: &Json, all: &[Json]) -> Json {
         let path = |it: &Option<String>, was: &Json| {
             // A file sent from here is on this device from the start.
             if it.as_ref().is_some_and(|it| it.starts_with("/kept/ours")) { was.clone() } else { it.clone().into() }
@@ -160,8 +164,8 @@ impl Run {
         };
         // One on its way has yet to get the id that it keeps.
         let is_going = was.says(6) == "sending";
-        let lasts = if is_going { was.is(15) } else { self.it.is_lasting(chat, &m.id) };
-        let is_for_all = if is_going { was.is(14) } else { self.it.is_for_all(chat, &m.id) };
+        let lasts = if is_going { was.is(15) } else { m.stays };
+        let is_for_all = if is_going { was.is(14) } else { m.unsends };
         let name = if was.says(5) == "Someone" { someone(&m.name) } else { m.name.clone().into() };
         // The account's own had its name on it.
         let name = if m.mine { was.at(5).clone() } else { name };
@@ -220,7 +224,7 @@ impl Run {
             let ids = |all: Vec<&str>| all.join(" ");
             assert_eq!(ids(is.iter().map(|it| it.id.as_str()).collect()), ids(was.iter().map(|it| it.says(0)).collect()), "{}: in {chat}", self.step);
             for (is, old) in is.iter().zip(&was) {
-                let is = self.message(&chat, is, old, &was);
+                let is = self.message(is, old, &was);
                 assert_eq!(is.to_string(), old.to_string(), "{}: in {chat}", self.step);
             }
         }
@@ -289,7 +293,7 @@ impl Run {
                 Ok(0)
             }
             "contacts" => {
-                it.contacts().iter().for_each(|who| it.face(now, &who.id));
+                it.account.contacts().iter().for_each(|who| it.face(now, &who.id));
                 Ok(0)
             }
             "watch" => {
@@ -321,7 +325,9 @@ impl Run {
                     name: name.str().unwrap().into(),
                     voice: given.is(3),
                 };
-                it.account.send_files(&chat, given.all_of(1).iter().enumerate().map(file).collect(), words(given.says(2)), given.is(4))
+                let files = given.all_of(1).iter().enumerate().map(file).collect();
+                let mut files = Files { chat: chat.clone(), files, words: words(given.says(2)), is_sticker: given.is(4) };
+                files.send(&mut it.account).inspect(|ticket| _ = self.files.insert(*ticket, files))
             }
             "approve" => it.approve(now, &chat),
             "look_up" => it.look_up(now, &chat),
@@ -376,9 +382,14 @@ impl Run {
                     LinkedRough::Week => "within a week",
                     LinkedRough::Month => "within a month",
                 };
-                self.it.seen(self.now, &chat).map(|it| json!([it.online, it.at, it.rough.map(rough)])).into()
+                let it = self.it.network.seen().into_iter().find(|it| it.who == chat);
+                let is_here = |it: &LinkedSeen| it.online && it.at.is_none_or(|until| until > self.now);
+                it.map(|it| json!([is_here(&it), it.at.filter(|_| !is_here(&it)), it.rough.map(rough)])).into()
             }
-            "contacts" => people(&self.it.contacts()),
+            "contacts" => {
+                let all: Vec<_> = self.it.account.contacts().iter().map(|it| self.it.person(&it.id)).collect();
+                people(&all)
+            }
             "profile" => {
                 let bare = |it: &str| it.trim_start_matches('@').to_owned();
                 let one = |p: &LinkedPerson| {
@@ -403,11 +414,17 @@ fn whole_accounts_on_telegram_go_as_before() {
     for run in recorded.all("runs") {
         let seed = run.get("seed").unwrap().int().unwrap();
         let named = |it: &str| it.to_owned();
-        let setup =
-            Setup { folder: named("/kept"), api_id: 1, api_hash: named("made-up"), device: named("Mac"), system: named("1"), app: named("Uplink") };
+        let setup = LinkedClient {
+            folder: named("/kept"),
+            api_id: 1,
+            api_hash: named("made-up"),
+            device: named("Mac"),
+            system: named("1"),
+            app: named("Uplink"),
+        };
         let account = Account::on(LinkedService::Telegram, Box::new(Memory::default()));
-        let it = Helper::new(Telegram::new(setup), account, "");
-        let mut run_now = Run { it, now: NOW, step: String::new(), rows: BTreeMap::new(), messages: BTreeMap::new() };
+        let it = Helper::new(Telegram::new(Some(setup)), account, "");
+        let mut run_now = Run { it, now: NOW, step: String::new(), rows: BTreeMap::new(), messages: BTreeMap::new(), files: BTreeMap::new() };
         for (place, step) in run.all("steps").iter().enumerate() {
             let given: String = step.at(1).to_string().chars().take(300).collect();
             run_now.step = format!("{seed}, step {place}: {} {given}", step.says(0));

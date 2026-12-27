@@ -1,17 +1,16 @@
 //! Whole accounts, one after another: what a helper said and what a person did in the app before the core, step by step,
 //! and what the helper was asked and the screens were given after each.
 use super::account::Account;
-use super::alerts::{Alert, Alerts, Screen, alert_place};
 use super::database::Shelved;
-use super::links::Links;
-use super::lists::{list_with, listed, shown_chats};
+use super::message::count;
 use super::shelf::{Memory, Shelf};
 use super::tests::{or_null, recorded, texts};
+use super::workspaces::{holds, mentions};
 use super::*;
 use crate::blocks::Block;
 use crate::database::Database;
 use crate::json;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, VecDeque};
 
 const PEOPLE: &str = "u1";
 
@@ -129,6 +128,42 @@ fn chats_of(service: LinkedService) -> &'static [&'static str] {
     }
 }
 
+/// The lists as the app has them.
+impl Account {
+    /// The rows of the list, the newest first, without those of the workspaces that are switched off.
+    pub fn list(&self, now: i64) -> Vec<LinkedChat> {
+        let mut all: Vec<_> = self.chats.iter().filter(|it| !it.1.flag("unlisted")).filter_map(|it| self.row(now, it.0)).collect();
+        all.sort_by_key(|it| std::cmp::Reverse(it.at));
+        all
+    }
+
+    /// Those that are switched on, or with `all` every one.
+    pub fn workspaces(&self, now: i64, all: bool) -> Vec<LinkedWorkspace> {
+        let shown = self.workspaces.iter().filter(|it| self.is_ready() && (all || !self.off.contains(&it.id)));
+        shown.map(|it| LinkedWorkspace { muted: it.muted && holds(it.muted_until, now), ..it.clone() }).collect()
+    }
+
+    /// What waits in each workspace that isn't muted, by the chats the list shows. All that is said in a direct message
+    /// is said to the account.
+    pub fn waiting_in(&self, now: i64, is_shown: impl Fn(&str) -> bool) -> BTreeMap<&str, [u32; 2]> {
+        let mut all = BTreeMap::<&str, [u32; 2]>::new();
+        for (id, it) in &self.chats {
+            let Some(team) = self.workspace_of(id).map(|it| it.id.as_str()).filter(|_| !self.is_off(id) && is_shown(id)) else { continue };
+            let unread = count(it.is.get("unread")).saturating_add(it.tail.unread);
+            if unread == 0 || self.is_muted(now, id, it) {
+                continue;
+            }
+            let mentions = match self.kind_of(id) {
+                Some(LinkedKind::Direct | LinkedKind::Group) => unread,
+                _ => mentions(it),
+            };
+            let had = all.entry(team).or_default();
+            *had = [had[0] + 1, had[1] + mentions];
+        }
+        all
+    }
+}
+
 fn look(n: &Account, now: i64, shown: &str, gone: &[&str]) -> Json {
     let mut rows = n.list(now);
     rows.sort_by(|a, b| b.at.cmp(&a.at).then_with(|| a.id.cmp(&b.id)));
@@ -150,7 +185,7 @@ fn look(n: &Account, now: i64, shown: &str, gone: &[&str]) -> Json {
     if n.service.has_workspaces() {
         let waiting = n.waiting_in(now, |id| !gone.contains(&id));
         let workspaces = n.workspaces(now, false).into_iter().map(|w| {
-            let counts = waiting.iter().find(|it| it.workspace == w.id).map_or([0, 0], |it| [it.unread, it.mentions]);
+            let counts = waiting.get(w.id.as_str()).copied().unwrap_or_default();
             json!([w.id, w.name, w.domain, or_null(w.icon), w.me, w.connected, w.muted, i64::from(counts[0]), i64::from(counts[1])])
         });
         let kind = |it| match it {
@@ -165,7 +200,7 @@ fn look(n: &Account, now: i64, shown: &str, gone: &[&str]) -> Json {
         });
         out.push(workspaces.collect::<Vec<_>>().into());
         out.push(chats.collect::<Vec<_>>().into());
-        let first = n.messages(shown).first().and_then(|it| n.link_to(shown, &it.id));
+        let first = n.messages(shown).first().and_then(|it| super::rules::link_to(n, shown, &it.id));
         out.push(or_null(first));
         let is_discord = n.service == LinkedService::Discord;
         let thread = || json!([or_null(n.thread_origin(shown).map(|it| it.1)), n.can_start_thread(shown, false), n.can_start_thread(shown, true)]);
@@ -191,14 +226,60 @@ struct Run {
     ended: Vec<(i64, Json)>,
     /// The helper's numbers in the recording, and ours.
     asked: BTreeMap<i64, i64>,
-    alerts: Alerts,
-    links: Links,
-    deleted: String,
-    /// The chats an alert was told of that had no message of its own.
-    counted: BTreeSet<String>,
+    /// The chats the person deleted here.
+    deleted: Vec<String>,
+    /// By the ticket of the one that is on its way.
+    files: BTreeMap<i64, Files>,
+}
+
+/// Files that go one after another, the words with the last, and none after one that didn't.
+pub(crate) struct Files {
+    pub chat: String,
+    pub files: VecDeque<LinkedFile>,
+    pub words: LinkedWords,
+    pub is_sticker: bool,
+}
+
+impl Files {
+    pub fn send(&mut self, n: &mut Account) -> Result<i64, LinkedRefusal> {
+        let file = self.files.pop_front().unwrap();
+        let text = if self.files.is_empty() { self.words.text.clone() } else { String::new() };
+        n.send_file(&self.chat, file, &LinkedWords { text, ..self.words.clone() }, self.is_sticker)
+    }
+    /// Sends the next of each whose last has gone.
+    pub fn go_on(all: &mut BTreeMap<i64, Self>, n: &mut Account) {
+        let went = |it: &LinkedEnd| it.refusal.is_none() && all.contains_key(&it.ticket);
+        let went: Vec<_> = n.ended.iter().filter(|it| went(it)).map(|it| it.ticket).collect();
+        for ticket in went {
+            let mut files = all.remove(&ticket).unwrap();
+            if !files.files.is_empty() {
+                all.insert(files.send(n).unwrap(), files);
+            }
+        }
+    }
 }
 
 impl Run {
+    fn next_file(&mut self, sent: i64) {
+        let Some(mut files) = self.files.remove(&sent) else { return };
+        let end = self.n.ended.iter_mut().find(|it| it.ticket == sent).unwrap();
+        end.chat = None;
+        if files.files.is_empty() {
+            return;
+        }
+        if end.refusal.is_some() {
+            return;
+        }
+        match files.send(&mut self.n) {
+            Ok(ticket) => {
+                self.n.ended.retain(|it| it.ticket != sent);
+                self.acts.iter_mut().filter(|it| it.0 == sent).for_each(|it| it.0 = ticket);
+                self.files.insert(ticket, files);
+            }
+            Err(refusal) => self.n.ended.iter_mut().filter(|it| it.ticket == sent).for_each(|it| it.refusal = Some(refusal)),
+        }
+    }
+
     fn act(&mut self, step: i64, act: Act, went: Result<i64, LinkedRefusal>) {
         match went {
             Ok(ticket) => self.acts.push((ticket, step, act)),
@@ -224,7 +305,8 @@ impl Run {
             "yes" | "no" => {
                 let ticket = self.asked.remove(&it.number(1)).unwrap();
                 let answer = if text(0) == "no" { Err("it said no") } else { Ok(it.at(2)) };
-                return n.answered(now, ticket, answer);
+                n.answered(now, ticket, answer);
+                return self.next_file(ticket);
             }
             "send" => {
                 let mentions = it.at(4).list().unwrap().iter().map(|it| LinkedMention {
@@ -248,16 +330,15 @@ impl Run {
             "watch" => return n.watching = target(1).map(Into::into),
             "files" => {
                 let files = it.at(2).list().unwrap().iter().filter_map(Json::str);
-                let files = files.map(|path| LinkedFile {
-                    path: path.into(),
-                    kept: path.into(),
-                    name: path.rsplit('/').next().unwrap().into(),
-                    voice: false,
-                });
-                n.send_files(chat, files.collect(), words(text(3), target(4)), it.is(5))
+                let file =
+                    |path: &str| LinkedFile { path: path.into(), kept: path.into(), name: path.rsplit('/').next().unwrap().into(), voice: false };
+                let (files, words) = (files.map(file).collect(), words(text(3), target(4)));
+                let mut files = Files { chat: chat.into(), files, words, is_sticker: it.is(5) };
+                let went = files.send(n);
+                went.inspect(|ticket| _ = self.files.insert(*ticket, files))
             }
             "forget" => {
-                self.deleted = list_with(&self.deleted, chat, true);
+                self.deleted.push(chat.into());
                 return n.delete_chat(chat);
             }
             "reword" => n.reword(chat, text(2), text(3), &[]),
@@ -287,7 +368,7 @@ impl Run {
                 went => went,
             },
             "members" => n.members(chat, text(2)),
-            "direct" => n.open_direct(chat, PEOPLE),
+            "direct" => n.open_direct(Some(chat), PEOPLE, ""),
             "join" => {
                 _ = n.join(chat);
                 return;
@@ -305,36 +386,6 @@ impl Run {
             _ => Act::Went,
         };
         self.act(step, act, went);
-    }
-
-    /// The alerts there are after a step, with the lists and the screen as the recording had them.
-    fn alerts(&mut self, step: usize, open: &Json) -> Json {
-        let (n, network) = (&self.n, self.n.service.id());
-        if !n.is_ready() {
-            self.alerts.is_away(network);
-            return Json::List(Vec::new());
-        }
-        let rows = shown_chats(n.list(self.now), &[&self.deleted, chats_of(n.service)[1]], |_| false);
-        let screen = Screen { is_front: !step.is_multiple_of(3), chat: open.at(0).str(), thread: open.at(1).str(), links: &self.links };
-        let is_quiet = |chat: &str, it: Option<&LinkedMessage>| ["T1-C2", "102"].contains(&chat) || it.is_some_and(|it| it.from == "u4");
-        let all = self.alerts.look(self.now, network, &rows, &screen, |chat| n.latest(chat), is_quiet);
-        let all = all.into_iter().map(|it| match it {
-            Alert::Drop(key) => key.into(),
-            Alert::Tell(it) => {
-                let said = [it.said.as_str(), kind_word(it.kind), "A picture or file"].into_iter().find(|it| !it.is_empty()).map(str::to_owned);
-                json!([it.key, it.title, or_null(said), it.group, i64::from(it.count)])
-            }
-        });
-        Json::List(all.collect())
-    }
-
-    /// Those of `all` to compare. One told of a chat that only counts goes under its own name here: what is taken away of
-    /// such a chat is not as it was before.
-    fn compared(&mut self, all: &Json) -> Json {
-        let all = all.list().unwrap();
-        let chat = |key: &str| alert_place(key).0.to_owned();
-        self.counted.extend(all.iter().filter(|it| it.str().is_none()).map(|it| it.says(0)).filter(|key| !key.contains('\u{1e}')).map(chat));
-        all.iter().filter(|it| it.str().is_none_or(|key| !self.counted.contains(alert_place(key).0))).cloned().collect::<Vec<_>>().into()
     }
 
     /// What the person was told since the last step, and what it was of.
@@ -395,15 +446,13 @@ fn whole_accounts_go_as_before() {
             acts: Vec::new(),
             ended: Vec::new(),
             asked: BTreeMap::new(),
-            alerts: Alerts::default(),
-            links: Links::read(&format!("1\u{1e}m:{}:{}\u{1e}p1", service.id(), chats_of(service)[0])),
-            deleted: String::new(),
-            counted: BTreeSet::new(),
+            deleted: Vec::new(),
+            files: BTreeMap::new(),
         };
         it.n.standing = LinkedStanding::SignedOut;
         for (step, said) in run.at(1).list().unwrap().iter().enumerate() {
-            let rest = said.list().unwrap().len() - 7;
-            let [now, shown, asks, ended, state, open, alerts] = [0, 1, 2, 3, 4, 5, 6].map(|at| said.at(rest + at));
+            let rest = said.list().unwrap().len() - 5;
+            let [now, shown, asks, ended, state] = [0, 1, 2, 3, 4].map(|at| said.at(rest + at));
             let at = || format!("{service:?}, run {number}, step {step}: {}", said.at(0));
             it.now = now.int().unwrap();
             it.does(step as i64, said);
@@ -415,18 +464,16 @@ fn whole_accounts_go_as_before() {
             let theirs: Vec<Json> = asks.list().unwrap().iter().map(|it| json!([it.says(1), it.at(2).clone()])).collect();
             assert_eq!(ours.into_iter().map(|it| json!([it.op, it.args])).collect::<Vec<_>>(), theirs, "{}", at());
             assert_eq!(Json::List(it.told().into_iter().map(|(step, what)| json!([step, what])).collect()), *ended, "{}", at());
-            let gone = [&listed(&it.deleted), &chats_of(service)[1..2]].concat();
+            let gone: Vec<_> = it.deleted.iter().map(String::as_str).chain(chats_of(service)[1..2].iter().copied()).collect();
             let shows = look(&it.n, it.now, shown.str().unwrap_or_default(), &gone).to_string();
             assert_eq!(Some(hash(&shows)), state.int(), "{}\n{shows}", at());
-            let (ours, theirs) = (it.alerts(step, open), it.compared(alerts));
-            assert_eq!(it.compared(&ours), theirs, "{}", at());
         }
 
         // What the app kept of it reads as it was, and is written as it was.
         let kept = run.says(2);
         let mut old = Account::on(service, Box::new(Memory::default()));
         assert!(old.read_old(kept));
-        let mut written = Json::read(&old.old_form()).unwrap();
+        let mut written = Json::read(&old.old_form(true)).unwrap();
         let Json::Map(map) = &mut written else { unreachable!() };
         assert_eq!(map.remove("core"), Some(Json::Int(1)));
         assert_eq!(sorted(&written), sorted(&Json::read(kept).unwrap()));

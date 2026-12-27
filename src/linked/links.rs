@@ -2,19 +2,74 @@
 //! the account joins with its own: the newest entry about a chat or a person is what counts, on whichever device it was
 //! written. So taking a chat out is an entry too.
 use crate::text::units;
+use crate::{calls, wire};
 use std::collections::HashMap;
+
+wire! {
+    /// Someone with chats on several networks.
+    pub struct ChatPerson {
+        pub id: String,
+        /// The addresses of their chats, in the order they were linked.
+        pub chats: Vec<String>,
+        /// The one they were last chosen to be written to on.
+        pub chosen: Option<String>,
+        /// When that was, in microseconds.
+        pub chosen_at: i64,
+    }
+}
+
+calls! {
+    now {
+        /// Every person with a chat linked, by what is kept.
+        pub fn chat_people(kept: &str) -> Vec<ChatPerson> {
+            let links = Links::read(kept);
+            let person = |(id, chats): (&str, Vec<&str>)| {
+                let (chosen, chosen_at) = links.chosen(id).map_or((None, 0), |it| (Some(it.0.into()), it.1));
+                ChatPerson { id: id.into(), chats: chats.into_iter().map(Into::into).collect(), chosen, chosen_at }
+            };
+            links.people().into_iter().map(person).collect()
+        }
+        /// What is to be kept of this and of what another device has, the same on both.
+        pub fn chat_links_joined(ours: &str, theirs: &str) -> String {
+            Links::joined(ours, theirs)
+        }
+        /// Makes two chats one person's, with every chat that either was linked to. `person` is their id where neither was.
+        pub fn chats_linked(kept: &str, chat: &str, other: &str, person: &str, now: i64) -> String {
+            let mut links = Links::read(kept);
+            links.link(chat, other, person, now);
+            links.text()
+        }
+        /// Takes a chat from the person it is linked to.
+        pub fn chat_unlinked(kept: &str, chat: &str, now: i64) -> String {
+            let mut links = Links::read(kept);
+            links.unlink(chat, now);
+            links.text()
+        }
+        /// Every chat of a person on its own again.
+        pub fn chats_separated(kept: &str, person: &str, now: i64) -> String {
+            let mut links = Links::read(kept);
+            links.separate(person, now);
+            links.text()
+        }
+        /// The person is written to on this chat from now on.
+        pub fn chat_chosen(kept: &str, person: &str, chat: &str, now: i64) -> String {
+            let mut links = Links::read(kept);
+            links.choose(person, chat, now);
+            links.text()
+        }
+    }
+}
 
 /// Between two entries, and between the parts of one.
 const ENTRY: char = '\u{1f}';
 const PART: char = '\u{1e}';
 
-#[derive(Clone, Default)]
-pub struct Links {
+#[derive(Default)]
+struct Links {
     /// What each thing stands at, by when it was written in microseconds. In the order they were first written.
     all: Vec<Entry>,
 }
 
-#[derive(Clone, PartialEq)]
 struct Entry {
     at: i64,
     /// `m:` and a chat's address, whose person it says; `v:` and a person, whose chosen chat it says.
@@ -24,7 +79,7 @@ struct Entry {
 }
 
 impl Links {
-    pub fn read(text: &str) -> Self {
+    fn read(text: &str) -> Self {
         let mut it = Self::default();
         let mut places: HashMap<&str, usize> = HashMap::new();
         for entry in text.split(ENTRY) {
@@ -44,13 +99,13 @@ impl Links {
     }
 
     /// The text of this and of what another device has, the same on both.
-    pub fn joined(ours: &str, theirs: &str) -> String {
+    fn joined(ours: &str, theirs: &str) -> String {
         let mut it = Self::read(&format!("{ours}{ENTRY}{theirs}"));
         it.all.sort_by(|a, b| a.at.cmp(&b.at).then_with(|| units::order(&a.what, &b.what)));
         it.text()
     }
 
-    pub fn text(&self) -> String {
+    fn text(&self) -> String {
         let entries: Vec<_> = self.all.iter().map(|it| format!("{}{PART}{}{PART}{}", it.at, it.what, it.value)).collect();
         entries.join(&ENTRY.to_string())
     }
@@ -60,12 +115,12 @@ impl Links {
     }
 
     /// The person a chat is linked to.
-    pub fn person_of(&self, address: &str) -> Option<&str> {
+    fn person_of(&self, address: &str) -> Option<&str> {
         self.at(&format!("m:{address}")).map(|it| it.value.as_str())
     }
 
     /// Every person with a chat linked and their chats, in the order they were linked.
-    pub fn people(&self) -> Vec<(&str, Vec<&str>)> {
+    fn people(&self) -> Vec<(&str, Vec<&str>)> {
         let mut linked: Vec<_> = self.all.iter().filter_map(|it| Some((it.at, it.what.strip_prefix("m:")?, it.value.as_str()))).collect();
         linked.sort_by_key(|it| it.0);
         let mut people: Vec<(&str, Vec<&str>)> = Vec::new();
@@ -78,18 +133,18 @@ impl Links {
         people
     }
 
-    pub fn members_of(&self, person: &str) -> Vec<&str> {
+    fn members_of(&self, person: &str) -> Vec<&str> {
         self.people().into_iter().find(|it| it.0 == person).map(|it| it.1).unwrap_or_default()
     }
 
     /// The chat a person was last chosen to be written to on, and when that was.
-    pub fn chosen(&self, person: &str) -> Option<(&str, i64)> {
+    fn chosen(&self, person: &str) -> Option<(&str, i64)> {
         self.at(&format!("v:{person}")).map(|it| (it.value.as_str(), it.at))
     }
 
     /// Makes two chats one person's, with every chat that either was linked to. `new` is their name where neither was.
     /// Gives the person's.
-    pub fn link(&mut self, address: &str, other: &str, new: &str, now: i64) -> String {
+    fn link(&mut self, address: &str, other: &str, new: &str, now: i64) -> String {
         let (one, two) = (self.person_of(address).map(str::to_owned), self.person_of(other).map(str::to_owned));
         let person = one.clone().or_else(|| two.clone()).unwrap_or_else(|| new.into());
         let mut moving: Vec<String> = Vec::new();
@@ -109,7 +164,7 @@ impl Links {
     }
 
     /// Takes a chat from the person it is linked to. A person left with one chat is nobody else, so that is let go too.
-    pub fn unlink(&mut self, address: &str, now: i64) {
+    fn unlink(&mut self, address: &str, now: i64) {
         let Some(person) = self.person_of(address) else { return };
         let rest: Vec<_> = self.members_of(person).into_iter().filter(|it| *it != address).collect();
         let mut written = vec![(format!("m:{address}"), "")];
@@ -121,14 +176,14 @@ impl Links {
     }
 
     /// Every chat of a person on its own again.
-    pub fn separate(&mut self, person: &str, now: i64) {
+    fn separate(&mut self, person: &str, now: i64) {
         let written = self.members_of(person).into_iter().map(|it| format!("m:{it}")).chain([format!("v:{person}")]);
         self.write(written.map(|what| (what, "")).collect(), now);
     }
 
     /// The person is written to on this chat from now on. Written anew though it was the last choice too: a newer message
     /// in another chat outdoes a choice made before it.
-    pub fn choose(&mut self, person: &str, address: &str, now: i64) {
+    fn choose(&mut self, person: &str, address: &str, now: i64) {
         self.write(vec![(format!("v:{person}"), address)], now);
     }
 

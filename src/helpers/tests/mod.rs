@@ -86,6 +86,10 @@ impl<N: Network> Play<N> {
     fn shows(&self, chat: &str) -> Vec<(String, String)> {
         self.it.account.messages(chat).into_iter().map(|it| (it.id, it.text)).collect()
     }
+    /// Whether a message of a chat is known to stay there.
+    fn stays(&self, chat: &str, id: &str) -> bool {
+        self.it.account.messages(chat).iter().any(|it| it.id == id && it.stays)
+    }
     fn last(&self, chat: &str) -> LinkedMessage {
         self.it.account.messages(chat).pop().unwrap()
     }

@@ -1,6 +1,6 @@
 //! What must hold of Telegram, a rule at a time.
 use super::content;
-use super::telegram::{LinkedCodeWay, LinkedRough, LinkedSeen, LinkedStep, Setup, Telegram, group, permissions};
+use super::telegram::{LinkedClient, LinkedCodeWay, LinkedRough, LinkedSeen, LinkedStep, Telegram, group, permissions};
 use super::*;
 
 fn waits(state: &str) -> Json {
@@ -13,8 +13,16 @@ fn ok() -> Json {
     json!({"@type": "ok"})
 }
 fn client() -> Play<Telegram> {
-    let setup = Setup { folder: "/kept".into(), api_id: 1, api_hash: "made-up".into(), ..Setup::default() };
-    Play::new(Telegram::new(setup), LinkedService::Telegram, "")
+    let made = |it: &str| it.to_owned();
+    let client = LinkedClient {
+        folder: made("/kept"),
+        api_id: 1,
+        api_hash: made("made-up"),
+        device: String::new(),
+        system: String::new(),
+        app: String::new(),
+    };
+    Play::new(Telegram::new(Some(client)), LinkedService::Telegram, "")
 }
 /// One that waits for a number.
 fn signing() -> Play<Telegram> {
@@ -200,7 +208,7 @@ fn a_message_on_its_way_takes_the_id_it_gets_or_stays_as_one_that_failed() {
         on.send("11", words);
         on.does("sendMessage", going(id, words));
         on.says(new(going(id, words)));
-        assert_eq!((on.last("11").sending, on.it.is_lasting("11", &id.to_string())), (true, false));
+        assert_eq!((on.last("11").sending, on.stays("11", &id.to_string())), (true, false));
     }
     on.says(json!({"@type": "updateMessageSendSucceeded", "old_message_id": 100, "message": text(101, 11, 1, "one")}));
     on.says(
@@ -209,9 +217,9 @@ fn a_message_on_its_way_takes_the_id_it_gets_or_stays_as_one_that_failed() {
     let all = on.it.account.messages("11");
     let is: Vec<_> = all.iter().map(|it| (it.id.as_str(), it.text.as_str(), it.sending, it.failed)).collect();
     assert_eq!(is, [("101", "one", false, false), ("200", "two", false, true)]);
-    assert!(on.it.is_lasting("11", "101"));
+    assert!(on.stays("11", "101"));
     on.says(json!({"@type": "updateChatMessageAutoDeleteTime", "chat_id": 11, "message_auto_delete_time": 60}));
-    assert!(!on.it.is_lasting("11", "101"), "what is said there goes by itself");
+    assert!(!on.stays("11", "101"), "what is said there goes by itself");
 }
 
 #[test]
@@ -273,16 +281,18 @@ fn a_file_is_sent_as_what_its_name_says_it_is() {
 // --- people and groups
 
 #[test]
-fn someone_is_there_until_telegram_s_time_for_it_is_over() {
+fn who_comes_and_goes_is_told_with_how_long_it_holds() {
     let mut on = telegram();
     let status = |status: Json| json!({"@type": "updateUserStatus", "user_id": 11, "status": status});
-    assert_eq!(on.it.seen(NOW, "11"), None);
-    on.says(status(json!({"@type": "userStatusOnline", "expires": NOW / 1000 + 60})));
-    assert_eq!(on.it.seen(NOW, "11"), Some(LinkedSeen { online: true, at: None, rough: None }));
-    let over = NOW + 60 * SECOND;
-    assert_eq!(on.it.seen(over, "11"), Some(LinkedSeen { online: false, at: Some(over), rough: None }));
+    assert!(on.it.network.seen().is_empty());
+    let seen = |online, at, rough| LinkedSeen { who: "11".into(), online, at, rough };
+    let here = json!({"@type": "userStatusOnline", "expires": NOW / 1000 + 60});
+    on.says(status(here.clone()));
+    assert_eq!(on.it.network.came_or_went(), [seen(true, Some(NOW + 60 * SECOND), None)]);
+    on.says(status(here));
+    assert!(on.it.network.came_or_went().is_empty());
     on.says(status(json!({"@type": "userStatusLastWeek"})));
-    assert_eq!(on.it.seen(NOW, "11").unwrap().rough, Some(LinkedRough::Week));
+    assert_eq!((on.it.network.came_or_went(), on.it.network.seen().len()), (vec![seen(false, None, Some(LinkedRough::Week))], 1));
 }
 
 #[test]

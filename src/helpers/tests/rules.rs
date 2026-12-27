@@ -4,7 +4,6 @@ use super::line::{MOST_ASKED, MOST_HEARD};
 use super::matrix::{Matrix, is_plain};
 use super::phone::phone_number;
 use super::signal::Signal;
-use super::store::{HelperFault, HelperTask, Store};
 use super::whatsapp::WhatsApp;
 use super::*;
 
@@ -161,10 +160,13 @@ fn a_helper_that_does_not_know_a_ping_is_asked_for_its_status() {
     on.does("status", json!({"linked": true, "connected": true}));
     on.it.ping(NOW, 5, true);
     assert_eq!(on.does("ping", json!({"connected": true, "answered": true})), json!({"now": true}));
-    on.it.ping(NOW, 6, true);
+    on.it.ping(NOW, 6, false);
+    on.does("ping", Json::Null);
+    on.does("status", json!({"linked": true, "connected": false}));
+    on.it.ping(NOW, 7, true);
     on.later(30 * SECOND);
     let is_answer: Vec<_> = on.it.pinged.iter().map(|it| (it.0, it.1.as_ref().map(|it| it.connected))).collect();
-    assert_eq!(is_answer, [(4, Some(true)), (5, Some(true)), (6, None)]);
+    assert_eq!(is_answer, [(4, Some(true)), (5, Some(true)), (6, Some(false)), (7, None)]);
 }
 
 // --- Signal
@@ -313,11 +315,11 @@ fn a_topic_is_made_only_of_what_is_known_to_stay() {
         on.send(chat, "hi");
         on.does("send", json!({"ts": NOW + 9}));
         let id = on.last(chat).id;
-        assert_eq!(on.it.is_lasting(chat, &id), stays);
+        assert_eq!(on.stays(chat, &id), stays);
     }
     on.says(with(from("jo", 5, "one"), "durable_text", true));
     on.says(from("jo", 6, "two"));
-    assert_eq!([5, 6].map(|at| on.it.is_lasting("g", &(NOW + at).to_string())), [true, false]);
+    assert_eq!([5, 6].map(|at| on.stays("g", &(NOW + at).to_string())), [true, false]);
 }
 
 #[test]
@@ -397,7 +399,6 @@ fn an_id_on_whatsapp_says_the_number() {
     let mut on = whatsapp();
     on.says(json!({"ev": "message", "chat": JO, "from": JO, "id": "M1", "ts": NOW, "text": "hi"}));
     assert_eq!(on.it.account.someone(JO).phone, "+15550101");
-    assert_eq!(WhatsApp::number(&on.it.account), Some("15550100"));
 }
 
 // --- Matrix
@@ -432,9 +433,9 @@ fn a_locked_message_is_replaced_once_it_can_be_read_and_never_the_other_way() {
     let mut on = matrix();
     let locked = with(event("$1", 1, ""), "undecryptable", true);
     on.says(locked.clone());
-    assert!(on.last("!r").locked && !on.it.is_lasting("!r", "$1"));
+    assert!(on.last("!r").locked && !on.stays("!r", "$1"));
     on.says(event("$1", 1, "one"));
-    assert_eq!((on.shows("!r"), on.last("!r").locked, on.it.is_lasting("!r", "$1")), (all(&[("$1", "one")]), false, true));
+    assert_eq!((on.shows("!r"), on.last("!r").locked, on.stays("!r", "$1")), (all(&[("$1", "one")]), false, true));
     on.says(locked);
     assert!(!on.last("!r").locked);
 }
@@ -659,8 +660,9 @@ fn a_workspace_is_added_beside_those_there_are() {
     assert_eq!(asked.sorted(), json!({"cookies": json!({"d": TOKEN, "token": TOKEN}), "agent": "Made/1.0"}).sorted());
     assert!(on.it.account.is_ready());
     sign_in(&mut on);
-    assert!(on.it.account.is_ready() && on.it.signing.is_none());
+    assert!(on.it.account.is_ready() && on.it.signing.is_some());
     on.refuses("sign_in", "not taken");
+    assert!(on.it.signing.is_none());
     assert_eq!((on.it.account.is_ready(), on.it.trouble, on.it.account.trouble.as_deref()), (true, Some(LinkedTrouble::Refused), Some("not taken")));
 }
 
@@ -690,70 +692,85 @@ fn what_the_account_has_no_part_in_is_handed_on() {
     assert_eq!((on.it.network.other.len(), on.it.account.someone("U2").picture.as_deref()), (1, Some("/kept/2.png")));
 }
 
-// --- which helper is fetched
-
-fn store() -> Store {
-    Store::new(&format!("signal:signal-sidecar:0123456789ab:{}:10,Odd:x:0:0:5,,matrix:../matrix:0123456789ab:{}:5", "a".repeat(64), "b".repeat(64)))
-}
-fn tasks(it: &mut Store) -> Vec<HelperTask> {
-    std::mem::take(&mut it.steps).into_iter().map(|it| it.task).collect()
-}
-
-#[test]
-fn only_what_this_build_names_is_fetched() {
-    let mut it = store();
-    assert_eq!((it.pin("signal").unwrap().bytes, it.pin("matrix").is_none(), it.pin("Odd").is_none()), (10, true, true));
-    it.want("matrix", None);
-    assert_eq!((std::mem::take(&mut it.ready), it.steps.len()), (vec![("matrix".into(), None)], 0));
-    it.want("signal", None);
-    let step = it.steps.front().unwrap();
-    assert_eq!((step.place.clone(), step.bytes), (format!("signal/{}/signal-sidecar", "a".repeat(64)), 10));
-}
-
-#[test]
-fn a_helper_is_run_only_once_the_whole_of_it_was_checked() {
-    let (mut it, sha) = (store(), "a".repeat(64));
-    it.want("signal", Some(10));
-    assert_eq!((tasks(&mut it), it.part("signal"), it.ready.len()), (vec![HelperTask::Check], None, 0));
-    // One of the same size that is another is fetched anew, and then checked before it has its name.
-    it.checked("signal", 10, &"c".repeat(64));
-    assert_eq!(tasks(&mut it), [HelperTask::Drop, HelperTask::Fetch]);
-    it.came("signal", 5);
-    assert_eq!(it.part("signal"), Some(0.5));
-    it.placed("signal", true);
-    assert!(it.ready.is_empty(), "it is not there yet, whatever is said");
-    it.fetched("signal", true);
-    it.checked("signal", 9, &sha);
-    assert_eq!(tasks(&mut it), [HelperTask::CheckPart, HelperTask::DropPart]);
-    assert_eq!((it.fault("signal"), it.ready.pop()), (Some(HelperFault::WrongFile), Some(("signal".into(), None))));
-    it.want("signal", None);
-    assert_eq!(it.fault("signal"), None);
-    it.fetched("signal", true);
-    it.checked("signal", 10, &sha);
-    it.placed("signal", true);
-    assert_eq!(tasks(&mut it), [HelperTask::Fetch, HelperTask::CheckPart, HelperTask::Place, HelperTask::DropOthers]);
-    assert_eq!(it.ready.pop(), Some(("signal".into(), it.place("signal"))));
-}
-
-#[test]
-fn what_is_waited_for_no_longer_comes_to_nothing_and_may_be_wanted_again() {
-    let mut it = store();
-    it.want("signal", None);
-    it.want("signal", None);
-    assert_eq!((it.steps.len(), it.is_wanted("signal")), (1, true), "it is fetched once");
-    it.cancel("signal");
-    it.fetched("signal", true);
-    assert_eq!((it.ready.clone(), it.steps.len(), it.is_wanted("signal")), (vec![("signal".into(), None)], 0, false));
-    it.want("signal", None);
-    it.fetched("signal", false);
-    assert_eq!((it.fault("signal"), it.ready.len()), (Some(HelperFault::Unreached), 2));
-    it.forget("signal");
-    assert_eq!((it.fault("signal"), it.steps.pop_back().unwrap().place), (None, "signal".into()));
-}
-
 #[test]
 fn a_session_made_with_a_code_is_no_other_device_s() {
     let held = |own: bool| kept::sign_in(LinkedService::Discord, json!({"token": TOKEN, "own": own}).to_string().as_bytes(), "session.json", None);
     assert!(held(true).is_none());
     assert_eq!(held(false).unwrap().cookies.get("token").map(String::as_str), Some(TOKEN));
+}
+
+// --- the form before
+
+#[test]
+fn people_left_from_a_sign_out_go_once_nobody_is_signed_in() {
+    let names = |text: &str, is_in: bool| {
+        let mut on = Play::new(Signal::default(), LinkedService::Signal, "");
+        assert!(on.it.account.read_old(text));
+        on.it.started(NOW, None);
+        on.says(json!({"id": 1, "ok": true, "result": json!({"linked": is_in, "aci": "me"})}));
+        (on.it.account.someone("ann").name == "Ann", on.it.account.erased)
+    };
+    let left = r#"{"chats":{},"messages":{},"names":{"ann":"Ann"}}"#;
+    assert_eq!((names(left, false), names(left, true)), ((false, true), (true, false)));
+    let held = r#"{"chats":{"ann":{"unread":0,"last":7}},"messages":{},"names":{"ann":"Ann"}}"#;
+    assert_eq!(names(held, false), (true, false), "what the service ended stays to be read");
+}
+
+#[test]
+fn what_signal_kept_before_is_read_and_written() {
+    let old = r#"{"chats":{"ann":{"unread":2,"last":7},"g":{"unread":0,"last":5}},"messages":{"ann":[
+        {"ts":5,"from":"","mine":true,"text":"hi","media":[],"state":"read","quote":null},
+        {"ts":6,"from":"ann","mine":false,"text":"\ufffc yes","media":[{"pointer":{"key":"k"},"mime":"image/png","name":"a.png"}],"state":"received",
+         "mentions":[{"aci":"sam","start":0,"length":1}],"quote":{"ts":5,"author":"me","text":"hi"},"reactions":{"":"+"},"edited":true,"versions":["y"]},
+        {"ts":7,"from":"","mine":true,"text":"on its way","media":[],"state":"sending"}],
+        "g":[{"ts":5,"from":"ann","text":"a","media":[]},{"ts":5,"from":"sam","text":"b","media":[]}]},
+        "names":{"ann":"Ann","g":"Team","bo":"  "},"numbers":{"sam":"+1555"},"groups":["g"]}"#;
+    let read = |text: &str| {
+        let mut on = Play::new(Signal::default(), LinkedService::Signal, "");
+        assert!(on.it.account.read_old(text));
+        on
+    };
+    let on = read(old);
+    let row = on.it.account.row(NOW, "ann").unwrap();
+    assert_eq!((row.title.as_str(), row.unread, row.at, row.group), ("Ann", 2, 7, false));
+    assert!(on.it.account.row(NOW, "g").unwrap().group);
+    let all = on.it.account.messages("ann");
+    assert_eq!((all[0].stays, all[2].failed, all[1].text.as_str(), all[1].mentions[0].user.as_str()), (true, true, "@+1555 yes", "sam"));
+    assert_eq!((all[1].quote.as_ref().unwrap().id.as_str(), all[1].quote.as_ref().unwrap().mine, all[1].reactions[0].mine), ("5", true, true));
+    assert_eq!(on.shows("g"), super::all(&[("5", "a"), ("5-sam", "b")]), "two may write at one moment");
+    let ours = on.it.account.old_form(false);
+    let again = read(&ours);
+    assert_eq!((again.it.account.messages("ann"), again.it.account.messages("g")), (all, on.it.account.messages("g")));
+    let kept = Json::read(&ours).unwrap();
+    let second = kept.get("messages").unwrap().get("ann").unwrap().at(1).clone();
+    assert_eq!(second.get("mentions").unwrap().at(0).to_string(), r#"{"aci":"sam","start":0,"length":1}"#, "as the version before reads it");
+    assert_eq!((second.get("ts").and_then(Json::int), second.get("quote").unwrap().get("ts").and_then(Json::int)), (Some(6), Some(5)));
+    assert_eq!((kept.get("groups").unwrap().to_string(), kept.get("numbers").unwrap().to_string()), (r#"["g"]"#.into(), r#"{"sam":"+1555"}"#.into()));
+}
+
+#[test]
+fn what_matrix_kept_before_is_read_as_its_helper_said_it() {
+    let old = r##"{"me":"@me:x","account":"Me (@me:x)","verified":true,"rooms":{"!a":{"id":"!a","title":"Den","is_direct":false,"members":["@jo:x"],
+        "unread":3,"ts":9,"last":{"id":"$2","from":"@jo:x","text":"two","ts":9,"mine":false}},"!i":{"id":"!i","title":"In","invite":true,"ts":1}},
+        "messages":{"!a":[{"id":"$1","room":"!a","from":"@me:x","mine":true,"ts":8,"text":"one","media":[],"state":"read",
+        "reactions":{"$r":{"from":"@me:x","emoji":"+"}}},{"id":"$2","from":"@jo:x","name":"Jo","ts":9,"text":"two","reply_to":"$1","thread":"$1",
+        "media":[{"mxc":"mxc://x/1","name":"a.png","mime":"image/png","duration":2500,"local":"/sent.png"}]},
+        {"id":"local-9","from":"@me:x","mine":true,"ts":10,"text":"no","media":[],"state":"failed"}]},"end":{"!a":"t1","!i":""}}"##;
+    let mut on = Play::new(Matrix::default(), LinkedService::Matrix, "");
+    assert!(!on.it.read_old(NOW, "[]") && on.it.read_old(NOW, old));
+    let row = on.it.account.row(NOW, "!a").unwrap();
+    assert_eq!((row.title.as_str(), row.unread, row.group, on.it.account.row(NOW, "!i").unwrap().invite), ("Den", 3, true, true));
+    let all = on.it.account.messages("!a");
+    assert_eq!(on.shows("!a"), super::all(&[("$1", "one"), ("$2", "two"), ("local-9", "no")]));
+    assert!(all[0].reactions[0].mine && all[2].failed && all[1].thread.as_deref() == Some("$1") && all[1].name == "Jo");
+    assert_eq!((all[1].media[0].seconds, all[1].quote.as_ref().unwrap().said.as_str()), (2, "one"));
+    // What is older goes on from where it was, and a reaction is taken back by the event it was.
+    on.it.started(NOW, None);
+    on.does("status", json!({"logged_in": true, "user_id": "@me:x"}));
+    on.it.account.load("!a", true);
+    on.it.settle();
+    assert_eq!(on.does("messages", json!({"messages": Json::List(Vec::new())})).get("from").and_then(Json::str), Some("t1"));
+    on.it.account.react("!a", "$1", "+", true).unwrap();
+    on.it.settle();
+    assert_eq!(on.does("redact", json!({})).get("event").and_then(Json::str), Some("$r"));
 }

@@ -7,7 +7,7 @@ use super::content::{self, at, full_name, kind_of};
 use super::phone::{phone_number, plus};
 use super::*;
 use crate::linked::{file_number, whole};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 /// The account by which Telegram itself writes to people.
 const TELEGRAM: i64 = 777_000;
@@ -22,6 +22,8 @@ const PIECES: u32 = 4;
 /// How many messages are said to be read at once, and how many people a search looks at.
 const READ: usize = 100;
 const MOST_PEOPLE: usize = 30;
+/// How long a card of someone waits for their picture.
+const PICTURE_WITHIN: i64 = 15 * SECOND;
 
 names! {
     /// What a sign-in waits for.
@@ -51,24 +53,25 @@ names! {
 }
 
 wire! {
-    /// Whether someone is there now, or when they last were.
+    /// Whether someone is there, or when they last were.
     pub struct LinkedSeen {
+        pub who: String,
         pub online: bool,
+        /// Until when they are, unless it is said again; or since when they are not.
         pub at: Option<i64>,
         pub rough: Option<LinkedRough>,
     }
-}
 
-/// What a client is made with.
-#[derive(Clone, Default)]
-pub struct Setup {
-    /// Where the library keeps what is its own.
-    pub folder: String,
-    pub api_id: i64,
-    pub api_hash: String,
-    pub device: String,
-    pub system: String,
-    pub app: String,
+    /// What a client of Telegram's library is made with.
+    pub struct LinkedClient {
+        /// Where the library keeps what is its own.
+        pub folder: String,
+        pub api_id: i64,
+        pub api_hash: String,
+        pub device: String,
+        pub system: String,
+        pub app: String,
+    }
 }
 
 /// What is done as soon as a client asks for a number.
@@ -87,15 +90,21 @@ pub struct Telegram {
     pub hint: String,
     /// The client has closed. It is to be let go of, and another made where a sign-in is under way.
     pub is_closed: bool,
+    /// Something the person gave to sign in with has not been answered.
+    is_giving: bool,
+    /// The list of chats is still coming.
+    pub is_listing: bool,
+    /// Whether it has its connection, as it last said.
+    connected: Option<bool>,
     /// Who was blocked or no longer is, by any of the account's devices: their id, their name, and whether. Whoever takes
     /// them leaves none.
     pub blocks: Vec<(String, String, bool)>,
-    setup: Setup,
+    client: Option<LinkedClient>,
     next: Option<Next>,
     rooms: HashMap<i64, Room>,
     people: HashMap<i64, Someone>,
-    /// Who has a number, by its last ten digits.
-    numbers: HashMap<String, i64>,
+    /// Those who came or went since [`Telegram::came_or_went`] was last asked.
+    seen: BTreeSet<i64>,
     /// Whose picture a file is, or was.
     pictures: HashMap<i64, HashSet<Whose>>,
     /// The pictures that were asked for. Each is once.
@@ -127,6 +136,8 @@ struct Room {
     archive: i64,
     is_pinned: bool,
     last: Option<i64>,
+    /// Its newest message where that is a line of Telegram's own, in which people stand by name.
+    event: Option<Json>,
     /// The file of its small picture.
     photo: Option<i64>,
 }
@@ -142,16 +153,8 @@ struct Someone {
     is_regular: bool,
     mark: &'static str,
     photo: Option<i64>,
-    status: Option<Seen>,
+    seen: Option<LinkedSeen>,
     emoji: String,
-}
-
-#[derive(Clone, Copy, PartialEq)]
-enum Seen {
-    /// Until then, unless it is said again.
-    Online(Option<i64>),
-    Offline(Option<i64>),
-    Rough(LinkedRough),
 }
 
 impl Network for Telegram {
@@ -198,7 +201,7 @@ impl Network for Telegram {
             let took = answer.ok().and_then(|it| it.get("seconds")?.real());
             let answered = took.is_some();
             let (heard, took) = (took.map(|_| it.now), took.map(|it| (it * 1000.0).round() as i64));
-            let answer = Answer { connected: it.up.unwrap_or(answered), answered, heard, took, ..Answer::default() };
+            let answer = Answer { connected: it.network.connected.unwrap_or(answered), answered, heard, took, ..Answer::default() };
             it.pinged.push((number, Some(answer)));
         });
     }
@@ -208,12 +211,24 @@ impl Network for Telegram {
         let id = word(m.get("message_id"));
         let of = |key: &str| m.get(key).unwrap_or(&Json::Null);
         match m.get("@type").and_then(Json::str).unwrap_or_default() {
-            "updateConnectionState" => it.up = Some(["connectionStateReady", "connectionStateUpdating"].contains(&kind_of(m.get("state")))),
+            "updateConnectionState" => {
+                let up = ["connectionStateReady", "connectionStateUpdating"].contains(&kind_of(m.get("state")));
+                if it.network.connected.replace(up) != Some(up) {
+                    it.up = Some(up);
+                }
+            }
             "updateAuthorizationState" => it.authorization(of("authorization_state")),
             "updateUser" => it.take_user(of("user")),
             "updateUserStatus" => it.is_seen(whole(m.get("user_id")).unwrap_or(0), of("status")),
             "updateNewChat" => it.take_room(of("chat")),
-            "updateChatTitle" => it.say_of(chat, "title", word(m.get("title"))),
+            "updateChatTitle" => {
+                let title = word(m.get("title"));
+                it.say_of(chat, "title", title.as_str());
+                // What a group itself wrote is headed by it.
+                if chat < 0 && !it.account.someone(&chat.to_string()).name.is_empty() {
+                    it.hear(json!({"ev": "name", "id": chat.to_string(), "name": title}));
+                }
+            }
             "updateChatPhoto" => it.photo_is(chat, at(of("photo"), &["small"])),
             "updateChatNotificationSettings" => it.say_of(chat, "muted", is_muted(of("notification_settings"))),
             "updateChatReadInbox" => it.say_of(chat, "unread", whole(m.get("unread_count"))),
@@ -234,9 +249,11 @@ impl Network for Telegram {
             }
             "updateChatMessageAutoDeleteTime" => {
                 it.network.rooms.entry(chat).and_modify(|it| it.timer = whole(m.get("message_auto_delete_time")).unwrap_or(0));
+                it.stands_so(chat);
             }
             "updateChatHasProtectedContent" => {
                 it.network.rooms.entry(chat).and_modify(|it| it.is_closed = flag(m.get("has_protected_content")));
+                it.stands_so(chat);
             }
             "updateChatBlockList" => it.is_blocked(chat, kind_of(m.get("block_list")) == "blockListMain"),
             "updateFile" => it.take_file(of("file")),
@@ -260,11 +277,8 @@ impl Network for Telegram {
                 }
             }
             "updateMessageContent" => it.changed(&chat.to_string(), &id, of("new_content")),
-            "updateMessageEdited" if whole(m.get("edit_date")) > Some(0) => {
-                let is_held = it.account.held(&chat.to_string(), &id).is_some_and(|it| !flag(it.is.get("event")));
-                if is_held {
-                    it.hear(json!({"ev": "edited", "chat": chat.to_string(), "target": id}));
-                }
+            "updateMessageEdited" => {
+                it.hear(json!({"ev": "edited", "chat": chat.to_string(), "target": id, "edited": whole(m.get("edit_date")) > Some(0)}));
             }
             // The library lets go of messages of its own as well, which stay in the chat.
             "updateDeleteMessages" if flag(m.get("is_permanent")) => {
@@ -283,6 +297,7 @@ impl Network for Telegram {
         let number = |key: &str| args.get(key).and_then(Json::str).and_then(|it| it.parse::<i64>().ok());
         if op == "chats" {
             it.know_contacts();
+            it.network.is_listing = true;
             return it.bring_chats(ticket, MAIN, MOST_CHATS);
         }
         if op == "download" {
@@ -313,7 +328,12 @@ impl Network for Telegram {
                 if !takes {
                     line = with(with(line, "is_big", false), "update_recent_reactions", true);
                 }
-                it.ask(if takes { "removeMessageReaction" } else { "addMessageReaction" }, line, move |it, answer| it.went(ticket, answer));
+                let op = if takes { "removeMessageReaction" } else { "addMessageReaction" };
+                it.ask(op, line, move |it, answer| match answer {
+                    // The chat does not take this one.
+                    Err(Failure::Told(words, _)) if words == "REACTION_INVALID" => it.account.refused(ticket, LinkedRefusal::Unknown, ""),
+                    answer => it.answer(ticket, answer),
+                });
             }
             "read" => {
                 let all = it.account.messages_of(&chat.to_string());
@@ -334,23 +354,32 @@ impl Network for Telegram {
             _ => it.account.refused(ticket, LinkedRefusal::Unknown, ""),
         }
     }
-    fn lasts(it: &mut Helper<Self>, chat: &str, message: &Message) -> bool {
-        let room = chat.parse().ok().and_then(|chat: i64| it.network.rooms.get(&chat));
-        flag(message.is.get("durable_text")) && room.is_some_and(|it| !it.is_closed && it.timer <= 0)
-    }
     /// What a client is made with stays, and what the person signs in by.
     fn forget(&mut self) {
-        let (setup, next) = (std::mem::take(&mut self.setup), self.next.take());
-        *self = Self { setup, next, is_closed: self.is_closed, ..Self::default() };
+        let (client, next) = (self.client.take(), self.next.take());
+        *self = Self { client, next, is_closed: self.is_closed, ..Self::default() };
     }
 }
 
 impl Telegram {
-    pub fn new(setup: Setup) -> Self {
-        Self { setup, ..Self::default() }
+    pub fn new(client: Option<LinkedClient>) -> Self {
+        Self { client, ..Self::default() }
+    }
+    /// Whether something the person gave to sign in with is on its way, or waits for another client.
+    pub fn is_giving(&self) -> bool {
+        self.is_giving || self.next.is_some()
     }
     fn is_channel(&self, chat: i64) -> bool {
         self.rooms.get(&chat).is_some_and(|it| it.is_channel)
+    }
+    /// Everyone of whom it is known whether they are there. Never a bot.
+    pub fn seen(&self) -> Vec<LinkedSeen> {
+        self.people.values().filter(|it| !it.is_bot).filter_map(|it| it.seen.clone()).collect()
+    }
+    /// Those of them who came or went since the last time.
+    pub fn came_or_went(&mut self) -> Vec<LinkedSeen> {
+        let who = std::mem::take(&mut self.seen);
+        who.iter().filter_map(|it| self.people.get(it).filter(|it| !it.is_bot)?.seen.clone()).collect()
     }
     /// What someone is called in a line about them.
     pub(super) fn called(&self, who: Option<i64>) -> &str {
@@ -428,7 +457,7 @@ impl Helper<Telegram> {
     }
 
     fn give_setup(&mut self) {
-        let it = self.network.setup.clone();
+        let Some(it) = self.network.client.clone() else { return };
         let (database, files) = (format!("{}/db", it.folder), format!("{}/files", it.folder));
         let line = json!({
             "use_test_dc": false, "database_directory": database, "files_directory": files, "database_encryption_key": "",
@@ -443,6 +472,8 @@ impl Helper<Telegram> {
         (self.network.step, self.signing, self.network.next) = (None, None, None);
         (self.trouble, self.account.trouble) = (None, None);
         self.stands(LinkedStanding::Ready);
+        // It may have said so before anyone was signed in.
+        self.up = self.network.connected;
         self.ask("getMe", json!({}), |it, answer| {
             let Ok(me) = answer else { return it.hear(json!({"ev": "connected"})) };
             let handle = at(&me, &["usernames", "active_usernames"]).and_then(|it| it.list()?.first()).map(|it| word(Some(it)));
@@ -506,6 +537,7 @@ impl Helper<Telegram> {
     /// Has a link made that another device signs this one in by. It comes as [`LinkedSigning::link`].
     pub fn ask_link(&mut self, now: i64) {
         self.now = now;
+        (self.trouble, self.account.trouble) = (None, None);
         match self.network.step {
             Some(LinkedStep::Elsewhere) => {}
             Some(_) => self.want_link(),
@@ -531,12 +563,14 @@ impl Helper<Telegram> {
     }
     fn by(&mut self, op: &str, args: Json) {
         (self.trouble, self.account.trouble) = (None, None);
+        self.network.is_giving = true;
         self.ask(op, args, |it, answer| {
+            it.network.is_giving = false;
+            it.account.news.list = true;
             if let Err(why) = answer {
                 let words = why.refusal().1;
                 it.trouble = Some(LinkedTrouble::of_telegram(&words).unwrap_or(LinkedTrouble::Refused));
                 it.account.trouble = Some(words).filter(|it| !it.is_empty());
-                it.account.news.list = true;
             }
         });
     }
@@ -595,7 +629,10 @@ impl Helper<Telegram> {
             Ok(_) if left > 1 => it.bring_chats(ticket, list, left - 1),
             // There are no more in it.
             Ok(_) | Err(Failure::Told(..)) if list == MAIN => it.bring_chats(ticket, ARCHIVE, MOST_ARCHIVED),
-            _ => it.answer(ticket, Ok(Json::Null)),
+            _ => {
+                it.network.is_listing = false;
+                it.answer(ticket, Ok(Json::Null));
+            }
         });
     }
 
@@ -657,7 +694,7 @@ impl Helper<Telegram> {
             "unlisted": it.is_channel || (it.main == 0 && it.archive == 0), "put_away": it.main == 0 && it.archive != 0,
             "pinned": it.is_pinned, "official": is_official, "cold": is_cold,
             "stranger": is_cold || someone.is_some_and(|it| it.is_contact == Some(false)),
-            "mark": someone.map_or("", |it| it.mark),
+            "mark": someone.map_or("", |it| it.mark), "fleeting": it.is_closed || it.timer > 0,
         })
         .into_map()
     }
@@ -692,8 +729,9 @@ impl Helper<Telegram> {
     fn last_is(&mut self, chat: i64, last: &Json) {
         let Some(room) = self.network.rooms.get_mut(&chat) else { return };
         room.last = whole(last.get("id"));
-        let (said, kind) = if last.map().is_some() { content::line(&self.network, last) } else { (String::new(), None) };
+        let (said, kind, is_event) = if last.map().is_some() { content::line(&self.network, last) } else { Default::default() };
         let kind = kind.map(|it| format!("{it:?}")).unwrap_or_default();
+        self.network.rooms.entry(chat).and_modify(|it| it.event = Some(last.clone()).filter(|_| is_event));
         self.hear(json!({
             "ev": "chat", "id": chat.to_string(), "last": seconds(last.get("date")), "snippet": said, "snippet_kind": kind,
             "snippet_mine": flag(last.get("is_outgoing")),
@@ -774,12 +812,14 @@ impl Helper<Telegram> {
                 ""
             },
             photo: whole(at(u, &["profile_photo", "small", "id"])),
-            status: had.status,
+            seen: had.seen,
             emoji: at(u, &["emoji_status", "type", "custom_emoji_id"])
                 .or(at(u, &["emoji_status", "custom_emoji_id"]))
                 .map(|it| word(Some(it)))
                 .unwrap_or_default(),
         };
+        let is_renamed = had.name != someone.name;
+        let is_other = (&had.handle, &had.phone, had.photo) != (&someone.handle, &someone.phone, someone.photo);
         let mut line = json!({"ev": "name", "id": id.to_string(), "name": someone.name.clone()}).into_map();
         let handle = if !someone.handle.is_empty() { format!("@{}", someone.handle) } else { plus(&someone.phone) };
         line.set("handle", handle);
@@ -790,13 +830,17 @@ impl Helper<Telegram> {
         if let Some(photo) = someone.photo {
             self.network.pictures.entry(photo).or_default().insert(Whose::Person(id));
         }
-        if someone.phone.len() >= 7 {
-            self.network.numbers.insert(last_ten(&someone.phone).into(), id);
-        }
         self.network.people.insert(id, someone);
         self.hear(line.into());
+        if is_other {
+            self.account.is_other(&id.to_string());
+        }
         self.is_seen(id, u.get("status").unwrap_or(&Json::Null));
         self.stands_so(id);
+        if is_renamed {
+            let named: Vec<_> = self.network.rooms.iter().filter_map(|(chat, it)| Some((*chat, it.event.clone()?))).collect();
+            named.iter().for_each(|(chat, last)| self.last_is(*chat, last));
+        }
     }
 
     /// Has those of `ids` asked about that aren't known, one after another.
@@ -825,9 +869,6 @@ impl Helper<Telegram> {
         let Some(it) = who.parse().ok().and_then(|it: i64| self.network.people.get(&it)) else { return known };
         let handle = if it.handle.is_empty() { String::new() } else { format!("@{}", it.handle) };
         LinkedPerson { handle, phone: plus(&it.phone), bot: it.is_bot, ..known }
-    }
-    pub fn contacts(&self) -> Vec<LinkedPerson> {
-        self.account.contacts().iter().map(|it| self.person(&it.id)).collect()
     }
 
     /// Looks up people by their number, or by a public name.
@@ -917,21 +958,32 @@ impl Helper<Telegram> {
                 let full = answer.unwrap_or(Json::Null);
                 let words = |path: &[&str]| Some(units::trim(&word(at(&full, path))).to_owned()).filter(|it| !it.is_empty());
                 let status = words(&["bio", "text"]).or_else(|| words(&["bot_info", "short_description"])).unwrap_or_default();
-                it.want_face(&id.to_string());
-                let done = move |it: &mut Self, emoji: String| {
-                    let person = LinkedPerson { status, status_emoji: emoji, ..it.person(&id.to_string()) };
-                    for key in [key, person.id.clone(), person.handle.to_lowercase()] {
-                        it.network.profiles.insert(key, (it.now, person.clone()));
-                    }
-                    it.account.ended.push(LinkedEnd { people: vec![person], ..LinkedEnd::of(ticket) });
-                };
-                let emoji = it.network.people.get(&id).map(|it| it.emoji.clone()).unwrap_or_default();
-                let Ok(emoji) = emoji.parse::<i64>() else { return done(it, String::new()) };
-                it.ask("getCustomEmojiStickers", json!({"custom_emoji_ids": vec![Json::from(emoji)]}), move |it, answer| {
-                    let emoji = answer.ok().and_then(|it| it.get("stickers")?.list()?.first().map(|it| word(it.get("emoji"))));
-                    done(it, emoji.unwrap_or_default());
+                it.with_picture(id, move |it| {
+                    let done = move |it: &mut Self, emoji: String| {
+                        let person = LinkedPerson { status, status_emoji: emoji, ..it.person(&id.to_string()) };
+                        for key in [key, person.id.clone(), person.handle.to_lowercase()] {
+                            it.network.profiles.insert(key, (it.now, person.clone()));
+                        }
+                        it.account.ended.push(LinkedEnd { people: vec![person], ..LinkedEnd::of(ticket) });
+                    };
+                    let emoji = it.network.people.get(&id).map(|it| it.emoji.clone()).unwrap_or_default();
+                    let Ok(emoji) = emoji.parse::<i64>() else { return done(it, String::new()) };
+                    it.ask("getCustomEmojiStickers", json!({"custom_emoji_ids": vec![Json::from(emoji)]}), move |it, answer| {
+                        let emoji = answer.ok().and_then(|it| it.get("stickers")?.list()?.first().map(|it| word(it.get("emoji"))));
+                        done(it, emoji.unwrap_or_default());
+                    });
                 });
             });
+        });
+    }
+    /// Does `then` once someone's picture is here, or could not be had soon.
+    fn with_picture(&mut self, who: i64, then: impl FnOnce(&mut Self) + Send + 'static) {
+        let Some(photo) = self.picture_wanted(who) else { return then(self) };
+        self.ask_within(PICTURE_WITHIN, "downloadFile", download(photo.into(), 8, true), move |it, answer| {
+            if let Ok(file) = answer {
+                it.take_file(&file);
+            }
+            then(it);
         });
     }
 
@@ -939,34 +991,19 @@ impl Helper<Telegram> {
 
     fn is_seen(&mut self, who: i64, status: &Json) {
         let when = |key: &str| whole(status.get(key)).map(|at| at.saturating_mul(SECOND));
-        let seen = match kind_of(Some(status)) {
-            "userStatusOnline" => Seen::Online(when("expires")),
-            "userStatusOffline" => Seen::Offline(when("was_online")),
-            "userStatusRecently" => Seen::Rough(LinkedRough::Recently),
-            "userStatusLastWeek" => Seen::Rough(LinkedRough::Week),
-            "userStatusLastMonth" => Seen::Rough(LinkedRough::Month),
+        let (online, at, rough) = match kind_of(Some(status)) {
+            "userStatusOnline" => (true, when("expires"), None),
+            "userStatusOffline" => (false, when("was_online"), None),
+            "userStatusRecently" => (false, None, Some(LinkedRough::Recently)),
+            "userStatusLastWeek" => (false, None, Some(LinkedRough::Week)),
+            "userStatusLastMonth" => (false, None, Some(LinkedRough::Month)),
             _ => return,
         };
-        let had = self.network.people.entry(who).or_default().status.replace(seen);
-        // One that is still there is no news.
-        let is_there = |it: &Seen| matches!(it, Seen::Online(_));
-        self.account.news.presence |= had.is_none_or(|had| had != seen && !(is_there(&had) && is_there(&seen)));
-    }
-    /// Whether someone is there. None for a bot, for a group, and where nothing was said.
-    pub fn seen(&self, now: i64, who: &str) -> Option<LinkedSeen> {
-        let who = self.network.people.get(&who.parse().ok()?).filter(|it| !it.is_bot)?;
-        Some(match who.status? {
-            Seen::Online(until) => {
-                let online = until.is_none_or(|until| until > now);
-                LinkedSeen { online, at: until.filter(|_| !online), rough: None }
-            }
-            Seen::Offline(at) => LinkedSeen { online: false, at, rough: None },
-            Seen::Rough(rough) => LinkedSeen { online: false, at: None, rough: Some(rough) },
-        })
-    }
-    /// The same for whoever has a number.
-    pub fn seen_by_number(&self, now: i64, digits: &str) -> Option<LinkedSeen> {
-        self.seen(now, &self.network.numbers.get(last_ten(digits))?.to_string())
+        let seen = LinkedSeen { who: who.to_string(), online, at, rough };
+        if self.network.people.entry(who).or_default().seen.replace(seen.clone()) != Some(seen) {
+            self.network.seen.insert(who);
+            self.account.news.presence = true;
+        }
     }
 
     // --- blocking
@@ -999,9 +1036,6 @@ impl Helper<Telegram> {
     }
 }
 
-fn last_ten(digits: &str) -> &str {
-    digits.len().checked_sub(10).and_then(|at| digits.get(at..)).unwrap_or(digits)
-}
 fn member(who: i64) -> Json {
     json!({"@type": "messageSenderUser", "user_id": who})
 }
@@ -1017,16 +1051,15 @@ impl Helper<Telegram> {
     /// Has someone's picture brought down, as they are to be shown.
     pub fn face(&mut self, now: i64, who: &str) {
         self.now = now;
-        self.want_face(who);
+        if let Some(photo) = who.parse().ok().and_then(|it| self.picture_wanted(it)) {
+            self.bring_picture(photo);
+        }
         self.settle();
     }
-    fn want_face(&mut self, who: &str) {
-        let Ok(id) = who.parse() else { return };
-        if self.account.someone(who).picture.is_none()
-            && let Some(file) = self.network.people.get(&id).and_then(|it| it.photo)
-        {
-            self.bring_picture(file);
-        }
+    /// The file of someone's picture, where that isn't on this device yet.
+    fn picture_wanted(&self, who: i64) -> Option<i64> {
+        let photo = self.network.people.get(&who)?.photo;
+        photo.filter(|_| self.account.someone(&who.to_string()).picture.is_none())
     }
     fn take_file(&mut self, file: &Json) {
         let (path, Some(id)) = (content::path(file), whole(file.get("id"))) else { return };
@@ -1056,10 +1089,11 @@ impl Helper<Telegram> {
     fn arrived(&mut self, m: &Json) {
         let chat = whole(m.get("chat_id")).unwrap_or(0);
         let name = chat.to_string();
+        let all = self.account.messages_of(&name);
         // One on its way from here comes with the answer to what sent it.
-        let is_going = !kind_of(m.get("sending_state")).is_empty();
-        let is_shown = || self.account.watching.as_ref() == Some(&name) || !self.account.messages_of(&name).is_empty();
-        if is_going || (self.network.is_channel(chat) && !is_shown()) {
+        let is_going = !kind_of(m.get("sending_state")).is_empty() && all.iter().any(|it| it.state() == "sending" && !it.is_named());
+        let is_shown = self.account.watching.as_ref() == Some(&name) || !all.is_empty();
+        if is_going || (self.network.is_channel(chat) && !is_shown) {
             return;
         }
         let mut line = self.message(m);
@@ -1073,13 +1107,19 @@ impl Helper<Telegram> {
         let (sender, mine) = (m.get("sender_id").unwrap_or(&Json::Null), flag(m.get("is_outgoing")));
         let from = whole(sender.get("user_id"));
         let it = content::read(&self.network, m.get("content").unwrap_or(&Json::Null), from, mine);
-        let is_edited = !it.is_event && whole(m.get("edit_date")) > Some(0);
+        let is_edited = whole(m.get("edit_date")) > Some(0);
         let mut line = json!({
             "chat": chat, "id": id, "mine": mine, "ts": seconds(m.get("date")), "text": it.text, "event": it.is_event, "media": it.media,
             "for_all": flag(m.get("can_be_deleted_for_all_users")),
             "reactions": content::reactions(m.get("interaction_info").unwrap_or(&Json::Null)), "from": word(sender.get("user_id")),
         })
         .into_map();
+        let state = match kind_of(m.get("sending_state")) {
+            "messageSendingStatePending" => "sending",
+            "messageSendingStateFailed" => "failed",
+            _ => "sent",
+        };
+        line.set("state", state);
         let is_timed = ["self_destruct_in", "auto_delete_in", "ttl"].iter().any(|key| m.get(key).and_then(Json::real) > Some(0.0));
         let is_closed = flag(m.get("has_protected_content")) || m.get("self_destruct_type").is_some_and(|it| !it.is_null());
         line.set("durable_text", !is_timed && !is_closed);
@@ -1103,14 +1143,15 @@ impl Helper<Telegram> {
 
     /// What is in a message is another than it was: whoever wrote it changed it, or a file of it is gone.
     fn changed(&mut self, chat: &str, id: &str, now: &Json) {
-        let Some(had) = self.account.held(chat, id).filter(|it| !flag(it.is.get("event"))) else { return };
+        let Some(had) = self.account.held(chat, id) else { return };
         let (from, mine) = (had.from().parse().ok(), had.mine());
         let it = content::read(&self.network, now, from, mine);
         for (pointer, path) in &it.here {
             self.account.file_is_here(file_number(pointer), path);
         }
         self.hear(json!({
-            "ev": "edited", "chat": chat, "target": id, "text": it.text, "media": it.media, "entities": it.entities, "was": true,
+            "ev": "edited", "chat": chat, "target": id, "text": it.text, "media": it.media, "entities": it.entities,
+            "event": it.is_event, "was": true,
         }));
     }
 
@@ -1123,32 +1164,14 @@ impl Helper<Telegram> {
                 if kind_of(m.get("sending_state")) == "messageSendingStateFailed" {
                     return Err(Failure::Told(word(at(&m, &["sending_state", "error", "message"])), 0));
                 }
-                let is_going = kind_of(m.get("sending_state")) == "messageSendingStatePending";
                 let mut line = it.message(&m);
                 let media = line.get("media").and_then(|it| it.list()?.first().cloned());
                 put(&mut line, "pointer", media.as_ref().and_then(|it| it.get("pointer").cloned()));
                 line.set("media", media);
-                line.set("state", if is_going { "sending" } else { "sent" });
                 Ok(line.into())
             });
-            it.went(ticket, answer);
+            it.answer(ticket, answer);
         });
-    }
-    /// What became of something said in a chat. Telegram has words of its own for the two ways it is refused.
-    fn went(&mut self, ticket: i64, answer: Result<Json, Failure>) {
-        let refusal = match &answer {
-            Err(Failure::Told(words, _)) => match words.as_str() {
-                "CHAT_WRITE_FORBIDDEN" | "USER_IS_BLOCKED" => Some(LinkedRefusal::ChatGone),
-                // The chat does not take this one.
-                "REACTION_INVALID" => Some(LinkedRefusal::Unknown),
-                _ => None,
-            },
-            _ => None,
-        };
-        match refusal {
-            Some(refusal) => self.account.refused(ticket, refusal, ""),
-            None => self.answer(ticket, answer),
-        }
     }
 
     fn page(&mut self, ticket: i64, chat: i64, from: i64, mut had: Vec<Json>, left: u32) {
@@ -1171,10 +1194,6 @@ impl Helper<Telegram> {
         });
     }
 
-    /// Whether a message of the account's can be taken back for everyone.
-    pub fn is_for_all(&mut self, chat: &str, id: &str) -> bool {
-        self.account.held(chat, id).is_some_and(|it| flag(it.is.get("for_all")))
-    }
     /// Deletes a message for the account alone, on all its devices.
     pub fn delete_here(&mut self, now: i64, chat: &str, id: &str) -> Result<i64, LinkedRefusal> {
         let number = self.number(now, chat)?;

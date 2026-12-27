@@ -2,10 +2,10 @@
 use super::carry::OURS;
 use super::shelf::{ChatState, Head, Placed, Row, Shelf};
 use crate::blocks::Block;
-use crate::database::{self, beside};
+use crate::database::{self, beside, put_file};
 use rusqlite::{Params, Result, params};
 use std::fs::{self, File};
-use std::io::{self, ErrorKind, Read, Write};
+use std::io::{self, ErrorKind, Read};
 use std::path::{Path, PathBuf};
 
 pub const TABLES: &str = "
@@ -173,13 +173,7 @@ impl Shelf for Database {
         read().or_else(|error: io::Error| if error.kind() == ErrorKind::NotFound { Ok(None) } else { Err(error) })
     }
     fn keep_old_form(&mut self, text: Vec<u8>) -> io::Result<()> {
-        let Some(path) = &self.old_form else { return Ok(()) };
-        // Written beside its place and then put there, so that there is always a whole one.
-        let new = beside(path, ".new");
-        let mut file = File::create(&new)?;
-        file.write_all(&text)?;
-        file.sync_all()?;
-        fs::rename(new, path)
+        self.old_form.as_ref().map_or(Ok(()), |path| put_file(path, &text))
     }
     fn put_old_form_aside(&mut self, now: i64) -> io::Result<()> {
         self.old_form.as_ref().map_or(Ok(()), |path| fs::rename(path, beside(path, &format!(".unreadable-{now}"))))

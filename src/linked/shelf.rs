@@ -17,6 +17,10 @@ pub trait Shelf: Send {
     fn note(&self, what: &str) -> Option<String>;
     /// The last place a message was given.
     fn last_place(&self) -> i64;
+    /// Whether what is put here lasts by itself, as it does in the device's database.
+    fn lasts(&self) -> bool {
+        false
+    }
 
     /// Keeps a chat, in place of the one with its id.
     fn put(&mut self, id: &str, chat: &Chat);
@@ -32,6 +36,37 @@ pub trait Shelf: Send {
     fn forget(&mut self);
     /// What was done since the last time is kept, all of it or none.
     fn commit(&mut self) -> Vec<Block>;
+}
+
+/// That of an account whose network's own library keeps all there is.
+pub struct Nowhere;
+
+impl Shelf for Nowhere {
+    fn chats(&self) -> BTreeMap<String, Chat> {
+        BTreeMap::new()
+    }
+    fn messages(&self, _: &str) -> Vec<Message> {
+        Vec::new()
+    }
+    fn people(&self) -> HashMap<String, Person> {
+        HashMap::new()
+    }
+    fn note(&self, _: &str) -> Option<String> {
+        None
+    }
+    fn last_place(&self) -> i64 {
+        0
+    }
+    fn put(&mut self, _: &str, _: &Chat) {}
+    fn remove(&mut self, _: &str) {}
+    fn put_message(&mut self, _: &str, _: &Message) {}
+    fn drop_message(&mut self, _: &str, _: i64) {}
+    fn put_person(&mut self, _: &str, _: &Person) {}
+    fn set_note(&mut self, _: &str, _: Option<&str>) {}
+    fn forget(&mut self) {}
+    fn commit(&mut self) -> Vec<Block> {
+        Vec::new()
+    }
 }
 
 /// An account in memory. Each turn's changes are handed over as blocks: one of its chats, one of the people, one of the
@@ -54,9 +89,9 @@ struct Row(String, i64, String);
 const NAME: &str = "linked/";
 const MESSAGES: &str = "messages/";
 
-/// Whether a block is one of these.
-pub fn is_own(block: &str) -> bool {
-    block.starts_with(NAME)
+/// Whether a block is one of a network's.
+pub fn is_of(block: &str, network: &str) -> bool {
+    block.strip_prefix(NAME).and_then(|it| it.strip_prefix(network)).is_some_and(|it| it.starts_with('/'))
 }
 
 /// What is kept as JSON; nothing where it makes no sense.

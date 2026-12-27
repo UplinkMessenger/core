@@ -3,7 +3,6 @@ use super::account::{Account, Then};
 use super::chat::{Chat, handle, team_of};
 use super::message::{self, Message, TOLD, count, root};
 use super::shown::*;
-use super::threads::InThread;
 use super::{carry, flag, put, whole, word};
 use crate::json;
 use crate::json::{Json, Map};
@@ -14,7 +13,7 @@ const TYPING_FOR: i64 = 5000;
 
 /// What a service says of a chat, kept as it says it.
 const WORDS: [&str; 11] = ["team", "kind", "name", "topic", "purpose", "category", "category_id", "parent", "parent_name", "mark", "older"];
-const FLAGS: [&str; 17] = [
+const FLAGS: [&str; 18] = [
     "archived",
     "member",
     "can_send",
@@ -32,6 +31,7 @@ const FLAGS: [&str; 17] = [
     "stranger",
     "cold",
     "invite",
+    "fleeting",
 ];
 const NUMBERS: [&str; 3] = ["category_position", "position", "slowmode"];
 
@@ -49,7 +49,10 @@ impl Account {
         match ev {
             "linked" => self.signed_in(m),
             "unlinked" => self.session_ended(m),
-            "connected" if self.is_ready() => self.list_everything(),
+            "connected" if self.is_ready() => {
+                self.take_workspaces(m);
+                self.list_everything();
+            }
             "workspaces" if self.is_ready() => self.list_workspaces(),
             "muted" if self.is_ready() => {
                 let team = m.get("team").and_then(Json::str).map(Into::into);
@@ -74,9 +77,16 @@ impl Account {
             "presence" => self.is_active(&id, &word(m.get("presence"))),
             "thread_sync" if self.service == LinkedService::Discord => self.threads_are(m),
             "left" => self.left_chat(&chat),
+            "voice_avatar" if self.is_ready() => self.face_came(m),
+            "voice_member" if self.is_ready() => m.get("person").and_then(Json::map).into_iter().for_each(|it| self.face_came(it)),
             "gone" => self.drop_chat(&chat),
             _ => {}
         }
+    }
+
+    /// Someone's picture came with who is in a call.
+    fn face_came(&mut self, m: &Map) {
+        self.people.learn(&word(m.get("id")), "", "", m.get("avatar").and_then(Json::str).unwrap_or_default());
     }
 
     // --- the account
@@ -88,11 +98,9 @@ impl Account {
             self.forget();
             // The form before has the other account's chats until it is written again.
             self.shelf.set_note(carry::READ, Some(""));
+            self.erased = true;
         }
-        if !me.is_empty() {
-            self.shelf.set_note("me", Some(&me));
-            self.me = Some(me);
-        }
+        self.is_of(&me);
         let (handle, name) = (trimmed(m.get("handle")), trimmed(m.get("name")));
         self.name = if handle.is_empty() { Some(name).filter(|it| !it.is_empty()) } else { Some(format!("@{handle}")) };
         self.knows_mentions = flag(m.get("conversation_v2"));
@@ -101,10 +109,11 @@ impl Account {
         self.standing = LinkedStanding::Ready;
         self.trouble = None;
         self.news.list = true;
-        for it in m.get("workspaces").and_then(Json::list).unwrap_or_default() {
-            self.take_workspace(it);
-        }
+        self.take_workspaces(m);
         self.list_everything();
+    }
+    fn take_workspaces(&mut self, m: &Map) {
+        m.get("workspaces").and_then(Json::list).unwrap_or_default().iter().for_each(|it| self.take_workspace(it));
     }
 
     /// The service ended the session, or that of one workspace of several, which goes while the rest carry on. What is
@@ -143,6 +152,7 @@ impl Account {
                 return;
             }
             self.left.remove(id);
+            self.news.list = true;
         }
         // Slack's and Telegram's counts are of what was read there, and are taken in the chat on screen too.
         let is_slack = self.service == LinkedService::Slack;
@@ -235,7 +245,7 @@ impl Account {
         if tells_again {
             it.told_again = Some(it.number("read_at"));
         }
-        self.news.list = true;
+        self.news.chats.insert(id.into());
         if tells_again {
             self.tell_read(id);
         }
@@ -255,16 +265,23 @@ impl Account {
         if let Some(is_contact) = m.get("contact").and_then(Json::bool).filter(|_| !who.is_empty()) {
             let is_news = if is_contact { self.contacts.insert(who.clone()) } else { self.contacts.remove(&who) };
             self.has_new_contacts |= is_news;
-            self.news.list |= is_news;
+            if is_news {
+                self.is_other(&who);
+            }
         }
         let is_bare = self.service == LinkedService::Telegram && face.is_empty() && m.get("avatar").is_some();
         if self.people.learn(&who, &name, &handle, face) | (is_bare && self.people.lose_face(&who)) {
-            self.news.list = true;
             // The line of a chat has them by name where its newest message names them.
             let names = |it: &Chat| it.all().last().is_some_and(|it| it.names(&who));
             let told: Vec<_> = self.chats.iter().filter(|it| names(it.1)).map(|it| it.0.clone()).collect();
             told.iter().for_each(|chat| self.settle(chat));
         }
+    }
+
+    /// Something of someone is another than it was, which may be held elsewhere than with their name.
+    pub fn is_other(&mut self, who: &str) {
+        self.people.all.entry(who.into()).or_default();
+        self.people.changed.insert(who.into());
     }
 
     // --- messages
@@ -294,7 +311,6 @@ impl Account {
             }
         }
         self.settle(chat);
-        self.news.list = true;
     }
 
     /// Puts a message in its chat, or what is new of one that is there already. Gives its id where it wasn't there.
@@ -304,8 +320,8 @@ impl Account {
         }
         let service = self.service;
         let (id, from, mine) = (word(m.get("id")), word(m.get("from")), flag(m.get("mine")));
-        if !mine && self.people.learn_first(&from, &trimmed(m.get("name"))) {
-            self.news.list = true;
+        if !mine {
+            self.people.learn_first(&from, &trimmed(m.get("name")));
         }
         let at = whole(m.get("ts")).unwrap_or(now);
         self.opened(chat);
@@ -320,7 +336,10 @@ impl Account {
                 it.place(had);
             }
             if let Some(had) = it.find(&id) {
-                if enrich(had, m, service, is_page) {
+                // Telegram says all of it as it is by now.
+                let is_news =
+                    if service == LinkedService::Telegram { had.becomes(read_message(m, service)) } else { enrich(had, m, service, is_page) };
+                if is_news {
                     self.settle(chat);
                 }
                 return None;
@@ -389,13 +408,14 @@ impl Account {
 
     /// Whoever wrote a message changed its words. `was`: those before are kept too, as they were shown.
     fn reworded(&mut self, chat: &str, target: &str, m: &Map) {
-        // It is said to be changed, and what it is now comes by itself.
+        // It is said to be changed, or no longer to be, and what it is now comes by itself.
         if m.get("text").is_none() {
-            return self.edit(chat, target, |it| it.set("edited", true));
+            let is_edited = m.get("edited").is_none_or(|it| flag(Some(it)));
+            return self.edit(chat, target, |it| it.set("edited", is_edited || !it.versions().is_empty()));
         }
         let text = m.get("text").filter(|it| !it.is_null()).cloned().unwrap_or("".into());
         let had = Some(target).filter(|_| flag(m.get("was"))).and_then(|id| self.held(chat, id)).cloned();
-        let mut versions = had.as_ref().and_then(|it| it.is.get("versions")?.list()).map(<[Json]>::to_vec).unwrap_or_default();
+        let mut versions = had.as_ref().map(|it| it.versions().to_vec()).unwrap_or_default();
         if let Some(had) = &had {
             let entities = |of: &Map| of.get("entities").and_then(Json::list).unwrap_or_default().to_vec();
             if had.text() == word(Some(&text)) && entities(&had.is) == entities(m) {
@@ -404,15 +424,16 @@ impl Account {
                 }
                 return;
             }
-            // Names may stand in them that aren't in the text.
-            if had.text() != word(Some(&text)) || had.text().contains(message::PLACE_IN_TEXT) {
+            // Names may stand in them that aren't in the text. What only happened was said by nobody.
+            if !flag(had.is.get("event")) && (had.text() != word(Some(&text)) || had.text().contains(message::PLACE_IN_TEXT)) {
                 versions.push(had.words(&|who| self.named(who)).0.into());
             }
         }
         self.edit(chat, target, |it| {
             it.set("text", text);
-            it.set("edited", true);
-            for key in ["entities", "mentions"] {
+            // Telegram says apart whether it is edited.
+            it.set("edited", m.get("event").is_none() || !versions.is_empty() || flag(it.is.get("edited")));
+            for key in ["entities", "mentions", "event"] {
                 it.set(key, m.get(key).cloned().unwrap_or(Json::Null));
             }
             m.get("media").into_iter().for_each(|one| it.set("media", one.clone()));
@@ -468,7 +489,6 @@ impl Account {
             }
             it.read_all();
             self.news.chats.insert(chat.into());
-            self.news.list = true;
             return;
         }
         // Read by another up to a message, or up to a time where the service gives only that. No screen tells one that
@@ -496,11 +516,11 @@ impl Account {
             }
             it.changed = true;
         }
-        if let Some(parent) = gone.as_ref().and_then(InThread::root).filter(|_| has_threads).and_then(|root| it.find(root)) {
+        if let Some(parent) = gone.as_ref().and_then(Message::root).filter(|_| has_threads).and_then(|root| it.find(root)) {
             parent.set("replies", i64::from(count(parent.is.get("replies"))).saturating_sub(1).max(0));
         }
+        self.erased = true;
         self.settle(chat);
-        self.news.list = true;
     }
 
     // --- who is there
@@ -557,23 +577,22 @@ impl Account {
         }
         it.set("member", false);
         it.typing.clear();
-        self.channels.retain(|had, _| Some(had) != team.as_ref());
-        self.news.list = true;
+        self.news.chats.insert(chat.into());
+        self.drop_listing(team.as_deref());
     }
 
     pub(super) fn forget_thread(&mut self, chat: &str) {
-        let team = self.team_of(chat);
-        self.channels.retain(|had, _| Some(had) != team.as_ref());
+        self.drop_listing(self.team_of(chat).as_deref());
         self.left.insert(chat.into());
         self.drop_chat(chat);
     }
     /// Lets go of a chat that is no more, or that the person had taken away.
-    fn drop_chat(&mut self, chat: &str) {
+    pub(super) fn drop_chat(&mut self, chat: &str) {
         self.chats.remove(chat);
         self.shelf.remove(chat);
         self.drop_waiting(|it| it.chat == chat);
+        self.erased = true;
         self.news.list = true;
-        self.news.chats.insert(chat.into());
     }
 
     /// Discord's word on which threads there are in some channels of a server, or in all of them: the rest are gone.
@@ -585,8 +604,7 @@ impl Account {
         let is_gone = |id: &str, it: &Chat| it.flag("thread") && self.team_of(id).as_ref() == Some(&team) && is_of(it) && !active.contains(&id);
         let gone: Vec<String> = self.chats.iter().filter(|it| is_gone(it.0, it.1)).map(|it| it.0.clone()).collect();
         gone.iter().for_each(|chat| self.forget_thread(chat));
-        self.channels.remove(&team);
-        self.news.list = true;
+        self.drop_listing(Some(&team));
     }
 }
 

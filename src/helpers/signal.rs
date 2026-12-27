@@ -85,11 +85,6 @@ impl Network for Signal {
             _ => it.account.refused(ticket, LinkedRefusal::Unknown, ""),
         }
     }
-    /// Helpers from before did not say. Then it is known only of plain words sent from here to one person.
-    fn lasts(it: &mut Helper<Self>, chat: &str, message: &Message) -> bool {
-        let is_from_here = message.is.get("local_id").is_some() && message.is.get("media").and_then(Json::list) == Some(&[]);
-        flag(message.is.get("durable_text")) || (is_from_here && !it.is_group(chat))
-    }
     fn forget(&mut self) {
         *self = Self::default();
     }
@@ -157,6 +152,9 @@ impl Helper<Signal> {
         let id = self.id_at(chat, at, &from);
         // It is here already. Another of the same time does not take its place: a message is changed by an edit alone.
         if self.account.held(chat, &id).is_some() {
+            if is_group {
+                self.is_said_a_group(chat);
+            }
             return;
         }
         let mut line = m.clone();
@@ -289,7 +287,7 @@ impl Helper<Signal> {
 }
 
 /// Those a message's words name, as [`Message::words`] has them.
-fn names(raw: Option<&Json>) -> Vec<Json> {
+pub fn names(raw: Option<&Json>) -> Vec<Json> {
     let one = |it: &Json| {
         let (start, length) = (whole(it.get("start"))?, whole(it.get("length"))?);
         let who = Some(word(it.get("aci"))).filter(|it| !it.is_empty())?;

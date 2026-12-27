@@ -16,6 +16,7 @@ use crate::account;
 use crate::blocks::{Block, take_own};
 use crate::calls::Refusal;
 use crate::friends::{chats_closed, chats_opened, read_here};
+use crate::linked::linked_closed;
 use crate::running::{Core, Engine};
 use crate::search;
 use crate::spaces::room::Rooms;
@@ -144,6 +145,7 @@ calls! {
             *core.rooms = Rooms::default();
             core.none_later("assistant/");
             core.assistants.close();
+            linked_closed(core);
             #[cfg(not(target_family = "wasm"))]
             drop(core.database.take());
         }

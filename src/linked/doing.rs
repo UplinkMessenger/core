@@ -5,28 +5,24 @@ use super::chat::{Chat, in_thread};
 use super::heard::found_message;
 use super::message::{Message, mime_of, quote_of, root};
 use super::shown::*;
-use super::threads::InThread;
 use super::{flag, put, whole, word};
 use crate::json;
 use crate::json::{Json, Map};
 use crate::text::units;
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::BTreeMap;
 
 /// With this many messages held, a chat has enough to be opened with.
 const ENOUGH: usize = 20;
 /// How many chats and threads are told as read at once.
 const AT_ONCE: usize = 4;
-/// The least time between two words that the person is writing.
-const TYPING_AGAIN: i64 = 3000;
 
-/// Files being sent, one after another.
-pub(super) struct Batch {
-    files: VecDeque<LinkedFile>,
-    /// The words that go with the last of them.
-    words: LinkedWords,
+/// A file being sent, with what goes with it.
+pub(super) struct Sending {
+    file: LinkedFile,
+    text: String,
+    options: Map,
     quote: Option<Json>,
     is_sticker: bool,
-    sent: u32,
 }
 
 type Went<T> = Result<T, LinkedRefusal>;
@@ -38,11 +34,16 @@ impl Account {
         if !self.is_ready() {
             return Err(LinkedRefusal::Away);
         }
-        if self.is_lost(chat) || (self.service.has_workspaces() && !self.is_open(chat)) {
+        if !self.takes(chat) {
             return Err(LinkedRefusal::ChatGone);
         }
         let is_gone = |id: &str| id.is_empty() || id.starts_with("local-") || id.starts_with("in-") || it.is_some_and(|it| it.deleted.contains(id));
         if target.is_some_and(is_gone) { Err(LinkedRefusal::MessageGone) } else { Ok(()) }
+    }
+
+    /// Whether a chat takes messages from the account while that is connected.
+    pub fn takes(&self, chat: &str) -> bool {
+        !self.is_lost(chat) && (!self.service.has_workspaces() || self.is_open(chat))
     }
 
     /// Whether a chat of a workspace, or a direct message on Discord, takes messages from the account.
@@ -63,8 +64,8 @@ impl Account {
         held.and_then(|it| it.root()).unwrap_or(id).into()
     }
 
-    /// What is sent along of the message that is answered. Slack, Discord and Matrix know it by its id alone, and on Matrix
-    /// it is always shown as it reads now.
+    /// What is sent along of the message that is answered. Slack, Discord, Matrix and Telegram know it by its id alone, and
+    /// on Matrix it is always shown as it reads now.
     fn quote(&mut self, chat: &str, target: &str) -> Went<Json> {
         self.opened(chat);
         self.may_write(chat, Some(target))?;
@@ -74,7 +75,7 @@ impl Account {
         match self.chats.get(chat).and_then(|it| it.all().iter().find(|it| it.id == root)) {
             Some(it) if self.service != LinkedService::Matrix => Ok(quote_of(it, me.as_deref())),
             Some(_) => Ok(json!({"id": root})),
-            None if self.service.has_workspaces() => Ok(json!({"id": root})),
+            None if self.service.has_workspaces() || self.service == LinkedService::Telegram => Ok(json!({"id": root})),
             None => Err(LinkedRefusal::MessageGone),
         }
     }
@@ -90,17 +91,21 @@ impl Account {
         it
     }
 
-    /// Sends words. They show at once as on their way, and then take the service's id and time, or are marked as failed.
+    /// Sends words. They show at once as on their way, and then take the service's id and time, or are marked as failed: at
+    /// once where the helper ended and is not back yet.
     pub fn send(&mut self, now: i64, chat: &str, words: &LinkedWords) -> Went<i64> {
         self.opened(chat);
-        self.may_write(chat, words.target.as_deref())?;
+        let is_away = self.standing == LinkedStanding::Away;
+        if !is_away {
+            self.may_write(chat, words.target.as_deref())?;
+        }
         let is_plain = words.mentions.is_empty() && !words.broadcast && !words.notify;
         let may_broadcast = self.service.has_threads() && words.target.is_some() && self.channel_of(chat).is_some();
         let may_thread = words.thread.is_none() || self.service == LinkedService::Matrix;
         if (!is_plain && !self.knows_mentions) || (words.broadcast && !may_broadcast) || !may_thread {
             return Err(LinkedRefusal::Unknown);
         }
-        let quote = words.target.as_deref().map(|target| self.quote(chat, target)).transpose()?;
+        let quote = words.target.as_deref().filter(|_| !is_away).map(|target| self.quote(chat, target)).transpose()?;
         let text = units::trim(&words.text).to_owned();
         if text.is_empty() {
             return Err(LinkedRefusal::Unfit);
@@ -109,8 +114,11 @@ impl Account {
         let id = format!("local-{now}-{}", self.places + 1);
         let mut is = options.clone();
         is.set("local_id", id.clone());
-        is.set("state", "sending");
+        is.set("state", if is_away { "failed" } else { "sending" });
         let place = self.add_mine(chat, Message { id, at: now, is, place: 0, changed: true }, &text, quote.clone());
+        if is_away {
+            return Err(LinkedRefusal::Away);
+        }
         let mut args = Map(vec![("to".into(), chat.into()), ("text".into(), text.into())]);
         put(&mut args, "quote", quote);
         args.0.extend(options.0);
@@ -135,56 +143,32 @@ impl Account {
             chats.set("last", at);
         }
         self.settle(chat);
-        self.news.list = true;
         place
     }
 
-    /// Sends files one after another, the words with the last. Where one fails the rest aren't sent, and the end says how
-    /// many were.
-    pub fn send_files(&mut self, chat: &str, files: Vec<LinkedFile>, mut words: LinkedWords, is_sticker: bool) -> Went<i64> {
-        words.text = units::trim(&words.text).into();
+    /// Sends a file, with the words that go with it. It shows once it has gone.
+    pub fn send_file(&mut self, chat: &str, file: LinkedFile, words: &LinkedWords, is_sticker: bool) -> Went<i64> {
         self.opened(chat);
-        self.may_write(chat, words.target.as_deref())?;
-        if files.is_empty() {
-            return Err(LinkedRefusal::Unfit);
-        }
+        self.may_write(chat, None)?;
         let is_new = !words.mentions.is_empty() || words.notify;
         let is_answer = words.target.is_some() || words.thread.is_some();
         if (is_new && !self.knows_mentions) || (is_answer && !self.service.has_workspaces()) {
             return Err(LinkedRefusal::Unknown);
         }
-        self.tickets += 1;
-        let ticket = self.tickets;
-        self.next_file(ticket, chat, Batch { files: files.into(), words, quote: None, is_sticker, sent: 0 })?;
-        Ok(ticket)
-    }
-
-    fn next_file(&mut self, ticket: i64, chat: &str, mut batch: Batch) -> Went<()> {
-        let Some(file) = batch.files.front() else { return Ok(()) };
-        self.may_write(chat, None)?;
-        batch.quote = batch.words.target.clone().map(|target| self.quote(chat, &target)).transpose()?;
-        let (text, options) = self.with_file(&batch);
-        let mut args = options;
+        let quote = words.target.as_deref().map(|target| self.quote(chat, target)).transpose()?;
+        let options = self.options(words);
+        let text = units::trim(&words.text);
+        let mut args = options.clone();
         for (key, one) in [("to", chat), ("path", &file.path), ("mime", mime_of(&file.path)), ("name", &file.name), ("text", text)] {
             args.set(key, one);
         }
-        put(&mut args, "quote", batch.quote.clone());
+        put(&mut args, "quote", quote.clone());
         // The helpers that sign in with cookies send either as any other file.
         let tells = self.service.cookies().0.is_empty();
         put(&mut args, "voice", Some(true).filter(|_| tells && file.voice));
-        put(&mut args, "sticker", Some(true).filter(|_| tells && batch.is_sticker));
-        let team = self.team_of(chat);
-        self.ask_again(ticket, "send_media", args.into(), Waiting { chat: chat.into(), team, then: Then::Files(batch) });
-        Ok(())
-    }
-
-    /// The words that go with the next file, and how it is sent. Who is answered is told by the first alone.
-    fn with_file<'a>(&self, batch: &'a Batch) -> (&'a str, Map) {
-        let is_last = batch.files.len() == 1 && !batch.words.text.is_empty();
-        let mentions = if is_last { batch.words.mentions.clone() } else { Vec::new() };
-        let notify = batch.words.notify && batch.sent == 0;
-        let words = LinkedWords { text: String::new(), target: None, thread: None, mentions, notify, broadcast: false };
-        (if is_last { &batch.words.text } else { "" }, self.options(&words))
+        put(&mut args, "sticker", Some(true).filter(|_| tells && is_sticker));
+        let sending = Sending { file, text: text.into(), options, quote, is_sticker };
+        Ok(self.ask("send_media", args.into(), chat, Then::File(Box::new(sending))))
     }
 
     pub fn react(&mut self, chat: &str, id: &str, emoji: &str, takes: bool) -> Went<i64> {
@@ -215,23 +199,29 @@ impl Account {
     pub fn delete_here(&mut self, chat: &str, id: &str) {
         self.deleted(chat, id);
     }
-    /// Lets go of a chat's messages here alone. The chat stays on the service, and in the person's list of deleted ones.
+    /// Lets go of a chat here alone. One that its service lists stays without its messages, in the person's list of
+    /// deleted ones.
     pub fn delete_chat(&mut self, chat: &str) {
+        if matches!(self.service, LinkedService::Signal | LinkedService::WhatsApp) {
+            return self.drop_chat(chat);
+        }
         let Some(it) = self.opened(chat) else { return };
         it.gone.extend(it.messages.take().unwrap_or_default().iter().map(|it| it.place));
         it.messages = Some(Vec::new());
+        self.erased = true;
         self.settle(chat);
-        self.news.list = true;
     }
 
+    fn goes_well(&mut self) {
+        self.trouble = None;
+    }
     pub(super) fn may_ask(&self) -> Went<()> {
         if self.is_ready() { Ok(()) } else { Err(LinkedRefusal::Away) }
     }
 
-    /// Says that the person writes in a chat: once in a few seconds at most.
-    pub fn writing(&mut self, now: i64, chat: &str) {
-        if self.is_ready() && self.typed_at.is_none_or(|at| !(0..TYPING_AGAIN).contains(&(now - at))) {
-            self.typed_at = Some(now);
+    /// Says that the person writes in a chat.
+    pub fn writing(&mut self, chat: &str) {
+        if self.is_ready() {
             self.ask("typing", json!({"to": chat}), chat, Then::Nothing);
         }
     }
@@ -305,7 +295,6 @@ impl Account {
     pub fn read(&mut self, chat: &str) {
         if self.clear_unread(chat) {
             self.news.chats.insert(chat.into());
-            self.news.list = true;
             self.tell_read(chat);
         }
     }
@@ -360,7 +349,6 @@ impl Account {
         let read = it.messages.iter_mut().flatten().filter(is_read).map(|it| it.remove("unread_reply")).count();
         if read > 0 {
             self.settle(chat);
-            self.news.list = true;
         }
     }
     pub fn read_thread(&mut self, chat: &str, root: &str, upto: &str) {
@@ -415,7 +403,7 @@ impl Account {
         let rows = |it: &Json| it.list().unwrap_or_default().iter().filter_map(|it| it.map().cloned()).collect::<Vec<_>>();
         let messages = rows(answer.get("messages").unwrap_or(&Json::Null));
         match then {
-            Then::Nothing => {}
+            Then::Nothing | Then::Brought(_) => {}
             Then::Read => self.next_reads(),
             Then::Chats => rows(answer).iter().for_each(|it| self.take_chat(it)),
             Then::Workspaces => self.workspaces_are(answer),
@@ -426,8 +414,10 @@ impl Account {
             Then::Channels(is_whole) => self.channels_are(now, &team.unwrap_or_default(), rows(answer), is_whole),
             Then::History(older) => {
                 let took = self.take_page(now, &chat, messages.iter());
-                let is_whole = !flag(answer.get("more")) || (older && took == 0);
-                self.chats.get_mut(&chat).into_iter().for_each(|it| it.is_whole |= is_whole);
+                if !flag(answer.get("more")) || (older && took == 0) {
+                    self.chats.get_mut(&chat).into_iter().for_each(|it| it.is_whole = true);
+                    self.news.chats.insert(chat);
+                }
             }
             Then::Thread(root_id, _) => {
                 if answer.get("messages").and_then(Json::list).is_none() {
@@ -442,12 +432,10 @@ impl Account {
                 end.next = word(answer.get("next"));
             }
             Then::Sent(place) => {
-                self.trouble = None;
+                self.goes_well();
                 self.sent(&chat, place, answer);
             }
-            Then::Files(batch) => self.file_sent(now, &chat, batch, answer, end),
-            // Telegram has files in a place of its own.
-            Then::File(file, path) => self.file_is_here(file, answer.get_str("path").unwrap_or(&path)),
+            Then::File(sent) => end.chat = self.file_sent(now, &chat, *sent, answer).then_some(chat),
             Then::Reacted(event) => {
                 let mut event = event.into_map();
                 put(&mut event, "key", answer.get("key").cloned());
@@ -480,12 +468,13 @@ impl Account {
                 self.settle(&waiting.chat);
             }
             Then::Read => return self.next_reads(),
-            Then::Files(batch) => end.sent = batch.sent,
-            Then::History(_) | Then::File(..) | Then::Deleted(_) => {}
+            Then::Face(_) => return self.next_faces(),
+            // It is asked for again once it is drawn again, so telling everyone would have no end.
+            Then::Brought(_) => self.news.heard = true,
+            Then::History(_) | Then::File(_) | Then::Deleted(_) => {}
             _ => return,
         }
         self.trouble = words;
-        self.news.list = true;
     }
 
     /// A message has its id from the service. Where the service said it back before, that one gives way to it.
@@ -509,48 +498,47 @@ impl Account {
         }
         it.all_answered();
         self.settle(chat);
-        self.news.list = true;
     }
 
-    fn file_sent(&mut self, now: i64, chat: &str, mut batch: Batch, answer: &Json, end: &mut LinkedEnd) {
-        let (text, mut is) = self.with_file(&batch);
-        let text = text.to_owned();
-        let Some(file) = batch.files.pop_front() else { return };
-        batch.sent += 1;
-        end.sent = batch.sent;
-        self.trouble = None;
+    /// A file went. Whether it shows in the chat, with the copy that was kept of it.
+    fn file_sent(&mut self, now: i64, chat: &str, sent: Sending, answer: &Json) -> bool {
+        let Sending { file, text, options: mut is, quote, is_sticker } = sent;
+        self.goes_well();
         let id = word(answer.get("id"));
         // Slack may take a file before it has an id. It is said back then.
-        if self.service != LinkedService::Slack || !id.is_empty() {
-            let at = whole(answer.get("ts")).unwrap_or(now);
-            let id = if id.is_empty() { format!("local-{at}-{}", self.places + 1) } else { id };
-            // Where the service says what it is brought down by again, that is kept, should the copy go.
-            let pointer = answer.get("pointer").filter(|it| it.map().is_some()).cloned().unwrap_or(json!({"local": file.kept.clone()}));
-            let number = super::message::file_number(&pointer);
-            self.files.insert(number, file.kept.clone());
-            if self.opened(chat).is_none_or(|it| it.find(&id).is_none()) {
-                let mut media = json!({"mime": mime_of(&file.path), "name": file.name.as_str()}).into_map();
-                put(&mut media, "sticker", Some(true).filter(|_| batch.is_sticker));
-                // The service may say what it made of it.
-                for (key, one) in answer.get("media").map(Json::members).unwrap_or_default() {
-                    media.set(key, one.clone());
-                }
-                media.set("local", file.kept.as_str());
-                media.set("pointer", pointer);
-                is.set("state", sent_state(answer));
-                is.set("media", vec![Json::Map(media)]);
-                self.add_mine(chat, Message { id, at, is, place: 0, changed: true }, &text, batch.quote.clone());
-            } else if batch.is_sticker {
-                self.edit(chat, &id, Message::sent_as_sticker);
+        if self.service == LinkedService::Slack && id.is_empty() {
+            return false;
+        }
+        let at = whole(answer.get("ts")).unwrap_or(now);
+        let id = if id.is_empty() { format!("local-{at}-{}", self.places + 1) } else { id };
+        let is_new = self.opened(chat).is_none_or(|it| it.find(&id).is_none());
+        // Where the service says what it is brought down by again, that is kept, should the copy go.
+        let theirs = answer.get("pointer").filter(|it| it.map().is_some()).cloned();
+        let shows = is_new || theirs.is_some();
+        let pointer = theirs.unwrap_or(json!({"local": file.kept.clone()}));
+        if shows {
+            self.files.insert(super::message::file_number(&pointer), file.kept.clone());
+        }
+        if is_new {
+            let mut media = json!({"mime": mime_of(&file.path), "name": file.name.as_str()}).into_map();
+            put(&mut media, "sticker", Some(true).filter(|_| is_sticker));
+            // The service may say what it made of it.
+            for (key, one) in answer.get("media").map(Json::members).unwrap_or_default() {
+                media.set(key, one.clone());
             }
+            media.set("local", file.kept.as_str());
+            media.set("pointer", pointer);
+            is.set("state", sent_state(answer));
+            is.set("media", vec![Json::Map(media)]);
+            self.add_mine(chat, Message { id, at, is, place: 0, changed: true }, &text, quote);
+        } else if is_sticker {
+            self.edit(chat, &id, Message::sent_as_sticker);
         }
-        if let Err(refusal) = self.next_file(end.ticket, chat, batch) {
-            end.refusal = Some(refusal);
-        }
+        shows
     }
 
     /// A message that a search found, or that is pinned. It is kept nowhere.
-    fn found(&mut self, chat: &str, m: &Map) -> LinkedFound {
+    pub(super) fn found(&mut self, chat: &str, m: &Map) -> LinkedFound {
         let there = word(m.get("chat"));
         let chat = if chat.is_empty() { there } else { chat.to_owned() };
         let name = word(m.get("name"));
