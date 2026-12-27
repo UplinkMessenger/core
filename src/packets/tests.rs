@@ -474,7 +474,7 @@ impl<'a> Device<'a> {
         self.it.turn(|core| {
             net_post_quantum(core, self.wants_pq);
             net_log(core, true);
-            chats_begin(core, None, None, 0, None, false).unwrap();
+            chats_begin(core, None, None, 0, None, None, false).unwrap();
             friends_begin(core, false, Routes { up: false, relay: String::new(), device: None });
             people_begin(core, AccountKey { id: String::new(), key: String::new() }, "[]");
             net_keys(core, true, names.iter().map(|(who, key)| NetKey { who, key: Some(key) }).collect());

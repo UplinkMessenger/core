@@ -138,11 +138,43 @@ fn friends_are_known_while_the_conversations_are_not_open() {
     world.routes_changed(sam);
     world.wait(1000);
     let file = world.all[sam].file.clone().unwrap();
-    world.turn(sam, |core| crate::chats::chats_begin(core, file.to_str(), None, 0, None, false)).unwrap();
+    world.turn(sam, |core| crate::chats::chats_begin(core, file.to_str(), None, 0, None, None, false)).unwrap();
     world.wait(MINUTE);
     assert_eq!(world.shown(sam, "@maya"), ["< before", "> mine Delivered"]);
     assert_eq!(world.shown(maya, "@sam").len(), 5);
     assert!(world.said(sam, "mine-read").last().unwrap().1.body.get("r").unwrap().get("s:seed").is_some());
+}
+
+#[test]
+fn what_an_older_version_sent_and_nobody_answered_goes_again() {
+    let (mut world, maya, _, sam) = World::of_three();
+    world.wait(5000);
+    world.on_disk(maya, "went back");
+    world.open(maya);
+    for words in ["one", "two"] {
+        world.write(maya, "@sam", words);
+        world.wait(1000);
+    }
+    let (thread, rows) = world.turn(maya, |core| {
+        let thread = chat_with(core, "@sam");
+        (thread, chat_rows(core, thread, 0))
+    });
+    // It never had those two, and gave their numbers to what it sent.
+    let sent: Vec<_> = rows.iter().rev().map(|row| (row.id, format!("there {}", row.id), world.now)).collect();
+    world.close(maya);
+    let kept = sent.iter().map(|(id, words, at)| json!({"i": *id, "b": words.as_str(), "t": *at, "o": true, "s": "sent", "m": words.as_str()}));
+    let old = json!({"next": sent[1].0 + 1, "threads": vec![json!({"id": thread, "a": "@sam", "rows": Json::from(kept.collect::<Vec<_>>())})]});
+    std::fs::write(world.all[maya].file.as_ref().unwrap().with_extension("old"), old.to_string()).unwrap();
+    let waits = sent
+        .iter()
+        .map(|(id, words, at)| json!({"i": words.as_str(), "a": "@sam", "d": "sam", "w": words.as_str(), "r": *id, "f": *at, "n": *at, "t": 1}));
+    world.all[maya].device.know("friends_out", &Json::from(waits.collect::<Vec<_>>()).to_string());
+    world.open(maya);
+    world.wait(MINUTE);
+    let both = |mark: &str, came: &str| sent.iter().map(|(_, words, _)| format!("{mark} {words}{came}")).collect::<Vec<_>>();
+    assert_eq!(world.shown(sam, "@maya")[2..], both("<", ""));
+    assert_eq!(world.shown(maya, "@sam")[2..], both(">", " Delivered"));
+    assert_eq!(world.kept(maya, "friends_out"), "[]");
 }
 
 #[test]

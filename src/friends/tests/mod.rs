@@ -188,6 +188,7 @@ impl World {
     fn on_disk(&mut self, node: usize, name: &str) {
         let file = std::env::temp_dir().join(format!("uplink-core-{}-friends-{name}.db", std::process::id()));
         std::fs::remove_file(&file).ok();
+        std::fs::remove_file(file.with_extension("old")).ok();
         self.all[node].file = Some(file);
     }
     /// Three devices of two friends: Maya's phone and computer, and Sam's.
@@ -223,8 +224,9 @@ impl World {
         it.on = true;
         it.device.open_again();
         if let Some(file) = it.file.clone() {
-            let begun = it.device.turn(|core| crate::chats::chats_begin(core, file.to_str(), None, 0, None, false));
-            assert!(begun.unwrap());
+            let old = file.with_extension("old");
+            let begun = it.device.turn(|core| crate::chats::chats_begin(core, file.to_str(), old.to_str(), 0, None, None, false));
+            assert!(begun.unwrap().read);
         }
         let (id, phone, friends) =
             (it.id, it.phone, it.people.iter().filter_map(|it| it.address.strip_prefix('@')).map(str::to_owned).collect::<Vec<_>>());
@@ -470,6 +472,7 @@ impl Drop for Node {
         if let Some(file) = &self.file {
             crate::chats::chats_end(&mut self.device.core);
             std::fs::remove_file(file).ok();
+            std::fs::remove_file(file.with_extension("old")).ok();
         }
     }
 }

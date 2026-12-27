@@ -72,7 +72,7 @@ impl Replay {
         let threads: Vec<_> = threads.into_iter().enumerate().map(thread).collect();
         let record = json!({"next": held.len() as i64 + 1, "threads": threads}).to_string();
         self.device.turn(|core| {
-            assert!(crate::chats::chats_begin(core, None, None, 0, Some(record.as_bytes()), false).unwrap());
+            assert!(crate::chats::chats_begin(core, None, None, 0, Some(record.as_bytes()), None, false).unwrap().read);
             let friends: Vec<_> = friends.iter().map(|it| &it[1..]).collect();
             chats_friends(core, friends.clone(), friends);
         });

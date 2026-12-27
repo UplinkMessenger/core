@@ -22,6 +22,8 @@ use crate::search;
 use crate::spaces::room::Rooms;
 use crate::{calls, wire};
 #[cfg(not(target_family = "wasm"))]
+use database::left_over;
+#[cfg(not(target_family = "wasm"))]
 pub use database::{FIRST_READ, ON_THE_WAY, TABLES};
 use marks::{ChatMark, Marks};
 use sha2::{Digest, Sha256};
@@ -71,6 +73,14 @@ wire! {
         /// What a line that is no message is about: `call`.
         pub notice: Option<String>,
     }
+    /// How it went to open the conversations.
+    pub struct ChatsBegun {
+        /// Whether `record` could be read, where one was given.
+        pub read: bool,
+        /// How many bytes of room there have to be on the disk first, where there are too few. The conversations are not
+        /// open then, and all is as it was.
+        pub needs: Option<i64>,
+    }
     /// Where a message that came is kept.
     pub struct ChatKept {
         pub thread: i64,
@@ -113,6 +123,13 @@ calls! {
             order
         }
     }
+    aside {
+        /// Whether an older version left conversations in the file `old_form` that are to be taken in as those in the
+        /// database at `file` are opened ([`chats_begin`]), which can be long work.
+        pub fn chats_left_over(file: &str, old_form: &str) -> bool {
+            left_over(file.as_ref(), old_form.as_ref())
+        }
+    }
     turn {
         /// Opens the conversations kept in the database at `file`; without one, those in the blocks the core began with,
         /// and what changes is handed over as such. Their numbers start from `base`. A database that is damaged is put
@@ -121,21 +138,28 @@ calls! {
         /// Before the core had them they were one JSON text, and an older version of the app that is put back reads and
         /// writes them so. The file `old_form` has that ([`chats_keep_old_form`]), or in a browser the block `old`; it is
         /// where a new database begins from, and what another has written there is taken in. So is `record`, which such a
-        /// version left somewhere else. False where that can't be read, while one that can't be read in its own place is
-        /// put aside.
+        /// version left somewhere else, in the file `record_file` where there are files: once they are open, all that was in
+        /// it is in the old form too, and it is needed no more. One that can't be read in its own place is put aside.
         pub fn chats_begin(
-            core: &mut Core, file: Option<&str>, old_form: Option<&str>, base: i64, record: Option<&[u8]>, again: bool,
-        ) -> Result<bool, Refusal> {
-            let now = core.now;
+            core: &mut Core, file: Option<&str>, old_form: Option<&str>, base: i64, record: Option<&[u8]>, record_file: Option<&str>, again: bool,
+        ) -> Result<ChatsBegun, Refusal> {
             // Let go of first: a database is open once.
             chats_end(core);
-            let shelf = open(core, file, old_form, again).map_err(Refusal)?;
-            let mut chats = Chats::on(shelf, base, Marks::kept(core.kept(MARKS)));
-            let read = chats.catch_up(record, now)?;
-            *core.chats = chats;
-            chats_opened(core);
-            search::opened(core);
-            Ok(read)
+            match Refusal::of(|| begin(core, file, old_form, base, record, record_file, again)) {
+                Ok(read) => {
+                    chats_opened(core);
+                    search::opened(core);
+                    Ok(ChatsBegun { read, needs: None })
+                }
+                Err(why) => {
+                    chats_end(core);
+                    let (left, room) = old_form.map_or((0, None), size_and_room);
+                    let needs = room_for(record.map_or(left, |it| it.len() as u64));
+                    // A full disk goes by other names too: that a file can't be opened, or can't be written.
+                    let is_full = why.is_full() || room.is_some_and(|room| room < needs);
+                    if is_full { Ok(ChatsBegun { read: true, needs: Some(needs as i64) }) } else { Err(why) }
+                }
+            }
         }
         /// Lets go of them and of the file they are in, and so of all else that is in it.
         pub fn chats_end(core: &mut Core) {
@@ -154,12 +178,13 @@ calls! {
             core.chats.export()
         }
         /// Keeps them in that form for an older version to find, unless that was done less than `after` milliseconds ago and
-        /// nothing was deleted since.
+        /// nothing was deleted since. Leaves no log file behind.
         pub fn chats_keep_old_form(core: &mut Core, after: i64) {
             let then = core.chats.shelf.note(EXPORTED);
-            if core.is_later(FORGET) || then.is_none_or(|then| !(0..after).contains(&(core.now - then))) {
+            if core.chats.behind || core.is_later(FORGET) || then.is_none_or(|then| !(0..after).contains(&(core.now - then))) {
                 keep_old_form(core);
             }
+            core.chats.shelf.empty_log();
         }
         /// Tells who the friends are: the usernames of those who said yes, and all that are in the list for any reason.
         /// Whether two conversations became one, where a friend was known by another name for a while.
@@ -494,6 +519,9 @@ const TAKEN: &str = "taken";
 /// What was deleted is not to stay in that form, and several that are deleted together are left out of it at once.
 const FORGET: &str = "forget";
 const SOON: i64 = 1000;
+/// How far past the next number an older version begins to number what is written there. What comes here after the old form
+/// was written has other numbers then, and one that is kept by itself never stands for two messages.
+const APART: i64 = 1_000_000;
 /// The most taken from one handover.
 pub const HANDED: usize = 300;
 /// How close two that say the same are where they are one message, in milliseconds.
@@ -520,6 +548,8 @@ pub struct Chats {
     next: i64,
     last_kept: i64,
     rev: u32,
+    /// Whether the old form could not be written when it was to be.
+    behind: bool,
     /// The conversations taken away in this turn.
     gone: Vec<i64>,
 }
@@ -570,18 +600,71 @@ struct Chat {
 }
 
 #[cfg(not(target_family = "wasm"))]
-fn open(core: &mut Core, file: Option<&str>, old_form: Option<&str>, again: bool) -> Result<Desk, String> {
+fn open(core: &mut Core, file: Option<&str>, old_form: Option<&str>, again: bool) -> Result<Desk, Refusal> {
     let Some(file) = file else { return in_memory(&mut core.blocks) };
     let file = crate::database::Database::open(Some(file.as_ref()), core.now, again)?;
     core.database = Some(file.clone());
     Ok(Desk::over(database::Database::over(file, old_form.map(AsRef::as_ref))))
 }
 #[cfg(target_family = "wasm")]
-fn open(core: &mut Core, _: Option<&str>, _: Option<&str>, _: bool) -> Result<Desk, String> {
+fn open(core: &mut Core, _: Option<&str>, _: Option<&str>, _: bool) -> Result<Desk, Refusal> {
     in_memory(&mut core.blocks)
 }
-fn in_memory(blocks: &mut Vec<Block>) -> Result<Desk, String> {
-    Ok(Desk::over(Memory::from(&take_own(blocks, shelf::is_own)).ok_or("what was kept can't be read")?))
+fn in_memory(blocks: &mut Vec<Block>) -> Result<Desk, Refusal> {
+    let kept = Memory::from(&take_own(blocks, shelf::is_own)).ok_or_else(|| Refusal("what was kept can't be read".into()))?;
+    Ok(Desk::over(kept))
+}
+#[cfg(target_family = "wasm")]
+fn left_over(_: &std::path::Path, _: &std::path::Path) -> bool {
+    false
+}
+
+/// Opens them and takes in what an older version left. Whether `record` could be read.
+fn begin(
+    core: &mut Core,
+    file: Option<&str>,
+    old_form: Option<&str>,
+    base: i64,
+    record: Option<&[u8]>,
+    record_file: Option<&str>,
+    again: bool,
+) -> Result<bool, Refusal> {
+    let now = core.now;
+    let mut chats = Chats::on(open(core, file, old_form, again)?, base, Marks::kept(core.kept(MARKS)));
+    let read = record.map(|record| chats.take_in(record, record_file, now)).transpose()?;
+    if chats.catch_up(read == Some(true), now)? {
+        // Kept before the old form is written over, so that what an older version left is always in one of the two.
+        chats.shelf.empty_log();
+        keep(core);
+        chats.leave_for_older(read == Some(true), now)?;
+        keep(core);
+    }
+    *core.chats = chats;
+    Ok(read != Some(false))
+}
+/// In the middle of a turn, so that a disk with too little room is found here.
+#[cfg(not(target_family = "wasm"))]
+fn keep(core: &Core) {
+    if let Some(database) = &core.database {
+        database.commit();
+    }
+}
+#[cfg(target_family = "wasm")]
+fn keep(_: &Core) {}
+
+/// How much room there is to be for a text of this length to be taken in with ease. It is in the database, and in the log
+/// of that until it is emptied, for up to 1.7 times as much each; then in the old form beside the one there is.
+fn room_for(text: u64) -> u64 {
+    4 * text + (1 << 20)
+}
+/// Of what is at `path`, and how much its disk has for more, where that can be told.
+#[cfg(not(target_family = "wasm"))]
+fn size_and_room(path: &str) -> (u64, Option<u64>) {
+    (std::fs::metadata(path).map_or(0, |it| it.len()), crate::database::room_beside(path.as_ref()))
+}
+#[cfg(target_family = "wasm")]
+fn size_and_room(_: &str) -> (u64, Option<u64>) {
+    (0, None)
 }
 
 fn shown(row: Row) -> ChatRow {
@@ -607,7 +690,8 @@ fn keep_marks(core: &mut Core) {
 
 fn keep_old_form(core: &mut Core) {
     core.not_later(FORGET);
-    core.chats.keep_old_form(core.now);
+    // Where it can't be done, the next time does as well.
+    let _ = core.chats.keep_old_form(core.now);
 }
 
 /// Something of the friend's written at `at` is in a conversation now: read as it comes where that is in front of the
@@ -741,12 +825,14 @@ impl Chats {
     }
 
     fn thread(&mut self, address: &str, now: i64) -> usize {
-        if let Some(t) = self.with(address) {
-            return t;
-        }
-        // An odd number made from the address, past any that is taken.
-        let hash = address.to_lowercase().bytes().fold(0x811c_9dc5_u32, |hash, byte| (hash ^ u32::from(byte)).wrapping_mul(0x0100_0193));
-        let mut id = self.base + i64::from(hash & 0x3fff_ffff | 1);
+        self.with(address).unwrap_or_else(|| {
+            // An odd number made from the address.
+            let hash = address.to_lowercase().bytes().fold(0x811c_9dc5_u32, |hash, byte| (hash ^ u32::from(byte)).wrapping_mul(0x0100_0193));
+            self.new_thread(self.base + i64::from(hash & 0x3fff_ffff | 1), address, now)
+        })
+    }
+    /// Begins a conversation by this number, or the next odd one that is not taken.
+    fn new_thread(&mut self, mut id: i64, address: &str, now: i64) -> usize {
         while self.at(id).is_some() {
             id += 2;
         }
@@ -1086,6 +1172,15 @@ impl Chats {
     pub fn stands_unread(&self, address: &str) -> Option<(i64, bool)> {
         self.with(address).map(|t| (self.all[t].head.id, self.all[t].head.unread))
     }
+    /// The number of a message that went to a friend under the name `mid`. Another version of the app may have known it by
+    /// `row`, which is another message's here by now. 0 where it is gone.
+    pub fn row_named(&mut self, address: &str, mid: &str, row: i64) -> i64 {
+        let thread = self.with(address).map(|t| self.all[t].head.id);
+        let named = thread.and_then(|thread| self.shelf.named(thread, mid));
+        // One kept before messages had names, or in a conversation that goes by another address now.
+        let is_it = |at: &Placed| at.row.out && at.row.mid.as_deref().is_none_or(|it| it == mid);
+        named.or_else(|| self.shelf.row(row).filter(is_it)).map_or(0, |at| at.row.id)
+    }
     /// What became of a message.
     pub fn state_of(&mut self, row: i64) -> Option<ChatState> {
         self.shelf.row(row).map(|at| at.row.state)
@@ -1100,58 +1195,80 @@ impl Chats {
         }
     }
 
-    /// Takes in what a version from before the core has left: in `record` where that is given, else in its own place.
-    /// Whether `record` can be read.
-    fn catch_up(&mut self, record: Option<&[u8]>, now: i64) -> std::io::Result<bool> {
+    /// Takes in what a version from before the core has left in its own place, unless it left `another` that was taken in.
+    /// Whether there was any, or may have been.
+    fn catch_up(&mut self, another: bool, now: i64) -> Result<bool, Refusal> {
         let new = self.shelf.note(IMPORTED).is_none();
-        let read = record.map(|record| self.take_in(record, now));
-        let mut took = read == Some(true);
-        if !took && (new || self.shelf.old_form(false)?.is_some_and(|text| !carry::is_ours(&text))) {
-            took = true;
-            if let Some(text) = self.shelf.old_form(true)?
-                && !self.take_in(&text, now)
-            {
-                self.shelf.put_old_form_aside(now)?;
-            }
+        let took = another || new || self.shelf.old_form(false)?.is_some_and(|text| !carry::is_ours(&text));
+        if took
+            && !another
+            && let Some(text) = self.shelf.old_form(true)?
+            && !self.take_in(&text, None, now)?
+        {
+            self.shelf.put_old_form_aside(now)?;
         }
         if new {
             self.shelf.set_note(IMPORTED, now);
         }
-        if took {
-            self.keep_old_form(now);
-        }
-        Ok(read != Some(false))
+        Ok(took)
     }
 
-    fn take_in(&mut self, text: &[u8], now: i64) -> bool {
+    /// Whether the text can be read. It is taken in once. Where it is in a `file` that is not the old form's, that is the
+    /// old form too until one is written: while there is room for it, and before the text goes from where it is.
+    fn take_in(&mut self, text: &[u8], file: Option<&str>, now: i64) -> Result<bool, Refusal> {
         let print = i64::from_le_bytes(*Sha256::digest(text).first_chunk().expect("32 bytes"));
+        let mut all = None;
         if self.shelf.note(TAKEN) != Some(print) {
-            let Some(all) = carry::All::read(text) else { return false };
+            // With less than twice as much it can't go in. That can take long to find out.
+            if self.shelf.room().is_some_and(|room| room < 2 * text.len() as u64) {
+                return Err(Refusal::full());
+            }
+            all = carry::All::read(text);
+            if all.is_none() {
+                return Ok(false);
+            }
+        }
+        if let Some(file) = file {
+            // Whether it went is looked at where it matters.
+            let _ = self.shelf.old_form_is(file);
+        }
+        if let Some(all) = all {
             self.import(all, now);
             self.shelf.set_note(TAKEN, print);
         }
-        true
+        Ok(true)
     }
 
-    /// Keeps them as they were kept before the core had them. That is for an older version, and nothing here fails where
-    /// it can't be done: the next time does as well.
-    fn keep_old_form(&mut self, now: i64) {
-        let text = self.export();
-        if self.shelf.keep_old_form(text).is_ok() {
-            self.shelf.set_note(EXPORTED, now);
-        }
+    /// Writes the old form for the first time, or over what an older version left. Where that can't be done, what that left
+    /// is to be there, or they are not opened: they may have come from a record, and go from that once they are.
+    fn leave_for_older(&mut self, from_record: bool, now: i64) -> Result<(), Refusal> {
+        let Err(why) = self.keep_old_form(now) else { return Ok(()) };
+        let is_there = self.shelf.old_form(false)?.is_some_and(|text| !from_record || !carry::is_ours(&text));
+        if is_there { Ok(()) } else { Err(why.into()) }
+    }
+
+    /// Keeps them as they were kept before the core had them, for an older version, and leaves no log file behind.
+    fn keep_old_form(&mut self, now: i64) -> std::io::Result<()> {
+        let text = self.in_old_form(self.next + APART);
+        self.shelf.empty_log();
+        self.behind = true;
+        self.shelf.keep_old_form(text)?;
+        self.behind = false;
+        self.shelf.set_note(EXPORTED, now);
+        Ok(())
     }
 
     fn import(&mut self, all: carry::All, now: i64) {
         let first = self.all.is_empty();
+        self.next = self.next.max(all.next);
         // What of the text was here already, by its row; and which conversations are in it.
         let (mut had, mut threads) = (HashSet::new(), HashSet::new());
         for mut thread in all.threads {
             let mut head = thread.head(now);
             let rows: Vec<Row> = std::mem::take(&mut thread.rows).into_iter().map(Into::into).collect();
+            self.next = rows.iter().map(|row| row.id + 1).fold(self.next, i64::max);
             if first {
                 self.last_kept = rows.iter().filter_map(|row| row.kept).fold(self.last_kept, i64::max);
-                self.next = rows.iter().map(|row| row.id + 1).fold(self.next, i64::max);
                 // Kept by a version from before read marks: one that is read is read up to its newest message.
                 if !head.unread && head.read_at == 0 {
                     head.read_at = rows.iter().map(|row| row.at).max().unwrap_or(head.made);
@@ -1166,7 +1283,6 @@ impl Chats {
                 threads.insert(self.absorb(head, rows, now, &mut had));
             }
         }
-        self.next = self.next.max(all.next);
         if let Some(exported) = self.shelf.note(EXPORTED) {
             self.leave_out(&threads, &had, exported);
         }
@@ -1177,8 +1293,11 @@ impl Chats {
 
     /// Takes in a conversation an older version went on with: what is new in it, what became of what is here, and how the
     /// person left it. Which it is here, and in `had` the rows of it that were here.
+    ///
+    /// What is new keeps the numbers it had there where they are free, as other things are kept by them: what is put away
+    /// until later, and how the person has a conversation look.
     fn absorb(&mut self, head: Head, rows: Vec<Row>, now: i64, had: &mut HashSet<i64>) -> i64 {
-        let t = self.thread(&head.address, now);
+        let t = self.with(&head.address).unwrap_or_else(|| self.new_thread(head.id, &head.address, now));
         let thread = self.all[t].head.id;
         let newest = rows.iter().filter(|row| !row.out).map(|row| row.at).max().unwrap_or(i64::MIN);
         for row in rows {
@@ -1193,7 +1312,8 @@ impl Chats {
                     }
                 }
                 None => {
-                    let row = Row { id: self.next_id(), kept: Some(self.kept_now(now)), ..row };
+                    let id = if self.shelf.row(row.id).is_none() { row.id } else { self.next_id() };
+                    let row = Row { id, kept: Some(self.kept_now(now)), ..row };
                     self.insert(t, row);
                 }
             }
@@ -1230,9 +1350,13 @@ impl Chats {
     }
 
     fn export(&mut self) -> Vec<u8> {
+        self.in_old_form(self.next)
+    }
+    /// All of them, with the number that the next row is to have.
+    fn in_old_form(&mut self, next: i64) -> Vec<u8> {
         let heads: Vec<_> = self.all.iter().map(|it| Head { jumbled: false, ..it.head.clone() }).collect();
         let threads = heads.iter().map(|head| carry::Thread::of(head, self.rows(head.id).iter().map(|at| (&at.row).into()).collect())).collect();
-        serde_json::to_vec(&carry::All::of(self.next, threads)).expect("what is held can be written")
+        serde_json::to_vec(&carry::All::of(next, threads)).expect("what is held can be written")
     }
 }
 

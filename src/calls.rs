@@ -4,7 +4,8 @@
 use crate::running;
 use crate::wire::{Book, In, Out, Put, Shape, Shaped};
 use std::cell::Cell;
-use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::io::ErrorKind;
+use std::panic::{AssertUnwindSafe, catch_unwind, panic_any, resume_unwind};
 use std::sync::{LazyLock, Once};
 
 /// One call: how to run it on a request, and what it looks like from outside.
@@ -63,8 +64,32 @@ pub enum Outcome {
 #[derive(Debug, PartialEq)]
 pub struct Refusal(pub String);
 
+impl Refusal {
+    const FULL: &str = "there is no room left on the disk";
+
+    pub fn full() -> Self {
+        Self(Self::FULL.into())
+    }
+    pub fn is_full(&self) -> bool {
+        self.0 == Self::FULL
+    }
+    /// Ends what is being done, however deep in it: with this as the answer where that was begun by [`Refusal::of`], and
+    /// else the turn fails, and nothing of it is kept.
+    #[track_caller]
+    pub fn stop(self) -> ! {
+        panic_any(self)
+    }
+    /// Does something that may be stopped so.
+    pub fn of<T>(what: impl FnOnce() -> Result<T, Self>) -> Result<T, Self> {
+        catch_unwind(AssertUnwindSafe(what)).unwrap_or_else(|fault| Err(*fault.downcast().unwrap_or_else(|fault| resume_unwind(fault))))
+    }
+}
+
 impl From<std::io::Error> for Refusal {
     fn from(error: std::io::Error) -> Self {
+        if error.kind() == ErrorKind::StorageFull {
+            return Self::full();
+        }
         // An error of the system's says what, never which file. One made in this crate says only what it is given.
         Self(error.to_string())
     }

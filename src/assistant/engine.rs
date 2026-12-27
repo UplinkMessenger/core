@@ -572,7 +572,7 @@ mod tests {
         let file = path.to_str().unwrap();
         let mut it = Device::new([]);
         it.now = 1000;
-        let open = |core: &mut Core| chats_begin(core, Some(file), None, 0, None, false).unwrap();
+        let open = |core: &mut Core| chats_begin(core, Some(file), None, 0, None, None, false).unwrap();
         it.turn(open);
         for &who in Assistant::ALL {
             it.turn(|core| assistant_begin(core, who, "owner"));

@@ -50,6 +50,10 @@ zeroize = "=1.9.2"
 getrandom = "=0.4.4"
 rusqlite = { version = "0.42", default-features = false, features = ["bundled", "cache"] }
 
+# How much room a disk has.
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
 [target.'cfg(target_os = "android")'.dependencies]
 jni = { version = "=0.21.1", default-features = false }
 

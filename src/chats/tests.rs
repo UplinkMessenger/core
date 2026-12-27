@@ -1,10 +1,29 @@
 use super::*;
 use crate::database::Database;
+use crate::database::tests::{PAGES, ROOM};
 use crate::friends::outside::Routes;
 use crate::friends::{friends_begin, friends_forget};
 use crate::running::tests::Device;
 use serde::Deserialize;
 use serde_json::{Value, json};
+use std::cell::Cell;
+
+/// How it goes to write the old form: well, or on a full disk, or it is the last thing the app does.
+#[derive(Clone, Copy, PartialEq)]
+enum OldForm {
+    Fits,
+    Not,
+    EndsAll,
+}
+thread_local! {
+    static OLD_FORM: Cell<OldForm> = const { Cell::new(OldForm::Fits) };
+}
+pub fn old_form_fits() -> std::io::Result<()> {
+    if OLD_FORM.get() == OldForm::Not { Err(std::io::ErrorKind::StorageFull.into()) } else { Ok(()) }
+}
+pub fn old_form_is_there() {
+    assert!(OLD_FORM.get() != OldForm::EndsAll, "the app ends");
+}
 
 /// What the Dart answered that kept these before (`vectors/chats_v1.json`).
 #[derive(Deserialize)]
@@ -35,17 +54,17 @@ fn text(value: &Value) -> &str {
 }
 
 fn begin(core: &mut Core, file: Option<&str>, old_form: Option<&str>) -> Result<bool, Refusal> {
-    chats_begin(core, file, old_form, 0, None, false)
+    chats_begin(core, file, old_form, 0, None, None, false).map(|it| it.read)
 }
 
 fn take_in(core: &mut Core, text: &[u8]) -> bool {
     let now = core.now;
-    core.chats.take_in(text, now)
+    core.chats.take_in(text, None, now).unwrap()
 }
 
 /// The conversations an old version kept as `record` are all there is.
 fn began_from(core: &mut Core, record: &[u8]) -> bool {
-    chats_begin(core, None, None, 0, Some(record), false).unwrap()
+    chats_begin(core, None, None, 0, Some(record), None, false).unwrap().read
 }
 
 fn past(rows: &Value) -> Vec<PastRow> {
@@ -788,7 +807,7 @@ impl Seat {
     fn open_with(&mut self, record: Option<&[u8]>, again: bool) -> bool {
         let (file, old) = (self.folder.file("chats"), self.folder.file("old"));
         self.device.turn(|core| {
-            let read = chats_begin(core, Some(&file), Some(&old), 0, record, again).unwrap();
+            let read = chats_begin(core, Some(&file), Some(&old), 0, record, None, again).unwrap().read;
             chats_friends(core, vec!["maya", "sam"], vec!["maya", "sam"]);
             read
         })
@@ -842,6 +861,173 @@ fn what_an_older_version_went_on_with_is_taken_in_again() {
         assert_eq!(seat.device.turn(|core| row(core, went)).state, ChatState::Delivered);
         assert_eq!(seat.old()["core"], json!(1), "written again as the core has them");
     }
+}
+
+/// What an older version keeps, with `n` messages of Maya's.
+fn left(n: i64) -> Vec<u8> {
+    let rows: Vec<_> = (1..=n).map(|i| json!({"i": i, "b": format!("message {i} of many"), "t": i, "m": i.to_string()})).collect();
+    json!({"prefs": {}, "next": n + 1, "threads": [{"id": 3, "a": "@maya", "rows": rows}]}).to_string().into()
+}
+
+#[test]
+fn a_full_disk_is_said_and_all_is_as_it_was_until_there_is_room() {
+    let text = left(900);
+    for is_record in [false, true] {
+        let folder = Folder::new(&format!("full {is_record}"));
+        let (file, old, record) = (folder.file("chats"), folder.file("old"), folder.file("record"));
+        let it = if is_record { &record } else { &old };
+        std::fs::write(it, &text).unwrap();
+        let mut device = Device::new([]);
+        let given = is_record.then_some(text.as_slice());
+        let mut open = |pages: Option<u32>, room: Option<u64>| {
+            PAGES.set(pages);
+            ROOM.set(room);
+            let begun = device
+                .turn(|core| chats_begin(core, Some(&file), Some(&old), 0, given, Some(&record).filter(|_| is_record).map(|it| it.as_str()), false));
+            PAGES.set(None);
+            ROOM.set(None);
+            let is_open = device.core.chats.are_open();
+            assert_eq!(is_open, device.core.database.is_some());
+            (begun.unwrap(), is_open)
+        };
+        let (needs, least) = (room_for(text.len() as u64) as i64, 2 * text.len() as u64);
+        let no = (ChatsBegun { read: true, needs: Some(needs) }, false);
+        assert_eq!(open(None, Some(least - 1)), no, "it says so before it begins");
+        let mut full = 1;
+        // Wherever it is that no more goes in.
+        while open(Some(full), None) == no {
+            assert_eq!(std::fs::read(it).unwrap(), text);
+            // An older version finds the same where it may look first.
+            assert!(!is_record || std::fs::read(&old).is_ok_and(|it| it == text));
+            full += 1;
+        }
+        assert!(full > 20, "{full}");
+        assert_eq!(open(None, Some(0)), (ChatsBegun { read: true, needs: None }, true), "nothing is to be taken in");
+        device.turn(|core| assert_eq!(chat_rows(core, 3, 0).len(), 900));
+    }
+}
+
+#[test]
+fn a_turn_that_finds_the_disk_full_fails_and_nothing_of_it_is_kept() {
+    let mut seat = Seat::new("filled");
+    PAGES.set(Some(1));
+    // No fewer than there are.
+    seat.open();
+    let said = (0..).find_map(|n| {
+        let turn = || seat.device.turn(|core| (0..5).for_each(|i| _ = chat_in(core, "@maya", &format!("{n} {i}"), 1000, true, None)));
+        let went = std::panic::catch_unwind(std::panic::AssertUnwindSafe(turn));
+        went.err().map(|why| (n, why.downcast::<Refusal>().unwrap()))
+    });
+    PAGES.set(None);
+    let (turns, why) = said.unwrap();
+    assert!(why.is_full() && turns > 1);
+    seat.device = Device::new([]);
+    seat.open();
+    assert_eq!(seat.words()[0].1.len(), turns * 5);
+}
+
+#[test]
+fn what_is_in_a_record_is_in_the_old_form_before_it_goes() {
+    let (text, mut seat) = (left(9), Seat::new("behind"));
+    let (old, record) = (seat.folder.file("old"), seat.folder.file("record"));
+    std::fs::write(&record, &text).unwrap();
+    let open = |seat: &mut Seat, record: Option<&str>, given: bool| {
+        let (file, given) = (seat.folder.file("chats"), given.then_some(text.as_slice()));
+        seat.device.turn(|core| chats_begin(core, Some(&file), Some(&old), 0, given, record, false)).unwrap()
+    };
+    OLD_FORM.set(OldForm::Not);
+    // Nowhere else to have it from: the record can't go, and so they are not opened.
+    assert!(open(&mut seat, None, true).needs.is_some());
+    assert_eq!(open(&mut seat, Some(&record), true), ChatsBegun { read: true, needs: None });
+    assert_eq!(std::fs::read(&old).unwrap(), text, "an older version goes on from what it left");
+    assert!(!std::path::Path::new(&format!("{old}.new")).exists());
+    let all = seat.words();
+    assert_eq!(all[0].1.len(), 9);
+    // The app ends before the record was written without them; and then it was, over the one that was there.
+    for given in [true, false] {
+        assert_eq!(open(&mut seat, given.then_some(record.as_str()), given).needs, None);
+        assert_eq!((std::fs::read(&old).unwrap(), seat.words()), (text.clone(), all.clone()));
+        std::fs::write(format!("{record}.new"), "{}").unwrap();
+        std::fs::rename(format!("{record}.new"), &record).unwrap();
+    }
+    // It is tried again whenever the app is put away.
+    seat.device.turn(|core| chats_keep_old_form(core, 1_000_000));
+    assert_eq!(std::fs::read(&old).unwrap(), text);
+    OLD_FORM.set(OldForm::Fits);
+    seat.device.turn(|core| chats_keep_old_form(core, 1_000_000));
+    assert_eq!((seat.old()["core"].clone(), std::fs::read(&record).unwrap()), (json!(1), b"{}".to_vec()));
+}
+
+#[test]
+fn what_an_older_version_wrote_is_kept_before_the_old_form_is_written_over() {
+    let mut seat = Seat::new("order");
+    seat.hears("@maya", "hello", 1001);
+    seat.device.turn(|core| chats_keep_old_form(core, 0));
+    seat.older(|threads| threads[0]["rows"].as_array_mut().unwrap().push(json!({"i": 90_000, "b": "then", "t": 1050, "m": "then"})));
+    OLD_FORM.set(OldForm::EndsAll);
+    assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| seat.open())).is_err());
+    OLD_FORM.set(OldForm::Fits);
+    assert_eq!(seat.old()["core"], json!(1));
+    seat.device = Device::new([]);
+    seat.open();
+    assert_eq!(seat.words(), said(&[("@maya", &["hello", "then"])]));
+}
+
+#[test]
+fn what_an_older_version_began_keeps_the_numbers_it_had_there() {
+    let mut seat = Seat::new("numbers");
+    seat.hears("@maya", "hello", 1001);
+    seat.device.turn(|core| chats_keep_old_form(core, 0));
+    let next = seat.old()["next"].as_i64().unwrap();
+    seat.hears("@maya", "more", 1100);
+    seat.older(|threads| {
+        threads[0]["rows"].as_array_mut().unwrap().push(json!({"i": next, "b": "then", "t": 1050, "m": "then"}));
+        threads.push(json!({"id": 77, "a": "@sam", "rows": [{"i": next + 1, "b": "hi", "t": 1060, "m": "hi"}]}));
+    });
+    assert!(seat.open());
+    assert_eq!(seat.words(), said(&[("@maya", &["hello", "then", "more"]), ("@sam", &["hi"])]));
+    seat.device.turn(|core| {
+        assert_eq!((row(core, next).body, row(core, next + 1).body), ("then".into(), "hi".into()));
+        assert_eq!(chat_with(core, "@sam"), 77);
+        let new = chat_in(core, "@sam", "new", 2000, true, Some("new")).thread;
+        assert_eq!((new, chat_rows(core, 77, 1)[0].id), (77, next + 2));
+    });
+}
+
+#[test]
+fn it_is_known_beforehand_whether_an_older_version_left_any() {
+    let seat = Seat::new("left over");
+    let (file, old) = (seat.folder.file("chats"), seat.folder.file("old"));
+    assert!(!chats_left_over(&file, &old), "they are the core's");
+    seat.older(|_| {});
+    assert!(chats_left_over(&file, &old));
+    assert!(!chats_left_over(&file, &seat.folder.file("none")));
+    let ours = seat.folder.file("ours");
+    std::fs::write(&ours, br#"{"core":1,"next":1,"threads":[]}"#).unwrap();
+    assert!(!chats_left_over(&file, &ours) && chats_left_over(&seat.folder.file("gone"), &ours));
+}
+
+#[test]
+fn no_log_file_is_left_behind() {
+    let mut seat = Seat::new("log");
+    let log = seat.folder.file("chats-wal");
+    let size = || std::fs::metadata(&log).map_or(0, |it| it.len());
+    assert_eq!(size(), 0);
+    for after in [0, 1_000_000] {
+        seat.hears("@maya", &format!("{after}"), 1001);
+        assert!(size() > 0);
+        seat.device.turn(|core| chats_keep_old_form(core, after));
+        assert_eq!(size(), 0, "{after}");
+    }
+    // Nor once what was deleted is out of the old form.
+    seat.device.turn(|core| {
+        let thread = chat_with(core, "@maya");
+        let last = chat_rows(core, thread, 1)[0].id;
+        chat_delete_row(core, last)
+    });
+    assert!(size() > 0);
+    seat.device.wait(1000, |_| {});
+    assert_eq!(size(), 0);
 }
 
 #[test]
@@ -1124,6 +1310,10 @@ fn long_history() {
         });
         took("a message out", 200, &mut |core, i| {
             chat_out(core, "@maya", "something said", None, Some(&format!("out{i}")), None);
+        });
+        took("a message in, and no log left behind", 50, &mut |core, i| {
+            chat_in(core, "@maya", "something new", core.now, true, Some(&format!("last{i}")));
+            core.chats.shelf.empty_log();
         });
         took("the newest 60", 50, &mut |core, _| assert_eq!(chat_rows(core, 3, 60).len(), 60));
         took("a handover of 300", 5, &mut |core, i| {

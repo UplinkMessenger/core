@@ -173,11 +173,17 @@ pub fn opened(core: &mut Core) {
             core.friends.texts.coming.push(one);
         }
     }
+    // Another version may have kept them since, by other numbers than their rows have here.
+    let mut news = false;
+    for one in waiting.iter_mut().filter(|it| it.is_username()) {
+        let row = core.chats.row_named(&one.address, &one.id, one.row);
+        news |= std::mem::replace(&mut one.row, row) != row;
+    }
     let over =
         |core: &mut Core, it: &Waiting| it.is_username() && matches!(core.chats.state_of(it.row), Some(ChatState::Delivered | ChatState::Failed));
     let (gone, waiting): (Vec<_>, Vec<_>) = waiting.into_iter().partition(|it| over(core, it));
     core.friends.texts.waiting = waiting;
-    if !gone.is_empty() {
+    if news || !gone.is_empty() {
         keep(core);
         gone.iter().for_each(|it| core.chats.set_on_the_way(&it.id, None));
     }
