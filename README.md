@@ -2,7 +2,7 @@
 
 What [Uplink](https://github.com/UplinkMessenger/Uplink) knows and does, in one Rust library, for any screen to sit on. The app's screens are Flutter. A command line, a native app or a widget could use the same core, because nothing in here knows what draws it.
 
-It is being moved out of the app's Dart piece by piece. So far the app asks it for keys and seals, search, conversations with friends, pictures, recordings, file sealing, updates, and the rules for texts from strangers. The rules of the network, spaces and circles are here too, and the app is being switched to them. [The plan](https://github.com/UplinkMessenger/Uplink/blob/claude/rust-core/docs/development/rust-core-plan.md) says what comes next.
+[Build another interface](docs/interface.md) with the core. Run a local conversation, connect [platform services](docs/platforms.md) and find [where each feature starts](docs/areas.md).
 
 ```sh
 make          # writes the Dart side again and runs the tests
