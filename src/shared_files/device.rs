@@ -1,6 +1,8 @@
 //! Choosing work for the device's handles. No file data, signers or Flutter objects are needed.
 use super::Kind;
+use super::book::FileFailure;
 use super::send::{UploadState, UploadView};
+use super::store::{FileIssue, FileWake, files_issue};
 use crate::{calls, names, wire};
 use std::collections::HashSet;
 
@@ -21,6 +23,7 @@ pub(super) fn page_count(lengths: Vec<u32>, window: usize, page: u64) -> u32 {
 }
 
 names! {
+    pub enum FileThumbRoute { Skip, Frame, Disk, Memory }
     pub enum FileJournalEvent { Add, Flush, Saved, Failed }
     pub enum FileDelta { Same, Stage, Finish, Splice }
     pub enum FileExitQueue { Skip, Leave, Scrub }
@@ -28,6 +31,19 @@ names! {
     pub enum FileChatAction { Reuse, Retry, Queue }
 }
 wire! {
+    pub struct FileTransferSeen<'a> {
+        pub seed: &'a str,
+        pub blob: Option<&'a str>,
+    }
+    pub struct FilesCount {
+        pub count: Option<u32>,
+        pub loading: bool,
+    }
+    pub struct DeferredFiles {
+        pub deferred: bool,
+        pub circle: bool,
+        pub waiting: bool,
+    }
     pub struct FileAuthorSearch {
         pub next: Option<u32>,
         pub name: Option<String>,
@@ -107,6 +123,42 @@ wire! {
 
 calls! {
     now {
+        /// Only a held list reports a count. A background refresh keeps its previous count.
+        pub fn files_count(ready: bool, loading: bool, count: u32) -> FilesCount {
+            FilesCount { count: ready.then_some(count), loading: loading && !ready }
+        }
+        /// Reconnect just the spaces that needed a circle. Only a pending read needs a new request.
+        pub fn files_circles_ready(spaces: Vec<DeferredFiles>) -> Vec<FileWake> {
+            spaces.into_iter().enumerate().filter_map(|(i, s)| {
+                (s.deferred && s.circle).then_some(FileWake { index: i as u32, refresh: s.waiting })
+            }).collect()
+        }
+        /// Unlike uploads, folder and file edits always require a known, permitted author.
+        pub fn files_edit(me: Option<&str>, allowed: Option<bool>) -> bool {
+            me.is_some() && allowed == Some(true)
+        }
+        /// Supply an explanation when the relay or log only supplied a status.
+        pub fn files_failure(status: i64, message: &str) -> FileFailure {
+            let message = match (message, status) {
+                ("", 0) => return files_issue(FileIssue::Missing, ""),
+                ("", _) => format!("The files server said {status}."),
+                (text, _) => text.to_owned(),
+            };
+            FileFailure { status, message }
+        }
+        /// Missing a relay is not an error when a previously saved list is available.
+        pub fn files_offline(kept: bool) -> Option<FileFailure> {
+            (!kept).then(|| files_failure(0, ""))
+        }
+        /// Exclude a partial upload only in the space where its transfer is held.
+        pub fn files_space_parts(seed: &str, parts: Vec<&str>, rows: Vec<FileTransferSeen>) -> Vec<u32> {
+            let going = rows.into_iter().filter(|r| r.seed == seed).filter_map(|r| r.blob).collect();
+            super::store::files_other_parts(parts, going)
+        }
+        /// Waiting is temporary. A failed transfer keeps its explanation across restarts.
+        pub fn files_saved_error(state: UploadState, error: Option<&str>) -> Option<String> {
+            error.filter(|_| state == UploadState::Failed).map(String::from)
+        }
         /// A lookup can open a chat and attach listeners. Request only one room
         /// at a time. No next room and no match means use the profile.
         pub fn files_author_search(count: u32, last: Option<u32>, name: Option<&str>) -> FileAuthorSearch {
@@ -263,6 +315,17 @@ calls! {
         }
         pub fn files_thumb_local(kind: u32, size: i64) -> bool {
             kind == Kind::Video as u32 || kind == Kind::Image as u32 && size <= IMAGE
+        }
+        /// A path can be decoded without first reading it into Dart. A video needs an OS frame.
+        pub fn files_thumb_route(kind: u32, bytes: Option<i64>, most: i64) -> FileThumbRoute {
+            use FileThumbRoute::*;
+            match bytes {
+                _ if most <= 0 => Skip,
+                Some(size) if files_thumb_local(kind, size) => Memory,
+                Some(_) => Skip,
+                None if kind == Kind::Video as u32 => Frame,
+                None => Disk,
+            }
         }
         pub fn files_thumb_slots(running: u32, waiting: u32) -> u32 {
             2_u32.saturating_sub(running).min(waiting)

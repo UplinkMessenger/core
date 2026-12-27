@@ -18,7 +18,7 @@ use crate::spaces::put;
 use crate::text::base64;
 
 /// How many chunks go in one piece.
-const PIECE: i64 = 16;
+pub(super) const PIECE: i64 = 16;
 /// How long a finished one stays on the list.
 const DONE: i64 = 3_000;
 /// The queue is kept once in so long at most, and how far a file has got is told as often.

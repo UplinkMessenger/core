@@ -1,4 +1,5 @@
 //! Byte ranges for the player, on-disk slots for plain chunks and the relay reads that supply them.
+use super::screen::cache::FileCachePaths;
 use super::{TAG, chunks};
 use crate::calls::Refusal;
 use crate::text::units;
@@ -256,6 +257,7 @@ pub(super) struct Player {
 }
 
 names! {
+    pub enum StreamCleanup { Invalid, Staged, Published, Failed }
     pub enum StreamUse { Hold, Close, Save, Saved }
     pub enum StreamAssembly { Ready, Short, Different }
 }
@@ -439,6 +441,28 @@ fn ordered_chunks(part: &Partial, slots: &[u8], mut source: impl Read + Seek, mu
 
 calls! {
     now {
+        pub fn stream_staging(assembled: &str) -> String {
+            format!("{assembled}.assembling")
+        }
+        /// The staging file must survive until publication, and the index
+        /// until its rename succeeds. After a failed digest, keep nothing.
+        pub fn stream_cleanup(paths: FileCachePaths, phase: StreamCleanup, assembled: &str) -> Vec<String> {
+            match phase {
+                StreamCleanup::Invalid => vec![paths.index, paths.data],
+                StreamCleanup::Staged => vec![paths.data],
+                StreamCleanup::Published => vec![paths.index],
+                StreamCleanup::Failed => vec![stream_staging(assembled), paths.data, paths.index],
+            }
+        }
+        /// A completed download has no slot table. Its physical and logical
+        /// chunks coincide, including a short final chunk.
+        pub fn stream_location(size: i64, chunk: i64, index: i64, slot: Option<i32>) -> Option<StreamReadAt> {
+            let slot = match slot { Some(slot) => slot, None => index.try_into().ok()? };
+            stream_read_at(size, chunk, index, slot)
+        }
+        pub fn stream_address(port: u32, token: &str, encoded: &str) -> String {
+            format!("http://127.0.0.1:{port}/{token}/{encoded}")
+        }
         pub fn stream_defaults() -> StreamDefaults {
             StreamDefaults { lot: 16, ahead: 8 << 20, idle: 30 }
         }
@@ -718,3 +742,26 @@ calls! {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod storage_tests {
+    use super::*;
+    use crate::shared_files::screen::cache::files_cache_paths;
+
+    #[test]
+    fn complete_files_have_no_slot_table_and_keep_their_short_final_chunk() {
+        assert_eq!(stream_location(10, 4, 2, None), Some(StreamReadAt { offset: 8, length: 2 }));
+        assert_eq!(stream_location(10, 4, 2, Some(0)), Some(StreamReadAt { offset: 0, length: 2 }));
+        assert!(stream_location(10, 4, 2, Some(-1)).is_none());
+        assert_eq!(stream_address(8080, "token", "some%20name.mp4"), "http://127.0.0.1:8080/token/some%20name.mp4");
+    }
+
+    #[test]
+    fn cleanup_order_keeps_the_index_until_the_download_is_published() {
+        let clean = |phase| stream_cleanup(files_cache_paths("cache", "id", "movie.mp4"), phase, "full.mp4");
+        assert_eq!(clean(StreamCleanup::Invalid), ["cache/id.chunks", "cache/id.stream"]);
+        assert_eq!(clean(StreamCleanup::Staged), ["cache/id.stream"]);
+        assert_eq!(clean(StreamCleanup::Published), ["cache/id.chunks"]);
+        assert_eq!(clean(StreamCleanup::Failed), ["full.mp4.assembling", "cache/id.stream", "cache/id.chunks"]);
+    }
+}

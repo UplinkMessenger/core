@@ -7,7 +7,28 @@ use crate::{calls, json, wire};
 const CHECKS: usize = 256;
 const CHECK_PAGE: u64 = 512 << 10;
 
+crate::names! {
+    pub enum FileOpKind { Add, Rename, Move, Delete, Folder, Unfolder, MoveFolder, Roster }
+}
+
 wire! {
+    pub struct FileListDelta {
+        pub after: i64,
+        pub entries: u32,
+        pub files: u32,
+        pub folders: u32,
+        pub rows: u32,
+        pub removed: u32,
+        pub added: u32,
+        pub lost: u32,
+        pub revision: i64,
+        pub previous: i64,
+    }
+    pub struct FileListUpdate {
+        pub unchanged: bool,
+        pub reset: bool,
+        pub trim: bool,
+    }
     /// The log fields surrounding the opaque operation. The trust index is the same as FileBelief's.
     pub struct FileLogEntry {
         pub seq: i64,
@@ -40,6 +61,47 @@ impl From<&Entry> for FileLogEntry {
 
 calls! {
     now {
+        /// A delta with no visible changes preserves the identical native image buffers and view.
+        pub fn files_list_update(change: FileListDelta) -> FileListUpdate {
+            let same = change.after > 0 || (change.entries == 0 && change.files == 0 && change.folders == 0);
+            let unchanged = same && change.rows == 0 && change.removed == 0 && change.added == 0 && change.lost == 0
+                && change.revision == change.previous;
+            let reset = change.after == 0;
+            FileListUpdate { unchanged, reset, trim: reset || change.removed != 0 }
+        }
+        pub fn files_direct(folders: Vec<Option<&str>>, folder: Option<&str>) -> Vec<u32> {
+            folders.into_iter().enumerate().filter_map(|(i, at)| (at == folder).then_some(i as u32)).collect()
+        }
+        pub fn files_tail_path(path: &str) -> String {
+            format!("{}.tail", path.strip_suffix(".json").unwrap_or(path))
+        }
+        /// Compatibility constructors for callers that still pass maps, including older logs.
+        pub fn file_operation(kind: FileOpKind, target: &str, value: Option<&str>) -> Option<String> {
+            use list::Op;
+            let op = match kind {
+                FileOpKind::Add => json!({"t":"add", "f":Json::read(target)?}),
+                FileOpKind::Roster => json!({"t":"roster", "r":Json::read(target)?}),
+                FileOpKind::Rename => Op::Rename { id: target.into(), name: value?.into() }.write(),
+                FileOpKind::Move => Op::Move { id: target.into(), folder: value.map(String::from) }.write(),
+                FileOpKind::Delete => Op::Delete(target.into()).write(),
+                FileOpKind::Folder => Op::Folder(target.into()).write(),
+                FileOpKind::Unfolder => Op::Unfolder(target.into()).write(),
+                FileOpKind::MoveFolder => Op::MoveFolder { from: target.into(), to: value.map(String::from) }.write(),
+            };
+            Some(op.to_string())
+        }
+        pub fn file_signed(entry: &str, signature: &[u8]) -> Option<String> {
+            Some(list::signed(Json::read(entry)?, signature).to_string())
+        }
+        pub fn file_sealed_name(sealed: &[u8]) -> String { list::sealed_name(sealed) }
+        pub fn file_clear(bytes: Option<&[u8]>) -> Option<String> {
+            // Dart's utf8.decode removes one initial byte-order mark.
+            let bytes = bytes?;
+            let clear = bytes.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(bytes);
+            let value = Json::read(std::str::from_utf8(clear).ok()?)?;
+            value.map()?;
+            Some(value.to_string())
+        }
         pub fn file_trust_index(code: Option<&str>) -> u32 {list::trust_of(code) as u32}
         pub fn file_trust_letter(index: u32) -> String {list::trust_letter(index).into()}
         pub fn file_read_log(text: &str) -> Option<FileLogEntry> {

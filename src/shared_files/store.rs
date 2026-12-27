@@ -1,9 +1,9 @@
 //! Adapter decisions shared by the live files store, a saved list and direct
 //! relay calls. The device holds the signer, sockets and file handles.
-use super::book::{FileAnswer, FileRequest};
+use super::book::{FileAnswer, FileFailure, FileRequest};
 use super::client::{Body, Info, Part, Request};
 use super::send::UploadState;
-use super::{list,log};
+use super::{list, log};
 use crate::json::Json;
 use crate::running::Core;
 use crate::spaces::file;
@@ -20,6 +20,7 @@ pub(super) struct Relay {
 }
 
 names! {
+    pub enum FileIssue { Connection, Timeout, Secure, Fetch, Missing, Keys, Stopped, Incomplete }
     pub enum FileWatchEvent { Open, Close, Missing, Reading, Keys }
     pub enum FilesFetchPath { Local, Join, Player, Download }
     pub enum FileReplyKind { Info, Log, Other }
@@ -27,6 +28,21 @@ names! {
 }
 
 wire! {
+    pub struct FileService {
+        pub scheme: String,
+        pub segments: Vec<String>,
+    }
+    pub struct FileRequestPath {
+        pub full: String,
+        pub path: String,
+        pub query: Option<String>,
+        pub signed: bool,
+    }
+    pub struct FilesPace {
+        pub connect: i64,
+        pub idle: i64,
+        pub piece: i64,
+    }
     pub struct FileWatch {
         pub holds: u32,
         pub waiting: bool,
@@ -191,17 +207,38 @@ fn parse_wait(text: &str) -> Option<i64> {
     (value >= 0 && (!text.starts_with('-') || value == 0)).then_some(value)
 }
 
+fn fetch_reason(text: &str) -> String {
+    let line = text.split('\n').next().unwrap_or_default();
+    if units::length(line) <= 120 { line.into() } else { format!("{}…", units::start(line, 120)) }
+}
+
+/// Validate an upload completion and a kept entry with the same descriptor limits.
+pub(super) fn descriptor(json: &Json, at: i64) -> Option<FileDescriptor> {
+    let listed = list::Listed::read(json, "", at, false)?;
+    let file = listed.file;
+    Some(FileDescriptor {
+        id: file.id,
+        name: file.name,
+        size: file.size,
+        mime: file.mime,
+        sha: file.sha,
+        key: file.key.to_vec(),
+        prefix: file.prefix.to_vec(),
+        chunk: file.chunk,
+        author: listed.by_name,
+        at: listed.at,
+        folder: file.folder,
+        thumb: file.thumb,
+        width: file.width,
+        height: file.height,
+    })
+}
+
 calls! {
     now {
         /// Read a description using the same limits as a sealed log entry.
         pub fn files_read_descriptor(text: &str, at: i64) -> Option<FileDescriptor> {
-            let listed = list::Listed::read(&Json::read(text)?, "", at, false)?;
-            let file = listed.file;
-            Some(FileDescriptor {
-                id: file.id, name: file.name, size: file.size, mime: file.mime, sha: file.sha, key: file.key.to_vec(),
-                prefix: file.prefix.to_vec(), chunk: file.chunk, author: listed.by_name, at: listed.at, folder: file.folder,
-                thumb: file.thumb, width: file.width, height: file.height,
-            })
+            descriptor(&Json::read(text)?, at)
         }
         /// Older signed chat attachments place the sender and time before the
         /// folder, thumbnail and dimensions. Preserve that exact order.
@@ -235,6 +272,52 @@ calls! {
             counts.sort_by(|a,b| units::order(&a.path,&b.path));
             FileTotals { bytes, counts }
         }
+        /// The device's URI parser handles escaped segments, host, query and fragment. Replace only
+        /// the last service segment, leaving a relay mounted under a prefix on that same prefix.
+        pub fn files_service(scheme: &str, segments: Vec<String>, share: bool) -> FileService {
+            let mut segments = segments.into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>();
+            let (old, new) = if share { ("files", "share") } else { ("hub", "files") };
+            if segments.last().is_some_and(|last| last == old) { segments.pop(); }
+            segments.push(new.into());
+            let scheme = match scheme {
+                "ws" if !share => "http",
+                "wss" if !share => "https",
+                other => other,
+            };
+            FileService { scheme: scheme.into(), segments }
+        }
+        /// The exact query belongs to the signed path. Only ordinary file reads are unsigned.
+        pub fn files_request_path(base: &str, room: &str, rest: &str, method: &str) -> FileRequestPath {
+            let prefix = base.strip_suffix('/').unwrap_or(base);
+            let full = format!("{prefix}/{room}{rest}");
+            let (path, query) = match full.split_once('?') {
+                Some((path, query)) => (path.to_owned(), Some(query.to_owned())),
+                None => (full.clone(), None),
+            };
+            FileRequestPath { full, path, query, signed: method != "GET" }
+        }
+        /// The HTTP adapter owns the timers. It uses the same idle deadline as an ordinary relay request.
+        pub fn files_pace() -> FilesPace {
+            FilesPace { connect: 15_000, idle: Request::info().patience(), piece: super::uploads::PIECE }
+        }
+        /// Fetch supplies its own Content-Length and refuses one specified by the app.
+        pub fn files_fetch_headers(names: Vec<&str>) -> Vec<u32> {
+            names.into_iter().enumerate().filter_map(|(i, name)| (!name.eq_ignore_ascii_case("content-length")).then_some(i as u32)).collect()
+        }
+        /// A cut response, a failed fetch and a failed connection can all be retried as offline.
+        pub fn files_issue(kind: FileIssue, detail: &str) -> FileFailure {
+            let message = match kind {
+                FileIssue::Connection => format!("Can't reach the files server ({detail})."),
+                FileIssue::Timeout => "The files server didn't answer.".into(),
+                FileIssue::Secure => "Can't reach the files server securely.".into(),
+                FileIssue::Fetch => format!("Can't reach the files server ({}).", fetch_reason(detail)),
+                FileIssue::Missing => "Not connected to the relay yet.".into(),
+                FileIssue::Keys => "Waiting for keys…".into(),
+                FileIssue::Stopped => "Stopped.".into(),
+                FileIssue::Incomplete => "Incomplete files log.".into(),
+            };
+            FileFailure { status: 0, message }
+        }
         pub fn files_retry_after(header: Option<&str>) -> Option<i64> {
             header.and_then(parse_wait)
         }
@@ -267,13 +350,17 @@ calls! {
                 size: number("size"), id: j.get_text("id"), done: j.get("done").and_then(Json::bool) == Some(true),
                 more: j.get("more").and_then(Json::bool) == Some(true), ops: Vec::new(), info: None,
             };
-            if answer.status >= 300 { return reply }
+            if answer.status >= 300 {
+                reply.error.get_or_insert_with(|| format!("The files server said {}.", answer.status));
+                return reply;
+            }
             match kind {
                 FileReplyKind::Info => reply.info = Some(Info::read(&j).into()),
                 FileReplyKind::Log => {
                     let ops = j.get("ops").and_then(Json::list);
                     if j.get("seq").and_then(Json::int).is_none() || !ops.is_some_and(|ops| ops.iter().all(|o| o.map().is_some())) {
                         reply.status = 0;
+                        reply.error = Some(files_issue(FileIssue::Incomplete, "").message);
                         return reply;
                     }
                     reply.ops = ops.unwrap_or_default().iter().map(ToString::to_string).collect();
@@ -416,3 +503,6 @@ calls! {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod recorded;

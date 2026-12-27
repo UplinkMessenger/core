@@ -19,10 +19,44 @@ pub enum Inside {
 /// How much of the beginning is looked at: past where the third packet of an MPEG stream starts.
 const LOOK: usize = 4096;
 /// A file is read in pieces of this many bytes, and this many of them are held.
-const PIECE: i64 = 64 * 1024;
+pub(super) const PIECE: i64 = 64 * 1024;
 const PIECES: usize = 8;
 /// How deep the boxes of a film's header may lie in one another. A film's own go to five.
 const DEEPEST: u32 = 32;
+
+/// Only single-file formats are allowed. A playlist could otherwise ask the
+/// player to read unrelated local files or fetch an address of the sender's.
+const FORMATS: &str = "mov,mp4,matroska,webm,avi,flv,asf,mpeg,mpegts,mpegvideo,gif,ogg,wav,w64,aiff,caf,mp3,aac,flac,ac3,eac3,dts,amr,au,ape,wv,tta,\
+    srt,ass,webvtt,microdvd,subviewer,sami,sup,vobsub";
+
+pub(super) fn playable(kind: u32) -> bool {
+    kind == Inside::Matroska as u32 || kind == Inside::Media as u32
+}
+
+pub(super) fn transport(path: &str) -> Option<&'static str> {
+    if path.starts_with("https://") {
+        Some("https,tls,tcp")
+    } else if path.starts_with("http://") {
+        Some("http,tcp")
+    } else {
+        None
+    }
+}
+
+/// Hold every demuxer to the source supplied by the application. Ignore
+/// external MP4 references, linked MKV chapters and adjacent cover art.
+pub(super) fn settings(transport: Option<&str>, kind: u32) -> [(&'static str, String); 6] {
+    let protocols = transport.unwrap_or("file");
+    let input = format!("strict=experimental,enable_drefs=0,protocol_whitelist=[{protocols}],format_whitelist=[{FORMATS}]");
+    [
+        ("demuxer-lavf-o", input),
+        ("demuxer", if kind == Inside::Matroska as u32 { "mkv" } else { "lavf" }.into()),
+        ("audio-demuxer", "lavf".into()),
+        ("sub-demuxer", "lavf".into()),
+        ("ordered-chapters", "no".into()),
+        ("cover-art-auto", "no".into()),
+    ]
+}
 
 /// A file, by whoever can read some bytes of it: from a place, at most so many, and fewer only at its end.
 struct File<R> {

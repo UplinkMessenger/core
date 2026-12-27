@@ -18,6 +18,7 @@ mod kinds;
 mod list;
 mod log;
 pub(crate) mod model;
+pub(crate) mod nearby;
 pub(crate) mod platform;
 pub(crate) mod receive;
 pub(crate) mod send;

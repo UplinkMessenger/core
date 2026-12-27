@@ -373,6 +373,7 @@ static PARTS: &[&[&[calls::Call]]] = &[
     account::transfer::CALLS,
     locks::screens::CALLS,
     shared_files::engine::CALLS,
+    shared_files::nearby::CALLS,
     shared_files::book::CALLS,
     shared_files::store::CALLS,
     shared_files::device::CALLS,

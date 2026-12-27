@@ -2,9 +2,9 @@
 use super::Place;
 use super::client::{Answer, Body, Refusal, Request, Why};
 use super::kept;
-use super::model::FileLogEntry;
 use super::list::{Entry, FileDenial, List, Op, Rules};
 use super::log::{Do, Space, With};
+use super::model::FileLogEntry;
 use crate::crypto::name_of;
 use crate::json::Json;
 use crate::running::{self, Core};
@@ -230,7 +230,8 @@ fn checked(room: &str, entry: FileOpCheck) -> FileBelief {
 calls! {
     now {
         /// Explain a folder move from the rows already on screen.
-        pub fn folder_denial(folders: Vec<String>, files: Vec<FileAuthor>, id: Option<&str>, roster: Option<&str>, me: &str, from: &str, to: Option<&str>) -> Option<FileDenial> {
+        pub fn folder_denial(folders: Vec<String>, files: Vec<FileAuthor>, id: Option<&str>, roster: Option<&str>, me: Option<&str>, from: &str, to: Option<&str>) -> Option<FileDenial> {
+            let Some(me) = me else { return Some(FileDenial::Role) };
             let authors = files.iter().map(|it| (it.folder.as_str(), it.by.as_str()));
             List::folder_move(&folders.into_iter().collect(), authors, &opening(id,roster), me, from, to).err()
         }
@@ -295,13 +296,16 @@ calls! {
         pub fn files_follows(roster: &str, last: Option<&str>, held: Option<&str>) -> bool {
             read_rules(roster).is_some_and(|it| super::list::follows(&it, last.and_then(read_rules).as_ref(), held.and_then(read_rules).as_ref()))
         }
-        pub fn files_permits(roster: Option<&str>, id: Option<&str>, by: &str, adder: Option<&str>) -> bool {
+        pub fn files_permits(roster: Option<&str>, id: Option<&str>, by: Option<&str>, adder: Option<&str>) -> bool {
+            let Some(by) = by else { return false };
             let rules = opening(id, roster);
             adder.map_or_else(|| rules.may_add(by), |adder| rules.may_change(by, adder))
         }
         /// Words for the holder of the device key.
         pub fn file_op_words(entry: &str, room: &str, after: i64, hash: &str, revision: i64, key: &[u8]) -> FileOpWords {
-            let (op, words) = super::list::to_sign(Json::read(entry).unwrap_or(Json::Null), room, after, hash, revision, key);
+            let mut entry = Json::read(entry).unwrap_or(Json::Null);
+            if let Json::Map(fields) = &mut entry { fields.remove("gs"); }
+            let (op, words) = super::list::to_sign(entry, room, after, hash, revision, key);
             FileOpWords { unsigned: op.to_string(), words }
         }
         pub fn file_belief(room: &str, entry: FileOpCheck) -> FileBelief {

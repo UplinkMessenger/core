@@ -51,6 +51,44 @@ wire! {
 
 calls! {
     now {
+        /// The OS provider has already decoded one path segment. Some providers
+        /// escape the document id twice. '+' is literal, not a query space.
+        pub fn files_shared_name(last: &str) -> String {
+            let second = || {
+                let mut parts = last.split('%');
+                let mut bytes = parts.next()?.as_bytes().to_vec();
+                for part in parts {
+                    bytes.extend(crate::files::unhex(part.get(..2)?)?);
+                    bytes.extend_from_slice(&part.as_bytes()[2..]);
+                }
+                String::from_utf8(bytes).ok()
+            };
+            let decoded = second();
+            let tail = decoded.as_deref().unwrap_or(last).rsplit('/').next().unwrap_or_default();
+            crate::spaces::file::clean_name(tail)
+        }
+        pub fn files_chat_upload(path: &str, windows: bool, name: Option<&str>) -> String {
+            name.map(crate::spaces::file::clean_name).unwrap_or_else(|| super::store::files_upload_name(path, windows, false, None).name)
+        }
+        /// The development sheet must leave all files untouched in a release build or with developer mode off.
+        pub fn files_share_plugins(developer: bool, mode: bool) -> bool {
+            developer && mode
+        }
+        /// Check the selected space before asking its captured upload permission.
+        pub fn files_share_target(same: bool, seed: &str, available: Vec<&str>) -> bool {
+            same && available.contains(&seed)
+        }
+        pub fn files_chat_choices(rooms: u32, friends: u32) -> bool {
+            rooms > 0 || friends > 0
+        }
+        pub fn files_action_error(status: i64) -> bool {
+            status != -1
+        }
+        /// A visible Files space already takes this drop.
+        pub fn files_share_drop(active: bool, showing: bool) -> bool {
+            active && !showing
+        }
+
         /// A direct file share requires a real chat and both permissions.
         pub fn files_chat_spaces(spaces: Vec<FileSpaceChat>) -> Vec<String> {
             files_targets(spaces.into_iter().map(|s| FilesDestination {

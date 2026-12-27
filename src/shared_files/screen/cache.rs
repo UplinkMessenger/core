@@ -5,7 +5,17 @@ use crate::time::{DAY, MINUTE};
 use crate::{calls, json, wire};
 use std::collections::HashSet;
 
+const CACHE_MIB: [Option<i64>; 5] = [None, Some(256), Some(1024), Some(2048), Some(5120)];
+const CACHE_DAYS: [Option<i64>; 5] = [None, Some(7), Some(14), Some(30), Some(90)];
+
+fn stream_paths(base: &str) -> [String; 2] {
+    [format!("{base}.chunks"), format!("{base}.stream")]
+}
+
 wire! {
+    pub struct FileCacheChoices { pub sizes: Vec<Option<i64>>, pub expiry: Vec<Option<i64>>, }
+    pub struct FileCacheTally { pub downloads: i64, pub streams: i64, pub removed: i64, }
+    pub struct FileCacheObservation { pub tally: FileCacheTally, pub modified: i64, }
     pub struct FileCachePaths {
         pub directory: String,
         pub whole: String,
@@ -57,7 +67,7 @@ wire! {
 
 impl FilesLimits {
     fn valid(&self) -> bool {
-        matches!(self.mib, None | Some(256 | 1024 | 2048 | 5120)) && matches!(self.days, None | Some(7 | 14 | 30 | 90))
+        CACHE_MIB.contains(&self.mib) && CACHE_DAYS.contains(&self.days)
     }
     fn read(j: &Json) -> Option<Self> {
         if !j.get("version")?.is_one() {
@@ -95,10 +105,8 @@ calls! {
         pub fn files_cache_paths(root: &str, id: &str, name: &str) -> FileCachePaths {
             let directory = format!("{root}/{id}");
             let whole = format!("{directory}/{}", super::super::store::files_cached_name(name));
-            FileCachePaths {
-                part: format!("{directory}.part"), data: format!("{directory}.stream"),
-                index: format!("{directory}.chunks"), directory, whole,
-            }
+            let [index, data] = stream_paths(&directory);
+            FileCachePaths { part: format!("{directory}.part"), data, index, directory, whole }
         }
         /// User limits apply only after opting in. Partial streams have their own
         /// bounds, even when no automatic maintenance timer is running.
@@ -112,6 +120,35 @@ calls! {
             }
         }
 
+        pub fn files_cache_choices() -> FileCacheChoices {
+            FileCacheChoices { sizes: CACHE_MIB.to_vec(), expiry: CACHE_DAYS.to_vec() }
+        }
+        /// A download folder with a second child belongs to somebody else.
+        /// Remove index before data so interrupted streams remain recoverable.
+        pub fn files_cache_inspect(base: &str, stream: bool, children: u32, first: Option<&str>) -> Option<Vec<String>> {
+            if stream { return Some(stream_paths(base).into()); }
+            match children {
+                0 => Some(vec![]),
+                1 => Some(vec![first?.to_owned()]),
+                _ => None,
+            }
+        }
+        /// Only successful deletions count as reclaimed space. A replacement
+        /// can increase or decrease the live total without reclaiming bytes.
+        pub fn files_cache_adjust(tally: FileCacheTally, stream: bool, delta: i64, removed: i64) -> FileCacheTally {
+            let mut counts = tally;
+            let group = if stream { &mut counts.streams } else { &mut counts.downloads };
+            *group = group.wrapping_add(delta).wrapping_sub(removed);
+            counts.removed = counts.removed.wrapping_add(removed);
+            counts
+        }
+        pub fn files_cache_observe(tally: FileCacheTally, stream: bool, parts: Vec<FileCachePart>) -> FileCacheObservation {
+            let entry = size(&parts);
+            FileCacheObservation { tally: files_cache_adjust(tally, stream, entry.bytes, 0), modified: entry.modified }
+        }
+        pub fn files_cache_cutoff(now: i64, age: Option<i64>) -> Option<i64> {
+            age.map(|age| now.saturating_sub(age))
+        }
         /// A trailing separator can make an lstat follow a link. An initially empty root means no cache.
         pub fn files_cache_root(path: &str, windows: bool, clear: Option<bool>, limit: Option<i64>, age: Option<i64>) -> FileCacheRoot {
             let clean = path.trim_end_matches(|c| c == '/' || windows && c == '\\');
@@ -181,5 +218,33 @@ calls! {
             order.sort_by_key(|(_, e)| (!e.orphan(), if e.orphan() { 0 } else { e.modified }, e.id.as_str(), e.stream));
             order.into_iter().map(|(i, _)| i as u32).collect()
         }
+    }
+}
+
+#[cfg(test)]
+mod maintenance_tests {
+    use super::*;
+
+    #[test]
+    fn supported_choices_match_the_stored_policy() {
+        let choices = files_cache_choices();
+        assert_eq!(choices.sizes, [None, Some(256), Some(1024), Some(2048), Some(5120)]);
+        assert_eq!(choices.expiry, [None, Some(7), Some(14), Some(30), Some(90)]);
+        assert_eq!(files_cache_cutoff(1000, Some(10)), Some(990));
+    }
+
+    #[test]
+    fn cache_paths_and_accounting_match_the_pre_delete_inspection() {
+        assert!(files_cache_inspect("a", false, 0, None).unwrap().is_empty());
+        assert_eq!(files_cache_inspect("a", false, 1, Some("a/one")).unwrap(), ["a/one"]);
+        assert!(files_cache_inspect("a", false, 2, Some("a/one")).is_none());
+        assert_eq!(files_cache_inspect("a", true, 0, None).unwrap(), ["a.chunks", "a.stream"]);
+        let start = FileCacheTally { downloads: 9, streams: 0, removed: 0 };
+        let part = |name: &str, bytes, modified| FileCachePart { path: name.into(), bytes, modified };
+        let inventory = files_cache_observe(start, true, vec![part("a.chunks", 5, 22), part("a.stream", 4, 19)]);
+        assert_eq!(inventory.modified, 22);
+        let replacement = files_cache_adjust(inventory.tally, false, 3, 0);
+        let one_removed = files_cache_adjust(replacement, true, 0, 5);
+        assert_eq!(one_removed, FileCacheTally { downloads: 12, streams: 4, removed: 5 });
     }
 }

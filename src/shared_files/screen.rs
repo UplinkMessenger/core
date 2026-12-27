@@ -2,6 +2,7 @@
 use super::drop::{Arrived, Pin};
 use super::kinds::{self, Kind};
 use super::model::FileLogEntry;
+use super::send::UploadState;
 use super::list::{self, List, Look, Rules, Sort};
 use super::sync::{self, Folder, Report, Said};
 use crate::crypto::sha256;
@@ -14,7 +15,13 @@ use crate::time::{Ahead, Calendar, DAY, HOUR, MINUTE};
 use crate::{calls, wire};
 use std::collections::{HashMap, HashSet};
 
+pub(super) const TILE_AGE: i64 = 7 * DAY;
+
 pub(crate) mod cache;
+mod ui;
+use ui::*;
+#[cfg(test)]
+mod ui_tests;
 #[cfg(test)]
 mod tests;
 
@@ -429,6 +436,172 @@ fn tile(url: &str) -> Option<String> {
 
 calls! {
     now {
+        /// Supply the last process result to get a folder or the next command to try.
+        pub fn files_choose_folder(system: &str, prompt: &str, home: Option<&str>, powershell: &str, reply: Option<FileFolderReply<'_>>) -> FileFolderChoice {
+            ui::chooser(system, prompt, home, powershell, reply)
+        }
+        pub fn files_drive_index(folders: Vec<String>, kinds: Vec<u32>) -> FileDriveIndex {
+            ui::index(folders, kinds)
+        }
+        pub fn files_drive_rows(
+            branches: Vec<FileFolderBranch>,
+            open: Vec<String>,
+            show: Option<&str>,
+            toggle: Option<&str>,
+            refresh: bool,
+        ) -> FileDriveRows {
+            ui::sidebar(branches, open, show, toggle, refresh)
+        }
+        pub fn files_folder_removal(files: u32, folders: u32, contents: bool) -> FileFolderRemoval {
+            if files == 0 && folders == 0 {
+                FileFolderRemoval::Empty
+            } else if contents {
+                FileFolderRemoval::Contents
+            } else {
+                FileFolderRemoval::Protected
+            }
+        }
+        pub fn files_name_selection(name: &str) -> u32 {
+            let before = name.rsplit_once('.').filter(|(a, _)| !a.is_empty()).map_or(name, |(a, _)| a);
+            units::length(before) as u32
+        }
+        pub fn files_name_submission(raw: &str) -> Option<String> {
+            let text = units::trim(raw);
+            (!text.is_empty()).then(|| text.to_owned())
+        }
+        pub fn files_cache_issue(inspect: bool, limits: bool, errors: i64) -> FileCacheIssue {
+            match (inspect, limits) {
+                (true, true) => FileCacheIssue::Both,
+                (true, false) => FileCacheIssue::Usage,
+                (false, true) => FileCacheIssue::Limits,
+                _ if errors > 0 => FileCacheIssue::Incomplete,
+                _ => FileCacheIssue::None,
+            }
+        }
+        pub fn files_cache_choice(current: cache::FilesLimits, next: cache::FilesLimits) -> FileCacheChoice {
+            if current == next {
+                FileCacheChoice::Stay
+            } else if cache::files_cache_tighter(current, next) {
+                FileCacheChoice::Confirm
+            } else {
+                FileCacheChoice::Apply
+            }
+        }
+        /// None for saving a policy. A manual clear only considers the selected group.
+        pub fn files_cache_report(errors: i64, removed: i64, downloads: i64, streams: i64, stream: Option<bool>) -> FileCacheReport {
+            if errors > 0 {
+                return if removed > 0 { FileCacheReport::Partial } else { FileCacheReport::Failed };
+            }
+            if removed > 0 {
+                return FileCacheReport::Cleared;
+            }
+            match stream {
+                None => FileCacheReport::Saved,
+                Some(true) if streams > 0 => FileCacheReport::Busy,
+                Some(false) if downloads > 0 => FileCacheReport::Busy,
+                _ => FileCacheReport::Empty,
+            }
+        }
+        pub fn files_tile_missing(status: i64) -> bool {
+            matches!(status, -2 | 404 | 410)
+        }
+        /// The inspector is an explicit request. Browser limits apply even there.
+        pub fn files_picture_wait(name: &str, mime: &str, size: i64, browser: bool, ask: bool, missing: bool, inspector: bool) -> Option<u32> {
+            if browser && !files_preview(name, mime, size) {
+                return None;
+            }
+            if inspector {
+                return Some(180);
+            }
+            (ask && size <= files_text_limits().pictures && !missing).then_some(0)
+        }
+        pub fn files_preview_tools(input: FilePreviewInfo<'_>) -> FilePreviewTools {
+            let visible = match Kind::of(input.name, input.mime) {
+                Kind::Image => kinds::is_drawn(input.name, input.mime, input.heic),
+                Kind::Audio | Kind::Text | Kind::Code => true,
+                _ => false,
+            };
+            let beside = visible && (input.wide || input.chat);
+            FilePreviewTools {
+                gone: !input.chat && input.ready && !input.listed,
+                save: beside && input.save,
+                share: beside && input.share,
+                menu: !input.chat,
+            }
+        }
+        pub fn files_link_title(raw: &str, fallback: &str) -> String {
+            files_name_submission(raw).unwrap_or_else(|| fallback.to_owned())
+        }
+        pub fn files_link_tools(gone: Option<&str>, expires: bool) -> FileLinkTools {
+            let state = match gone {
+                Some("revoked") => FileDealState::Revoked,
+                Some("expired") => FileDealState::Expired,
+                _ if expires => FileDealState::Until,
+                _ => FileDealState::Open,
+            };
+            let action = match gone {
+                None => FileDealAction::Revoke,
+                Some("revoked") => FileDealAction::Enable,
+                _ => FileDealAction::Renew,
+            };
+            FileLinkTools { state, action, views: 200 }
+        }
+        pub fn files_link_defaults() -> FileLinkDefaults {
+            FileLinkDefaults { vault: "deal_links".into(), life: "week".into(), watermark: true, downloads: false }
+        }
+        pub fn files_page_tools(view: &str, empty: bool, unread: bool, add: bool, allowed: bool, picker: bool) -> FilePageTools {
+            let add = add && allowed;
+            let empty = empty && !unread;
+            FilePageTools { add, pick: add && picker, empty, sort: !empty && view != "activity" }
+        }
+        pub fn files_upload_tools(state: UploadState, retryable: bool, status: bool) -> FileUploadTools {
+            FileUploadTools {
+                retry: state == UploadState::Failed && retryable,
+                cancel: state != UploadState::Done,
+                progress: state == UploadState::Running && !status,
+            }
+        }
+        pub fn files_move_current(previous: Option<&str>, current: Option<&str>, present: bool) -> bool {
+            present && current == previous
+        }
+        /// A filter may exclude the old selection even when it is still in the same folder.
+        pub fn files_inspector_keep(folder: Option<&str>, here: Option<&str>, own: bool, searching: bool, kind: bool, listed: bool) -> bool {
+            if searching || kind { listed } else { (own && here.is_none()) || folder == here }
+        }
+        pub fn files_drive_types(counts: Vec<u32>, selected: Option<u32>) -> Vec<u32> {
+            counts.iter().enumerate().filter_map(|(i, &count)| (count > 0 || Some(i as u32) == selected).then_some(i as u32)).collect()
+        }
+
+        /// The app can have the paired phone's account without its own credentials.
+        pub fn files_drive_here(files: bool, account: bool, phone: bool) -> bool {
+            files && (account || phone)
+        }
+        pub fn files_drive_sync(custom: bool, here: bool) -> bool {
+            !custom && here
+        }
+        /// A room may not be held yet. Invites are rechecked once its permissions arrive.
+        pub fn files_header_tools(own: bool, chat: bool, sidebar: bool, invite: Option<bool>, folder: bool, kind: bool) -> FileHeaderTools {
+            FileHeaderTools {
+                links: !chat && !sidebar,
+                chat: !own,
+                invite: !own && invite.unwrap_or(true),
+                settings: !own && invite.is_some(),
+                up: !chat && (folder || kind),
+            }
+        }
+        pub fn files_external_tools(play: bool, recording: bool, open: bool, ending: bool, program: bool) -> FileExternalTools {
+            let warn = !play && (ending || program);
+            FileExternalTools { warn, open: open && !play && !warn, mixer: play && recording, play }
+        }
+        pub fn files_cache_here(browser: bool, web: bool) -> bool {
+            !browser && !web
+        }
+        pub fn files_cache_tools(busy: bool, loading: bool, limits: bool, downloads: Option<i64>, streams: Option<i64>) -> FileCacheTools {
+            let active = !busy && !loading;
+            let clear = |bytes: Option<i64>| active && bytes.is_some_and(|n| n != 0);
+            FileCacheTools { limits: active && limits, downloads: clear(downloads), streams: clear(streams) }
+        }
+
         /// The old list preference becomes columns. An empty first read must not claim an empty space.
         pub fn files_pane(input: FilePaneState) -> FilesPane {
             let view = browser_view(input.preference.unwrap_or(input.local));
@@ -733,8 +906,8 @@ calls! {
         pub fn drop_tile_due(now: i64, modified: Option<i64>, last_sweep: Option<i64>) -> StreetTile {
             let age = modified.map(|at| now.saturating_sub(at));
             StreetTile {
-                read: age.is_some_and(|n| n < 7 * DAY),
-                remove: age.is_some_and(|n| n > 7 * DAY),
+                read: age.is_some_and(|n| n < TILE_AGE),
+                remove: age.is_some_and(|n| n > TILE_AGE),
                 sweep: last_sweep.is_none_or(|at| now.saturating_sub(at) > 12 * HOUR),
             }
         }

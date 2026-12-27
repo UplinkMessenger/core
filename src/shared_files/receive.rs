@@ -12,11 +12,16 @@ names! {
 }
 
 wire! {
+    pub struct DownloadClose {
+        pub delete: bool,
+        pub complete: bool,
+    }
     pub struct DownloadJob {
         pub step: DownloadStep,
         pub number: i64,
         pub first: i64,
         pub start: i64,
+        pub last: i64,
         pub length: i64,
         pub wait: i64,
         pub failure: Option<FileFailure>,
@@ -30,6 +35,16 @@ pub(super) struct Receiving {
 
 calls! {
     now {
+        pub fn download_close(browser: bool, discard: bool, failed: bool) -> DownloadClose {
+            DownloadClose { delete: discard && !browser, complete: !failed }
+        }
+        /// A short read looks offline. A complete response that could not be opened is corrupt.
+        pub fn download_status(got: i64, expected: i64, opened: Option<bool>) -> Option<i64> {
+            if got != expected {
+                return Some(0);
+            }
+            opened.map(|ok| if ok { 200 } else { -2 })
+        }
         /// Parallel reads for this device and its connection.
         pub fn file_readers(call: bool, cores: u32) -> u32 {
             downloads::ways(call, cores as usize) as u32
@@ -90,7 +105,7 @@ fn drive(core: &mut Core, handle: u32) {
     let it = &mut core.files.receiving.get_mut(&handle).unwrap().list;
     let done = it.all.first().map_or(0, |it| it.done);
     for action in it.todo() {
-        let mut job = DownloadJob { step: Step::Moved, number: 0, first: 0, start: 0, length: 0, wait: 0, failure: None };
+        let mut job = DownloadJob { step: Step::Moved, number: 0, first: 0, start: 0, last: 0, length: 0, wait: 0, failure: None };
         job.step = match action {
             Do::Begin(_) | Do::Changed => continue,
             Do::Cut { length, .. } => {
@@ -102,6 +117,7 @@ fn drive(core: &mut Core, handle: u32) {
                 job.first = first;
                 job.start = request.passed_over(200);
                 job.length = request.most();
+                job.last = range_end(job.start, job.length);
                 job.wait = request.patience();
                 Step::Read
             }
@@ -150,5 +166,30 @@ fn wake(core: &mut Core) {
                 change(core, id, |it, now| it.list.pass(now));
             }
         }),
+    }
+}
+
+fn range_end(start: i64, length: i64) -> i64 {
+    start.saturating_add(length.saturating_sub(1))
+}
+
+#[test]
+fn byte_ranges_and_stopped_files_match_the_device() {
+    let v: serde_json::Value = serde_json::from_str(include_str!("../../vectors/nearby_host_v1.json")).unwrap();
+    for r in v["downloads"].as_array().unwrap() {
+        assert_eq!(range_end(r[0].as_i64().unwrap(), r[1].as_i64().unwrap()), r[2].as_i64().unwrap());
+    }
+    for r in v["finish"].as_array().unwrap() {
+        let plan = download_close(r[0].as_bool().unwrap(), r[1].as_bool().unwrap(), r[2].as_bool().unwrap());
+        assert_eq!(plan.delete, r[3].as_bool().unwrap());
+        assert_eq!(plan.complete, r[4].as_bool().unwrap());
+    }
+    for r in v["bytes"].as_array().unwrap() {
+        if r[2] == false {
+            continue;
+        }
+        let n = r[0].as_i64().unwrap();
+        let status = download_status(n, 16, None).or_else(|| download_status(n, 16, r[1].as_bool()));
+        assert_eq!(status, r[3].as_i64());
     }
 }

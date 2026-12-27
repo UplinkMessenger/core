@@ -47,7 +47,19 @@ pub struct ShareFile {
 
 impl ShareFile {
     pub fn read(file: &Json) -> Option<Self> {
-        let id = file.get_text("id").filter(|id| crate::files::is_hex(id, 32))?;
+        if !crate::files::is_hex(file.get_str("id")?, 32) {
+            return None;
+        }
+        base64::exactly::<32>(file.get_str("k")?)?;
+        if !matches!(base64::decode(file.get_str("p")?)?.len(), 4 | 8) {
+            return None;
+        }
+        Self::display(file)
+    }
+
+    /// Serializing the local preview is independent of validation for sending a link.
+    fn display(file: &Json) -> Option<Self> {
+        let id = file.get_text("id")?;
         let name = file.get_str("n")?;
         let mime = file.get_str("m")?;
         let size = file.get("z")?.whole()?;
@@ -55,10 +67,6 @@ impl ShareFile {
         let prefix = file.get_str("p")?;
         let chunk = file.get("c").and_then(Json::whole).unwrap_or(256 * 1024);
         let sha = file.get_str("h").unwrap_or_default();
-        base64::exactly::<32>(key)?;
-        if !matches!(base64::decode(prefix)?.len(), 4 | 8) {
-            return None;
-        }
         let description = json!({"n": name, "m": mime, "z": size, "b": &*id, "k": key, "p": prefix, "c": chunk, "h": sha});
         Some(Self { id, description })
     }
@@ -144,7 +152,7 @@ fn link(j: &Json, keys: &Map) -> Option<Link> {
     let said = sealed.and_then(|it| open(&key, SAID, &it)).unwrap_or(Json::Null);
     let number = |key| j.get(key).and_then(Json::whole);
     let is = |of: &Json, key| of.get(key).and_then(Json::bool) == Some(true);
-    let files = said.get("f").and_then(Json::list).unwrap_or_default().iter().filter(|it| it.map().is_some());
+    let files = description(&said).map(|d| d.files).unwrap_or_default();
     Some(Link {
         created: number("created").unwrap_or_default(),
         expires: number("expires").filter(|it| *it != 0),
@@ -153,7 +161,7 @@ fn link(j: &Json, keys: &Map) -> Option<Link> {
         revoked: is(j, "revoked"),
         gone: j.get_text("gone"),
         title: words(&said, "t"),
-        files: files.map(|it| (words(it, "n"), it.get("z").and_then(Json::whole).unwrap_or_default())).collect(),
+        files: files.into_iter().map(|file| (file.name, file.size)).collect(),
         watermark: is(&said, "wm"),
         downloads: is(&said, "dl"),
         id,
@@ -220,9 +228,21 @@ fn browser(name: &str) -> String {
 }
 
 use super::book::FileRequest;
+use super::store::FileHeader;
 use crate::{calls, wire};
 
 wire! {
+    pub struct DealAnswer {
+        pub text: String,
+        pub id: Option<String>,
+        pub error: Option<String>,
+    }
+    pub struct DealDescription {
+        pub title: String,
+        pub files: Vec<LinkFile>,
+        pub watermark: bool,
+        pub downloads: bool,
+    }
     pub struct LinkDetails {
         pub title: String,
         pub from: String,
@@ -257,6 +277,23 @@ wire! {
     }
 }
 
+fn description(said: &Json) -> Option<DealDescription> {
+    let text = |row: &Json, field| row.get(field).filter(|it| !it.is_null()).map(Json::displayed).unwrap_or_default();
+    let files = said
+        .get("f")?
+        .list()?
+        .iter()
+        .filter(|it| it.map().is_some())
+        .map(|it| LinkFile { name: text(it, "n"), size: it.get("z").and_then(Json::whole).unwrap_or_default() })
+        .collect();
+    let enabled = |field| said.get(field).and_then(Json::bool) == Some(true);
+    Some(DealDescription { title: text(said, "t"), files, watermark: enabled("wm"), downloads: enabled("dl") })
+}
+
+fn share_files(files: &[String]) -> Option<Vec<ShareFile>> {
+    files.iter().map(|s| ShareFile::read(&Json::read(s)?)).collect()
+}
+
 fn visit(it: View) -> LinkVisit {
     LinkVisit { at: it.at, name: it.name, email: it.email, file: it.file, browser: it.browser }
 }
@@ -267,6 +304,77 @@ calls! {
         pub fn file_words(method: &str, path: &str, time: i64, sha: &str) -> Vec<u8> {
             crate::relays::request::words_to_sign("files", method, path, time, sha)
         }
+        /// An omitted lifetime leaves an existing expiry alone. Zero explicitly removes it.
+        pub fn deal_end(life: Option<&str>, now: i64) -> Option<i64> {
+            let life = match life? {
+                "day" => Life::Day,
+                "week" => Life::Week,
+                "month" => Life::Month,
+                "never" => Life::Never,
+                _ => return None,
+            };
+            Some(life.end(now))
+        }
+        /// Host and explicit port as parsed by the device URI library.
+        pub fn deal_host(host: &str, port: Option<u32>) -> String {
+            if crate::relays::choice::is_site_host(host) { return String::new(); }
+            match port {
+                Some(p) if p != 443 => format!("{host}:{p}"),
+                _ => host.into(),
+            }
+        }
+        pub fn deal_seal(key: &[u8], plain: &[u8], view: bool) -> String {
+            base64::encode(&seal(key, if view { SEEN } else { SAID }, plain))
+        }
+        pub fn deal_open(key: &[u8], sealed: &str, view: bool) -> Option<Vec<u8>> {
+            unseal(key, if view { SEEN } else { SAID }, &base64::decode(sealed)?)
+        }
+        pub fn deal_description(text: &str) -> Option<DealDescription> {
+            description(&Json::read(text)?)
+        }
+        pub fn deal_manifest(details: LinkDetails) -> Option<String> {
+            let LinkDetails { title, from, files, watermark, downloads } = details;
+            let files = files.iter().map(|s| ShareFile::display(&Json::read(s)?)).collect::<Option<Vec<_>>>()?;
+            let deal = Deal { title: &title, from: &from, files: &files, watermark, downloads };
+            Some(deal.write().to_string())
+        }
+        /// The vault contains one ordered map of link ids to base64 keys. A broken vault starts empty.
+        pub fn deal_keys(text: Option<&str>) -> String {
+            let Some(Json::Map(mut entries)) = text.and_then(Json::read) else { return "{}".into(); };
+            for (_, value) in &mut entries.0 {
+                if !matches!(value, Json::Text(_) | Json::Halves(_)) { *value = Json::Text(value.displayed()); }
+            }
+            Json::Map(entries).to_string()
+        }
+        pub fn deal_key_changed(keys: &str, id: &str, key: Option<&[u8]>) -> String {
+            let mut entries = match Json::read(keys) {
+                Some(Json::Map(m)) => m,
+                _ => Map::default(),
+            };
+            if let Some(key) = key {
+                entries.set(id, base64::encode(key));
+            } else {
+                entries.remove(id);
+            }
+            Json::Map(entries).to_string()
+        }
+        /// A link GET is signed too. Only creation has the space's token.
+        pub fn deal_headers(key: &[u8], time: i64, signature: &[u8], token: Option<&str>) -> Vec<FileHeader> {
+            let mut headers = crate::relays::request::headers(key, time, signature).to_vec();
+            headers.push(("content-type", "application/json".into()));
+            if let Some(token) = token { headers.push(("authorization", format!("Ghost {token}"))); }
+            headers.into_iter().map(|(name, value)| FileHeader { name: name.into(), value }).collect()
+        }
+        /// A relay without the share service can answer with plain text. Successful writes may have no body.
+        pub fn deal_answer(status: i64, text: &str) -> DealAnswer {
+            let data = Json::read(text).filter(|it| it.map().is_some()).unwrap_or_else(|| Json::Map(Map::default()));
+            let error = (status >= 300).then(|| match data.get_str("err") {
+                Some(reason) => reason.to_owned(),
+                None if status == 404 => "This relay doesn't make links yet.".into(),
+                None => format!("The relay said {status}."),
+            });
+            DealAnswer { text: data.to_string(), id: data.get_str("id").map(str::to_owned), error }
+        }
         /// A link to the viewer. The key never goes to the relay.
         pub fn deal_url(id: &str, key: &[u8], host: &str) -> String {
             let origin = if host.is_empty() { SITE.into() } else { format!("https://{host}") };
@@ -275,7 +383,7 @@ calls! {
         /// Make the sealed request for a new link, omitting the file descriptions outside it.
         pub fn deal_make(room: &str, key: &[u8], end: i64, details: LinkDetails) -> Option<FileRequest> {
             let LinkDetails { title, from, files, watermark, downloads } = details;
-            let files = files.iter().map(|s| ShareFile::read(&Json::read(s)?)).collect::<Option<Vec<_>>>()?;
+            let files = share_files(&files)?;
             let deal = Deal { title: &title, from: &from, files: &files, watermark, downloads };
             Some(deal.make(room, key.try_into().ok()?, end).into())
         }

@@ -23,6 +23,8 @@ names! {
 }
 
 wire! {
+    pub struct FolderRecordPaths { pub journal: String, pub temporary: String, }
+    pub struct FolderNames { pub bin: String, pub part: String, }
     pub struct FolderChannel<'a> {
         pub seed: &'a str,
         pub kind: &'a str,
@@ -201,6 +203,65 @@ fn pending(state: UploadState) -> bool {
 
 calls! {
     now {
+        pub fn folder_record_paths(record: &str) -> FolderRecordPaths {
+            FolderRecordPaths { journal: format!("{record}.log"), temporary: format!("{record}.tmp") }
+        }
+        pub fn folder_names() -> FolderNames {
+            FolderNames { bin: sync::BIN.into(), part: sync::PART.into() }
+        }
+        pub fn folder_part(now: i64, serial: i64) -> String {
+            format!("{}{now}-{serial}.part", sync::PART)
+        }
+        pub fn folder_supported(enabled: bool, web: bool, mac: bool, windows: bool, linux: bool) -> bool {
+            enabled && !web && (mac || windows || linux)
+        }
+        pub fn folder_latest(now: i64, quiet: i64) -> i64 {
+            now.saturating_sub(quiet).div_euclid(1000)
+        }
+        pub fn folder_moved(up: i64, down: i64, here: i64, there: i64) -> i64 {
+            up.wrapping_add(down).wrapping_add(here).wrapping_add(there)
+        }
+        /// Preserve the order in which each reason first appeared in the walk,
+        /// the host's skipped operations and the finished pass, respectively.
+        pub fn folder_skip_counts(reasons: Vec<String>) -> Vec<FolderSkipCount> {
+            let mut seen = std::collections::HashMap::<String, usize>::new();
+            let mut counts = Vec::<FolderSkipCount>::new();
+            for why in reasons {
+                if let Some(&i) = seen.get(&why) {
+                    counts[i].count += 1;
+                } else {
+                    seen.insert(why.clone(), counts.len());
+                    counts.push(FolderSkipCount { why, count: 1 });
+                }
+            }
+            counts
+        }
+        pub fn folder_walk_skips(reasons: Vec<&str>, drive: &str) -> Vec<String> {
+            reasons.into_iter().map(|code| match code {
+                "Unreadable" => "can't be read".into(),
+                "Link" => "a link".into(),
+                "TooDeep" => "too deep in folders".into(),
+                "StillWritten" => "still being written".into(),
+                _ => format!("with a name {drive} can't hold"),
+            }).collect()
+        }
+        pub fn folder_pass_skips(reasons: Vec<&str>, drive: &str, limit: &str) -> Vec<String> {
+            reasons.into_iter().map(|code| match code {
+                "Capitals" => "with a name that differs only by capitals".into(),
+                "NameHere" => format!("with a name {drive} can't hold"),
+                "NameThere" => "with a name this computer can't hold".into(),
+                "TooBig" => format!("too big (over {limit})"),
+                "NoRoom" => format!("with no room left in {drive}"),
+                "Changed" => "changed while syncing".into(),
+                "TooManyCopies" => "with too many copies beside it".into(),
+                "TooManyRemoved" => "with too many removed copies kept".into(),
+                "OlderNotYours" => format!("whose older copy in {drive} isn't yours to remove"),
+                "OlderNotRemoved" => format!("whose older copy in {drive} couldn't be removed yet"),
+                "NotYours" => format!("that aren't yours to remove from {drive}, so they come back"),
+                _ => "can't be read or written".into(),
+            }).collect()
+        }
+
         pub fn folder_defaults() -> FolderDefaults {
             FolderDefaults {
                 most: sync::MOVES_MOST as u32, walk_most: sync::LOOKS_MOST as u32, hold_over: sync::GONE_MOST as u32,
@@ -650,5 +711,42 @@ mod tests {
         assert_eq!(folder_pause(&mut core, None, true, 100), 0);
         assert_eq!(folder_pause(&mut core, None, true, 100), 0);
         assert_eq!(folder_pause(&mut core, None, false, 101), 399_999);
+    }
+}
+
+#[cfg(test)]
+mod device_tests {
+    use super::*;
+
+    #[test]
+    fn names_remain_compatible_with_the_existing_journal_and_hidden_parts() {
+        let paths = folder_record_paths("state.json");
+        assert_eq!(paths.journal, "state.json.log");
+        assert_eq!(paths.temporary, "state.json.tmp");
+        assert_eq!(folder_part(42, 3), ".ghost-sync-42-3.part");
+        assert_eq!(folder_names().bin, ".ghost-deleted");
+        assert_eq!([-1001, -999, 0, 999, 1001, 111222].map(|now| folder_latest(now, 1)), [-2, -1, -1, 0, 1, 111]);
+        assert!(folder_supported(true, false, false, false, true));
+        assert!(!folder_supported(true, true, true, false, false));
+    }
+
+    #[test]
+    fn sync_report_preserves_the_first_occurrence_of_each_reason() {
+        let counts = folder_skip_counts(["changed", "link", "changed", "blocked", "link", "changed"].map(String::from).into());
+        assert_eq!(counts.iter().map(|r| (r.why.as_str(), r.count)).collect::<Vec<_>>(), [("changed", 3), ("link", 2), ("blocked", 1)]);
+        assert_eq!(folder_moved(4, 3, 1, 2), 10);
+        assert_eq!(
+            folder_walk_skips(vec!["Unreadable", "Link", "TooDeep", "StillWritten", "bad"], "Files"),
+            ["can't be read", "a link", "too deep in folders", "still being written", "with a name Files can't hold"]
+        );
+        assert_eq!(
+            folder_pass_skips(vec!["TooBig", "OlderNotYours", "NotYours", "bad"], "Files", "37 B"),
+            [
+                "too big (over 37 B)",
+                "whose older copy in Files isn't yours to remove",
+                "that aren't yours to remove from Files, so they come back",
+                "can't be read or written",
+            ]
+        );
     }
 }

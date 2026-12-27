@@ -13,9 +13,14 @@ use std::collections::HashMap;
 
 names! {
     pub enum UploadState {Queued,Running,Waiting,Failed,Done}
+    pub enum UploadDestination { Chat, Announce, Complete }
 }
 
 wire! {
+    pub struct UploadCompletion {
+        pub file: super::store::FileDescriptor,
+        pub destination: UploadDestination,
+    }
     pub struct UploadKept {
         pub text: String,
         pub left: Vec<String>,
@@ -183,6 +188,20 @@ calls! {
             (was != records.len()).then(|| UploadKept { text: uploads_keep(records), left })
         }
 
+        pub fn upload_completed(file: &str, author: &str, at: i64, chat: bool, drive: bool) -> Option<UploadCompletion> {
+            let Json::Map(mut fields) = Json::read(file)? else { return None };
+            fields.set("u", author);
+            let file = super::store::descriptor(&Json::Map(fields), at)?;
+            Some(UploadCompletion { file, destination: destination(chat, drive) })
+        }
+        /// Chunks read from a browser file end exactly at its stated size.
+        pub fn upload_read_size(size: i64, at: i64, piece: Option<i64>) -> Option<i64> {
+            (at < size).then(|| size.saturating_sub(at).min(piece.unwrap_or(4 << 20).max(1)))
+        }
+        pub fn upload_hash_progress(read: i64, size: i64, previous: Option<u32>) -> Option<u32> {
+            let pct = super::device::files_hash_percent(read, size);
+            (previous != Some(pct)).then_some(pct)
+        }
         pub fn upload_show_progress(size: i64, browser: bool) -> bool {
             size >= if browser { 8 << 20 } else { 64 << 20 }
         }
@@ -206,7 +225,7 @@ calls! {
         pub fn upload_add(core: &mut Core, queue: u32, files: Vec<UploadInput>, chunks: u32) {
             let uploads =
                 core.files.queues.entry(queue).or_insert_with(|| Queue { uploads: Uploads::read(""), input: HashMap::new(), rooms: HashMap::new() });
-            uploads.uploads.chunks = i64::from(chunks.clamp(1, 16));
+            uploads.uploads.chunks = i64::from(chunks).clamp(1, super::uploads::PIECE);
             for file in files {
                 uploads.add(file);
             }
@@ -447,5 +466,40 @@ mod tests {
         assert!(uploads.wake().is_some());
         it.turn(|core| upload_cancel(core, 1, 3));
         assert!(it.core.files.queues[&1].uploads.all.is_empty());
+    }
+}
+
+fn destination(chat: bool, drive: bool) -> UploadDestination {
+    if chat {
+        UploadDestination::Chat
+    } else if drive {
+        UploadDestination::Complete
+    } else {
+        UploadDestination::Announce
+    }
+}
+
+#[cfg(test)]
+mod host_tests {
+    use super::*;
+    #[test]
+    fn only_room_uploads_announce_and_a_hash_reports_each_percentage_once() {
+        let v: serde_json::Value = serde_json::from_str(include_str!("../../vectors/nearby_host_v1.json")).unwrap();
+        for r in v["uploads"].as_array().unwrap() {
+            let chat = r[1].as_bool().unwrap();
+            let drive = r[2].as_bool().unwrap();
+            if r[0] == false {
+                assert!(upload_completed("{}", "", 0, chat, drive).is_none());
+            } else {
+                assert_eq!(format!("{:?}", destination(chat, drive)).to_lowercase(), r[3]);
+            }
+        }
+        for r in v["chunks"].as_array().unwrap() {
+            assert_eq!(upload_read_size(r[0].as_i64().unwrap(), r[1].as_i64().unwrap(), Some(10)), r[2].as_i64());
+        }
+        for r in v["hash"].as_array().unwrap() {
+            assert_eq!(upload_hash_progress(r[0].as_i64().unwrap(), 100, r[1].as_u64().map(|n| n as u32)), r[2].as_u64().map(|n| n as u32));
+        }
+        assert_eq!(upload_read_size(9 << 20, 0, None), Some(4 << 20));
     }
 }
