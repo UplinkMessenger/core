@@ -29,7 +29,7 @@ pub fn standing(part: &str) -> bool {
 
 /// Whether a line that is no longer here was taken away by the person.
 pub fn removes(part: &str) -> bool {
-    !(waits(part) || standing(part) || matches!(part, "rail" | "audience" | "vouches" | "lists" | "assistant_read"))
+    !(waits(part) || standing(part) || matches!(part, "rail" | "audience" | "vouches" | "lists" | "assistant_read" | "work_v1"))
 }
 
 /// Whether two values of one line say the same, so that what else is in them is no change made by the person.
