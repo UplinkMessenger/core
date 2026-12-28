@@ -297,8 +297,8 @@ fn page(list: &List, rules: &Rules, me: &str, own: bool, look: FilesLook) -> Fil
     let deep = view == "activity" || (here.is_none() && (own || view == "grid"));
     let (files, folders) = list.look(&Look { folder: here, kind, words: &look.words, deep, sort });
     let neighbors = match here {
-        Some(d) if units::trim(&look.words).is_empty() => list.folders_in(list::parent(d)),
-        _ => folders.clone(),
+        Some(d) if units::trim(&look.words).is_empty() => Some(list.folders_in(list::parent(d))),
+        _ => None,
     };
     let calendar = Calendar(look.calendar);
     let mut activity = vec![];
@@ -323,7 +323,7 @@ fn page(list: &List, rules: &Rules, me: &str, own: bool, look: FilesLook) -> Fil
         view: view.into(),
         order: files.iter().map(|it| it.file.id.clone()).collect(),
         folders: folders.iter().map(|d| folder(list, d, rules, me, &denied)).collect(),
-        neighbors: neighbors.into_iter().map(str::to_owned).collect(),
+        neighbors: neighbors.unwrap_or(folders).into_iter().map(str::to_owned).collect(),
         activity,
         add: look.allowed && (me.is_empty() || can),
         create: !me.is_empty() && can && list::names(here).count() < list::DEEPEST,
