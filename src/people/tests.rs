@@ -404,6 +404,25 @@ fn one_friend_is_shown_for_each_username() {
 }
 
 #[test]
+fn bare_names_keep_only_the_resolved_accounts_signed_routes() {
+    let mut world = World::of(2);
+    let id = world.id(1);
+    world.at_relay(1, HOME, 1);
+    let home = world.homes[&id].clone();
+    assert_eq!(world.add(0, "bnna").unwrap().no, None);
+    let friend = &world.phones[0].friends[&id];
+    assert_eq!(friend.username, "bnna");
+    assert_eq!(friend.home, Json::read(&home));
+
+    let mut world = World::of(2);
+    let id = world.id(1);
+    let other = world.phones[0].keys.home(HOME, 1, world.now);
+    world.homes.insert(id.clone(), other);
+    assert_eq!(world.add(0, "bnna").unwrap().no, None);
+    assert!(world.phones[0].friends[&id].home.is_none());
+}
+
+#[test]
 fn one_asks_and_the_other_says_yes() {
     let mut world = World::of(2);
     let did = world.add(0, "Bnna").unwrap();

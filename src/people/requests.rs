@@ -175,8 +175,13 @@ fn found_to_add(core: &mut Core, typed: &Typed, found: Option<WhoIs>, key: Optio
     let mut friend =
         Friend { id: who.id, key: who.key, username: typed.name.clone(), state: ASKED.into(), check: THEIRS.into(), pay, ..Friend::default() };
     let here = typed.host.is_empty() || found.here;
-    if !typed.host.is_empty() {
+    // An official relay can resolve a bare username through the shared
+    // directory. Keep its signed routes under the same identity checks as
+    // an explicit name@host, without qualifying the displayed username.
+    if !found.home.is_empty() {
         friend.take_home(Json::read(&found.home).as_ref(), core.now);
+    }
+    if !typed.host.is_empty() {
         let relay = core.people.relay.as_ref();
         let near = |host: &str| relay.is_some_and(|relay| relay.is_near_host(host));
         if !here && !friend.homes().iter().any(|home| relay.is_some_and(|relay| relay.is_at(home))) {
