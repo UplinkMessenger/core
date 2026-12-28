@@ -719,7 +719,7 @@ impl List {
         // Someone else may have moved the folder meanwhile, or let it go: then the nearest it was in that is still there.
         let here = std::iter::successors(at.folder, |it| parent(it)).find(|it| self.folders.contains(*it));
         let words = lower(units::trim(at.words));
-        let has = |name: &str| lower(name).contains(&words);
+        let has = |name: &str| words.is_empty() || lower(name).contains(&words);
         let deep = at.deep || at.kind.is_some() || !words.is_empty();
         let is_here = |file: &Listed| if deep { here.is_none_or(|it| file.in_folder(it)) } else { file.file.folder.as_deref() == here };
         let is_shown = |file: &Listed| at.kind.is_none_or(|it| file.kind() == it) && (has(&file.file.name) || has(&file.by_name));

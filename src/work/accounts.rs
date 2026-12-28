@@ -1,4 +1,5 @@
 //! The device's work accounts. Publish a change only after the vault has accepted the new list.
+mod copies;
 use super::{Link, answers::Trouble};
 use crate::json::{Json, Map};
 use std::collections::{HashMap, HashSet};
@@ -170,6 +171,8 @@ wire! {
     pub struct WorkAttempt {
         pub index: Option<u32>, pub remaining: Vec<u32>, pub error: Option<String>, pub expired: Option<String>,
     }
+    /// Clear text is for the device vault only. Only lines may leave it.
+    pub struct WorkCopy { pub kept: String, pub lines: String }
     pub struct WorkVault { pub version: i64, pub kept: String, pub expired: Vec<String> }
 }
 
@@ -203,6 +206,10 @@ impl Accounts {
 
 calls! {
     now {
+        /// Compare authenticated rows using the signed-in account's copy key.
+        pub fn work_share(mine: &[u8], owner: &str, previous: &str, kept: &str, incoming: &str) -> Option<WorkCopy> {
+            copies::join(mine, owner, previous, kept, incoming)
+        }
         pub fn work_account(body: &str) -> Option<String> { Some(Account::read(&Json::read(body)?)?.fields.to_string()) }
         pub fn work_turns(service: &str) -> u32 { if service == "notion" { 2 } else { 3 } }
     }

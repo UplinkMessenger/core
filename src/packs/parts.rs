@@ -327,7 +327,8 @@ pub fn spaces(pack: &Map) -> Option<Vec<String>> {
 }
 
 /// The app's own features that a pack only switches on: by id, with the name it must have and the version they came in.
-const FEATURES: [(&str, &str, &str); 3] = [("vault", "Vault", "0.14.5"), ("drop", "Drop", "0.14.6"), ("sharelocation", "Share Location", "0.14.6")];
+const FEATURES: [(&str, &str, &str); 4] =
+    [("vault", "Vault", "0.14.5"), ("drop", "Drop", "0.14.6"), ("sharelocation", "Share Location", "0.14.6"), ("torrents", "Torrents", "0.17.2")];
 
 pub fn is_feature(id: &str) -> bool {
     FEATURES.iter().any(|(own, ..)| *own == id)
@@ -337,6 +338,7 @@ pub fn is_core(pack: &Map) -> bool {
     let text = |name| pack.get(name).and_then(Json::str);
     FEATURES.iter().any(|(id, name, version)| {
         (text("id"), text("name"), text("minApp")) == (Some(*id), Some(*name), Some(*version))
+            && (*id != "torrents" || text("developer") == Some("matt"))
             && rule(pack, "core").and_then(Json::str) == Some(id)
             && is_single(pack.get("permissions"), &format!("core.{id}"))
             && !has_any(pack, &["links", "settings"])

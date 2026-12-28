@@ -24,7 +24,7 @@ const PLACE: u16 = 0xfffc;
 pub const PLACE_IN_TEXT: char = '\u{fffc}';
 
 /// What is said of a message by the service and may come to be other than it was.
-pub const TOLD: [&str; 15] = [
+pub const TOLD: [&str; 16] = [
     "thread",
     "replies",
     "reply_users",
@@ -38,6 +38,7 @@ pub const TOLD: [&str; 15] = [
     "event",
     "locked",
     "durable_text",
+    "durable_media",
     "versions",
     "for_all",
 ];

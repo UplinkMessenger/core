@@ -2,7 +2,7 @@
 // ignore_for_file: type=lint
 part of '../uplink_core.dart';
 
-const _contract = 0x34c31f79;
+const _contract = 0x20e894c8;
 
 enum AccessPrice { free, once, period }
 
@@ -586,9 +586,13 @@ enum LinkedChanges { nothing, leaving, all }
 /// How a code reaches the person.
 enum LinkedCodeWay { app, text, call, fragment, other }
 
+enum LinkedDelivery { offline, changed, direct, edit, reply, quote }
+
 /// The linked send operation for an admitted draft. Workspace text carries
 /// mention entities. Account uploads report each accepted file separately.
 enum LinkedDispatch { direct, reply, threadReply, compose, files, threadFiles, accountFiles }
+
+enum LinkedHighlightKind { question, decision, file }
 
 /// What a chat of a workspace is.
 enum LinkedKind { channel, private, direct, group }
@@ -596,6 +600,10 @@ enum LinkedKind { channel, private, direct, group }
 enum LinkedLaunch { skip, inspect, start, keepOff, keepOn }
 
 enum LinkedLoginIssue { passcode, empty, missing }
+
+enum LinkedMediaFilter { all, files, links, pdf, photos, videos, audio }
+
+enum LinkedPeriod { all, today, week, month }
 
 enum LinkedPostResult { sent, reject, report, failed }
 

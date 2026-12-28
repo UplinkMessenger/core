@@ -13246,6 +13246,146 @@ void _putInviteTo(Out o, InviteTo v) {
   o.maybe(v.signature, (v) => o.bytes(v));
 }
 
+typedef IrohFileGrant = ({
+  int micros,
+  int rate,
+});
+IrohFileGrant _readIrohFileGrant(In i) => (micros: i.i64(), rate: i.i64());
+void _putIrohFileGrant(Out o, IrohFileGrant v) {
+  o.i64(v.micros);
+  o.i64(v.rate);
+}
+
+typedef IrohFileIndex = ({
+  Checksum after,
+  Uint8List hashes,
+});
+IrohFileIndex _readIrohFileIndex(In i) => (after: _readChecksum(i), hashes: i.bytes());
+
+typedef IrohFileLimits = ({
+  int frame,
+  int digest,
+  int streams,
+  int shares,
+  int dialMs,
+  int idleMs,
+});
+IrohFileLimits _readIrohFileLimits(In i) => (frame: i.u32(), digest: i.u32(), streams: i.u32(), shares: i.u32(), dialMs: i.u32(), idleMs: i.u32());
+
+typedef IrohFileMeeting = ({
+  String room,
+  String token,
+  Uint8List key,
+});
+IrohFileMeeting _readIrohFileMeeting(In i) => (room: i.text(), token: i.text(), key: i.bytes());
+void _putIrohFileMeeting(Out o, IrohFileMeeting v) {
+  o.text(v.room);
+  o.text(v.token);
+  o.bytes(v.key);
+}
+
+/// The latest trusted records held by the local Files space. No claims
+/// about membership received on the transfer channel are consulted.
+typedef IrohFileMembers = ({
+  String me,
+  String seed,
+  String owner,
+  bool drive,
+  bool circle,
+  String? manifest,
+  String? roster,
+  int revision,
+});
+void _putIrohFileMembers(Out o, IrohFileMembers v) {
+  o.text(v.me);
+  o.text(v.seed);
+  o.text(v.owner);
+  o.flag(v.drive);
+  o.flag(v.circle);
+  o.maybe(v.manifest, (v) => o.text(v));
+  o.maybe(v.roster, (v) => o.text(v));
+  o.i64(v.revision);
+}
+
+typedef IrohFilePace = ({
+  int wait,
+  int next,
+});
+IrohFilePace _readIrohFilePace(In i) => (wait: i.i64(), next: i.i64());
+
+typedef IrohFilePeer = ({
+  String account,
+  String node,
+});
+IrohFilePeer _readIrohFilePeer(In i) => (account: i.text(), node: i.text());
+
+typedef IrohFileRequest = ({
+  String room,
+  String blob,
+  int first,
+  int count,
+});
+IrohFileRequest _readIrohFileRequest(In i) => (room: i.text(), blob: i.text(), first: i.u32(), count: i.u32());
+void _putIrohFileRequest(Out o, IrohFileRequest v) {
+  o.text(v.room);
+  o.text(v.blob);
+  o.u32(v.first);
+  o.u32(v.count);
+}
+
+/// Current local state, never sent to the other device. A rename is harmless,
+/// but the original key, nonce prefix, size, chunk size and digest must match.
+typedef IrohFileScope = ({
+  String kind,
+  bool left,
+  bool blend,
+  bool removed,
+  bool gone,
+  String owner,
+  String? heldOwner,
+  bool drive,
+  bool banned,
+  String? circle,
+  String? heldCircle,
+  String? circleKind,
+  bool expelled,
+  bool out,
+  SealedFile file,
+  SealedFile? held,
+  String sha,
+  String? heldSha,
+});
+void _putIrohFileScope(Out o, IrohFileScope v) {
+  o.text(v.kind);
+  o.flag(v.left);
+  o.flag(v.blend);
+  o.flag(v.removed);
+  o.flag(v.gone);
+  o.text(v.owner);
+  o.maybe(v.heldOwner, (v) => o.text(v));
+  o.flag(v.drive);
+  o.flag(v.banned);
+  o.maybe(v.circle, (v) => o.text(v));
+  o.maybe(v.heldCircle, (v) => o.text(v));
+  o.maybe(v.circleKind, (v) => o.text(v));
+  o.flag(v.expelled);
+  o.flag(v.out);
+  _putSealedFile(o, v.file);
+  o.maybe(v.held, (v) => _putSealedFile(o, v));
+  o.text(v.sha);
+  o.maybe(v.heldSha, (v) => o.text(v));
+}
+
+typedef IrohFileTicket = ({
+  String room,
+  String account,
+  String node,
+  Uint8List inbox,
+  int until,
+  String? hint,
+});
+IrohFileTicket _readIrohFileTicket(In i) => (room: i.text(), account: i.text(), node: i.text(), inbox: i.bytes(), until: i.i64(), hint: i.maybe(() => i.text()));
+
 typedef JoinedHandle = ({
   WatchedHandle who,
   int at,
@@ -13892,6 +14032,19 @@ typedef LinkedEnd = ({
 });
 LinkedEnd _readLinkedEnd(In i) => (ticket: i.i64(), refusal: i.maybe(() => LinkedRefusal.values[i.u8()]), words: i.text(), chat: i.maybe(() => i.text()), found: [for (var n = i.u32(); n > 0; n--) _readLinkedFound(i)], people: [for (var n = i.u32(); n > 0; n--) _readLinkedPerson(i)], group: i.maybe(() => _readLinkedGroup(i)), next: i.text());
 
+/// The account includes the local user and, for Uplink, the recipient's
+/// stable identity. The person's address alone can be reused.
+typedef LinkedEndpoint = ({
+  String person,
+  String address,
+  DraftPlace place,
+});
+void _putLinkedEndpoint(Out o, LinkedEndpoint v) {
+  o.text(v.person);
+  o.text(v.address);
+  _putDraftPlace(o, v.place);
+}
+
 /// Someone at the service. Empty for what isn't known.
 typedef LinkedFace = ({
   String id,
@@ -14014,6 +14167,33 @@ void _putLinkedGroupChange(Out o, LinkedGroupChange v) {
   o.maybe(v.adminsEdit, (v) => o.flag(v));
   o.maybe(v.adminsAdd, (v) => o.flag(v));
   o.flag(v.leave);
+}
+
+typedef LinkedHighlight = ({
+  int row,
+  LinkedHighlightKind kind,
+  String title,
+  List<String> files,
+});
+LinkedHighlight _readLinkedHighlight(In i) => (row: i.u32(), kind: LinkedHighlightKind.values[i.u8()], title: i.text(), files: [for (var n = i.u32(); n > 0; n--) i.text()]);
+
+typedef LinkedHighlightLine = ({
+  String address,
+  String id,
+  String? reply,
+  bool mine,
+  bool unread,
+  String text,
+  List<String> files,
+});
+void _putLinkedHighlightLine(Out o, LinkedHighlightLine v) {
+  o.text(v.address);
+  o.text(v.id);
+  o.maybe(v.reply, (v) => o.text(v));
+  o.flag(v.mine);
+  o.flag(v.unread);
+  o.text(v.text);
+  o.each(v.files.length, (n0) => o.text(v.files[n0]));
 }
 
 typedef LinkedIdentity = ({
@@ -14171,10 +14351,13 @@ typedef LinkedMessage = ({
   bool cardsOnly,
   /// Whether it stays where it is, as far as is known: nobody set it to go by itself.
   bool stays,
+  /// Attachments explicitly confirmed to be neither timed nor view-once.
+  /// This does not make a caption eligible for topic suggestions.
+  bool durableMedia,
   /// Whether the account can take it back for everyone.
   bool unsends,
 });
-LinkedMessage _readLinkedMessage(In i) => (id: i.text(), row: i.text(), text: i.text(), at: i.i64(), mine: i.flag(), name: i.text(), from: i.text(), sending: i.flag(), failed: i.flag(), media: [for (var n = i.u32(); n > 0; n--) _readLinkedMedia(i)], reactions: [for (var n = i.u32(); n > 0; n--) _readLinkedReaction(i)], quote: i.maybe(() => _readLinkedQuote(i)), edited: i.flag(), versions: [for (var n = i.u32(); n > 0; n--) i.text()], event: i.flag(), locked: i.flag(), pinned: i.flag(), broadcast: i.flag(), unread: i.flag(), namesMe: i.flag(), mentions: [for (var n = i.u32(); n > 0; n--) _readLinkedMention(i)], thread: i.maybe(() => i.text()), replies: i.u32(), repliers: [for (var n = i.u32(); n > 0; n--) i.text()], lastReply: i.maybe(() => i.i64()), cards: [for (var n = i.u32(); n > 0; n--) _readLinkedCard(i)], cardsOnly: i.flag(), stays: i.flag(), unsends: i.flag());
+LinkedMessage _readLinkedMessage(In i) => (id: i.text(), row: i.text(), text: i.text(), at: i.i64(), mine: i.flag(), name: i.text(), from: i.text(), sending: i.flag(), failed: i.flag(), media: [for (var n = i.u32(); n > 0; n--) _readLinkedMedia(i)], reactions: [for (var n = i.u32(); n > 0; n--) _readLinkedReaction(i)], quote: i.maybe(() => _readLinkedQuote(i)), edited: i.flag(), versions: [for (var n = i.u32(); n > 0; n--) i.text()], event: i.flag(), locked: i.flag(), pinned: i.flag(), broadcast: i.flag(), unread: i.flag(), namesMe: i.flag(), mentions: [for (var n = i.u32(); n > 0; n--) _readLinkedMention(i)], thread: i.maybe(() => i.text()), replies: i.u32(), repliers: [for (var n = i.u32(); n > 0; n--) i.text()], lastReply: i.maybe(() => i.i64()), cards: [for (var n = i.u32(); n > 0; n--) _readLinkedCard(i)], cardsOnly: i.flag(), stays: i.flag(), durableMedia: i.flag(), unsends: i.flag());
 void _putLinkedMessage(Out o, LinkedMessage v) {
   o.text(v.id);
   o.text(v.row);
@@ -14204,6 +14387,7 @@ void _putLinkedMessage(Out o, LinkedMessage v) {
   o.each(v.cards.length, (n0) => _putLinkedCard(o, v.cards[n0]));
   o.flag(v.cardsOnly);
   o.flag(v.stays);
+  o.flag(v.durableMedia);
   o.flag(v.unsends);
 }
 
@@ -14421,6 +14605,48 @@ void _putLinkedSeen(Out o, LinkedSeen v) {
   o.maybe(v.rough, (v) => o.u8(v.index));
 }
 
+typedef LinkedSharedFilter = ({
+  String? address,
+  String? sender,
+  LinkedMediaFilter media,
+  LinkedPeriod period,
+  int today,
+});
+void _putLinkedSharedFilter(Out o, LinkedSharedFilter v) {
+  o.maybe(v.address, (v) => o.text(v));
+  o.maybe(v.sender, (v) => o.text(v));
+  o.u8(v.media.index);
+  o.u8(v.period.index);
+  o.i64(v.today);
+}
+
+typedef LinkedSharedItem = ({
+  int row,
+  int? file,
+  String title,
+});
+LinkedSharedItem _readLinkedSharedItem(In i) => (row: i.u32(), file: i.maybe(() => i.u32()), title: i.text());
+
+/// Only messages visible in the open conversation are supplied. File
+/// indexes refer to their own row, never to a service-wide file number.
+typedef LinkedSharedRow = ({
+  String address,
+  String sender,
+  String text,
+  List<String> files,
+  List<String> kinds,
+  /// Local calendar day, measured from 1970-01-01. No timezone arithmetic on durations.
+  int day,
+});
+void _putLinkedSharedRow(Out o, LinkedSharedRow v) {
+  o.text(v.address);
+  o.text(v.sender);
+  o.text(v.text);
+  o.each(v.files.length, (n0) => o.text(v.files[n0]));
+  o.each(v.kinds.length, (n0) => o.text(v.kinds[n0]));
+  o.i64(v.day);
+}
+
 typedef LinkedSignOut = ({
   String key,
   String value,
@@ -14523,6 +14749,30 @@ typedef LinkedTransition = ({
   bool clearError,
 });
 LinkedTransition _readLinkedTransition(In i) => (view: LinkedView.values[i.u8()], clearMarker: i.flag(), clearError: i.flag());
+
+typedef LinkedUnreadLine = ({
+  String address,
+  int at,
+  bool mine,
+});
+void _putLinkedUnreadLine(Out o, LinkedUnreadLine v) {
+  o.text(v.address);
+  o.i64(v.at);
+  o.flag(v.mine);
+}
+
+/// Each service counts its own messages. The merged unread total would
+/// attribute old messages to a busy conversation on another service.
+typedef LinkedUnreadSource = ({
+  String address,
+  int unread,
+  int through,
+});
+void _putLinkedUnreadSource(Out o, LinkedUnreadSource v) {
+  o.text(v.address);
+  o.u32(v.unread);
+  o.i64(v.through);
+}
 
 typedef LinkedViewChange = ({
   LinkedService network,
@@ -37228,6 +37478,13 @@ void _putWorkContext(Out o, WorkContext v) {
   o.flag(v.edited);
   o.flag(v.versions);
 }
+
+/// Clear text is for the device vault only. Only lines may leave it.
+typedef WorkCopy = ({
+  String kept,
+  String lines,
+});
+WorkCopy _readWorkCopy(In i) => (kept: i.text(), lines: i.text());
 
 typedef WorkCursor = ({
   String stage,

@@ -500,15 +500,22 @@ fn let_go(core: &mut Core, work: Option<u32>, seed: String, had: Option<String>,
 
 /// Looks up the link that a word stands for: none where no circle has it.
 pub(super) fn find_word(core: &mut Core, work: u32, word: &str) {
-    let key = invites::key(word);
+    // Do not derive the opening key on the first frame, or at all if
+    // the relay is offline or the word has no claim.
+    let query = invites::find(word);
+    let word = zeroize::Zeroizing::new(word.to_owned());
     ask_word(
         core,
-        &invites::find(word),
+        &query,
         Box::new(move |core, said| {
             if let Some(why) = why_not(said.as_ref()) {
                 return circle_done(core, work, CircleDid::Refused, &why);
             }
-            let found = said.and_then(|said| invites::found(&key, &said));
+            let found = said.and_then(|said| {
+                said.get_str("b")?;
+                let key = zeroize::Zeroizing::new(invites::key(&word));
+                invites::found(&key, &said)
+            });
             circle_done(core, work, CircleDid::Done, found.as_deref().and_then(link_in).unwrap_or_default());
         }),
     );

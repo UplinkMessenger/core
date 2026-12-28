@@ -205,6 +205,9 @@ wire! {
         pub cards_only: bool,
         /// Whether it stays where it is, as far as is known: nobody set it to go by itself.
         pub stays: bool,
+        /// Attachments explicitly confirmed to be neither timed nor view-once.
+        /// This does not make a caption eligible for topic suggestions.
+        pub durable_media: bool,
         /// Whether the account can take it back for everyone.
         pub unsends: bool,
     }
