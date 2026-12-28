@@ -3,14 +3,18 @@
 //! The answer is the same sealed chunks, in order, that the Files relay has.
 //! Neither the descriptor nor the decryption key travels on this channel.
 use crate::calls::Refusal;
+use crate::circles::{Record, SpaceKind};
+use crate::crypto::{self, is_key, name_of};
 use crate::files::{Checksum, SealedFile, checksum_of, hex, is_hex, seal_chunks, unhex};
 use crate::json::Json;
 use crate::net::direct;
 use crate::running::Core;
 use crate::shared_files::{TAG, chunks};
 use crate::spaces::file::File;
-use crate::{calls, wire};
+use crate::spaces::roster::Roster;
+use crate::{calls, json, wire};
 use sha2::{Digest, Sha256};
+use std::collections::BTreeSet;
 use std::fs;
 use std::io::{Read, Seek, SeekFrom};
 
@@ -48,6 +52,35 @@ wire! {
         pub sha: &'a str,
         pub held_sha: Option<&'a str>,
     }
+    /// The latest trusted records held by the local Files space. No claims
+    /// about membership received on the transfer channel are consulted.
+    pub struct IrohFileMembers<'a> {
+        pub me: &'a str,
+        pub seed: &'a str,
+        pub owner: &'a str,
+        pub drive: bool,
+        pub circle: bool,
+        pub manifest: Option<&'a str>,
+        pub roster: Option<&'a str>,
+        pub revision: i64,
+    }
+    pub struct IrohFileMeeting {
+        pub room: String,
+        pub token: String,
+        pub key: Vec<u8>,
+    }
+    pub struct IrohFileTicket {
+        pub room: String,
+        pub account: String,
+        pub node: String,
+        pub inbox: Vec<u8>,
+        pub until: i64,
+        pub hint: Option<String>,
+    }
+    pub struct IrohFilePeer {
+        pub account: String,
+        pub node: String,
+    }
     pub struct IrohFileGrant {
         pub micros: i64,
         pub rate: i64,
@@ -73,6 +106,80 @@ wire! {
         pub shares: u32,
         pub dial_ms: u32,
         pub idle_ms: u32,
+    }
+}
+
+// An implicit "newcomer" role is not proof that someone ever joined.
+fn members(space: IrohFileMembers, friends: Vec<&str>) -> Option<Vec<String>> {
+    if space.drive || !is_key(space.owner) || !is_hex(space.seed, 64) || !is_hex(space.me, 32) {
+        return None;
+    }
+    let owner = name_of(&unhex(space.owner)?)?;
+    let mut names = BTreeSet::from([owner]);
+    let roster = match space.roster {
+        Some(raw) => {
+            let roster = Roster::read(&Json::read(raw)?)?;
+            let initial = roster.version == 0 && roster.write() == Roster::first(space.owner, true).write();
+            if roster.version < space.revision || !initial && !roster.trusted(space.owner) {
+                return None;
+            }
+            Some(roster)
+        }
+        None if space.revision == 0 => None,
+        None => return None,
+    };
+    // Only a live, proved Direct friendship may use a newcomer's role.
+    // The caller supplies Direct's current allowed accounts for that path,
+    // never for room discovery. Every transfer also requires a file proof.
+    let contacts = !friends.is_empty();
+    if contacts {
+        names = friends.into_iter().map(str::to_owned).collect();
+        names.insert(space.me.to_owned());
+    }
+    if space.circle {
+        let record = Record::read(&Json::read(space.manifest?)?)?;
+        if !record.trusted_for(space.owner) || record.space(space.seed)?.kind != SpaceKind::Files {
+            return None;
+        }
+        if !contacts {
+            for id in record.given.keys().chain(record.admins.keys()) {
+                if record.is_admin(id) || record.roles_of(id).next().is_some() {
+                    names.insert(id.clone());
+                }
+            }
+        }
+        names.retain(|id| !record.banned.contains(id) && !record.kicked.contains_key(id));
+    } else if !contacts {
+        let held = roster.as_ref()?;
+        for (id, role) in &held.assigned {
+            if held.role(role).is_some() {
+                names.insert(id.clone());
+            }
+        }
+    }
+    if let Some(roster) = roster {
+        names.retain(|id| !roster.banned.contains(id));
+    }
+    if !names.remove(space.me) {
+        return None;
+    }
+    Some(names.into_iter().filter(|id| is_hex(id, 32)).collect())
+}
+
+const NOTICE: &[u8] = b"uplink files location v1\n";
+const NOTICE_LIFE: i64 = 60_000;
+const NOTICE_SIZE: usize = 4096;
+
+fn unseal_notice(meeting: &IrohFileMeeting, sealed: &[u8], own: Option<&[u8]>) -> Option<Vec<u8>> {
+    if sealed.len() > NOTICE_SIZE || meeting.key.len() != 32 || !is_hex(&meeting.room, 32) {
+        return None;
+    }
+    match own {
+        Some(own) => {
+            let (once, body) = sealed.split_at_checked(33)?;
+            crypto::unbox(&meeting.key, &meeting.room, own, None, once, None, body)
+        }
+        None => crypto::unseal(&meeting.key, crypto::BOUND, sealed),
     }
 }
 
@@ -110,6 +217,37 @@ calls! {
                 && s.held_circle == s.circle
                 && (s.circle.is_none() || s.circle_kind == Some("files") && !s.expelled && !s.out)
                 && s.held.as_ref() == Some(&s.file) && is_hex(s.sha, 64) && s.held_sha == Some(s.sha)
+        }
+        /// A separate ephemeral meeting room per exact file; the relay sees
+        /// neither the space seed nor the file's id. Use the existing room KDF.
+        pub fn iroh_file_meeting(key: &[u8], room: &str, blob: &str) -> Option<IrohFileMeeting> {
+            if key.len() != 32 || !is_hex(room, 32) || !is_hex(blob, 32) {
+                return None;
+            }
+            let seed = crypto::derive(key, &format!("files meeting {room} {blob}"));
+            Some(IrohFileMeeting {
+                room: hex(&crypto::derive(&seed, "hangout room")[..16]),
+                token: hex(&crypto::derive(&seed, "hangout token")),
+                key: crypto::derive(&seed, "voice key").to_vec(),
+            })
+        }
+        /// The reader asks with an ephemeral inbox. A location is sealed to
+        /// that inbox alone, including when another member already has the file.
+        pub fn iroh_file_mail(meeting: IrohFileMeeting, words: &[u8], signature: &[u8], inbox: Option<&[u8]>) -> Option<Vec<u8>> {
+            if meeting.key.len() != 32 || words.len() > NOTICE_SIZE - 160 || !words.starts_with(NOTICE) || signature.len() != 64 {
+                return None;
+            }
+            let body = [signature, words].concat();
+            match inbox {
+                Some(key) => {
+                    let packet = crypto::box_for(&meeting.key, &body, crypto::BoxTo { key, kem: None, about: &meeting.room })?;
+                    Some([packet.once, packet.sealed].concat())
+                }
+                None => Some(crypto::seal(&meeting.key, crypto::BOUND, &body)),
+            }
+        }
+        pub fn iroh_file_members(space: IrohFileMembers, friends: Vec<&str>) -> Vec<String> {
+            members(space, friends).unwrap_or_default()
         }
         /// Session grants have a bounded rate and lifetime even when the UI supplies neither.
         pub fn iroh_file_grant(micros: Option<i64>, rate: Option<i64>, others: u32, duplicate: bool) -> Option<IrohFileGrant> {
@@ -219,6 +357,83 @@ calls! {
         }
     }
     turn {
+        /// Sign using the existing install signer, including the whole address
+        /// hint, both parties and the reader's one-use inbox in its statement.
+        pub fn iroh_file_notice(core: &mut Core, room: &str, target: &str, inbox: &[u8], hint: Option<&str>) -> Option<Vec<u8>> {
+            if !direct::file_meeting(core, target) || !is_hex(room, 32) || inbox.len() != 33 {
+                return None;
+            }
+            let at = match hint {
+                Some(raw) => Some(direct::file_location(core, raw)?),
+                None => None,
+            };
+            let card = direct::file_identity(core)?;
+            let text = json!({"r":room,"to":target,"i":hex(inbox),"h":at.as_deref(),"t":core.now,"c":card.as_str()}).to_string();
+            Some([NOTICE, text.as_bytes()].concat())
+        }
+        pub fn iroh_file_ticket(core: &mut Core, meeting: IrohFileMeeting, from: &str, sealed: &[u8], own: Option<&[u8]>) -> Option<IrohFileTicket> {
+            if !direct::file_meeting(core, from) {
+                return None;
+            }
+            let clear = unseal_notice(&meeting, sealed, own)?;
+            let (signature, words) = clear.split_at_checked(64)?;
+            let json = Json::read(std::str::from_utf8(words.strip_prefix(NOTICE)?).ok()?)?;
+            let sent = json.get("t")?.int()?;
+            if json.get_str("r")? != meeting.room || json.get_str("to")? != hex(&core.net.board.me())
+                || sent.abs_diff(core.now) > NOTICE_LIFE as u64 {
+                return None;
+            }
+            let card = direct::direct_card(json.get_str("c")?, core.now, false)?;
+            if card.account != from || !crypto::signed_by(from, &card.key, words, signature) {
+                return None;
+            }
+            let inbox = unhex(json.get_str("i")?)?;
+            let hint = json.maybe_str("h")?;
+            if inbox.len() != 33 || own.is_some() != hint.is_some() || own.is_some_and(|k| crypto::public_key(k).as_ref() != Some(&inbox)) {
+                return None;
+            }
+            let hint = match hint {
+                Some(raw) => Some(direct::file_location(core, &raw)?),
+                None => None,
+            };
+            Some(IrohFileTicket { room: meeting.room, node: card.node, account: card.account, until: card.until, hint, inbox })
+        }
+        pub fn iroh_file_present(core: &mut Core, account: &str, until: i64) -> bool {
+            direct::file_meeting(core, account) && until > core.now
+        }
+        /// Probe only signed members' existing Direct routes. These are ordinary
+        /// packet dials, without file, room or sharing metadata.
+        pub fn iroh_file_sources(core: &mut Core, others: Vec<&str>, seek: bool) -> Vec<IrohFilePeer> {
+            let me = hex(&core.net.board.me());
+            if !direct::may_link(core, &me) {
+                return Vec::new();
+            }
+            let mut accounts = vec![me];
+            for id in others {
+                if accounts.len() >= 17 {
+                    break;
+                }
+                if direct::reaches(core, id) && !accounts.iter().any(|known| known == id) {
+                    accounts.push(id.to_owned());
+                }
+            }
+            let mut peers = Vec::new();
+            for account in accounts {
+                if seek {
+                    direct::reach(core, &account);
+                }
+                for node in direct::file_peers(core, &account) {
+                    peers.push(IrohFilePeer { account: account.clone(), node });
+                    if peers.len() == 24 {
+                        return peers;
+                    }
+                }
+            }
+            peers
+        }
+        pub fn iroh_file_permits(core: &mut Core, account: &str, node: &str) -> bool {
+            direct::file_peers(core, account).iter().any(|held| held == node)
+        }
         /// A node id, account name or signed device card alone is not a live account proof.
         /// Ask Direct to establish its normal packet connection before opening the range channel.
         pub fn iroh_file_peers(core: &mut Core, seek: bool) -> Vec<String> {
@@ -254,6 +469,71 @@ mod tests {
             width: 0,
             height: 0,
         }
+    }
+
+    #[test]
+    fn signed_named_members_and_proved_friends_are_separate() {
+        let own = crypto::new_key();
+        let key = crypto::public_key(&own).unwrap();
+        let owner = hex(&key);
+        let me = name_of(&key).unwrap();
+        let (seed, reader, outside) = ("11".repeat(32), "22".repeat(16), "33".repeat(16));
+        let signed = |mut roster: Roster| {
+            roster.signature = Some(hex(&crypto::sign(&own, &roster.words_to_sign()).unwrap()));
+            Json::Map(roster.write()).to_string()
+        };
+        let roster = Roster::first(&owner, true).next(&key, |r| {
+            r.assigned.insert(reader.clone(), "member".into());
+        });
+        let raw = signed(roster.clone());
+        let space =
+            IrohFileMembers { me: &me, seed: &seed, owner: &owner, drive: false, circle: false, manifest: None, roster: Some(&raw), revision: 1 };
+        assert_eq!(iroh_file_members(space.clone(), vec![]), std::slice::from_ref(&reader));
+        assert_eq!(iroh_file_members(space.clone(), vec![&outside]), std::slice::from_ref(&outside));
+        let unknown = IrohFileMembers { me: &outside, ..space.clone() };
+        assert!(iroh_file_members(unknown.clone(), vec![]).is_empty());
+        assert_eq!(iroh_file_members(unknown, vec![&me]), std::slice::from_ref(&me));
+        let banned = signed(roster.next(&key, |r| {
+            r.banned.insert(reader.clone());
+        }));
+        for denied in [
+            IrohFileMembers { drive: true, ..space.clone() },
+            IrohFileMembers { circle: true, ..space.clone() },
+            IrohFileMembers { revision: 2, ..space.clone() },
+            IrohFileMembers { roster: None, ..space.clone() },
+            IrohFileMembers { roster: Some("{}"), ..space.clone() },
+            IrohFileMembers { roster: Some(&banned), ..space },
+        ] {
+            assert!(iroh_file_members(denied.clone(), vec![]).is_empty());
+            assert!(iroh_file_members(denied, vec![&reader]).is_empty());
+        }
+    }
+
+    #[test]
+    fn introductions_are_bound_to_one_file_and_one_ephemeral_inbox() {
+        let room = "34".repeat(16);
+        let blob = "56".repeat(16);
+        let meeting = iroh_file_meeting(&[7; 32], &room, &blob).unwrap();
+        let other = iroh_file_meeting(&[7; 32], &room, &room).unwrap();
+        assert_ne!(meeting.room, other.room);
+        assert_ne!(meeting.room, room);
+        assert_ne!(meeting.token, other.token);
+        assert!(iroh_file_meeting(&[], &room, &blob).is_none());
+        let message = [NOTICE, b"signed location"].concat();
+        let signature = [9; 64];
+        let plain = [&signature[..], &message].concat();
+        let ask = iroh_file_mail(meeting.clone(), &message, &signature, None).unwrap();
+        assert_eq!(unseal_notice(&meeting, &ask, None), Some(plain.clone()));
+        assert!(unseal_notice(&other, &ask, None).is_none());
+        let own = crypto::new_key();
+        let inbox = crypto::public_key(&own).unwrap();
+        let reply = iroh_file_mail(meeting.clone(), &message, &signature, Some(&inbox)).unwrap();
+        assert_eq!(unseal_notice(&meeting, &reply, Some(&own)), Some(plain));
+        assert!(unseal_notice(&meeting, &reply, None).is_none());
+        assert!(unseal_notice(&meeting, &reply, Some(&crypto::new_key())).is_none());
+        assert!(unseal_notice(&other, &reply, Some(&own)).is_none());
+        assert!(unseal_notice(&meeting, &reply[..32], Some(&own)).is_none());
+        assert!(unseal_notice(&meeting, &[0; NOTICE_SIZE + 1], None).is_none());
     }
 
     #[test]

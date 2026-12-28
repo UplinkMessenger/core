@@ -239,7 +239,7 @@ fn disclosures(lines: Vec<String>) -> PackDisclosures {
     let link = values("texts.link ").first().map(|s| (*s).to_owned());
     if let Some(spaces) = values("spaces ").first() {
         add("spaces", spaces);
-    } else if let Some(kind) = ["core drop", "core sharelocation", "core vault", "effects"].into_iter().find(|k| has(k)) {
+    } else if let Some(kind) = ["core drop", "core sharelocation", "core vault", "core torrents", "effects"].into_iter().find(|k| has(k)) {
         add(kind, "");
     } else if host.is_some() {
         add("pictures", "");
@@ -511,7 +511,7 @@ mod cache_tests {
             let mut i = 0;
             for field in got.adds {
                 let n = match field.name.as_str() {
-                    "core drop" => 3,
+                    "core drop" | "core torrents" => 3,
                     "core vault" | "core sharelocation" | "pictures" => 2,
                     _ => 1,
                 };

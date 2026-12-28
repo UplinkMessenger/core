@@ -1554,6 +1554,6 @@ fn of_two_switches_the_newer_counts_then_the_one_on_then_the_higher_version() {
         assert!(order.iter().enumerate().all(|(other_at, other)| one.wins(other) == (at > other_at)));
     }
     let is_told = |id: &str| switches::has_line(id);
-    assert!(!is_told("torrents"));
+    assert!(!is_told("torrents") && !is_told("xtorrents"));
     assert!(is_told("xbills") && !is_told("performance") && !is_told("Bills") && !is_told(&"x".repeat(41)));
 }

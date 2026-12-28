@@ -68,7 +68,9 @@ type List = Vec<(String, Line)>;
 
 /// The profiler and participation in torrent swarms require a choice on this device.
 pub fn has_line(id: &str) -> bool {
-    (1..=40).contains(&id.len()) && id.bytes().all(|c| c.is_ascii_digit() || c.is_ascii_lowercase()) && !matches!(id, "performance" | "torrents")
+    (1..=40).contains(&id.len())
+        && id.bytes().all(|c| c.is_ascii_digit() || c.is_ascii_lowercase())
+        && !matches!(id, "performance" | "torrents" | "xtorrents")
 }
 
 /// The list in the account's record. None for one of a version this app does not know, which is left as it is.

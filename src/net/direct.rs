@@ -483,12 +483,37 @@ pub fn relay_up(core: &Core) -> bool {
 pub fn proved(core: &Core) -> BTreeMap<(String, String), u32> {
     core.net.direct.lines.iter().filter_map(|(number, l)| Some(((l.account.clone()?, l.node.clone()), *number))).collect()
 }
-/// Recheck card expiry and current admission in addition to the established packet proof.
-pub(crate) fn file_peers(core: &Core, me: &str) -> Vec<String> {
+/// A private Files meeting never authorizes the packet route or changes its
+/// contact book. A blocked account and an invisible local device stay out.
+pub(crate) fn file_meeting(core: &Core, account: &str) -> bool {
     let d = &core.net.direct;
-    devices(core, me)
+    d.on() && d.up && !d.invisible && is_hex(account, 32) && account != hex(&core.net.board.me()) && !core.people.blocked().contains(account)
+}
+pub(crate) fn file_identity(core: &Core) -> Option<String> {
+    let local = &core.net.direct;
+    let raw = core.kept("p2p_card");
+    let card = direct_card(raw, core.now, false)?;
+    (card.account == hex(&core.net.board.me()) && card.node == local.node && card.device == local.device).then(|| raw.into())
+}
+pub(crate) fn file_location(core: &Core, raw: &str) -> Option<String> {
+    // Both sides apply the address and helper filters. No implicit helper
+    // may be substituted for an address the other party did not disclose.
+    let mut hint = Hint::read(&Json::read(raw)?, core.now)?.allowed(&core.net.direct, true);
+    hint.at = core.now;
+    Some(hint.write()?.to_string())
+}
+/// Recheck card expiry and current admission in addition to the established packet proof.
+pub(crate) fn file_peers(core: &Core, account: &str) -> Vec<String> {
+    let d = &core.net.direct;
+    if !d.up || !may_link(core, account) || core.people.blocked().contains(account) {
+        return Vec::new();
+    }
+    devices(core, account)
         .filter(|peer| {
-            d.up && d.allowed.contains(peer.node()) && d.lines.values().any(|line| line.node == peer.node() && line.account.as_deref() == Some(me))
+            // A copied device card or two accounts claiming one node must not
+            // let a file stream inherit a different packet line's authority.
+            let mut proved = d.lines.values().filter(|l| l.node == peer.node()).filter_map(|l| l.account.as_deref());
+            d.allowed.contains(peer.node()) && proved.next() == Some(account) && proved.all(|id| id == account)
         })
         .map(|peer| peer.node().to_owned())
         .collect()

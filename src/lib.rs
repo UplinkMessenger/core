@@ -28,6 +28,7 @@ mod friends;
 mod games;
 mod helpers;
 mod hosting;
+mod iroh_access;
 mod iroh_files;
 mod json;
 mod linked;
@@ -462,4 +463,5 @@ static PARTS: &[&[&[calls::Call]]] = &[
     iroh_files::CALLS,
     linked_composer::CALLS,
     torrent_links::CALLS,
+    iroh_access::CALLS,
 ];

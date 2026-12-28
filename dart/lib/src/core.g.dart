@@ -2,7 +2,7 @@
 // ignore_for_file: type=lint
 part of '../uplink_core.dart';
 
-const _contract = 0x56da0363;
+const _contract = 0x16dde21d;
 
 enum AccessPrice { free, once, period }
 
@@ -13830,11 +13830,52 @@ typedef IrohFileLimits = ({
 });
 IrohFileLimits _readIrohFileLimits(In i) => (frame: i.u32(), digest: i.u32(), streams: i.u32(), shares: i.u32(), dialMs: i.u32(), idleMs: i.u32());
 
+typedef IrohFileMeeting = ({
+  String room,
+  String token,
+  Uint8List key,
+});
+IrohFileMeeting _readIrohFileMeeting(In i) => (room: i.text(), token: i.text(), key: i.bytes());
+void _putIrohFileMeeting(Out o, IrohFileMeeting v) {
+  o.text(v.room);
+  o.text(v.token);
+  o.bytes(v.key);
+}
+
+/// The latest trusted records held by the local Files space. No claims
+/// about membership received on the transfer channel are consulted.
+typedef IrohFileMembers = ({
+  String me,
+  String seed,
+  String owner,
+  bool drive,
+  bool circle,
+  String? manifest,
+  String? roster,
+  int revision,
+});
+void _putIrohFileMembers(Out o, IrohFileMembers v) {
+  o.text(v.me);
+  o.text(v.seed);
+  o.text(v.owner);
+  o.flag(v.drive);
+  o.flag(v.circle);
+  o.maybe(v.manifest, (v) => o.text(v));
+  o.maybe(v.roster, (v) => o.text(v));
+  o.i64(v.revision);
+}
+
 typedef IrohFilePace = ({
   int wait,
   int next,
 });
 IrohFilePace _readIrohFilePace(In i) => (wait: i.i64(), next: i.i64());
+
+typedef IrohFilePeer = ({
+  String account,
+  String node,
+});
+IrohFilePeer _readIrohFilePeer(In i) => (account: i.text(), node: i.text());
 
 typedef IrohFileRequest = ({
   String room,
@@ -13892,6 +13933,16 @@ void _putIrohFileScope(Out o, IrohFileScope v) {
   o.text(v.sha);
   o.maybe(v.heldSha, (v) => o.text(v));
 }
+
+typedef IrohFileTicket = ({
+  String room,
+  String account,
+  String node,
+  Uint8List inbox,
+  int until,
+  String? hint,
+});
+IrohFileTicket _readIrohFileTicket(In i) => (room: i.text(), account: i.text(), node: i.text(), inbox: i.bytes(), until: i.i64(), hint: i.maybe(() => i.text()));
 
 typedef JoinedHandle = ({
   WatchedHandle who,
@@ -14708,6 +14759,35 @@ void _putLinkedGroupChange(Out o, LinkedGroupChange v) {
   o.flag(v.leave);
 }
 
+typedef LinkedHighlight = ({
+  int row,
+  LinkedHighlightKind kind,
+  String title,
+  List<String> files,
+});
+LinkedHighlight _readLinkedHighlight(In i) => (row: i.u32(), kind: LinkedHighlightKind.values[i.u8()], title: i.text(), files: [for (var n = i.u32(); n > 0; n--) i.text()]);
+
+enum LinkedHighlightKind { question, decision, file }
+
+typedef LinkedHighlightLine = ({
+  String address,
+  String id,
+  String? reply,
+  bool mine,
+  bool unread,
+  String text,
+  List<String> files,
+});
+void _putLinkedHighlightLine(Out o, LinkedHighlightLine v) {
+  o.text(v.address);
+  o.text(v.id);
+  o.maybe(v.reply, (v) => o.text(v));
+  o.flag(v.mine);
+  o.flag(v.unread);
+  o.text(v.text);
+  o.each(v.files.length, (n0) => o.text(v.files[n0]));
+}
+
 typedef LinkedIdentity = ({
   String name,
   String username,
@@ -14814,6 +14894,8 @@ void _putLinkedMedia(Out o, LinkedMedia v) {
   o.maybe(v.still, (v) => o.u32(v));
   o.maybe(v.stillPath, (v) => o.text(v));
 }
+
+enum LinkedMediaFilter { all, files, links, pdf, photos, videos, audio }
 
 /// Someone named in a message's words, at a place counted in UTF-16 units.
 typedef LinkedMention = ({
@@ -14981,6 +15063,8 @@ typedef LinkedPageLogin = ({
 });
 LinkedPageLogin _readLinkedPageLogin(In i) => (token: i.maybe(() => i.text()), passcode: i.maybe(() => i.text()));
 
+enum LinkedPeriod { all, today, week, month }
+
 /// Someone in a workspace.
 typedef LinkedPerson = ({
   String id,
@@ -15138,6 +15222,21 @@ void _putLinkedSeen(Out o, LinkedSeen v) {
 /// The apps whose accounts are linked through a helper.
 enum LinkedService { messenger, instagram, twitter, slack, discord, signal, whatsApp, matrix, telegram }
 
+typedef LinkedSharedFilter = ({
+  String? address,
+  String? sender,
+  LinkedMediaFilter media,
+  LinkedPeriod period,
+  int today,
+});
+void _putLinkedSharedFilter(Out o, LinkedSharedFilter v) {
+  o.maybe(v.address, (v) => o.text(v));
+  o.maybe(v.sender, (v) => o.text(v));
+  o.u8(v.media.index);
+  o.u8(v.period.index);
+  o.i64(v.today);
+}
+
 typedef LinkedSharedItem = ({
   int row,
   int? file,
@@ -15152,12 +15251,17 @@ typedef LinkedSharedRow = ({
   String sender,
   String text,
   List<String> files,
+  List<String> kinds,
+  /// Local calendar day, measured from 1970-01-01. No timezone arithmetic on durations.
+  int day,
 });
 void _putLinkedSharedRow(Out o, LinkedSharedRow v) {
   o.text(v.address);
   o.text(v.sender);
   o.text(v.text);
   o.each(v.files.length, (n0) => o.text(v.files[n0]));
+  o.each(v.kinds.length, (n0) => o.text(v.kinds[n0]));
+  o.i64(v.day);
 }
 
 typedef LinkedSignOut = ({
@@ -15279,6 +15383,30 @@ LinkedTransition _readLinkedTransition(In i) => (view: LinkedView.values[i.u8()]
 
 /// Why an account is not signed in, or not as it should be. Its helper may have words of its own for it.
 enum LinkedTrouble { stillOut, refused, ranOut, noNumber, removed, held, wait, wrongCode, wrongPassword, barred, wrongApp, unready }
+
+typedef LinkedUnreadLine = ({
+  String address,
+  int at,
+  bool mine,
+});
+void _putLinkedUnreadLine(Out o, LinkedUnreadLine v) {
+  o.text(v.address);
+  o.i64(v.at);
+  o.flag(v.mine);
+}
+
+/// Each service counts its own messages. The merged unread total would
+/// attribute old messages to a busy conversation on another service.
+typedef LinkedUnreadSource = ({
+  String address,
+  int unread,
+  int through,
+});
+void _putLinkedUnreadSource(Out o, LinkedUnreadSource v) {
+  o.text(v.address);
+  o.u32(v.unread);
+  o.i64(v.through);
+}
 
 /// What the app displays while the helper connects and reports its account.
 enum LinkedView { unavailable, signedOut, signingIn, ready }
@@ -66811,44 +66939,66 @@ bool irohFileIdentity({required bool browser, required bool enabled, String? acc
 
 bool irohFileOffer(IrohFileScope s) => _door.call(6277, (o) => _putIrohFileScope(o, s), (i) => i.flag());
 
+/// A separate ephemeral meeting room per exact file; the relay sees
+/// neither the space seed nor the file's id. Use the existing room KDF.
+IrohFileMeeting? irohFileMeeting({required Uint8List key, required String room, required String blob}) => _door.call(6278, (o) {
+      o.bytes(key);
+      o.text(room);
+      o.text(blob);
+    }, (i) => i.maybe(() => _readIrohFileMeeting(i)));
+
+/// The reader asks with an ephemeral inbox. A location is sealed to
+/// that inbox alone, including when another member already has the file.
+Uint8List? irohFileMail({required IrohFileMeeting meeting, required Uint8List words, required Uint8List signature, Uint8List? inbox}) => _door.call(6279, (o) {
+      _putIrohFileMeeting(o, meeting);
+      o.bytes(words);
+      o.bytes(signature);
+      o.maybe(inbox, (v) => o.bytes(v));
+    }, (i) => i.maybe(() => i.bytes()));
+
+List<String> irohFileMembers(IrohFileMembers space, List<String> friends) => _door.call(6280, (o) {
+      _putIrohFileMembers(o, space);
+      o.each(friends.length, (n0) => o.text(friends[n0]));
+    }, (i) => [for (var n = i.u32(); n > 0; n--) i.text()]);
+
 /// Session grants have a bounded rate and lifetime even when the UI supplies neither.
-IrohFileGrant? irohFileGrant({int? micros, int? rate, required int others, required bool duplicate}) => _door.call(6278, (o) {
+IrohFileGrant? irohFileGrant({int? micros, int? rate, required int others, required bool duplicate}) => _door.call(6281, (o) {
       o.maybe(micros, (v) => o.i64(v));
       o.maybe(rate, (v) => o.i64(v));
       o.u32(others);
       o.flag(duplicate);
     }, (i) => i.maybe(() => _readIrohFileGrant(i)));
 
-bool irohFileActive(IrohFileGrant grant, int elapsed) => _door.call(6279, (o) {
+bool irohFileActive(IrohFileGrant grant, int elapsed) => _door.call(6282, (o) {
       _putIrohFileGrant(o, grant);
       o.i64(elapsed);
     }, (i) => i.flag());
 
 /// All readers reserve against the same monotonic clock. Round fractions up,
 /// never borrow unused credit from before a reader arrived.
-IrohFilePace? irohFilePace({required IrohFileGrant grant, required int elapsed, required int next, required int bytes}) => _door.call(6280, (o) {
+IrohFilePace? irohFilePace({required IrohFileGrant grant, required int elapsed, required int next, required int bytes}) => _door.call(6283, (o) {
       _putIrohFileGrant(o, grant);
       o.i64(elapsed);
       o.i64(next);
       o.u32(bytes);
     }, (i) => i.maybe(() => _readIrohFilePace(i)));
 
-bool irohFileValid(String file) => _door.call(6281, (o) => o.text(file), (i) => i.flag());
+bool irohFileValid(String file) => _door.call(6284, (o) => o.text(file), (i) => i.flag());
 
 /// A download lot, or just its suffix after a source was lost. Never accept a partial chunk.
-List<int>? irohFileSizes({required String file, required int first, required int length}) => _door.call(6282, (o) {
+List<int>? irohFileSizes({required String file, required int first, required int length}) => _door.call(6285, (o) {
       o.text(file);
       o.u32(first);
       o.i64(length);
     }, (i) => i.maybe(() => i.u32s()));
 
-Uint8List? irohFileAsk(IrohFileRequest request) => _door.call(6283, (o) => _putIrohFileRequest(o, request), (i) => i.maybe(() => i.bytes()));
+Uint8List? irohFileAsk(IrohFileRequest request) => _door.call(6286, (o) => _putIrohFileRequest(o, request), (i) => i.maybe(() => i.bytes()));
 
-IrohFileRequest? irohFileRead(Uint8List bytes) => _door.call(6284, (o) => o.bytes(bytes), (i) => i.maybe(() => _readIrohFileRequest(i)));
+IrohFileRequest? irohFileRead(Uint8List bytes) => _door.call(6287, (o) => o.bytes(bytes), (i) => i.maybe(() => _readIrohFileRequest(i)));
 
 /// Hash the actual bytes behind this descriptor, in bounded turns so sharing can be stopped.
 /// Only the last turn, after matching the file's SHA-256, permits publishing the index.
-Future<IrohFileIndex?> irohFileIndex({required String file, required String path, Checksum? after}) => _door.ask(6285, (o) {
+Future<IrohFileIndex?> irohFileIndex({required String file, required String path, Checksum? after}) => _door.ask(6288, (o) {
       o.text(file);
       o.text(path);
       o.maybe(after, (v) => _putChecksum(o, v));
@@ -66856,7 +67006,7 @@ Future<IrohFileIndex?> irohFileIndex({required String file, required String path
 
 /// Check the very buffer we will seal against its verified digest. A changed cache file
 /// must never cause different bytes to be sealed under a previously used chunk nonce.
-Future<Uint8List?> irohFilePiece({required String file, required String path, required int number, required Uint8List expected}) => _door.ask(6286, (o) {
+Future<Uint8List?> irohFilePiece({required String file, required String path, required int number, required Uint8List expected}) => _door.ask(6289, (o) {
       o.text(file);
       o.text(path);
       o.u32(number);
@@ -66865,7 +67015,7 @@ Future<Uint8List?> irohFilePiece({required String file, required String path, re
 
 /// A deliberate reply or edit picks its source. A malformed key must
 /// never turn into a message to the currently suggested account.
-String? linkedDraftAddress({String? held, String? newest, String? source}) => _door.call(6288, (o) {
+String? linkedDraftAddress({String? held, String? newest, String? source}) => _door.call(6296, (o) {
       o.maybe(held, (v) => o.text(v));
       o.maybe(newest, (v) => o.text(v));
       o.maybe(source, (v) => o.text(v));
@@ -66873,7 +67023,7 @@ String? linkedDraftAddress({String? held, String? newest, String? source}) => _d
 
 /// Called again at dispatch. The caller resolves only the bound
 /// member among the person's currently visible and writable chats.
-LinkedDelivery linkedDelivery({required LinkedEndpoint held, LinkedEndpoint? current, String? source, required bool editing, required bool native}) => _door.call(6289, (o) {
+LinkedDelivery linkedDelivery({required LinkedEndpoint held, LinkedEndpoint? current, String? source, required bool editing, required bool native}) => _door.call(6297, (o) {
       _putLinkedEndpoint(o, held);
       o.maybe(current, (v) => _putLinkedEndpoint(o, v));
       o.maybe(source, (v) => o.text(v));
@@ -66883,17 +67033,73 @@ LinkedDelivery linkedDelivery({required LinkedEndpoint held, LinkedEndpoint? cur
 
 /// Search private, already visible rows in memory. Spoiler text
 /// must not turn into a discoverable URL. No URL is visited here.
-List<LinkedSharedItem> linkedSharedItems({required List<LinkedSharedRow> rows, String? address, required String search}) => _door.call(6290, (o) {
+List<LinkedSharedItem> linkedSharedItems({required List<LinkedSharedRow> rows, required LinkedSharedFilter filter, required String search}) => _door.call(6298, (o) {
       o.each(rows.length, (n0) => _putLinkedSharedRow(o, rows[n0]));
-      o.maybe(address, (v) => o.text(v));
+      _putLinkedSharedFilter(o, filter);
       o.text(search);
     }, (i) => [for (var n = i.u32(); n > 0; n--) _readLinkedSharedItem(i)]);
 
-bool torrentMetadataFile(String name) => _door.call(6291, (o) => o.text(name), (i) => i.flag());
+/// Capture before read receipts. Include non-durable incoming rows
+/// in the count but never send their contents to the catch-up view.
+List<int> linkedUnread(List<LinkedUnreadLine> rows, List<LinkedUnreadSource> sources) => _door.call(6299, (o) {
+      o.each(rows.length, (n0) => _putLinkedUnreadLine(o, rows[n0]));
+      o.each(sources.length, (n0) => _putLinkedUnreadSource(o, sources[n0]));
+    }, (i) => i.u32s());
+
+/// Only an answer on the same source can resolve a question.
+/// Keep decisions and attachments even when the message was answered.
+List<LinkedHighlight> linkedHighlights(List<LinkedHighlightLine> rows, String? address) => _door.call(6300, (o) {
+      o.each(rows.length, (n0) => _putLinkedHighlightLine(o, rows[n0]));
+      o.maybe(address, (v) => o.text(v));
+    }, (i) => [for (var n = i.u32(); n > 0; n--) _readLinkedHighlight(i)]);
+
+/// Never lift another message's selection, formatting controls or
+/// hidden spoiler text into the plaintext preview.
+String? linkedExcerpt(String words, String selection) => _door.call(6301, (o) {
+      o.text(words);
+      o.text(selection);
+    }, (i) => i.maybe(() => i.text()));
+
+String linkedQuotedText(String excerpt, String answer) => _door.call(6302, (o) {
+      o.text(excerpt);
+      o.text(answer);
+    }, (i) => i.text());
+
+/// The install loader authenticates the review. Require its exact subject
+/// here too, and never run the helper for a dev copy or a store build.
+bool torrentAvailable({required bool desktop, required bool store, required bool reviewed, required bool paused, required String version, required String digest, String? approval}) => _door.call(6303, (o) {
+      o.flag(desktop);
+      o.flag(store);
+      o.flag(reviewed);
+      o.flag(paused);
+      o.text(version);
+      o.text(digest);
+      o.maybe(approval, (v) => o.text(v));
+    }, (i) => i.flag());
+
+bool torrentMetadataFile(String name) => _door.call(6304, (o) => o.text(name), (i) => i.flag());
 
 /// Offer one explicit action for a standalone v1 magnet in a message.
 /// Do not forward trackers, web seeds, titles or peer addresses to the worker.
-String? torrentInMessage(String text) => _door.call(6292, (o) => o.text(text), (i) => i.maybe(() => i.text()));
+String? torrentInMessage(String text) => _door.call(6305, (o) => o.text(text), (i) => i.maybe(() => i.text()));
+
+Uint8List? irohProveRange({required Uint8List key, required IrohFileRequest request, required String sender, required String reader, required Uint8List challenge}) => _door.call(6306, (o) {
+      o.bytes(key);
+      _putIrohFileRequest(o, request);
+      o.text(sender);
+      o.text(reader);
+      o.bytes(challenge);
+    }, (i) => i.maybe(() => i.bytes()));
+
+IrohFileRequest? irohMatchProof({required Uint8List key, required String room, required String blob, required String sender, required String reader, required Uint8List challenge, required Uint8List proof}) => _door.call(6307, (o) {
+      o.bytes(key);
+      o.text(room);
+      o.text(blob);
+      o.text(sender);
+      o.text(reader);
+      o.bytes(challenge);
+      o.bytes(proof);
+    }, (i) => i.maybe(() => _readIrohFileRequest(i)));
 
 /// What can be asked of a core that is running. Each is a turn of its own, in the order they are asked.
 extension Turns on Core {
@@ -72965,9 +73171,42 @@ Future<List<String>> officeTurn(int seat, String input) => _turn(6274, (o) {
       o.text(input);
     }, (i) => [for (var n = i.u32(); n > 0; n--) i.text()]);
 
+/// Sign using the existing install signer, including the whole address
+/// hint, both parties and the reader's one-use inbox in its statement.
+Future<Uint8List?> irohFileNotice({required String room, required String target, required Uint8List inbox, String? hint}) => _turn(6290, (o) {
+      o.text(room);
+      o.text(target);
+      o.bytes(inbox);
+      o.maybe(hint, (v) => o.text(v));
+    }, (i) => i.maybe(() => i.bytes()));
+
+Future<IrohFileTicket?> irohFileTicket({required IrohFileMeeting meeting, required String from, required Uint8List sealed, Uint8List? own}) => _turn(6291, (o) {
+      _putIrohFileMeeting(o, meeting);
+      o.text(from);
+      o.bytes(sealed);
+      o.maybe(own, (v) => o.bytes(v));
+    }, (i) => i.maybe(() => _readIrohFileTicket(i)));
+
+Future<bool> irohFilePresent(String account, int until) => _turn(6292, (o) {
+      o.text(account);
+      o.i64(until);
+    }, (i) => i.flag());
+
+/// Probe only signed members' existing Direct routes. These are ordinary
+/// packet dials, without file, room or sharing metadata.
+Future<List<IrohFilePeer>> irohFileSources(List<String> others, bool seek) => _turn(6293, (o) {
+      o.each(others.length, (n0) => o.text(others[n0]));
+      o.flag(seek);
+    }, (i) => [for (var n = i.u32(); n > 0; n--) _readIrohFilePeer(i)]);
+
+Future<bool> irohFilePermits(String account, String node) => _turn(6294, (o) {
+      o.text(account);
+      o.text(node);
+    }, (i) => i.flag());
+
 /// A node id, account name or signed device card alone is not a live account proof.
 /// Ask Direct to establish its normal packet connection before opening the range channel.
-Future<List<String>> irohFilePeers(bool seek) => _turn(6287, (o) => o.flag(seek), (i) => [for (var n = i.u32(); n > 0; n--) i.text()]);
+Future<List<String>> irohFilePeers(bool seek) => _turn(6295, (o) => o.flag(seek), (i) => [for (var n = i.u32(); n > 0; n--) i.text()]);
 }
 
 /// What a core that is running asks of whoever runs it. What throws an [Exception] could not be done.

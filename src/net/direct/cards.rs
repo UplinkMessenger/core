@@ -123,7 +123,7 @@ impl Hint {
         let at = j.get("t").and_then(Json::whole).filter(|t| *t > 0 && *t <= now).unwrap_or(now);
         (!addresses.is_empty() || helper.is_some()).then_some(Self { helper, addresses, at })
     }
-    fn write(&self) -> Option<Json> {
+    pub(super) fn write(&self) -> Option<Json> {
         if self.helper.is_none() && self.addresses.is_empty() {
             return None;
         }
@@ -137,7 +137,7 @@ impl Hint {
         map.set("t", self.at);
         Some(Json::Map(map))
     }
-    fn allowed(&self, d: &Direct, mine: bool) -> Self {
+    pub(super) fn allowed(&self, d: &Direct, mine: bool) -> Self {
         let mut helper = self.helper.clone().filter(|h| d.helpers.contains(h));
         if !mine && helper.is_none() {
             helper = d.helpers.first().cloned();

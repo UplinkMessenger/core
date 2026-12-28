@@ -5,23 +5,23 @@ use crate::text::{is_gap, units};
 
 /// Ids that are the app's own plugins', their sections' and the app's words.
 #[rustfmt::skip]
-const APPS_IDS: [&str; 40] = [
+const APPS_IDS: [&str; 39] = [
     "github", "notion", "spotify", "codes", "kinds", "spam", "embeds", "actions", "replies", "quiet", "strangers", "cleaner", "translate",
     "recordcall", "scribe", "captions", "watch", "debt", "political", "sales", "scams", "reminders", "food", "deliveries", "appointments",
     "notices", "other", "ghost", "ghostmessaging", "official", "admin", "system", "market", "marketplace", "store", "plugin", "plugins",
-    "settings", "messages", "torrents",
+    "settings", "messages",
 ];
 /// The ids of the examples in the handbook, which nobody is to take by sending one in as it is.
 const EXAMPLES: [&str; 2] = ["bills", "parcels"];
 /// What the app's own plugins and their sections read as, once folded.
 #[rustfmt::skip]
-const APPS_NAMES: [&str; 50] = [
+const APPS_NAMES: [&str; 49] = [
     "appointments", "autoleveler", "claude", "cleaner", "codes", "codex", "debtcollectors", "deliveriestracking", "discord",
     "discordcloner", "fooddelivery", "gameactivity", "github", "googlechat", "humancheck", "instagram", "kindsoftext", "likelyscams",
     "linkpreviews", "livecaptions", "matrix", "messenger", "microsoftteams", "musicactivity", "notificationsreceipts", "notion",
     "paymentreminders", "performance", "political", "quickactions", "quiethours", "recordcall", "replies", "salessolicitors", "scribe",
     "signal", "slack", "soundboard", "spam", "spamfilter", "spotify", "telegram", "translate", "unknownnumbers", "voicechanger", "wallet",
-    "torrents", "watchtogether", "whatsapp", "x",
+    "watchtogether", "whatsapp", "x",
 ];
 /// No developer's name has one of these in it.
 const DEVELOPERS: [&str; 6] = ["uplink", "ghost", "gogho", "official", "verified", "support"];
