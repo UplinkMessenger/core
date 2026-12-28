@@ -309,7 +309,7 @@ impl Account {
                 if names_me {
                     it.set("mentions", it.number("mentions").saturating_add(1));
                 }
-                it.news = Some(id).filter(|_| has_workspaces);
+                it.news = has_workspaces.then_some(id);
             }
         }
         self.settle(chat);
@@ -416,7 +416,7 @@ impl Account {
             return self.edit(chat, target, |it| it.set("edited", is_edited || !it.versions().is_empty()));
         }
         let text = m.get("text").filter(|it| !it.is_null()).cloned().unwrap_or("".into());
-        let had = Some(target).filter(|_| flag(m.get("was"))).and_then(|id| self.held(chat, id)).cloned();
+        let had = flag(m.get("was")).then_some(target).and_then(|id| self.held(chat, id)).cloned();
         let mut versions = had.as_ref().map(|it| it.versions().to_vec()).unwrap_or_default();
         if let Some(had) = &had {
             let entities = |of: &Map| of.get("entities").and_then(Json::list).unwrap_or_default().to_vec();
@@ -626,7 +626,7 @@ fn read_message(m: &Map, service: LinkedService) -> Map {
     }
     put(&mut it, "quote", m.get("quote").filter(|it| it.map().is_some()).cloned());
     put(&mut it, "cards", m.get("cards").filter(|it| it.list().is_some_and(|it| !it.is_empty())).cloned());
-    put(&mut it, "cards_only", Some(true).filter(|_| flag(m.get("cards_only"))));
+    put(&mut it, "cards_only", flag(m.get("cards_only")).then_some(true));
     put(&mut it, "reactions", m.get("reactions").and_then(|it| message::reactions_kept(it, service.takes_many())));
     it
 }

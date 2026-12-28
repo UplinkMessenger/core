@@ -412,7 +412,7 @@ impl Phone {
 
     /// What became of what was sent under this number.
     fn sent(&self, number: u32) -> Option<&NetWent> {
-        self.told.iter().find_map(|it| if let Told::Sent(it, how) = it { Some(how).filter(|_| *it == number) } else { None })
+        self.told.iter().find_map(|it| if let Told::Sent(it, how) = it { (*it == number).then_some(how) } else { None })
     }
 
     /// What the ledger was told since this was last asked.
@@ -1085,7 +1085,7 @@ fn nothing_that_comes_from_outside_can_break_or_fill_it() {
         if let Some(first) = packet.first_mut().filter(|_| n % 3 > 0) {
             *first = 0x10 | *first & 15;
         }
-        phone.came("p2p", Some(&ben).filter(|_| n % 2 == 0).map(|it| &**it), 1, &packet);
+        phone.came("p2p", (n % 2 == 0).then_some(&ben).map(|it| &**it), 1, &packet);
         let words = [
             String::from_utf8_lossy(&packet).into_owned(),
             format!(r#"{{"hello":"{}"}}"#, "ab".repeat(n % 80)),

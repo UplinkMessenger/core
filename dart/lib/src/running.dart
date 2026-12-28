@@ -65,26 +65,35 @@ class Core {
     _watches.forEach(_show);
   }
 
+  void _restart() {
+    const moment = Duration(seconds: 1);
+    final since = _sinceFailed?.elapsed ?? moment;
+    _sinceFailed = Stopwatch()..start();
+    if (since < moment) {
+      _again = Timer(moment, _start);
+    } else {
+      _start();
+    }
+  }
+
   Future<T> _turn<T>(int number, void Function(Out) write, T Function(In) read) async {
     final opened = _opened;
+    var took = false;
     try {
       return await _door.turn(number, (o) {
         o.u32(_id);
         o.i64(_now);
         write(o);
       }, read, (i) {
+        took = true;
         if (opened == _opened) _take(i);
       });
     } on CoreFault catch (fault) {
       if (opened != _opened || _again != null) throw CoreFault(fault.where, behind: true);
-      const moment = Duration(seconds: 1);
-      final since = _sinceFailed?.elapsed ?? moment;
-      _sinceFailed = Stopwatch()..start();
-      if (since < moment) {
-        _again = Timer(moment, _start);
-      } else {
-        _start();
-      }
+      _restart();
+      rethrow;
+    } on CoreRefusal {
+      if (!took && opened == _opened && _again == null) _restart();
       rethrow;
     }
   }

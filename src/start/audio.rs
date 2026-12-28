@@ -34,19 +34,19 @@ calls! {
             if volume >= 0.999 { return Some(vec![]); }
             let pcm = data(wav)?;
             let mut out = wav.to_vec();
-            for sample in out[pcm].chunks_exact_mut(2) {
-                let n = i16::from_le_bytes([sample[0],sample[1]]);
+            for sample in out[pcm].as_chunks_mut::<2>().0 {
+                let n = i16::from_le_bytes(*sample);
                 let scaled = (f64::from(n)*volume).round() as i16;
-                sample.copy_from_slice(&scaled.to_le_bytes());
+                *sample = scaled.to_le_bytes();
             }
             Some(out)
         }
         pub fn cue_peaks(wav: &[u8]) -> Option<Vec<f64>> {
-            let frames = wav[data(wav)?].chunks_exact(4);
+            let frames = wav[data(wav)?].as_chunks::<4>().0;
             let count = frames.len();
             let mut peaks = [0u16;36];
             let mut high = 1;
-            for (i, pair) in frames.enumerate() {
+            for (i, pair) in frames.iter().enumerate() {
                 let left = i16::from_le_bytes([pair[0],pair[1]]).unsigned_abs();
                 let right = i16::from_le_bytes([pair[2],pair[3]]).unsigned_abs();
                 let bar = (i as u64 * peaks.len() as u64 / count as u64) as usize;

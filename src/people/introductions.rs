@@ -417,7 +417,7 @@ fn end(core: &mut Core, id: &str, from: Option<&str>) {
     let Some(at) = intros.items.iter().position(|it| it.id == id) else { return };
     let it = intros.items.remove(at);
     if is_fresh(it.at, core.now) {
-        for to in [Some(&it.friend), Some(&it.candidate).filter(|_| it.may_forward)].into_iter().flatten() {
+        for to in [Some(&it.friend), it.may_forward.then_some(&it.candidate)].into_iter().flatten() {
             let which = format!("{to}/{id}");
             let until = it.at + LASTS;
             core.people.intros.close(which.clone(), until);

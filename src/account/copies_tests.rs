@@ -47,7 +47,7 @@ fn key(index: i64) -> Vec<u8> {
 impl Relay {
     pub fn here(&self, account: &str) -> AccountHere {
         let (lists, before, left, me) = ("ab".repeat(32), String::new(), String::new(), "me".into());
-        let key = Some(KEY.to_vec()).filter(|_| !account.is_empty());
+        let key = (!account.is_empty()).then_some(KEY.to_vec());
         AccountHere { key, lists, before, good: false, me, left, lent: false, relay: "wss://a.example/hub".into(), numbers: true }
     }
     pub fn answer(&mut self, ask: &Json) -> RelayWords {

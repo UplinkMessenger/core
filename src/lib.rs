@@ -4,8 +4,10 @@
 //! Rust that knows of none of the three but the `calls!` it is listed in.
 #![deny(unsafe_code)]
 
+#[cfg(any(test, feature = "bindings"))]
 pub mod bindings;
 pub mod calls;
+mod contract;
 #[allow(unsafe_code)]
 mod door;
 pub mod wire;

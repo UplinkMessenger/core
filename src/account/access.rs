@@ -10,7 +10,9 @@ use crate::json::Json;
 use crate::running::Core;
 use crate::signed::MoveIs;
 use crate::time::{MINUTE, day};
-use crate::wire::{Book, In, Out, Put, Shape, Shaped, Take};
+#[cfg(any(test, feature = "bindings"))]
+use crate::wire::{Book, Shape, Shaped};
+use crate::wire::{In, Out, Put, Take};
 use crate::{calls, names, wire};
 use zeroize::Zeroizing;
 
@@ -33,6 +35,7 @@ impl std::fmt::Debug for Private {
         f.write_str("…")
     }
 }
+#[cfg(any(test, feature = "bindings"))]
 impl Shaped for Private {
     fn shape(book: &mut Book) -> Shape {
         String::shape(book)

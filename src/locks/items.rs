@@ -157,7 +157,7 @@ pub fn read_card(text: &str) -> Option<(&str, bool, i64)> {
     let (once, expires) = rest.split_once(':')?;
     let is_time = expires == "0" || expires.len() == 13 && expires.bytes().all(|c| c.is_ascii_digit());
     let fits = is_id(id) && is_time && matches!(once, "0" | "1");
-    Some((id, once == "1", expires.parse().ok()?)).filter(|_| fits)
+    fits.then_some((id, once == "1", expires.parse().ok()?))
 }
 
 impl Handed {

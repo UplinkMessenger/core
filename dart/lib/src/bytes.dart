@@ -124,22 +124,52 @@ abstract class Out {
     _data.setUint32(from - 4, length - from, Endian.little);
   }
 
-  void i16s(List<int> v) => _numbers(v, (sample) {
-    final at = _next(2);
-    _data.setInt16(at, sample, Endian.little);
-  });
+  void i16s(List<int> v) {
+    if (!_browser && Endian.host == Endian.little && v is Int16List) return _bulk(v, v.length, 2);
+    _numbers(v, 2, (sample) {
+      final at = _next(2);
+      _data.setInt16(at, sample, Endian.little);
+    });
+  }
 
-  void u32s(List<int> v) => _numbers(v, u32);
-  void i64s(List<int> v) => _numbers(v, i64);
-  void f64s(List<double> v) => _numbers(v, f64);
+  void u32s(List<int> v) {
+    if (!_browser && Endian.host == Endian.little && v is Uint32List) return _bulk(v, v.length, 4);
+    _numbers(v, 4, u32);
+  }
+
+  void i64s(List<int> v) {
+    if (!_browser && Endian.host == Endian.little && v is Int64List) return _bulk(v, v.length, 8);
+    _numbers(v, 8, i64);
+  }
+
+  void f64s(List<double> v) {
+    if (!_browser && Endian.host == Endian.little && v is Float64List) return _bulk(v, v.length, 8);
+    _numbers(v, 8, f64);
+  }
+
+  void _bulk(TypedData typed, int count, int size) {
+    u32(count);
+    while (length % 8 != 0) {
+      u8(0);
+    }
+    final bytes = count * size;
+    final at = _next(bytes);
+    _bytes.setRange(at, at + bytes, typed.buffer.asUint8List(typed.offsetInBytes, bytes));
+  }
 
   /// Many numbers begin on an eight-byte boundary.
-  void _numbers<T>(List<T> v, void Function(T) put) {
+  void _numbers<T>(List<T> v, int size, void Function(T) put) {
     u32(v.length);
     while (length % 8 != 0) {
       u8(0);
     }
-    v.forEach(put);
+    if (v.isNotEmpty) {
+      final need = length + v.length * size;
+      if (need > _bytes.length) _grow(need);
+    }
+    for (var i = 0; i < v.length; i++) {
+      put(v[i]);
+    }
   }
 
   /// As many as [count], each put by where it stands.
@@ -193,7 +223,7 @@ class In {
         return said;
       case 1:
         final why = CoreRefusal(i.text());
-        then?.call(i);
+        if (i._at < i._bytes.length) then?.call(i);
         throw why;
       case 2:
         throw CoreFault('a request it could not read');
@@ -227,7 +257,7 @@ class In {
 
   Uint8List _some(int size) {
     final at = _next(size);
-    return _lent ? _bytes.sublist(at, _at) : Uint8List.sublistView(_bytes, at, _at);
+    return (_lent || size * 2 < _bytes.length) ? _bytes.sublist(at, _at) : Uint8List.sublistView(_bytes, at, _at);
   }
 
   String text() {

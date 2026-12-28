@@ -1,15 +1,26 @@
 //! Writes the Dart side of every call (dart/lib/src/core.g.dart) from the same table that answers them. `cargo test`
 //! fails where the file there is another than this would write; `make` writes it.
-use crate::calls::{Call, Said, Way, all, contract};
+use crate::calls::{Call, Said, Way, all, compute_contract};
 use crate::running::questions;
 use crate::wire::{Book, Record, Shape};
 use std::collections::BTreeSet;
 use std::fmt::Write;
 
-/// Where the written file belongs, from this crate.
+/// Where the written files belong, from this crate.
 pub const DART: &str = "dart/lib/src/core.g.dart";
+pub const DART_TYPES: &str = "dart/lib/src/core_types.g.dart";
+pub const DART_CALLS: &str = "dart/lib/src/core_calls.g.dart";
+pub const DART_TURNS: &str = "dart/lib/src/core_turns.g.dart";
+pub const CONTRACT_RS: &str = "src/contract.rs";
 
-pub fn dart() -> String {
+const PART_HEADER: &str = "// Written by `make`. Change it there.\n// ignore_for_file: type=lint\npart of '../uplink_core.dart';\n";
+
+pub fn contract_rs() -> String {
+    format!("//! Written by `make`. Change it there.\npub const CONTRACT: u32 = {:#010x};\n", compute_contract())
+}
+
+/// All generated Dart binding part files: `(relative_path, contents)`.
+pub fn dart_files() -> [(&'static str, String); 4] {
     let mut book = Book::new();
     let calls: Vec<_> = all().map(|call| (call, (call.shape)(&mut book))).collect();
     let questions: Vec<_> = questions().map(|question| (question, (question.shape)(&mut book))).collect();
@@ -24,40 +35,49 @@ pub fn dart() -> String {
         args.iter().for_each(|(_, shape)| reach(shape, &book, &mut answered));
         answer.iter().for_each(|shape| reach(shape, &book, &mut given));
     }
-    let mut to = format!(
-        "// Written by `make`. Change it there.\n// ignore_for_file: type=lint\npart of '../uplink_core.dart';\n\nconst _contract = {:#010x};\n",
-        contract()
-    );
+    let mut main_part = format!("{PART_HEADER}\nconst _contract = {:#010x};\n", compute_contract());
+    let mut types_part = String::from(PART_HEADER);
     for (name, record) in &book {
-        named(&mut to, name, record, given.contains(name), answered.contains(name));
+        let is_enum = record.fields.iter().any(|(_, shape, _)| shape.is_none());
+        let to = if is_enum { &mut main_part } else { &mut types_part };
+        named(to, name, record, given.contains(name), answered.contains(name));
     }
     let (running, plain): (Vec<_>, Vec<_>) = calls.iter().enumerate().partition(|(_, (call, _))| call.way.runs());
+    let mut calls_part = String::from(PART_HEADER);
     for (number, (call, said)) in plain {
-        function(&mut to, number, call, said);
+        function(&mut calls_part, number, call, said);
     }
-    to.push_str(
-        "\n/// What can be asked of a core that is running. Each is a turn of its own, in the order they are asked.\nextension Turns on Core {",
+    let mut turns_part = format!(
+        "{PART_HEADER}\n/// What can be asked of a core that is running. Each is a turn of its own, in the order they are asked.\nextension Turns on Core {{"
     );
     for (number, (call, said)) in running {
-        function(&mut to, number, call, said);
+        function(&mut turns_part, number, call, said);
     }
-    to.push_str("}\n\n/// What a core that is running asks of whoever runs it. What throws an [Exception] could not be done.\nabstract interface class Host {");
+    turns_part.push_str("}\n");
+
+    main_part.push_str(
+        "\n/// What a core that is running asks of whoever runs it. What throws an [Exception] could not be done.\nabstract interface class Host {",
+    );
     for (question, (args, answer)) in &questions {
-        to.push('\n');
-        doc(&mut to, question.doc);
+        main_part.push('\n');
+        doc(&mut main_part, question.doc);
         let gives = answer.as_ref().map_or("void".into(), |answer| format!("Future<{}>", kind(answer)));
-        writeln!(to, "{gives} {}{};", camel(question.name), taken(args)).unwrap();
+        writeln!(main_part, "{gives} {}{};", camel(question.name), taken(args)).unwrap();
     }
-    to.push_str("}\n\nFuture<void> _ask(Host host, int question, In i, Out o) async {\n  switch (question) {\n");
+    main_part.push_str("}\n\nFuture<void> _ask(Host host, int question, In i, Out o) async {\n  switch (question) {\n");
     for (number, (question, (args, answer))) in questions.iter().enumerate() {
         let each: Vec<_> =
             args.iter().map(|(name, shape)| if args.len() > 2 { format!("{}: {}", camel(name), read(shape)) } else { read(shape) }).collect();
         let asked = format!("host.{}({})", camel(question.name), each.join(", "));
         let line = answer.as_ref().map_or(asked.clone(), |answer| put(answer, &format!("(await {asked})")));
-        writeln!(to, "    case {number}:\n      {line};").unwrap();
+        writeln!(main_part, "    case {number}:\n      {line};").unwrap();
     }
-    to.push_str("  }\n}\n");
-    to
+    main_part.push_str("  }\n}\n");
+    [(DART, main_part), (DART_TYPES, types_part), (DART_CALLS, calls_part), (DART_TURNS, turns_part)]
+}
+
+pub fn dart() -> String {
+    dart_files().into_iter().map(|(_, text)| text).collect::<Vec<_>>().join("\n")
 }
 
 /// Every named type a shape holds, itself or further down.
@@ -259,7 +279,10 @@ mod tests {
 
     #[test]
     fn the_dart_side_is_the_one_written_from_this() {
-        let there = std::fs::read_to_string(super::DART).unwrap_or_default();
-        assert!(there == super::dart(), "dart/lib/src/core.g.dart is out of date: run `make`");
+        assert_eq!(crate::calls::contract(), crate::calls::compute_contract(), "src/contract.rs is out of date: run `make`");
+        for (path, expected) in super::dart_files() {
+            let there = std::fs::read_to_string(path).unwrap_or_default();
+            assert!(there == expected, "{path} is out of date: run `make`");
+        }
     }
 }

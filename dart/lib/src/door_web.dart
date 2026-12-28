@@ -57,7 +57,15 @@ extension type _Post._(JSObject _) implements JSObject {
 /// A request written in the page's own copy of the core.
 class _Request extends Out {
   _Request(this._core, void Function(Out) write) {
-    write(this);
+    try {
+      write(this);
+    } catch (_) {
+      if (at != 0) {
+        _core.free(at);
+        at = 0;
+      }
+      rethrow;
+    }
   }
 
   final _Core _core;
@@ -65,8 +73,15 @@ class _Request extends Out {
 
   @override
   Uint8List room(int size) {
-    at = _core.room(at, size);
-    if (at == 0) throw CoreFault('a request of $size bytes');
+    final larger = _core.room(at, size);
+    if (larger == 0) {
+      if (at != 0) {
+        _core.free(at);
+        at = 0;
+      }
+      throw CoreFault('a request of $size bytes');
+    }
+    at = larger;
     // The memory may have been moved to make room.
     return _core.memory.buffer.toDart.asUint8List(at, size);
   }

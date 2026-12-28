@@ -29,7 +29,13 @@ pub const ON_THE_WAY: &str = "
     CREATE INDEX rows_kept ON rows (ifnull(kept, at));
 ";
 
-const ROW: &str = "SELECT id, thread, place, body, at, out, state, notice, mid, kept FROM rows";
+const ROW_BY_ID: &str = "SELECT id, thread, place, body, at, out, state, notice, mid, kept FROM rows WHERE id = ?1";
+const ROW_NAMED: &str =
+    "SELECT id, thread, place, body, at, out, state, notice, mid, kept FROM rows WHERE thread = ?1 AND mid = ?2 ORDER BY place LIMIT 1";
+const ROW_BEFORE: &str =
+    "SELECT id, thread, place, body, at, out, state, notice, mid, kept FROM rows WHERE thread = ?1 AND place < ?2 ORDER BY place DESC LIMIT ?3";
+const ROW_WRITTEN: &str = "SELECT id, thread, place, body, at, out, state, notice, mid, kept FROM rows WHERE thread = ?1 AND out = ?2 AND at BETWEEN ?3 AND ?4 ORDER BY at DESC, place DESC LIMIT ?5";
+const ROW_KEPT: &str = "SELECT id, thread, place, body, at, out, state, notice, mid, kept FROM rows WHERE ifnull(kept, at) BETWEEN ?1 AND ?2 AND (ifnull(kept, at), id) < (?2, ?3) ORDER BY ifnull(kept, at) DESC, id DESC LIMIT ?4";
 
 /// What is read of them as the app starts.
 pub const FIRST_READ: &[&str] = &[
@@ -67,8 +73,8 @@ impl Database {
     fn change(&self, sql: &str, with: impl Params) {
         self.it.change(sql, with);
     }
-    fn find(&self, how: &str, with: impl Params) -> Vec<Placed> {
-        self.it.find(&format!("{ROW} {how}"), with, placed)
+    fn find(&self, sql: &str, with: impl Params) -> Vec<Placed> {
+        self.it.find(sql, with, placed)
     }
 }
 
@@ -128,17 +134,16 @@ impl Shelf for Database {
         self.change("DELETE FROM rows WHERE id = ?1", [id]);
     }
     fn row(&mut self, id: i64) -> Option<Placed> {
-        self.find("WHERE id = ?1", [id]).pop()
+        self.find(ROW_BY_ID, [id]).pop()
     }
     fn named(&mut self, thread: i64, mid: &str) -> Option<Placed> {
-        self.find("WHERE thread = ?1 AND mid = ?2 ORDER BY place LIMIT 1", params![thread, mid]).pop()
+        self.find(ROW_NAMED, params![thread, mid]).pop()
     }
     fn before(&mut self, thread: i64, place: i64, most: usize) -> Vec<Placed> {
-        self.find("WHERE thread = ?1 AND place < ?2 ORDER BY place DESC LIMIT ?3", params![thread, place, most as i64])
+        self.find(ROW_BEFORE, params![thread, place, most as i64])
     }
     fn written(&mut self, thread: i64, out: bool, from: i64, to: i64, most: usize) -> Vec<Placed> {
-        let how = "WHERE thread = ?1 AND out = ?2 AND at BETWEEN ?3 AND ?4 ORDER BY at DESC, place DESC LIMIT ?5";
-        self.find(how, params![thread, out, from, to, most as i64])
+        self.find(ROW_WRITTEN, params![thread, out, from, to, most as i64])
     }
     fn after(&mut self, thread: i64, at: i64, jumbled: bool) -> Option<i64> {
         let first = |out: bool| {
@@ -153,8 +158,7 @@ impl Shelf for Database {
     }
 
     fn kept(&mut self, from: i64, before: (i64, i64), most: usize) -> Vec<Placed> {
-        let how = "WHERE ifnull(kept, at) BETWEEN ?1 AND ?2 AND (ifnull(kept, at), id) < (?2, ?3) ORDER BY ifnull(kept, at) DESC, id DESC LIMIT ?4";
-        self.find(how, params![from, before.0, before.1, most as i64])
+        self.find(ROW_KEPT, params![from, before.0, before.1, most as i64])
     }
 
     fn on_the_way(&mut self) -> Vec<String> {

@@ -27,7 +27,7 @@ fn names_and_numbers_are_as_they_were() {
     for was in recorded("numbers") {
         let [typed, tidy, fits, seen] = list(was) else { panic!("{was}") };
         let it = number(text(typed));
-        assert_eq!(it.as_deref(), Some(text(tidy)).filter(|_| fits.bool().unwrap()), "{typed}");
+        assert_eq!(it.as_deref(), fits.bool().unwrap().then_some(text(tidy)), "{typed}");
         assert!(it.is_none_or(|it| shown(&it) == text(seen)));
     }
     for was in recorded("handles") {

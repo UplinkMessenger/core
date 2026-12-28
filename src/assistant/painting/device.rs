@@ -151,7 +151,7 @@ calls! {
                 return None;
             }
             let drain = action == PictureAction::Notify;
-            let headers = headers.chunks_exact(2).map(|h| PictureHeader { key: h[0].clone(), value: h[1].clone() }).collect();
+            let headers = headers.as_chunks::<2>().0.iter().map(|[key, value]| PictureHeader { key: key.clone(), value: value.clone() }).collect();
             Some(PictureHttpPlan {
                 method: "POST".into(), headers, bearer: true, redirect: false,
                 wait: times.post, read: if drain { times.chunk } else { times.post }, drain,

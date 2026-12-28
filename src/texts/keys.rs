@@ -140,7 +140,9 @@ calls! {
                 digest = sha256(&digest)
             }
             digest
-                .chunks_exact(5)
+                .as_chunks::<5>()
+                .0
+                .iter()
                 .map(|five| {
                     let number = five.iter().fold(0u64, |n, &c| n * 256 + u64::from(c)) % 100_000;
                     format!("{number:05}")

@@ -14,8 +14,11 @@ use sha2::{Digest, Sha256};
 use std::fs::File;
 use std::io::{ErrorKind, Read, Seek, SeekFrom, Write};
 use std::ops::Range;
+use zeroize::Zeroizing;
 
 const TAG: usize = 16;
+/// Upper bound on decompressed gzip output to prevent memory exhaustion on hostile or corrupt input.
+const MAX_GUNZIP: u64 = 64 << 20;
 
 wire! {
     /// A file that is sealed, as what tells of it in the space says.
@@ -59,11 +62,12 @@ calls! {
             let mut packed = GzEncoder::new(Vec::new(), Compression::default());
             packed.write_all(bytes).and_then(|()| packed.finish()).expect("room in memory")
         }
-        /// What `gzip` packed; none for what is not that, whole.
+        /// What `gzip` packed; none for what is not that, whole, or larger than the limit.
         pub fn gunzip(packed: &[u8]) -> Option<Vec<u8>> {
             let mut bytes = Vec::new();
-            GzDecoder::new(packed).read_to_end(&mut bytes).ok()?;
-            Some(bytes)
+            let mut reader = GzDecoder::new(packed).take(MAX_GUNZIP + 1);
+            reader.read_to_end(&mut bytes).ok()?;
+            (bytes.len() as u64 <= MAX_GUNZIP).then_some(bytes)
         }
     }
     aside {
@@ -74,7 +78,7 @@ calls! {
             let from = i64::from(first) * whole;
             let len = (file.size - from).clamp(0, i64::from(count) * whole) as usize;
             let chunks = file.chunks(first, len, 0).expect("chunks the file has");
-            let mut plain = vec![0; len];
+            let mut plain = Zeroizing::new(vec![0; len]);
             let mut open = File::open(path)?;
             open.seek(SeekFrom::Start(from as u64))?;
             match open.read_exact(&mut plain) {
@@ -104,7 +108,8 @@ calls! {
             let mut file = File::open(path)?;
             file.seek(SeekFrom::Start(read as u64))?;
             let end = read.saturating_add(most);
-            let mut some = vec![0; 1 << 20];
+            let buf_len = usize::try_from(most.clamp(1, 1 << 20)).unwrap_or(1 << 20);
+            let mut some = vec![0; buf_len];
             while read < end {
                 let room = some.len().min((end - read) as usize);
                 let n = file.read(&mut some[..room])?;
@@ -182,11 +187,15 @@ impl SealedFile<'_> {
 
     /// Puts a chunk's own bytes at the end of `bound`, and gives its nonce.
     fn bind(&self, bound: &mut [u8], number: u32, last: bool) -> Option<[u8; 12]> {
+        let prefix: [u8; 8] = self.prefix.try_into().ok()?;
         let number = number.to_be_bytes();
         let own = bound.last_chunk_mut::<5>()?;
         own[..4].copy_from_slice(&number);
         own[4] = last.into();
-        [self.prefix, &number].concat().try_into().ok()
+        let mut nonce = [0u8; 12];
+        nonce[..8].copy_from_slice(&prefix);
+        nonce[8..].copy_from_slice(&number);
+        Some(nonce)
     }
 }
 
@@ -207,7 +216,12 @@ fn so_far(sum: Sha256, read: i64, ended: bool) -> Checksum {
 
 pub(crate) fn hex(bytes: &[u8]) -> String {
     const DIGITS: &[u8; 16] = b"0123456789abcdef";
-    bytes.iter().flat_map(|b| [b >> 4, b & 15]).map(|n| DIGITS[n as usize] as char).collect()
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for &b in bytes {
+        out.push(DIGITS[(b >> 4) as usize] as char);
+        out.push(DIGITS[(b & 15) as usize] as char);
+    }
+    out
 }
 
 pub(crate) fn unhex(text: &str) -> Option<Vec<u8>> {

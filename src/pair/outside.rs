@@ -53,7 +53,9 @@ pub fn agree(own: &[u8], peer: &[u8], secret: &[u8]) -> Option<Secret> {
         return None;
     }
     let mine = crypto::public_key(own)?;
-    let mut ikm = Zeroizing::new(p256::agree(own, peer)?);
+    let shared = Zeroizing::new(p256::agree(own, peer)?);
+    let mut ikm = Zeroizing::new(Vec::with_capacity(shared.len() + secret.len()));
+    ikm.extend_from_slice(&shared);
     ikm.extend_from_slice(secret);
     let salt = if mine.as_slice() < peer { [&mine[..], peer] } else { [peer, &mine[..]] }.concat();
     Some(expand(&ikm, &salt, "ghost-messaging desktop v1"))

@@ -29,6 +29,7 @@ void main() {
   test('numbers of every size, and lists of them', () {
     const times = [5, -9007199254740991, 9007199254740991, 0, -1, 4294967296, -4294967297];
     expect(core.oldestFirst(times), [1, 6, 4, 3, 0, 5, 2]);
+    expect(core.oldestFirst(Int64List.fromList(times)), [1, 6, 4, 3, 0, 5, 2]);
     expect(core.oldestFirst(const []), isEmpty);
   });
 

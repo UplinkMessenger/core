@@ -816,7 +816,7 @@ fn nothing_a_helper_or_a_kept_file_says_brings_it_down() {
                         }
                         it.heard(now, &line.into());
                     }
-                    7 => _ = it.send(now, chat, &LinkedWords { target: Some("1".into()).filter(|_| dice.below(2) == 0), ..words("hi") }),
+                    7 => _ = it.send(now, chat, &LinkedWords { target: (dice.below(2) == 0).then_some("1".into()), ..words("hi") }),
                     8 => {
                         _ = (
                             it.load(chat, dice.below(2) == 0),

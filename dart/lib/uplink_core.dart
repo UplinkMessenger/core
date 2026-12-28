@@ -18,6 +18,9 @@ import 'src/door.dart';
 export 'src/bytes.dart' show CoreFault, CoreRefusal, debugCoreInline;
 
 part 'src/core.g.dart';
+part 'src/core_types.g.dart';
+part 'src/core_calls.g.dart';
+part 'src/core_turns.g.dart';
 part 'src/running.dart';
 
 final _door = Door(_contract);

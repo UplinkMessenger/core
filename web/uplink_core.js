@@ -20,8 +20,10 @@ onmessage = ({ data }) => {
   let said = null;
   try {
     const room = core.uplink_room(0, request.length);
+    if (!room) throw new Error('room');
     new Uint8Array(core.memory.buffer, room, request.length).set(request);
     const at = core.uplink_call(number, room, request.length);
+    if (!at) throw new Error('call');
     said = new Uint8Array(core.memory.buffer, at, core.uplink_len(at)).slice();
     core.uplink_free(at);
     // A copy never gives memory back: one that took much (a password's stretching takes 64 MB) makes way for another.

@@ -105,7 +105,8 @@ pub fn random(bytes: &mut [u8]) {
 unsafe fn run(number: u32, room: *mut u8, len: usize) -> Vec<u8> {
     // SAFETY: the caller's word on it, and never more than the room has.
     unsafe {
-        let said = answer(number, std::slice::from_raw_parts(room, len.min(uplink_len(room))));
+        let bytes = if room.is_null() { &[] } else { std::slice::from_raw_parts(room, len.min(uplink_len(room))) };
+        let said = answer(number, bytes);
         uplink_free(room);
         said
     }
@@ -134,7 +135,7 @@ pub unsafe extern "C" fn uplink_call(number: u32, room: *mut u8, len: usize) -> 
 #[cfg(not(target_family = "wasm"))]
 mod aside {
     use super::*;
-    use crate::calls::all;
+    use crate::calls::get;
     use std::collections::VecDeque;
     use std::ffi::c_void;
     use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
@@ -179,7 +180,15 @@ mod aside {
                 self.more.notify_one();
             } else if now.all < (self.most)() {
                 now.all += 1;
-                std::thread::Builder::new().name("uplink-core".into()).spawn(|| self.work()).expect("a thread for the core");
+                if std::thread::Builder::new().name("uplink-core".into()).spawn(|| self.work()).is_err() {
+                    now.all -= 1;
+                    if now.all > 0 {
+                        self.more.notify_one();
+                    } else if let Some(job) = now.jobs.pop_back() {
+                        drop(now);
+                        job();
+                    }
+                }
             }
         }
 
@@ -259,7 +268,7 @@ mod aside {
                 let_go(std::ptr::null_mut(), peer);
             }
         };
-        let running = all().nth(number as usize).is_some_and(|call| call.way.runs());
+        let running = get(number).is_some_and(|call| call.way.runs());
         if running { &TURNS } else { &ASIDE }.put_aside(Box::new(job));
     }
 }
@@ -269,7 +278,12 @@ mod aside {
 mod android {
     use jni::JNIEnv;
     use jni::objects::{JByteArray, JObject, JString};
-    use jni::sys::jbyteArray;
+    use jni::sys::{jbyteArray, jint};
+
+    #[unsafe(no_mangle)]
+    pub extern "system" fn Java_com_infamousvague_ghostmessaging_Core_contract(_: JNIEnv, _: JObject) -> jint {
+        crate::calls::contract() as jint
+    }
 
     #[unsafe(no_mangle)]
     pub extern "system" fn Java_com_infamousvague_ghostmessaging_Core_call(
@@ -280,9 +294,9 @@ mod android {
     ) -> jbyteArray {
         let mut run = || {
             let name: String = env.get_string(&name).ok()?.into();
-            let number = crate::calls::all().position(|call| call.name == name)?;
+            let number = crate::calls::by_name(&name)?;
             let mut request = env.convert_byte_array(&request).ok()?;
-            let mut said = crate::calls::answer(number as u32, &request);
+            let mut said = crate::calls::answer(number, &request);
             super::wipe(&mut request);
             let given = env.byte_array_from_slice(&said).ok()?.into_raw();
             super::wipe(&mut said);
@@ -309,6 +323,9 @@ mod tests {
             uplink_free(given);
             uplink_free(std::ptr::null_mut());
             assert!(uplink_room(std::ptr::null_mut(), MOST + 1).is_null());
+            let from_null = uplink_call(u32::MAX, std::ptr::null_mut(), 0);
+            assert_eq!(std::slice::from_raw_parts(from_null, uplink_len(from_null)), [Outcome::Unread as u32, 0].map(u32::to_le_bytes).concat());
+            uplink_free(from_null);
         }
     }
 

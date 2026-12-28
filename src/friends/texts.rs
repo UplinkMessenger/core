@@ -256,7 +256,7 @@ fn set_state(core: &mut Core, one: &Waiting, state: ChatState) {
 
 pub fn send(core: &mut Core, ticket: u32, address: &str, words: &str, tune: Option<&str>) {
     let can = !is_placeholder(address) && (core.friends.open || !address.starts_with('@'));
-    let to = Some(address).filter(|_| can).and_then(|it| core.friends.to_reach(it));
+    let to = can.then_some(address).and_then(|it| core.friends.to_reach(it));
     let Some(to) = to else { return friends_did(core, ticket, false, None) };
     // The row, the envelope and the copies for the account's other devices all have this one name and time.
     let id = envelope(core, "text", json!({})).id;

@@ -196,7 +196,7 @@ impl History {
             }
             "v" => {
                 let mut v = Version::read(body)?;
-                let changes: Vec<lines::Change> = serde_json::from_str(&body.get("d")?.to_string()).ok()?;
+                let changes = read_changes(body.get("d")?)?;
                 let mut end = 0;
                 for (at, drop, _) in &changes {
                     if *at < end {
@@ -272,4 +272,19 @@ impl History {
         }
         Some(result)
     }
+}
+
+fn read_changes(value: &Json) -> Option<Vec<lines::Change>> {
+    let mut changes = Vec::new();
+    for item in value.list()? {
+        let [at, drop, put] = item.list()? else { return None };
+        let at = usize::try_from(at.int()?).ok()?;
+        let drop = usize::try_from(drop.int()?).ok()?;
+        let mut lines = Vec::new();
+        for line in put.list()? {
+            lines.push(line.text()?.into_owned());
+        }
+        changes.push((at, drop, lines));
+    }
+    Some(changes)
 }

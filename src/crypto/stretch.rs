@@ -2,12 +2,14 @@
 use crate::calls;
 use argon2::{Algorithm, Argon2, Params, Version};
 use sha2::{Sha256, Sha512};
+use zeroize::Zeroizing;
 
 calls! {
     now {
         /// The seed of an account's recovery words, written with one space between them (BIP-39): 64 bytes.
         pub fn words_seed(words: &str, passphrase: &str) -> Vec<u8> {
-            pbkdf2::pbkdf2_hmac_array::<Sha512, 64>(words.as_bytes(), format!("mnemonic{passphrase}").as_bytes(), 2048).to_vec()
+            let salt = Zeroizing::new(format!("mnemonic{passphrase}"));
+            pbkdf2::pbkdf2_hmac_array::<Sha512, 64>(words.as_bytes(), salt.as_bytes(), 2048).to_vec()
         }
     }
     aside {

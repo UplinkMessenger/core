@@ -56,7 +56,7 @@ pub fn workspace_json(it: &LinkedWorkspace) -> Json {
     }
     out.set("icon", it.icon.clone().map_or(Json::Null, Json::Text));
     out.set("connected", it.connected);
-    put(&mut out, "muted", Some(true).filter(|_| it.muted));
+    put(&mut out, "muted", it.muted.then_some(true));
     put(&mut out, "muted_until", it.muted_until);
     out.into()
 }
@@ -351,7 +351,7 @@ impl Account {
             Map(all.map(|it| (it.0.clone(), of(it.1).as_str().into())).collect())
         };
         let mut all = Map::default();
-        put(&mut all, "core", Some(1).filter(|_| is_ours));
+        put(&mut all, "core", is_ours.then_some(1));
         if is_ours {
             put(&mut all, "db", self.shelf.database_id());
         }

@@ -34,6 +34,8 @@ struct File {
     begun: bool,
     /// Whether its log is to be emptied once that is kept.
     empties: bool,
+    /// When true, per-engine `commit()` calls defer until the core commits the whole turn atomically.
+    defer_commits: bool,
 }
 
 impl File {
@@ -81,7 +83,7 @@ impl Database {
             (went, _) => went,
         };
         let it = went.map_err(|error| refusal(&error))?.ok_or_else(|| Refusal("it was written by a newer version".into()))?;
-        Ok(Self(Arc::new(Mutex::new(File { it, begun: false, empties: false }))))
+        Ok(Self(Arc::new(Mutex::new(File { it, begun: false, empties: false, defer_commits: false }))))
     }
 
     fn file(&self) -> MutexGuard<'_, File> {
@@ -114,6 +116,25 @@ impl Database {
     /// Has everything kept that was changed since the last time, by all that have a hold on it.
     pub fn commit(&self) {
         let mut file = self.file();
+        if file.defer_commits {
+            return;
+        }
+        Self::commit_file(&mut file);
+    }
+
+    /// Defers per-engine commits while a turn's engines flush, so all changes commit together in [`Self::finish_turn`].
+    pub fn defer_commits(&self, defer: bool) {
+        self.file().defer_commits = defer;
+    }
+
+    /// Commits everything written by every engine in the current turn in one atomic SQLite transaction.
+    pub fn finish_turn(&self) {
+        let mut file = self.file();
+        file.defer_commits = false;
+        Self::commit_file(&mut file);
+    }
+
+    fn commit_file(file: &mut File) {
         if std::mem::take(&mut file.begun) {
             went(file.it.execute_batch("COMMIT"));
         }
@@ -126,8 +147,8 @@ impl Database {
     /// Before retiring an import source, require the commit in the main file. NORMAL can leave a
     /// commit only in the WAL. A busy checkpoint returns a row even when it could not finish.
     pub fn flush(&self) -> std::io::Result<()> {
-        self.commit();
-        let file = self.file();
+        let mut file = self.file();
+        Self::commit_file(&mut file);
         if !file.has_room_for_log() {
             return Err(std::io::ErrorKind::StorageFull.into());
         }
@@ -181,11 +202,11 @@ fn open(path: Option<&Path>, again: bool) -> Result<Option<Connection>> {
     let file = path.map_or_else(Connection::open_in_memory, Connection::open)?;
     // The app begins again by starting another of itself, which may be here before this one has gone.
     file.busy_timeout(Duration::from_secs(8))?;
-    file.set_prepared_statement_cache_capacity(64);
+    file.set_prepared_statement_cache_capacity(256);
     // One app has it open at a time, and needs no file for others to go by, which a full disk has no room for. What was
     // committed outlives the app being ended. A computer losing its power may take the last moments, and never leaves half
     // of anything.
-    file.execute_batch("PRAGMA locking_mode = EXCLUSIVE; PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA secure_delete = ON;")?;
+    file.execute_batch("PRAGMA locking_mode = EXCLUSIVE; PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA secure_delete = ON; PRAGMA temp_store = MEMORY;")?;
     #[cfg(test)]
     if let Some(pages) = tests::PAGES.get() {
         file.pragma_update(None, "max_page_count", pages)?;

@@ -221,7 +221,7 @@ impl Proof {
     pub fn read(j: &Json) -> Option<Self> {
         let over = j.maybe_str("ms")?;
         let fits = over.as_ref().is_none_or(|it| is_hex(it, 128));
-        Some(Self { paper: Paper::read(j.get("d")?)?, over }).filter(|_| fits)
+        fits.then_some(Self { paper: Paper::read(j.get("d")?)?, over })
     }
 
     pub fn to_json(&self) -> Json {

@@ -442,7 +442,7 @@ impl Lan {
         }
         let marked = |id: &Name, key: &Key| {
             let want = mark(key, id, &self.me, at, &run, port, address);
-            data[18..].chunks_exact(8).any(|it| same(it, &want))
+            data[18..].as_chunks::<8>().0.iter().any(|it| same(it, &want))
         };
         if let Some(device) = known {
             if self.keys.get(&device.0).is_some_and(|key| marked(&device.0, key)) {

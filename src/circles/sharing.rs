@@ -515,7 +515,7 @@ calls! {
         /// When the invite was made and how long it may still be taken up.
         pub fn blend_invite_age(made: i64, joined: i64, now: i64) -> InviteAge {
             use crate::time::DAY;
-            let days = (made > 0).then(|| now.saturating_sub(made).max(0) / DAY);
+            let days = (made > 0).then_some(now.saturating_sub(made).max(0) / DAY);
             InviteAge { days, left: super::blend::days_left(made, now), lapsed: joined == 0 && super::blend::expired(made, now) }
         }
         /// The first link as it came, including its relay.

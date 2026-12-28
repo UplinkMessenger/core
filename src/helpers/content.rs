@@ -268,8 +268,8 @@ pub fn file_to_send(path: &str, text: &str, is_voice: bool, is_sticker: bool) ->
         _ => ("inputMessageDocument", "document"),
     };
     let mut it = with(json!({"@type": kind}), key, local_file(path)).into_map();
-    put(&mut it, "title", Some("Voice message").filter(|_| is_voice));
-    put(&mut it, "supports_streaming", Some(true).filter(|_| key == "video"));
-    put(&mut it, "caption", Some(formatted(text)).filter(|_| !text.is_empty()));
+    put(&mut it, "title", is_voice.then_some("Voice message"));
+    put(&mut it, "supports_streaming", (key == "video").then_some(true));
+    put(&mut it, "caption", (!text.is_empty()).then_some(formatted(text)));
     it.into()
 }

@@ -190,7 +190,7 @@ impl Replay {
     /// An envelope of the other device, with the names the core gave in it, and its long texts as they were.
     fn named(&mut self, it: &Json) -> Json {
         match it {
-            Json::Text(it) => self.names.get(it).map_or_else(|| it.as_str(), String::as_str).into(),
+            Json::Text(it) => self.names.get(it).map_or(it.as_str(), String::as_str).into(),
             Json::List(all) => Json::List(all.iter().map(|it| self.named(it)).collect()),
             Json::Map(all) if it.get("sha256").is_some() => {
                 let units = all.get("units").unwrap().int().unwrap() as usize;

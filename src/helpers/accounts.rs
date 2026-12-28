@@ -104,7 +104,7 @@ impl Helper<Accounts> {
         }
         let cookies = Json::Map(Map(cookies.iter().map(|(name, value)| (name.clone(), value.as_str().into())).collect()));
         let mut args = json!({"cookies": cookies}).into_map();
-        for (key, one) in [("passcode", Some(code).filter(|_| wants_code)), ("agent", Some(browser.0)), ("site", Some(browser.1))] {
+        for (key, one) in [("passcode", wants_code.then_some(code)), ("agent", Some(browser.0)), ("site", Some(browser.1))] {
             put(&mut args, key, one.filter(|it| !it.is_empty()));
         }
         let mut args = Zeroizing::new(Json::Map(args));

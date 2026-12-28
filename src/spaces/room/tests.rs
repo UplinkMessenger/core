@@ -669,8 +669,8 @@ fn nobody_speaks_for_somebody_else() {
     // Nor are somebody's own words heard under a seal that is not on them.
     world.forge(1, &format!(r#"{{"t":"msg","id":"made up","x":"by them","at":{at},"sl":"{seal}"}}"#), RoomKey::Space);
     world.forge(0, &format!(r#"{{"t":"del","id":"{id}","sl":"{seal}"}}"#), RoomKey::Space);
-    for p in 0..4 {
-        let it = &world.people[p].screen;
+    for (p, person) in world.people.iter().enumerate().take(4) {
+        let it = &person.screen;
         assert!(it.messages.len() == 2 && it.messages[&id].text == "hello", "{p}");
         assert_eq!(it.said[&id].reactions.iter().map(|it| &*it.emoji).collect::<Vec<_>>(), ["🔥"]);
         assert_eq!(it.said[&poll].votes[0].choices, [0]);

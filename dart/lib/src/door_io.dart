@@ -30,7 +30,13 @@ external void _ask(int port, Pointer post, int ticket, int number, Pointer<Uint8
 /// A request, written where the core will read it.
 class _Request extends Out {
   _Request(void Function(Out) write) {
-    write(this);
+    try {
+      write(this);
+    } catch (_) {
+      _free(at);
+      at = nullptr;
+      rethrow;
+    }
   }
 
   Pointer<Uint8> at = nullptr;
@@ -38,7 +44,11 @@ class _Request extends Out {
   @override
   Uint8List room(int size) {
     final larger = _room(at, size);
-    if (larger == nullptr) throw CoreFault('a request of $size bytes');
+    if (larger == nullptr) {
+      _free(at);
+      at = nullptr;
+      throw CoreFault('a request of $size bytes');
+    }
     at = larger;
     return at.asTypedList(size);
   }

@@ -432,7 +432,7 @@ fn date(text: &[char], at: usize) -> Vec<usize> {
         let day = |month: &&str| {
             let end = has(text, at, month)?;
             let gap = has(text, end, ".").unwrap_or(end);
-            let day = Some(gap + 1).filter(|_| text.get(gap).is_some_and(|c| is_gap(*c)))?;
+            let day = text.get(gap).is_some_and(|c| is_gap(*c)).then_some(gap + 1)?;
             let long = numbers(day).filter(|long| *long <= 2)?;
             Some(suffixed(day + long)).filter(|end| is_end(*end, is_word))
         };

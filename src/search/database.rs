@@ -40,11 +40,13 @@ impl Shelf for Shelved {
         })
     }
     fn add(&mut self, chat: &Chat) -> i64 {
-        let new = "INSERT INTO search_chats (source, name, title, place, network, read_to, by_words) VALUES (?1, ?2, '', '', '', 0, 0)";
-        self.0.change(new, params![chat.source as i64, chat.name]);
-        let id = self.0.one("SELECT last_insert_rowid()", [], |row| row.get(0)).expect("it was put now");
-        self.change(&Chat { id, ..chat.clone() });
-        id
+        let new = "INSERT INTO search_chats (source, name, next, title, place, network, account, tag, read_to, by_words) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)";
+        let it = &chat.about;
+        self.0.change(
+            new,
+            params![chat.source as i64, chat.name, chat.next, it.title, it.place, it.network, it.account, it.tag, it.read_to, it.by_words],
+        );
+        self.0.one("SELECT last_insert_rowid()", [], |row| row.get(0)).expect("it was put now")
     }
     fn change(&mut self, chat: &Chat) {
         let how = "UPDATE search_chats SET next = ?2, title = ?3, place = ?4, network = ?5, account = ?6, tag = ?7, read_to = ?8, by_words = ?9

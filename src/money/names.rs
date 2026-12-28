@@ -250,7 +250,7 @@ fn holding(told: &mut Told, id: &str, since: i64) -> Result<Holding, Halt> {
     let read = |said: &Json| read_word(said.str()?);
     let (name, nonce) = (told.chain(ask(NAME_OF, id), read)??, told.chain(ask(NONCE_OF, id), read)??);
     let nonce = Amount::from_word(&nonce).int().ok_or(Why::Silent)?.unsigned_abs();
-    Ok(Holding { name: Some(hex(&name)).filter(|_| name != Word::default()), nonce })
+    Ok(Holding { name: (name != Word::default()).then_some(hex(&name)), nonce })
 }
 
 fn prove(told: &mut Told, name: &str, since: i64, known: Option<&Proof>) -> Result<Option<Proof>, Halt> {

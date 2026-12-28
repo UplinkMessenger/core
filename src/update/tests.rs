@@ -38,7 +38,7 @@ fn shared_wire_vector() {
     let map = generate(&path).unwrap();
     assert_eq!(map.len(), 208);
     assert_eq!(map[32..64], *Sha256::digest(data(200000)));
-    assert_eq!(map[HEADER..].chunks_exact(ENTRY).map(word).collect::<Vec<_>>(), [72931, 39793, 68919, 18357]);
+    assert_eq!(map[HEADER..].as_chunks::<ENTRY>().0.iter().map(|entry| word(entry)).collect::<Vec<_>>(), [72931, 39793, 68919, 18357]);
     assert_eq!(crate::files::hex(&Sha256::digest(map)), "1c3ec3f7479a8838d7ad41d960a4558c365d6ee06f29243449dbe5df53e119db");
 }
 
@@ -57,7 +57,7 @@ fn shifted_and_duplicate_chunks_across_buffers() {
     let staged = fs::read(&out).unwrap();
     let mut offset = 0;
     let mut copied = 0;
-    for (flag, entry) in flags.iter().zip(map[HEADER..].chunks_exact(ENTRY)) {
+    for (flag, entry) in flags.iter().zip(map[HEADER..].as_chunks::<ENTRY>().0) {
         let end = offset + word(entry);
         if *flag == 1 {
             assert_eq!(&staged[offset..end], &target[offset..end]);

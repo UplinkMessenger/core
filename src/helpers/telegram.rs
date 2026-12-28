@@ -418,7 +418,7 @@ impl Helper<Telegram> {
             "authorizationStateClosed" => return self.closed(),
             "authorizationStateLoggingOut" => {
                 // Not by the person here: that would have let go of the account already.
-                self.trouble = Some(LinkedTrouble::Removed).filter(|_| self.account.is_ready());
+                self.trouble = self.account.is_ready().then_some(LinkedTrouble::Removed);
                 return self.stands(LinkedStanding::SignedOut);
             }
             "authorizationStateWaitPhoneNumber" => LinkedStep::Phone,
@@ -434,7 +434,7 @@ impl Helper<Telegram> {
         self.network.step = Some(step);
         self.stands(LinkedStanding::SignedOut);
         let signing = self.signing.get_or_insert_with(LinkedSigning::begun);
-        signing.link = Some(state).filter(|_| step == LinkedStep::Elsewhere).map(|it| word(it.get("link"))).unwrap_or_default();
+        signing.link = (step == LinkedStep::Elsewhere).then_some(state).map(|it| word(it.get("link"))).unwrap_or_default();
         match step {
             LinkedStep::Phone => match self.network.next.take() {
                 Some(Next::Number(number)) => self.give("setAuthenticationPhoneNumber", "phone_number", &number),
@@ -736,7 +736,7 @@ impl Helper<Telegram> {
         room.last = whole(last.get("id"));
         let (said, kind, is_event) = if last.map().is_some() { content::line(&self.network, last) } else { Default::default() };
         let kind = kind.map(|it| format!("{it:?}")).unwrap_or_default();
-        self.network.rooms.entry(chat).and_modify(|it| it.event = Some(last.clone()).filter(|_| is_event));
+        self.network.rooms.entry(chat).and_modify(|it| it.event = is_event.then_some(last.clone()));
         self.hear(json!({
             "ev": "chat", "id": chat.to_string(), "last": seconds(last.get("date")), "snippet": said, "snippet_kind": kind,
             "snippet_mine": flag(last.get("is_outgoing")),
@@ -831,7 +831,7 @@ impl Helper<Telegram> {
         line.set("contact", someone.is_contact == Some(true) && !someone.is_bot && id != TELEGRAM);
         // Another picture, or none. It is brought down once somebody is to see it.
         let picture = at(u, &["profile_photo", "small"]).map(content::path).unwrap_or_default();
-        put(&mut line, "avatar", Some(picture.clone()).filter(|_| had.photo != someone.photo || !picture.is_empty()));
+        put(&mut line, "avatar", (had.photo != someone.photo || !picture.is_empty()).then_some(picture.clone()));
         if let Some(photo) = someone.photo {
             self.network.pictures.entry(photo).or_default().insert(Whose::Person(id));
         }
@@ -1136,7 +1136,7 @@ impl Helper<Telegram> {
             line.set("from", by);
         }
         put(&mut line, "entities", Some(it.entities).filter(|it| !it.is_empty()));
-        put(&mut line, "edited", Some(true).filter(|_| is_edited));
+        put(&mut line, "edited", is_edited.then_some(true));
         if let Some(reply) = m.get("reply_to").filter(|it| kind_of(Some(it)) == "messageReplyToMessage") {
             line.set("quote", json!({"id": word(reply.get("message_id")), "text": word(at(reply, &["quote", "text", "text"]))}));
         }
@@ -1356,7 +1356,7 @@ impl Helper<Telegram> {
             }
         }
         let has_rules = change.admins_write.is_some() || change.admins_edit.is_some() || change.admins_add.is_some();
-        self.change(ticket, id, steps, Some(change.clone()).filter(|_| has_rules));
+        self.change(ticket, id, steps, has_rules.then_some(change.clone()));
         self.settle();
         Ok(ticket)
     }

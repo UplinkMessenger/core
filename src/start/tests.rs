@@ -231,7 +231,7 @@ fn retry_load_matches_released_attempts_and_waits() {
     use super::choices::StoreProblem::*;
     let recorded = crate::json::Json::read(include_str!("../../vectors/standalone_store_v0166.json")).unwrap();
     let cases = recorded.get("retries").unwrap().list().unwrap();
-    let mut rows = cases.chunks_exact(5);
+    let mut rows = cases.as_chunks::<5>().0.iter();
     for problem in [Unavailable, Lost, Keychain] {
         for case in rows.next().unwrap() {
             let [tries, expected] = case.list().unwrap() else { panic!() };

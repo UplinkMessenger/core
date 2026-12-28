@@ -138,7 +138,12 @@ impl Record {
     /// to send a moment later.
     pub fn look(&mut self, parts: &[Part], device: &str, now: i64) -> bool {
         self.mend(parts);
-        parts.iter().filter(|part| part.ready).fold(false, |changed, part| self.look_at(part, device, now) || changed)
+        // Evaluate every ready part; cannot short-circuit with `.any()`.
+        let mut changed = false;
+        for part in parts.iter().filter(|part| part.ready) {
+            changed |= self.look_at(part, device, now);
+        }
+        changed
     }
 
     fn look_at(&mut self, part: &Part, device: &str, now: i64) -> bool {

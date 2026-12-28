@@ -59,7 +59,7 @@ Future<void> main(List<String> args) => build(args, (input, output) async {
 
   final proc = await Process.run(
     'cargo',
-    ['rustc', '--quiet', '--profile', profile, '--locked', '--lib', '--target', target, '--', ...flags],
+    ['rustc', '--quiet', '--profile', profile, '--locked', '--no-default-features', '--lib', '--target', target, '--', ...flags],
     workingDirectory: crate.toFilePath(),
     environment: env,
   );

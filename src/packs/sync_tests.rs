@@ -55,7 +55,7 @@ fn documents_are_met_as_in_the_app() {
             let [n, op, kept, record, shown] = list(it) else { panic!() };
             let (n, op) = (n.int().unwrap() as usize, list(op));
             let (document, own, device) = (&mut documents[n], &mut choices[n], ["phone", "desk", "tab"][n]);
-            let place = format!("run {run}, step {at}: {}", &Json::List(op.to_vec()).to_string().chars().take(300).collect::<String>());
+            let place = format!("run {run}, step {at}: {}", Json::List(op.to_vec()).to_string().chars().take(300).collect::<String>());
             let here = |own: &Map| Map(own.0.iter().filter(|(name, value)| topic.takes(name, text(value))).cloned().collect());
             match text(&op[0]) {
                 "sync" => {

@@ -290,7 +290,7 @@ calls! {
                         paid: n("paid"),
                         last: n("last"),
                         seen: row.get("seen").and_then(Json::whole),
-                        uptime: (probes != 0).then(|| up as f64 / probes as f64),
+                        uptime: (probes != 0).then_some(up as f64 / probes as f64),
                     })
                 })
                 .collect();

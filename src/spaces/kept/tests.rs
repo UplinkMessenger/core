@@ -203,7 +203,7 @@ fn a_file_and_its_tail_say_what_they_did_in_dart() {
         device.shelves.take_old(ROOM, Some((&bytes(file), &tail.map(bytes).unwrap_or_default())), &[], 0);
         let said = Json::read(&said.unwrap_or("[]".into())).unwrap();
         let mut said: Vec<_> = said.list().unwrap().iter().filter_map(|row| kept(&row.to_string())).collect();
-        said.sort_by(|a, b| (b.at, super::shelf::units(&b.id)).cmp(&(a.at, super::shelf::units(&a.id))));
+        said.sort_by_key(|a| std::cmp::Reverse((a.at, super::shelf::units(&a.id))));
         assert_eq!(device.shelves.page(ROOM, None, 100), said, "file {i}");
     }
 }

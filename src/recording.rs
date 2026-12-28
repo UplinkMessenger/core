@@ -87,25 +87,33 @@ calls! {
             let (rate, channels) = (rate.max(1) as usize, channels.max(1) as usize);
             let (whole, part) = (wav, Path::new(wav).with_extension("part.wav"));
             // Close the temporary file before renaming it, including on Windows.
-            let wave = {
+            let write = || -> std::io::Result<Waveform> {
                 let (mut raw, mut wav) = (File::open(raw)?, File::create(&part)?);
-                let (mut bytes, mut wave) = (Vec::new(), Waveform { peaks: Vec::new(), samples: 0 });
+                let (mut bytes, mut converted, mut wave) = (Vec::new(), Vec::new(), Waveform { peaks: Vec::new(), samples: 0 });
                 wav.write_all(&wav_header(0))?;
                 // By whole seconds, so that each begins on a sample of both rates.
                 while some(&mut raw, rate * channels, &mut bytes)? {
-                    if (rate, channels) != (SECOND, 1) {
-                        bytes = voice(bytes.as_chunks().0, rate, channels);
-                    }
-                    let samples = bytes.as_chunks().0;
+                    let samples = if (rate, channels) != (SECOND, 1) {
+                        converted.clear();
+                        voice_into(bytes.as_chunks().0, rate, channels, &mut converted);
+                        converted.as_chunks().0
+                    } else {
+                        bytes.as_chunks().0
+                    };
                     wave.add(samples, READING);
                     wav.write_all(samples.as_flattened())?;
                 }
                 wav.rewind()?;
                 wav.write_all(&wav_header(wave.samples * 2))?;
                 wav.sync_all()?;
-                wave
+                Ok(wave)
             };
-            std::fs::rename(part, whole)?;
+            let wave = write().inspect_err(|_| {
+                let _ = std::fs::remove_file(&part);
+            })?;
+            std::fs::rename(&part, whole).inspect_err(|_| {
+                let _ = std::fs::remove_file(&part);
+            })?;
             Ok(wave)
         }
     }
@@ -169,14 +177,22 @@ impl Waveform {
 }
 
 /// A second of sound, or the last of one, as a voice's: its channels' average, from the frame each sample falls in.
-fn voice(sound: &[Sample], rate: usize, channels: usize) -> Vec<u8> {
+fn voice_into(sound: &[Sample], rate: usize, channels: usize, out: &mut Vec<u8>) {
     let frames = sound.len() / channels;
-    let samples = 0..frames * SECOND / rate;
-    let average = |i: usize| {
+    let count = frames * SECOND / rate;
+    out.reserve(count * 2);
+    for i in 0..count {
         let frame = &sound[i * rate / SECOND * channels..][..channels];
-        frame.iter().map(|&sample| i64::from(i16::from_le_bytes(sample))).sum::<i64>() / channels as i64
-    };
-    samples.flat_map(|i| (average(i) as i16).to_le_bytes()).collect()
+        let average = frame.iter().map(|&sample| i64::from(i16::from_le_bytes(sample))).sum::<i64>() / channels as i64;
+        out.extend_from_slice(&(average as i16).to_le_bytes());
+    }
+}
+
+#[cfg(test)]
+fn voice(sound: &[Sample], rate: usize, channels: usize) -> Vec<u8> {
+    let mut out = Vec::new();
+    voice_into(sound, rate, channels, &mut out);
+    out
 }
 
 /// What a WAV of a voice begins with, `length` being the bytes of sound in it.
