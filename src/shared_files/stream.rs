@@ -64,8 +64,8 @@ impl Partial {
         if index.len() as i64 != self.count * 4 || data < 0 {
             return false;
         }
-        for (i, word) in index.chunks_exact(4).enumerate() {
-            let slot = i32::from_le_bytes(word.try_into().unwrap());
+        for (i, &word) in index.as_chunks::<4>().0.iter().enumerate() {
+            let slot = i32::from_le_bytes(word);
             let i = i as i64;
             let length = self.length(i);
             if slot >= 0 && i64::from(slot).checked_mul(self.chunk).is_some_and(|start| start <= data - length) {
@@ -418,8 +418,8 @@ fn ordered_chunks(part: &Partial, slots: &[u8], mut source: impl Read + Seek, mu
         return Ok(false);
     }
     let mut buffer = vec![0; part.chunk.min(1 << 20) as usize];
-    for (i, word) in slots.chunks_exact(4).enumerate() {
-        let slot = i32::from_ne_bytes(word.try_into().unwrap());
+    for (i, &word) in slots.as_chunks::<4>().0.iter().enumerate() {
+        let slot = i32::from_ne_bytes(word);
         let Some(offset) = i64::from(slot).checked_mul(part.chunk).filter(|n| *n >= 0) else {
             return Ok(false);
         };

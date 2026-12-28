@@ -71,7 +71,7 @@ wire! {
 fn transparent(rgba: &[u8], width: u32, height: u32, round: bool) -> bool {
     let (cx, cy) = (f64::from(width) / 2.0, f64::from(height) / 2.0);
     let radius = cx.min(cy) * 0.97;
-    rgba.chunks_exact(4).enumerate().any(|(at, pixel)| {
+    rgba.as_chunks::<4>().0.iter().enumerate().any(|(at, pixel)| {
         if pixel[3] >= 250 {
             return false;
         }

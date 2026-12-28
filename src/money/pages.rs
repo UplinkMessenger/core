@@ -317,7 +317,7 @@ calls! {
                 by[index].count = by[index].count.saturating_add(tip.count);
                 count = count.saturating_add(tip.count);
             }
-            by.sort_by(|a,b| b.count.cmp(&a.count));
+            by.sort_by_key(|a| std::cmp::Reverse(a.count));
             TipTotal { count, by, ask }
         }
         pub fn referral_info(frame: &str) -> ReferralInfo {

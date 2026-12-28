@@ -52,7 +52,7 @@ mod tests {
     #[test]
     fn recorded_helper_pages() {
         let rows = Json::read(include_str!("../../vectors/clone_helper_v1.json")).unwrap();
-        for (i, couple) in rows.list().unwrap().chunks_exact(2).enumerate() {
+        for (i, couple) in rows.list().unwrap().as_chunks::<2>().0.iter().enumerate() {
             let ask = couple[0].list().unwrap();
             let cursor = [None, Some(""), Some("42")][i % 3];
             assert_eq!(query("room", cursor.map(|_| 1), cursor.map(|_| 3), cursor), ask[1].to_string());

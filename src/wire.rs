@@ -1,6 +1,7 @@
 //! How anything crosses between the core and a face: little-endian numbers, texts and bytes behind their length, in
 //! the order of a type's fields. A type says once how it is written, how it is read and what shape it has, and
 //! `bindings` writes the other side from the shape. Nothing read is trusted: a short or odd message is `None`.
+#[cfg(any(test, feature = "bindings"))]
 use std::collections::BTreeMap;
 
 /// A message being written. A list of numbers starts on an 8-byte boundary, so a face can look at it where it is.
@@ -50,6 +51,7 @@ impl<'a> In<'a> {
 }
 
 /// What a type looks like from outside.
+#[cfg(any(test, feature = "bindings"))]
 #[derive(Clone, Debug, PartialEq)]
 pub enum Shape {
     Nothing,
@@ -70,6 +72,7 @@ pub enum Shape {
 }
 
 /// A struct as `wire!` has it, or a set of names as `names!` has it, whose fields have no shape.
+#[cfg(any(test, feature = "bindings"))]
 #[derive(Clone, Debug, PartialEq)]
 pub struct Record {
     pub doc: &'static str,
@@ -78,14 +81,17 @@ pub struct Record {
 }
 
 /// Every named type met while describing the calls.
+#[cfg(any(test, feature = "bindings"))]
 pub type Book = BTreeMap<&'static str, Record>;
 
 /// Writes down what a named type is made of. No two may have one name.
+#[cfg(any(test, feature = "bindings"))]
 pub fn note(book: &mut Book, name: &'static str, it: Record) {
     let had = book.insert(name, it);
     assert!(had.is_none_or(|had| had == book[name]), "two types are called {name}");
 }
 
+#[cfg(any(test, feature = "bindings"))]
 pub trait Shaped {
     fn shape(book: &mut Book) -> Shape;
     /// The shape of many: bytes and numbers go as one block, all else one by one.
@@ -95,6 +101,7 @@ pub trait Shaped {
 }
 
 /// What can be written.
+#[cfg(any(test, feature = "bindings"))]
 pub trait Put: Shaped + Sized {
     fn put(&self, out: &mut Out);
     fn put_all(all: &[Self], out: &mut Out) {
@@ -105,7 +112,20 @@ pub trait Put: Shaped + Sized {
     }
 }
 
+/// What can be written.
+#[cfg(not(any(test, feature = "bindings")))]
+pub trait Put: Sized {
+    fn put(&self, out: &mut Out);
+    fn put_all(all: &[Self], out: &mut Out) {
+        out.count(all.len());
+        for one in all {
+            one.put(out);
+        }
+    }
+}
+
 /// What can be read. A text or bytes can be a look at the message itself, which then has to outlive it.
+#[cfg(any(test, feature = "bindings"))]
 pub trait Take<'a>: Shaped + Sized {
     fn take(from: &mut In<'a>) -> Option<Self>;
     fn take_all(from: &mut In<'a>) -> Option<Vec<Self>> {
@@ -119,6 +139,22 @@ pub trait Take<'a>: Shaped + Sized {
     }
 }
 
+/// What can be read. A text or bytes can be a look at the message itself, which then has to outlive it.
+#[cfg(not(any(test, feature = "bindings")))]
+pub trait Take<'a>: Sized {
+    fn take(from: &mut In<'a>) -> Option<Self>;
+    fn take_all(from: &mut In<'a>) -> Option<Vec<Self>> {
+        let n = from.count()?;
+        // Believed only as far as the message goes on, so that a wrong number asks for no memory.
+        let mut all = Vec::with_capacity(n.min(from.bytes.len() - from.at));
+        for _ in 0..n {
+            all.push(Self::take(from)?);
+        }
+        Some(all)
+    }
+}
+
+#[cfg(any(test, feature = "bindings"))]
 macro_rules! shaped {
     ($($t:ty => $shape:expr),* $(,)?) => {$(
         impl Shaped for $t {
@@ -128,10 +164,12 @@ macro_rules! shaped {
         }
     )*};
 }
+#[cfg(any(test, feature = "bindings"))]
 shaped!(bool => Shape::Bool, String => Shape::Text, &str => Shape::Text, &[u8] => Shape::Bytes, () => Shape::Nothing);
 
 macro_rules! numbers {
     ($($t:ty => $shape:expr),*) => {$(
+        #[cfg(any(test, feature = "bindings"))]
         impl Shaped for $t {
             fn shape(_: &mut Book) -> Shape {
                 $shape
@@ -166,6 +204,7 @@ macro_rules! numbers {
 numbers!(i16 => Shape::Int("i16"), u16 => Shape::Int("u16"), i32 => Shape::Int("i32"), u32 => Shape::Int("u32"),
     i64 => Shape::Int("i64"), f64 => Shape::Float);
 
+#[cfg(any(test, feature = "bindings"))]
 impl Shaped for u8 {
     fn shape(_: &mut Book) -> Shape {
         Shape::Int("u8")
@@ -239,6 +278,7 @@ impl Take<'_> for String {
     }
 }
 
+#[cfg(any(test, feature = "bindings"))]
 impl<T: Shaped> Shaped for Vec<T> {
     fn shape(book: &mut Book) -> Shape {
         T::shape_all(book)
@@ -255,6 +295,7 @@ impl<'a, T: Take<'a>> Take<'a> for Vec<T> {
     }
 }
 
+#[cfg(any(test, feature = "bindings"))]
 impl<T: Shaped> Shaped for Option<T> {
     fn shape(book: &mut Book) -> Shape {
         Shape::Maybe(Box::new(T::shape(book)))
@@ -286,6 +327,7 @@ macro_rules! wire {
         #[derive(Clone, Debug, PartialEq)]
         pub struct $name $(<$life>)? { $( $(#[doc = $about])* pub $field: $t ),* }
 
+        #[cfg(any(test, feature = "bindings"))]
         impl $(<$life>)? $crate::wire::Shaped for $name $(<$life>)? {
             fn shape(book: &mut $crate::wire::Book) -> $crate::wire::Shape {
                 let fields = vec![$( (stringify!($field), Some(<$t as $crate::wire::Shaped>::shape(book)), concat!($($about, "\n"),*)) ),*];
@@ -326,6 +368,7 @@ macro_rules! names {
             }
         }
 
+        #[cfg(any(test, feature = "bindings"))]
         impl $crate::wire::Shaped for $name {
             fn shape(book: &mut $crate::wire::Book) -> $crate::wire::Shape {
                 let fields = vec![$( (stringify!($one), None, concat!($($about, "\n"),*)) ),*];

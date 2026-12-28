@@ -476,7 +476,7 @@ fn a_message_that_waits_is_sent_once_and_kept_until_it_went() {
     for at in [6000, 21_000, 36_000] {
         assert_eq!(later.planned.len(), 1);
         later.went(&second, Some("Offline"), NOW + at);
-        assert_eq!((sends(&mut later), later.wake()), (vec![], Some(NOW + at + 15_000).filter(|_| at < 36_000)));
+        assert_eq!((sends(&mut later), later.wake()), (vec![], (at < 36_000).then_some(NOW + at + 15_000)));
         later.tick(NOW + at + 15_000);
         assert_eq!(sends(&mut later).len(), usize::from(at < 36_000));
     }

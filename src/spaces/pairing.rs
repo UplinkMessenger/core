@@ -143,7 +143,7 @@ calls! {
                 true
             };
             if take { clock.taken = Some(now); }
-            let news_from = (missed > 0).then(|| now.saturating_sub(TURN * i64::from(missed)) / 1000);
+            let news_from = (missed > 0).then_some(now.saturating_sub(TURN * i64::from(missed)) / 1000);
             SpacePairReceipt { clock, cached, take, news_from }
         }
         pub fn space_pair_departures(

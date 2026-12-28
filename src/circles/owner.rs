@@ -219,10 +219,10 @@ pub(super) fn move_on(core: &mut Core, over: bool) {
     for seed in ready {
         let then = {
             let seed = seed.clone();
-            move |core: &mut Core, said| {
+            move |core: &mut Core, said: bool| {
                 if let Some(moving) = &mut core.circles.moving {
                     moving.busy.remove(&seed);
-                    moving.told.extend(Some(seed).filter(|_| said));
+                    moving.told.extend(said.then_some(seed));
                 }
                 move_on(core, false);
             }

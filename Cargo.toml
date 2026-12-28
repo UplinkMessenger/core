@@ -5,7 +5,7 @@
 name = "uplink-app-core"
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.94"
+rust-version = "1.101"
 license = "MIT"
 publish = false
 default-run = "update_map"
@@ -14,14 +14,21 @@ default-run = "update_map"
 name = "uplink_core"
 crate-type = ["cdylib", "rlib"]
 
+[[bin]]
+name = "bindings"
+required-features = ["bindings"]
+
 [features]
+# Binding metadata and code generation; disabled for shipped native and WebAssembly builds.
+default = ["bindings"]
+bindings = []
 # Kotlin's way in, for a test on a computer's own Java. Android always has it.
 jni = ["dep:jni"]
 
 [dependencies]
 aes-gcm = { version = "=0.11.1", default-features = false, features = ["aes", "zeroize"] }
 argon2 = { version = "=0.6.0", default-features = false, features = ["alloc", "zeroize"] }
-chacha20poly1305 = { version = "=0.11.0", default-features = false, features = ["alloc"] }
+chacha20poly1305 = { version = "=0.11.0", default-features = false, features = ["alloc", "zeroize"] }
 curve25519-dalek = { version = "=5.1.0", default-features = false, features = ["zeroize"] }
 ed25519-dalek = { version = "=3.0.0", default-features = false, features = ["zeroize"] }
 flate2 = "1"
@@ -42,6 +49,7 @@ serde_json = "1"
 sha1 = { version = "=0.11.0", default-features = false }
 sha2 = "=0.11.3"
 sha3 = { version = "=0.12.0", default-features = false }
+subtle = { version = "=2.6.1", default-features = false }
 unicode-segmentation = "=1.13.3"
 zeroize = "=1.9.2"
 

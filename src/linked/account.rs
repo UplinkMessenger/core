@@ -350,7 +350,7 @@ impl Account {
             if is_gone(&waiting) {
                 self.asks.retain(|it| it.ticket != ticket);
                 let has_left = matches!(waiting.then, Then::Left | Then::Unlinked);
-                let refusal = Some(LinkedRefusal::ChatGone).filter(|_| !has_left);
+                let refusal = (!has_left).then_some(LinkedRefusal::ChatGone);
                 self.ended.push(LinkedEnd { refusal, ..LinkedEnd::of(ticket) });
             } else {
                 self.waiting.insert(ticket, waiting);

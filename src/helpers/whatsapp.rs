@@ -152,7 +152,7 @@ impl Helper<WhatsApp> {
     fn message(&mut self, chat: &str, m: &Map) -> Option<Map> {
         let from = word(m.get("from"));
         let who = if flag(m.get("group")) { from.as_str() } else { chat };
-        let name = Some(units::trim(&word(m.get("name"))).to_owned()).filter(|_| !self.is_named(who) && !flag(m.get("mine")));
+        let name = (!self.is_named(who) && !flag(m.get("mine"))).then_some(units::trim(&word(m.get("name"))).to_owned());
         self.meet(who, &name.unwrap_or_default());
         self.meet(&from, "");
         self.meet(&word(m.get("quote").and_then(|it| it.get("author"))), "");
@@ -180,7 +180,7 @@ impl Helper<WhatsApp> {
         let messages: Vec<Json> = all.filter_map(|it| Some(self.message(chat, it)?.into())).collect();
         self.hear(json!({"ev": "page", "chat": chat, "messages": messages}));
         let mut line = Map(vec![("ev".into(), "chat".into()), ("id".into(), chat.into())]);
-        put(&mut line, "group", Some(true).filter(|_| flag(m.get("group"))));
+        put(&mut line, "group", flag(m.get("group")).then_some(true));
         // For a chat that was here, the count is what came since.
         put(&mut line, "unread", whole(m.get("unread")).filter(|_| is_new));
         put(&mut line, "last", whole(m.get("last")));

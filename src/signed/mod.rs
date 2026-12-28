@@ -126,7 +126,7 @@ calls! {
         /// The complete groups read aloud, including any leading zeroes.
         pub fn safety_groups(digits: &str) -> Vec<String> {
             let units = digits.encode_utf16().collect::<Vec<_>>();
-            units.chunks_exact(5).map(String::from_utf16_lossy).collect()
+            units.as_chunks::<5>().0.iter().map(|chunk| String::from_utf16_lossy(chunk)).collect()
         }
         pub fn safety_kept_name() -> String {
             "safety_verified".into()

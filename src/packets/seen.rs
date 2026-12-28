@@ -49,7 +49,7 @@ struct Day {
 }
 
 fn tags(text: &str) -> Vec<u64> {
-    text.as_bytes().chunks_exact(16).filter_map(|tag| u64::from_str_radix(str::from_utf8(tag).ok()?, 16).ok()).collect()
+    text.as_bytes().as_chunks::<16>().0.iter().filter_map(|tag| u64::from_str_radix(str::from_utf8(tag).ok()?, 16).ok()).collect()
 }
 
 fn text(tags: &[u64]) -> String {

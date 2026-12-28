@@ -300,7 +300,7 @@ impl Usernames {
             (Step::Settling, Some(said)) => self.settle(said, now),
             (Step::Wanting(want), Some(_)) => {
                 let want = take(want);
-                self.settled(if is_ok { &want } else { "" }, Some(&want).filter(|_| !is_ok), now);
+                self.settled(if is_ok { &want } else { "" }, (!is_ok).then_some(&want), now);
             }
             (Step::Leaving(want), said) => {
                 let want = take(want);

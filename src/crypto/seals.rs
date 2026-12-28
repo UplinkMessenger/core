@@ -34,12 +34,14 @@ calls! {
         }
         /// HKDF-SHA256 (RFC 5869): `length` bytes for one purpose, `info`, out of a secret that is no key yet.
         pub fn hkdf(secret: &[u8], salt: &[u8], info: &[u8], length: u32) -> Vec<u8> {
+            assert!(length <= 255 * 32, "no more than HKDF gives");
             let mut key = vec![0; length as usize];
             Hkdf::<Sha256>::new(Some(salt), secret).expand(info, &mut key).expect("no more than HKDF gives");
             key
         }
         /// Random bytes for a key, a name or a salt.
         pub fn random_bytes(count: u32) -> Vec<u8> {
+            assert!(count <= 64 << 20, "no more random bytes than allowed");
             let mut bytes = vec![0; count as usize];
             crate::door::random(&mut bytes);
             bytes

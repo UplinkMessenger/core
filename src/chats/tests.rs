@@ -948,8 +948,8 @@ fn a_full_disk_is_said_and_all_is_as_it_was_until_there_is_room() {
         let mut open = |pages: Option<u32>, room: Option<u64>| {
             PAGES.set(pages);
             ROOM.set(room);
-            let begun = device
-                .turn(|core| chats_begin(core, Some(&file), Some(&old), 0, given, Some(&record).filter(|_| is_record).map(|it| it.as_str()), false));
+            let begun =
+                device.turn(|core| chats_begin(core, Some(&file), Some(&old), 0, given, is_record.then_some(&record).map(|it| it.as_str()), false));
             PAGES.set(None);
             ROOM.set(None);
             let is_open = device.core.chats.are_open();

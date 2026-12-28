@@ -191,7 +191,7 @@ fn messages_from_before_are_read_some_at_a_time_and_from_there_on_after_a_start(
     assert_eq!(all(&mut index, typed("new")), ["9999"]);
     let mut turns = Vec::new();
     // Those of the place that is searched come before all others.
-    while let Some((source, chat, after)) = index.to_read(Some("place a").filter(|_| turns.len() > 1)) {
+    while let Some((source, chat, after)) = index.to_read((turns.len() > 1).then_some("place a")) {
         let (chat, after) = (chat.to_owned(), after.to_owned());
         turns.push(format!("{chat}{after}"));
         let some: Vec<_> = before.iter().filter(|it| ***it > *after).take(300).collect();

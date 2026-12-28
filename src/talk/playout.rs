@@ -208,7 +208,7 @@ impl MusicPlayback {
 calls! {
     now {
         pub fn music_samples(pcm: &[u8]) -> Vec<i16> {
-            pcm.chunks_exact(2).map(|p| i16::from_le_bytes([p[0], p[1]])).collect()
+            pcm.as_chunks::<2>().0.iter().map(|&p| i16::from_le_bytes(p)).collect()
         }
         pub fn music_stereo(samples: Vec<i16>, peaks: u32) -> MusicStereo {
             let frames = (samples.len() / 2) as u32;

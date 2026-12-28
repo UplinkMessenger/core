@@ -420,7 +420,7 @@ fn came(core: &mut Core, from: &str, frame: &[u8]) {
 fn unframe(frame: &[u8]) -> Option<(&str, &[u8])> {
     let ([1, n], rest) = frame.split_first_chunk()? else { return None };
     let (name, packet) = rest.split_at_checked((*n).into()).filter(|_| (1..=LONGEST_NAME).contains(&(*n).into()))?;
-    Some((str::from_utf8(name).ok()?, packet)).filter(|_| !packet.is_empty())
+    (!packet.is_empty()).then_some((str::from_utf8(name).ok()?, packet))
 }
 
 /// Another device was heard. True for the first time.

@@ -129,7 +129,7 @@ impl Style<'_> {
         if self.levels.is_empty() && !self.choices {
             return self.id.into();
         }
-        let level = Some(level.to_string()).filter(|_| !self.levels.is_empty());
+        let level = (!self.levels.is_empty()).then_some(level.to_string());
         [self.id.to_owned()].into_iter().chain(level).chain(picked.iter().cloned()).collect::<Vec<_>>().join("-")
     }
     pub fn is_worn_as(self, id: &str) -> bool {

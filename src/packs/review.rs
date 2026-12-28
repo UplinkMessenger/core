@@ -215,7 +215,7 @@ impl Retirement {
     pub fn read(it: &Json) -> Option<Self> {
         let Seal { v, key, sig } = Seal::read(it)?;
         let is_one = v == 1 && is_signed(&key, &Self::words(&key), &sig);
-        Some(Self { key, at: it.get("at")?.int()?, sig }).filter(|_| is_one)
+        is_one.then_some(Self { key, at: it.get("at")?.int()?, sig })
     }
     pub fn json(&self) -> Json {
         json!({ "v": 1, "key": self.key.clone(), "at": self.at, "sig": self.sig.clone() })

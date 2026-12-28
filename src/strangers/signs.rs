@@ -7,7 +7,7 @@ use super::spam::{self, SpamSign};
 use crate::text::{fold, is_gap};
 use regex_automata::hybrid::dfa::{Cache, DFA};
 use regex_automata::{Anchored, Input, MatchKind, PatternSet, util::syntax};
-use std::sync::{LazyLock, Mutex};
+use std::sync::{LazyLock, Mutex, PoisonError};
 
 /// What a pattern is a sign of.
 #[derive(Clone, Copy, PartialEq)]
@@ -82,10 +82,18 @@ pub struct Found<'a> {
 pub fn found(text: &str) -> Found<'_> {
     let letters: Vec<u8> = text.chars().map(letter).collect();
     let mut met = PatternSet::new(RULES.of.len());
-    let mut known = RULES.known.lock().unwrap();
-    for at in (0..letters.len()).filter(|&at| at == 0 || !matches!(letters[at], b'a'..=b'z' | b'0'..=b'9')) {
+    let mut known = RULES.known.lock().unwrap_or_else(PoisonError::into_inner);
+    let is_alnum = |b: u8| matches!(b, b'a'..=b'z' | b'0'..=b'9');
+    for at in (0..letters.len())
+        .filter(|&at| at == 0 || (!is_alnum(letters[at]) && letters.get(at + 1).is_some_and(|&next| is_alnum(next) || matches!(next, b'$' | b'-'))))
+    {
         let from = Input::new(&letters).range(at..).anchored(Anchored::Yes);
-        RULES.all.try_which_overlapping_matches(&mut known, &from, &mut met).expect("nothing makes a walk stop");
+        if RULES.all.try_which_overlapping_matches(&mut known, &from, &mut met).is_err() {
+            *known = RULES.all.create_cache();
+            if RULES.all.try_which_overlapping_matches(&mut known, &from, &mut met).is_err() {
+                break;
+            }
+        }
     }
     Found { text, signs: met.iter().map(|at| RULES.of[at]).collect() }
 }

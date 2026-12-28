@@ -109,7 +109,7 @@ fn an_amount_is_read_back_as_it_was_written() {
         assert_eq!(it.digits(), Some(digits.trim_start_matches('0')).filter(|it| !it.is_empty()).unwrap_or("0"));
         assert_eq!((Amount::from_hex(&it.hex()), Amount::from_word(&it.word())), (Some(it), it));
         let written = coins(it, places);
-        assert_eq!(parse_coins(&written, places), Some(it).filter(|_| written.split('.').next().unwrap().len() <= 30), "{written}");
+        assert_eq!(parse_coins(&written, places), (written.split('.').next().unwrap().len() <= 30).then_some(it), "{written}");
         parse_coins(&dice.spoil(&written), places);
     }
 }

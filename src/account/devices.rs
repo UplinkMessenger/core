@@ -212,7 +212,7 @@ pub fn forgotten(address: &str, me: &str) -> Vec<Do> {
     let lists = [(NOT_FOR, me), ("kept_key", ""), ("kept_key_before", "")];
     let choose = |(name, value): (&'static str, &str)| Do::Choose(name, value.into());
     let secrets = [WORDS, PASSWORD, super::afresh::KEPT, MINE, WAS].map(|name| Do::Keep(name, Zeroizing::default()));
-    let first = Some((OF, address)).filter(|_| !address.is_empty());
+    let first = (!address.is_empty()).then_some((OF, address));
     first.into_iter().chain(choices).chain(lists).map(choose).chain(secrets).collect()
 }
 

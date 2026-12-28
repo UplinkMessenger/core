@@ -234,7 +234,7 @@ impl Helper<Signal> {
                 }
                 let about = |key: &str| units::trim(&word(said.get(key))).to_owned();
                 let known = it.account.someone(&who);
-                let name = Some(known.name.clone()).filter(|_| it.is_named(&who)).unwrap_or_default();
+                let name = if it.is_named(&who) { known.name.clone() } else { String::new() };
                 if said.map().is_none() && name.is_empty() && known.phone.is_empty() {
                     return;
                 }
@@ -254,7 +254,7 @@ impl Helper<Signal> {
     pub fn change_group(&mut self, now: i64, chat: &str, change: &LinkedGroupChange) -> Result<i64, LinkedRefusal> {
         self.may_ask(now)?;
         let who = |only_admins: bool| if only_admins { "admins" } else { "members" };
-        let ids = |all: &[String]| Some(Json::List(all.iter().map(|it| it.as_str().into()).collect())).filter(|_| !all.is_empty());
+        let ids = |all: &[String]| (!all.is_empty()).then_some(Json::List(all.iter().map(|it| it.as_str().into()).collect()));
         let mut line = Map::default();
         put(&mut line, "title", change.title.clone());
         put(&mut line, "description", change.description.clone());
@@ -266,7 +266,7 @@ impl Helper<Signal> {
         put(&mut line, "announcements_only", change.admins_write);
         put(&mut line, "edit_info", change.admins_edit.map(who));
         put(&mut line, "add_members", change.admins_add.map(who));
-        put(&mut line, "leave", Some(true).filter(|_| change.leave));
+        put(&mut line, "leave", change.leave.then_some(true));
         if line.0.is_empty() {
             return self.group_details(now, chat);
         }

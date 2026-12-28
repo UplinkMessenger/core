@@ -145,12 +145,18 @@ const PATIENCE: i64 = 60_000;
 /// none where it could not be done or was too long in coming. One that gives nothing back is only told.
 macro_rules! questions {
     ($( $(#[doc = $doc:literal])* $(#[cfg($when:meta)])? pub fn $name:ident($($arg:ident: $t:ty),*) $(-> $r:ty)?; )*) => {
+        #[allow(non_camel_case_types)]
+        #[repr(u32)]
+        enum QuestionId {
+            $( $(#[cfg($when)])? $name, )*
+        }
         $( $(#[cfg($when)])? questions!(@ask [$($doc)*] $name($($arg: $t),*) $(-> $r)?); )*
+        #[cfg(any(test, feature = "bindings"))]
         pub static QUESTIONS: &[Question] = &[$( $(#[cfg($when)])? Question {
             name: stringify!($name),
             doc: concat!($($doc, "\n"),*),
             of_a_test: questions!(@when $($when)?),
-            shape: |book| (vec![$( (stringify!($arg), <$t as wire::Shaped>::shape(book)) ),*], questions!(@shape book $($r)?)),
+            shape: |book| (vec![$( (stringify!($arg), <$t as crate::wire::Shaped>::shape(book)) ),*], questions!(@shape book $($r)?)),
         } ),*];
     };
     (@ask [$($doc:literal)*] $name:ident($($arg:ident: $t:ty),*) -> $r:ty) => {
@@ -160,7 +166,7 @@ macro_rules! questions {
             let mut given = Out::default();
             $( $arg.put(&mut given); )*
             let then: Then = Box::new(|core, said| then(core, said.and_then(|said| Take::take(&mut In::new(said)))));
-            core.ask(stringify!($name), given.0, Some(then));
+            core.ask(QuestionId::$name as u32, given.0, Some(then));
         }
     };
     (@ask [$($doc:literal)*] $name:ident($($arg:ident: $t:ty),*)) => {
@@ -170,27 +176,29 @@ macro_rules! questions {
             #[allow(unused_mut)] // where nothing is given
             let mut given = Out::default();
             $( $arg.put(&mut given); )*
-            core.ask(stringify!($name), given.0, None);
+            core.ask(QuestionId::$name as u32, given.0, None);
         }
     };
     (@when) => { false };
     (@when $when:meta) => { true };
     (@shape $book:ident) => { { let _ = $book; None } };
-    (@shape $book:ident $r:ty) => { Some(<$r as wire::Shaped>::shape($book)) };
+    (@shape $book:ident $r:ty) => { Some(<$r as crate::wire::Shaped>::shape($book)) };
 }
 
 /// The questions of the list, but for those that only a test of the core is asked.
+#[cfg(any(test, feature = "bindings"))]
 pub fn questions() -> impl Iterator<Item = &'static Question> {
     QUESTIONS.iter().filter(|it| !it.of_a_test)
 }
 
 /// A question as it looks from outside.
+#[cfg(any(test, feature = "bindings"))]
 pub struct Question {
     pub name: &'static str,
     pub doc: &'static str,
     of_a_test: bool,
     /// What is given, and what is given back.
-    pub shape: fn(&mut wire::Book) -> (calls::Given, Option<wire::Shape>),
+    pub shape: fn(&mut crate::wire::Book) -> (crate::calls::Given, Option<crate::wire::Shape>),
 }
 
 questions! {
@@ -686,8 +694,16 @@ macro_rules! engines {
                 [$( &self.$name.mark ),*]
             }
             fn commit(&mut self) -> Vec<Block> {
+                #[cfg(not(target_family = "wasm"))]
+                if let Some(db) = &self.database {
+                    db.defer_commits(true);
+                }
                 let mut blocks = Vec::new();
                 $( if self.$name.mark.changed.get() { blocks.extend(self.$name.commit()); } )*
+                #[cfg(not(target_family = "wasm"))]
+                if let Some(db) = &self.database {
+                    db.finish_turn();
+                }
                 blocks
             }
             fn settle(&mut self) {
@@ -877,19 +893,25 @@ impl Core {
 
     /// The host can still report a late reply, but the work must go on once the shorter deadline passes.
     pub(crate) fn ask_within(&mut self, ms: u32, ask: impl FnOnce(&mut Core)) {
-        let first = self.questions.saturating_add(1);
+        let before = self.to_ask.len();
         ask(self);
         let until = self.now.saturating_add(i64::from(ms));
-        for (_, reply) in self.waiting.range_mut(first..) {
-            reply.until = reply.until.min(until);
+        for asked in &self.to_ask[before..] {
+            if let Some(reply) = self.waiting.get_mut(&asked.ticket) {
+                reply.until = reply.until.min(until);
+            }
         }
     }
 
-    fn ask(&mut self, question: &str, given: Vec<u8>, then: Option<Then>) {
-        let question = QUESTIONS.iter().position(|it| it.name == question).expect("a question of the list") as u32;
+    fn ask(&mut self, question: u32, given: Vec<u8>, then: Option<Then>) {
         let mut ticket = 0;
         if let Some(then) = then {
-            self.questions += 1;
+            loop {
+                self.questions = self.questions.wrapping_add(1);
+                if self.questions != 0 && !self.waiting.contains_key(&self.questions) {
+                    break;
+                }
+            }
             ticket = self.questions;
             self.waiting.insert(ticket, Waiting { until: self.now + PATIENCE, then });
         }
@@ -966,8 +988,8 @@ impl Core {
     }
 }
 
-fn cores() -> MutexGuard<'static, HashMap<u32, Core>> {
-    static CORES: LazyLock<Mutex<HashMap<u32, Core>>> = LazyLock::new(Default::default);
+fn cores() -> MutexGuard<'static, HashMap<u32, Box<Core>>> {
+    static CORES: LazyLock<Mutex<HashMap<u32, Box<Core>>>> = LazyLock::new(Default::default);
     CORES.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
@@ -975,7 +997,7 @@ fn cores() -> MutexGuard<'static, HashMap<u32, Core>> {
 pub fn turn(from: &mut In<'_>, out: &mut Out, what: impl FnOnce(&mut Core, &mut In<'_>, &mut Out) -> Outcome) -> Outcome {
     let (Some(id), Some(now)) = (u32::take(from), i64::take(from)) else { return Outcome::Unread };
     // Out of the table while it works, and back in it only if it comes to its end.
-    let mut core = cores().remove(&id).unwrap_or_default();
+    let mut core = cores().remove(&id).unwrap_or_else(|| Box::new(Core::default()));
     core.now = now;
     core.catch_up();
     let went = what(&mut core, from, out);

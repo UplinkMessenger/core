@@ -37,10 +37,10 @@ calls! {
 
 static GEAR: LazyLock<[u32; 256]> = LazyLock::new(|| {
     let mut gear = [0; 256];
-    for (block, slots) in gear.chunks_exact_mut(8).enumerate() {
+    for (block, slots) in gear.as_chunks_mut::<8>().0.iter_mut().enumerate() {
         let digest = Sha256::digest(format!("uplink-cdc-gear-v1:{block}"));
-        for (slot, word) in slots.iter_mut().zip(digest.chunks_exact(4)) {
-            *slot = u32::from_le_bytes(word.try_into().unwrap());
+        for (slot, &word) in slots.iter_mut().zip(digest.as_chunks::<4>().0) {
+            *slot = u32::from_le_bytes(word);
         }
     }
     gear
@@ -174,7 +174,7 @@ fn parse(map: &[u8]) -> io::Result<Params> {
         return Err(invalid());
     }
     let mut total = 0u64;
-    for entry in map[HEADER..].chunks_exact(ENTRY) {
+    for entry in map[HEADER..].as_chunks::<ENTRY>().0 {
         let n = word(entry);
         if n == 0 || n > params.max {
             return Err(invalid());
@@ -194,7 +194,7 @@ fn stage(map: &[u8], output: &Path, bases: &[&Path]) -> io::Result<Vec<u8>> {
     let mut wanted: HashMap<(usize, Hash), Vec<(usize, u64)>> = HashMap::new();
     let mut lengths = HashSet::new();
     let mut offset = 0u64;
-    for (index, entry) in map[HEADER..].chunks_exact(ENTRY).enumerate() {
+    for (index, entry) in map[HEADER..].as_chunks::<ENTRY>().0.iter().enumerate() {
         let len = word(entry);
         lengths.insert(len);
         wanted.entry((len, entry[4..].try_into().unwrap())).or_default().push((index, offset));

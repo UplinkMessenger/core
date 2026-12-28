@@ -236,7 +236,7 @@ calls! {
             Some(DeskLevelRead{start:44+((sound-length)&!1),length,full:sound>=limit})
         }
         pub fn desk_pcm_level(samples:&[u8]) -> f64 {
-            let peak=samples.chunks_exact(2).map(|v|i16::from_le_bytes([v[0],v[1]]).unsigned_abs()).max().unwrap_or_default();
+            let peak = samples.as_chunks::<2>().0.iter().map(|&v| i16::from_le_bytes(v).unsigned_abs()).max().unwrap_or_default();
             f64::from(peak)/32768.
         }
         pub fn desk_wav_header(bytes:u32) -> Vec<u8> {wav_header(bytes)}

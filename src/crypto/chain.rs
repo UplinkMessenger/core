@@ -7,6 +7,7 @@ use k256::ecdsa::{RecoveryId, Signature, SigningKey, VerifyingKey};
 use k256::elliptic_curve::PrimeField;
 use k256::elliptic_curve::sec1::ToSec1Point;
 use k256::{FieldBytes, Scalar, SecretKey};
+use zeroize::Zeroizing;
 
 /// From here on a step of a path is hardened: made from the private key, so no public one leads to it.
 const HARD: u32 = 1 << 31;
@@ -16,15 +17,23 @@ calls! {
         /// The private key at the end of `path` from a seed (BIP-32). None where a step comes to no key, as one in
         /// 2^127 does.
         pub fn chain_key(seed: &[u8], path: Vec<u32>) -> Option<Vec<u8>> {
-            let (mut key, mut code) = halves(hmac512(b"Bitcoin seed", &[seed]));
+            let (mut key, mut code) = halves(Zeroizing::new(hmac512(b"Bitcoin seed", &[seed])));
             for step in path {
                 let own = SecretKey::from_bytes(&key).ok()?;
-                let from = if step >= HARD { [&[0][..], &key].concat() } else { own.public_key().to_sec1_point(true).as_bytes().to_vec() };
-                let (tweak, next) = halves(hmac512(&code, &[&from, &step.to_be_bytes()]));
-                key = (Option::<Scalar>::from(Scalar::from_repr(tweak))? + *own.to_nonzero_scalar()).to_repr();
+                let mut from = Zeroizing::new([0u8; 33]);
+                if step >= HARD {
+                    from[0] = 0;
+                    from[1..].copy_from_slice(&key);
+                } else {
+                    from.copy_from_slice(own.public_key().to_sec1_point(true).as_bytes());
+                }
+                let (tweak, next) = halves(Zeroizing::new(hmac512(&code[..], &[&from[..], &step.to_be_bytes()])));
+                let next_key = Zeroizing::new((Option::<Scalar>::from(Scalar::from_repr(*tweak))? + *own.to_nonzero_scalar()).to_repr());
+                *key = *next_key;
                 code = next;
             }
-            Some(SecretKey::from_bytes(&key).ok()?.to_bytes().to_vec())
+            let final_key = SecretKey::from_bytes(&key).ok()?;
+            Some(Zeroizing::new(final_key.to_bytes()).to_vec())
         }
         /// The public key of a private one.
         pub fn chain_public(own: &[u8]) -> Option<Vec<u8>> {
@@ -60,9 +69,9 @@ fn secret(own: &[u8]) -> Option<SigningKey> {
     SigningKey::from_bytes(own.try_into().ok()?).ok()
 }
 
-fn halves(both: [u8; 64]) -> (FieldBytes, [u8; 32]) {
+fn halves(both: Zeroizing<[u8; 64]>) -> (Zeroizing<FieldBytes>, Zeroizing<[u8; 32]>) {
     let (key, code) = both.split_at(32);
-    (FieldBytes::try_from(key).expect("32 bytes"), code.try_into().expect("32 bytes"))
+    (Zeroizing::new(FieldBytes::try_from(key).expect("32 bytes")), Zeroizing::new(code.try_into().expect("32 bytes")))
 }
 
 fn whole(key: &VerifyingKey) -> Vec<u8> {

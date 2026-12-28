@@ -216,7 +216,10 @@ impl Zeroize for Json {
             Self::Text(it) => it.zeroize(),
             Self::Halves(it) => it.zeroize(),
             Self::List(all) => all.iter_mut().for_each(Zeroize::zeroize),
-            Self::Map(it) => it.0.iter_mut().for_each(|(_, one)| one.zeroize()),
+            Self::Map(it) => it.0.iter_mut().for_each(|(key, one)| {
+                key.zeroize();
+                one.zeroize();
+            }),
             Self::Null | Self::Bool(_) | Self::Int(_) | Self::Real(_) => {}
         }
     }

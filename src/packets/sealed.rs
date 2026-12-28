@@ -69,23 +69,35 @@ calls! {
                 true if bound => Scheme::Bound,
                 true => Scheme::PostQuantum,
             };
-            let mut packet = scheme.mark().to_vec();
-            packet.push(u8::try_from(readers.len()).ok().filter(|&count| count > 0)?);
-            packet.extend(compressed(&own));
-            let once = &packet[packet.len() - KEY..].to_vec();
+            let count = u8::try_from(readers.len()).ok().filter(|&count| count > 0)?;
+            let capacity = usize::from(count)
+                .checked_mul(Layout::entry(scheme))?
+                .checked_add(scheme.mark().len() + 1 + KEY + 12 + 16)?
+                .checked_add(clear.len())?;
+            let mut packet = Vec::new();
+            packet.try_reserve_exact(capacity).ok()?;
+            packet.extend_from_slice(scheme.mark());
+            packet.push(count);
+            let once_vec = compressed(&own);
+            let once: [u8; KEY] = once_vec.as_slice().try_into().ok()?;
+            packet.extend_from_slice(&once);
             for Reader { device, prekey, key, kem } in readers {
-                let mut secret = Zeroizing::new(shared(&own, key)?.raw_secret_bytes().to_vec());
+                let mut secret = Zeroizing::new(Vec::with_capacity(64));
+                secret.extend_from_slice(shared(&own, key)?.raw_secret_bytes());
                 let mut sent = vec![];
                 if let Some(kem) = kem.filter(|_| scheme != Scheme::Plain) {
                     let wrapped = kem_wrap(kem)?;
-                    secret.extend(Zeroizing::new(wrapped.secret).iter());
+                    secret.extend_from_slice(&Zeroizing::new(wrapped.secret));
                     sent = wrapped.sent;
                 }
-                let content_key = ends.key(scheme, &secret, &[device, prekey, once], &sent, || [key.to_vec(), kem.unwrap_or_default().to_vec()]);
-                packet.extend([device, prekey, &sent, &seal(&content_key, scheme.key_words(), &content[..])].concat());
+                let content_key = ends.key(scheme, &secret, &[device, prekey, &once], &sent, || [key, kem.unwrap_or_default()]);
+                packet.extend_from_slice(device);
+                packet.extend_from_slice(prekey);
+                packet.extend_from_slice(&sent);
+                packet.extend_from_slice(&seal(&content_key, scheme.key_words(), &content[..]));
             }
             let body = seal(&content[..], &ends.words(scheme, &packet), clear);
-            packet.extend(body);
+            packet.extend_from_slice(&body);
             Some(packet)
         }
         /// What was said in a packet, to the holder of the private key `own` and the seed of an ML-KEM key, which are
@@ -176,12 +188,13 @@ pub fn open(ends: &Ends, packet: &[u8], device: &[u8], keys: &Keys) -> Option<Ve
     let packet = Layout::of(packet)?;
     let (scheme, once) = (packet.scheme, packet.once);
     let (entry, rest) = packet.entries().find(|(entry, _)| entry.device == device)?;
-    let mut secret = Zeroizing::new(shared(&keys.own, once)?.raw_secret_bytes().to_vec());
+    let mut secret = Zeroizing::new(Vec::with_capacity(64));
+    secret.extend_from_slice(shared(&keys.own, once)?.raw_secret_bytes());
     let (sent, sealed) = rest.split_at(rest.len() - SEALED);
     if scheme != Scheme::Plain {
-        secret.extend(Zeroizing::new(kem_unwrap(&keys.seed.as_ref()?[..], sent)?).iter());
+        secret.extend_from_slice(&Zeroizing::new(kem_unwrap(&keys.seed.as_ref()?[..], sent)?));
     }
-    let halves = || [keys.key().to_vec(), keys.kem().unwrap_or_default().to_vec()];
+    let halves = || [keys.key(), keys.kem().unwrap_or_default()];
     let content_key = ends.key(scheme, &secret, &[device, entry.prekey, once], sent, halves);
     let content = Zeroizing::new(unseal(&content_key, scheme.key_words(), sealed)?);
     unseal(&content, &ends.words(scheme, packet.head), packet.body)
@@ -231,13 +244,22 @@ impl Ends<'_> {
     }
 
     /// The key one device's content key is sealed under. `keys` are the two of the device's.
-    fn key(&self, scheme: Scheme, secret: &[u8], entry: &[&[u8]], sent: &[u8], keys: impl FnOnce() -> [Vec<u8>; 2]) -> Zeroizing<Vec<u8>> {
-        let mut info = [&[scheme.info(), self.from, self.to], entry].concat().concat();
+    fn key<'k>(&self, scheme: Scheme, secret: &[u8], entry: &[&[u8]], sent: &[u8], keys: impl FnOnce() -> [&'k [u8]; 2]) -> Zeroizing<Vec<u8>> {
+        let cap = scheme.info().len() + self.from.len() + self.to.len() + entry.iter().map(|p| p.len()).sum::<usize>() + 96;
+        let mut info = Vec::with_capacity(cap);
+        info.extend_from_slice(scheme.info());
+        info.extend_from_slice(self.from);
+        info.extend_from_slice(self.to);
+        for part in entry {
+            info.extend_from_slice(part);
+        }
         if scheme != Scheme::Plain {
-            info.extend(sha256(sent));
+            info.extend_from_slice(&sha256(sent));
         }
         if scheme == Scheme::Bound {
-            info.extend(keys().iter().flat_map(|key| sha256(key)));
+            for key in keys() {
+                info.extend_from_slice(&sha256(key));
+            }
         }
         Zeroizing::new(hkdf(secret, self.pair, &info, 32))
     }

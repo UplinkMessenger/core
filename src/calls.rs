@@ -1,8 +1,11 @@
 //! Everything a face can ask of the core. A call is a Rust function written once, with its doc, inside `calls!` in
 //! the part it belongs to; `bindings` writes the function a face calls. A call's number is its place in [`all`], and
 //! both sides carry the same [`contract`], so no face can ask a core of another build for the wrong thing.
+#[cfg(any(test, feature = "bindings"))]
 use crate::running;
-use crate::wire::{Book, In, Out, Put, Shape, Shaped};
+#[cfg(any(test, feature = "bindings"))]
+use crate::wire::{Book, Shape, Shaped};
+use crate::wire::{In, Out, Put};
 use std::cell::Cell;
 use std::io::ErrorKind;
 use std::panic::{AssertUnwindSafe, catch_unwind, panic_any, resume_unwind};
@@ -11,10 +14,12 @@ use std::sync::{LazyLock, Once};
 /// One call: how to run it on a request, and what it looks like from outside.
 pub struct Call {
     pub name: &'static str,
+    #[cfg(any(test, feature = "bindings"))]
     pub doc: &'static str,
     pub way: Way,
     /// Runs it on a request it can read, and says how it went.
     pub run: fn(&mut In<'_>, &mut Out) -> Outcome,
+    #[cfg(any(test, feature = "bindings"))]
     pub shape: fn(&mut Book) -> Said,
 }
 
@@ -42,8 +47,10 @@ impl Way {
 }
 
 /// The name and shape of each thing given.
+#[cfg(any(test, feature = "bindings"))]
 pub type Given = Vec<(&'static str, Shape)>;
 /// That, and the shape of the answer.
+#[cfg(any(test, feature = "bindings"))]
 pub type Said = (Given, Shape);
 
 /// How a request went: the first four bytes of every answer.
@@ -174,9 +181,11 @@ macro_rules! calls {
     (@call $way:ident [$($doc:literal)*] $name:ident [$($arg:ident: $t:ty),*] [$($r:ty)?] $run:expr) => {
         $crate::calls::Call {
             name: stringify!($name),
+            #[cfg(any(test, feature = "bindings"))]
             doc: concat!($($doc, "\n"),*),
             way: $crate::calls::Way::$way,
             run: $run,
+            #[cfg(any(test, feature = "bindings"))]
             shape: |book| (
                 vec![$( (stringify!($arg), <$t as $crate::wire::Shaped>::shape(book)) ),*],
                 $crate::calls!(@shape book $($r)?),
@@ -192,6 +201,22 @@ pub fn all() -> impl Iterator<Item = &'static Call> {
     crate::PARTS.iter().flat_map(|part| part.iter()).flat_map(|some| some.iter())
 }
 
+/// Flat dispatch table built once for O(1) lookup by call number.
+static TABLE: LazyLock<Box<[&'static Call]>> = LazyLock::new(|| all().collect());
+
+/// Looks up one call by its number in O(1).
+pub fn get(number: u32) -> Option<&'static Call> {
+    TABLE.get(number as usize).copied()
+}
+
+/// Looks up one call's number by name in O(1), for JNI callers.
+#[cfg(any(target_os = "android", feature = "jni", test))]
+pub fn by_name(name: &str) -> Option<u32> {
+    static NAMES: LazyLock<std::collections::HashMap<&'static str, u32>> =
+        LazyLock::new(|| TABLE.iter().enumerate().map(|(i, call)| (call.name, i as u32)).collect());
+    NAMES.get(name).copied()
+}
+
 /// The bytes an answer begins with: its outcome, then the ticket of one that was put aside (door.rs).
 pub const HEAD: usize = 8;
 
@@ -202,6 +227,13 @@ thread_local! {
 
 /// Runs one request and writes its answer.
 pub fn answer(number: u32, request: &[u8]) -> Vec<u8> {
+    run_answer(|out| match get(number) {
+        Some(call) => (call.run)(&mut In::new(request), out),
+        None => Outcome::Unread,
+    })
+}
+
+fn run_answer(what: impl FnOnce(&mut Out) -> Outcome) -> Vec<u8> {
     static QUIET: Once = Once::new();
     // The usual message of a failure can quote what was being worked on, and goes to a log. Only the place is kept.
     QUIET.call_once(|| {
@@ -217,24 +249,34 @@ pub fn answer(number: u32, request: &[u8]) -> Vec<u8> {
     let mut out = Out(vec![0; HEAD]);
     // A failure in one call is that call's and not the app's end. What a part keeps between calls it holds behind a
     // lock, and a lock whose holder failed fails the next call too, rather than go on from half a change.
-    let went = catch_unwind(AssertUnwindSafe(|| match all().nth(number as usize) {
-        Some(call) => (call.run)(&mut In::new(request), &mut out),
-        None => Outcome::Unread,
-    }));
-    let went = went.unwrap_or_else(|_| {
+    let went = catch_unwind(AssertUnwindSafe(|| what(&mut out)));
+    let went = went.unwrap_or_else(|fault| {
         out.0.truncate(HEAD);
-        FAILED_AT.take().unwrap_or_default().put(&mut out);
-        Outcome::Failed
+        if let Ok(why) = fault.downcast::<Refusal>() {
+            let _ = FAILED_AT.take();
+            why.0.put(&mut out);
+            Outcome::Refused
+        } else {
+            FAILED_AT.take().unwrap_or_default().put(&mut out);
+            Outcome::Failed
+        }
     });
     out.0[..4].copy_from_slice(&(went as u32).to_le_bytes());
     out.0
 }
 
 /// A number for the whole table: every name, every thing given and every type.
-pub fn contract() -> u32 {
+pub const fn contract() -> u32 {
+    crate::contract::CONTRACT
+}
+
+/// Recomputes the contract hash from the reflection table; `make` writes it to `src/contract.rs` and tests verify it.
+#[cfg(any(test, feature = "bindings"))]
+pub fn compute_contract() -> u32 {
     static SAID: LazyLock<u32> = LazyLock::new(|| {
         let mut book = Book::new();
-        let mut said = String::new();
+        // Bump protocol tag whenever the wire/FFI envelope changes incompatibly (e.g. refusal without parcel, bool uplink_ask).
+        let mut said = String::from("wire:v2\n");
         for call in all() {
             said += &format!("{} {:?} {:?}\n", call.name, call.way, (call.shape)(&mut book));
         }
@@ -320,5 +362,23 @@ mod tests {
         names.sort_unstable();
         names.dedup();
         assert_eq!(names.len(), n);
+    }
+
+    #[test]
+    fn flat_dispatch_matches_iterator_and_name_lookup() {
+        for (i, call) in all().enumerate() {
+            assert_eq!(get(i as u32).map(|c| c.name), Some(call.name));
+            assert_eq!(by_name(call.name), Some(i as u32));
+        }
+        assert!(get(u32::MAX).is_none());
+        assert!(by_name("__no_such_call__").is_none());
+    }
+
+    #[test]
+    fn stopped_refusal_becomes_refused_outcome() {
+        use crate::wire::Take;
+        let said = run_answer(|_| Refusal::full().stop());
+        assert_eq!(u32::from_le_bytes(said[..4].try_into().unwrap()), Outcome::Refused as u32);
+        assert_eq!(String::take(&mut In::new(&said[HEAD..])).as_deref(), Some(Refusal::FULL));
     }
 }

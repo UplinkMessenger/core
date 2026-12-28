@@ -226,7 +226,7 @@ impl Helper<Matrix> {
     fn sign_in_by(&mut self, now: i64, server: &str, plain: bool, op: &'static str, args: Json, then: fn(&mut Self, Result<Json, Failure>)) {
         self.now = now;
         let server = units::trim(server);
-        self.network.plain_server = Some(server.to_owned()).filter(|_| !plain && is_plain(server));
+        self.network.plain_server = (!plain && is_plain(server)).then_some(server.to_owned());
         if self.network.plain_server.is_some() {
             (self.trouble, self.account.trouble, self.signing) = (None, None, None);
             return self.stands(LinkedStanding::SignedOut);
@@ -408,7 +408,7 @@ impl Helper<Matrix> {
         let me = self.account.me_in("").unwrap_or_default();
         // The app has a word for the person themself.
         let person = |who: &str| {
-            let name = Some(self.account.someone(who).name).filter(|_| who != me);
+            let name = (who != me).then_some(self.account.someone(who).name);
             LinkedPerson { name: name.map(|it| if it.is_empty() { called(who).into() } else { it }).unwrap_or_default(), ..LinkedPerson::of(who) }
         };
         let mut group = LinkedGroup::read(self.account.chat(chat).unwrap_or(&Map::default()));
@@ -542,7 +542,7 @@ fn media(it: &Json, is_sticker: bool) -> Option<Json> {
     ["mxc", "file", "duration"].iter().for_each(|key| _ = one.remove(key));
     one.set("pointer", pointer(it).unwrap_or(Json::Null));
     one.set("seconds", whole(it.get("duration")).unwrap_or(0) / SECOND);
-    put(&mut one, "sticker", Some(true).filter(|_| is_sticker));
+    put(&mut one, "sticker", is_sticker.then_some(true));
     Some(one.into())
 }
 

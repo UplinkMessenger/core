@@ -104,7 +104,6 @@ calls! {
                 let old: Vec<_> = core.settings.values.keys().filter(|name| !current.contains_key(*name)).cloned().collect();
                 for name in old { change(core, name, None); }
                 for (name,value) in current { change(core,name,Some(value)); }
-                commit(core);
             }
             core.settings.reset = true;
         }
@@ -112,7 +111,6 @@ calls! {
         /// A batch of changes, in the order chosen. Unchanged choices do not wake a screen.
         pub fn settings_change(core: &mut Core, changes: Vec<ChoiceUpdate>) {
             for change_in in changes { change(core,change_in.name,change_in.value); }
-            commit(core);
         }
     }
     watch {
@@ -175,11 +173,4 @@ fn change(core: &mut Core, name: String, value: Option<String>) {
         core.settings.values.remove(&name);
     }
     core.settings.news.push(ChoiceUpdate { name, value });
-}
-
-fn commit(_core: &Core) {
-    #[cfg(not(target_family = "wasm"))]
-    if let Some(db) = &_core.database {
-        db.commit();
-    }
 }

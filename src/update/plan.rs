@@ -200,7 +200,9 @@ fn map_info(raw: &[u8], bytes: Option<i64>, sha256: Option<&str>) -> Option<Upda
     }
     let mut offset = 0;
     let chunks = raw[HEADER..]
-        .chunks_exact(super::ENTRY)
+        .as_chunks::<{ super::ENTRY }>()
+        .0
+        .iter()
         .map(|entry| {
             let length = super::word(entry) as u32;
             let part = UpdatePiece { offset, length };

@@ -41,7 +41,8 @@ pub fn signed_by(name: &str, key: &[u8], words: &[u8], signature: &[u8]) -> bool
 
 /// Whether two secrets are the same, told in the same time wherever they differ.
 pub fn same(a: &[u8], b: &[u8]) -> bool {
-    a.len() == b.len() && std::hint::black_box(a.iter().zip(b).fold(0, |all, (a, b)| all | (a ^ b))) == 0
+    use subtle::ConstantTimeEq;
+    a.len() == b.len() && bool::from(a.ct_eq(b))
 }
 
 /// A key for one purpose, named, out of a key that has others. Wiped once it is let go of.

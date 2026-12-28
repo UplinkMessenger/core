@@ -4,6 +4,8 @@ use super::shelf::{Message, Shelf, units};
 use crate::blocks::Block;
 use crate::database::Database;
 use rusqlite::{Result, Row, params};
+use std::cell::RefCell;
+use std::collections::HashMap;
 
 pub const TABLES: &str = "
     CREATE TABLE spaces (id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE);
@@ -19,10 +21,10 @@ pub const TABLES: &str = "
     ) WITHOUT ROWID;
 ";
 
-pub struct Shelved(pub Database);
-
-/// The number of the room that is the first thing given.
-const ROOM: &str = "(SELECT id FROM spaces WHERE name = ?1)";
+pub struct Shelved {
+    db: Database,
+    rooms: RefCell<HashMap<String, i64>>,
+}
 
 fn message(row: &Row) -> Result<Message> {
     Ok(Message { id: id(row.get(0)?), at: row.get(1)?, author: row.get(2)?, body: row.get(3)? })
@@ -30,72 +32,105 @@ fn message(row: &Row) -> Result<Message> {
 
 /// The id with these [`units`].
 fn id(units: Vec<u8>) -> String {
-    String::from_utf16_lossy(&units.chunks_exact(2).map(|unit| u16::from_be_bytes([unit[0], unit[1]])).collect::<Vec<_>>())
+    String::from_utf16_lossy(&units.as_chunks::<2>().0.iter().map(|&unit| u16::from_be_bytes(unit)).collect::<Vec<_>>())
 }
 
 impl Shelved {
-    fn make_room(&self, room: &str) {
-        self.0.change("INSERT OR IGNORE INTO spaces (name) VALUES (?1)", [room]);
+    pub fn new(db: Database) -> Self {
+        Self { db, rooms: RefCell::new(HashMap::new()) }
+    }
+
+    fn room_id(&self, room: &str) -> Option<i64> {
+        if let Some(&id) = self.rooms.borrow().get(room) {
+            return Some(id);
+        }
+        let id = self.db.one("SELECT id FROM spaces WHERE name = ?1", [room], |row| row.get(0))?;
+        self.rooms.borrow_mut().insert(room.to_owned(), id);
+        Some(id)
+    }
+
+    fn ensure_room(&self, room: &str) -> i64 {
+        if let Some(id) = self.room_id(room) {
+            return id;
+        }
+        self.db.change("INSERT OR IGNORE INTO spaces (name) VALUES (?1)", [room]);
+        let id = self.db.one("SELECT id FROM spaces WHERE name = ?1", [room], |row| row.get(0)).expect("the room was just inserted");
+        self.rooms.borrow_mut().insert(room.to_owned(), id);
+        id
     }
 }
 
 impl Shelf for Shelved {
     fn forget(&mut self) {
-        for table in ["space_messages", "space_books", "spaces"] {
-            self.0.change(&format!("DELETE FROM {table}"), []);
-        }
+        self.rooms.get_mut().clear();
+        self.db.change("DELETE FROM space_messages", []);
+        self.db.change("DELETE FROM space_books", []);
+        self.db.change("DELETE FROM spaces", []);
     }
 
     fn message(&self, room: &str, id: &str) -> Option<Message> {
-        let of = format!("SELECT id, at, author, body FROM space_messages WHERE space = {ROOM} AND id = ?2");
-        self.0.one(&of, params![room, units(id)], message)
+        let space = self.room_id(room)?;
+        self.db.one("SELECT id, at, author, body FROM space_messages WHERE space = ?1 AND id = ?2", params![space, units(id)], message)
     }
     fn put(&mut self, room: &str, it: &Message) {
-        self.make_room(room);
-        let how = format!("REPLACE INTO space_messages (space, id, at, author, body) VALUES ({ROOM}, ?2, ?3, ?4, ?5)");
-        self.0.change(&how, params![room, units(&it.id), it.at, it.author, it.body]);
+        let space = self.ensure_room(room);
+        self.db.change(
+            "REPLACE INTO space_messages (space, id, at, author, body) VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![space, units(&it.id), it.at, it.author, it.body],
+        );
     }
     fn take_out(&mut self, room: &str, id: &str) {
-        self.0.change(&format!("DELETE FROM space_messages WHERE space = {ROOM} AND id = ?2"), params![room, units(id)]);
+        let Some(space) = self.room_id(room) else { return };
+        self.db.change("DELETE FROM space_messages WHERE space = ?1 AND id = ?2", params![space, units(id)]);
     }
     fn count(&self, room: &str) -> usize {
-        let count = self.0.one(&format!("SELECT count(*) FROM space_messages WHERE space = {ROOM}"), [room], |row| row.get::<_, i64>(0));
+        let Some(space) = self.room_id(room) else { return 0 };
+        let count = self.db.one("SELECT count(*) FROM space_messages WHERE space = ?1", [space], |row| row.get::<_, i64>(0));
         count.unwrap_or(0) as usize
     }
     fn before(&self, room: &str, place: Option<(i64, &str)>, most: usize) -> Vec<Message> {
-        let of =
-            |place: &str| format!("SELECT id, at, author, body FROM space_messages WHERE space = {ROOM} {place} ORDER BY at DESC, id DESC LIMIT ?2");
+        let Some(space) = self.room_id(room) else { return Vec::new() };
         let most = most as i64;
         match place {
-            Some((at, id)) => self.0.find(&of("AND (at, id) < (?3, ?4)"), params![room, most, at, units(id)], message),
-            None => self.0.find(&of(""), params![room, most], message),
+            Some((at, id)) => self.db.find(
+                "SELECT id, at, author, body FROM space_messages WHERE space = ?1 AND (at, id) < (?3, ?4) ORDER BY at DESC, id DESC LIMIT ?2",
+                params![space, most, at, units(id)],
+                message,
+            ),
+            None => self.db.find(
+                "SELECT id, at, author, body FROM space_messages WHERE space = ?1 ORDER BY at DESC, id DESC LIMIT ?2",
+                params![space, most],
+                message,
+            ),
         }
     }
     fn first(&self, room: &str) -> Option<(i64, String)> {
-        let of = format!("SELECT at, id FROM space_messages WHERE space = {ROOM} ORDER BY at, id LIMIT 1");
-        self.0.one(&of, [room], |row| Ok((row.get(0)?, id(row.get(1)?))))
+        let space = self.room_id(room)?;
+        self.db.one("SELECT at, id FROM space_messages WHERE space = ?1 ORDER BY at, id LIMIT 1", [space], |row| Ok((row.get(0)?, id(row.get(1)?))))
     }
 
     fn lines(&self, room: &str) -> Vec<(Book, String, Line)> {
-        let of = format!("SELECT book, about, who, first, last, said FROM space_books WHERE space = {ROOM}");
-        let lines = self.0.find(&of, [room], |row| {
+        let Some(space) = self.room_id(room) else { return Vec::new() };
+        let lines = self.db.find("SELECT book, about, who, first, last, said FROM space_books WHERE space = ?1", [space], |row| {
             let line = Line { who: row.get(2)?, first: row.get(3)?, last: row.get(4)?, said: row.get(5)? };
             Ok((row.get::<_, u8>(0)?, row.get(1)?, line))
         });
         lines.into_iter().filter_map(|(book, about, line)| Some((*Book::ALL.get(book as usize)?, about, line))).collect()
     }
     fn write(&mut self, room: &str, book: Book, about: &str, line: &Line) {
-        self.make_room(room);
-        let how = format!("REPLACE INTO space_books (space, book, about, who, first, last, said) VALUES ({ROOM}, ?2, ?3, ?4, ?5, ?6, ?7)");
-        self.0.change(&how, params![room, book as u8, about, line.who, line.first, line.last, line.said]);
+        let space = self.ensure_room(room);
+        self.db.change(
+            "REPLACE INTO space_books (space, book, about, who, first, last, said) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![space, book as u8, about, line.who, line.first, line.last, line.said],
+        );
     }
     fn strike(&mut self, room: &str, book: Book, about: &str, who: &str) {
-        let how = format!("DELETE FROM space_books WHERE space = {ROOM} AND book = ?2 AND about = ?3 AND who = ?4");
-        self.0.change(&how, params![room, book as u8, about, who]);
+        let Some(space) = self.room_id(room) else { return };
+        self.db.change("DELETE FROM space_books WHERE space = ?1 AND book = ?2 AND about = ?3 AND who = ?4", params![space, book as u8, about, who]);
     }
 
     fn commit(&mut self) -> Vec<Block> {
-        self.0.commit();
+        self.db.commit();
         Vec::new()
     }
 }

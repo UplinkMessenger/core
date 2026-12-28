@@ -33,7 +33,8 @@ calls! {
         /// None for what is not as long as one.
         pub fn kem_unwrap(seed: &[u8], sent: &[u8]) -> Option<Vec<u8>> {
             let sent = MlKem768Ciphertext::from(<[u8; 1088]>::try_from(sent).ok()?);
-            Some(Zeroizing::new(mlkem768::decapsulate(Pair::of(seed).0.private_key(), &sent)).to_vec())
+            let pair = Pair::try_of(seed)?;
+            Some(Zeroizing::new(mlkem768::decapsulate(pair.0.private_key(), &sent)).to_vec())
         }
     }
 }
@@ -54,8 +55,11 @@ fn wrap(key: &[u8], random: [u8; 32]) -> Option<Wrapped> {
 struct Pair(MlKem768KeyPair);
 
 impl Pair {
+    fn try_of(seed: &[u8]) -> Option<Self> {
+        Some(Self(mlkem768::generate_key_pair(seed.try_into().ok()?)))
+    }
     fn of(seed: &[u8]) -> Self {
-        Self(mlkem768::generate_key_pair(seed.try_into().expect("a seed of 64 bytes")))
+        Self::try_of(seed).expect("a seed of 64 bytes")
     }
 }
 
@@ -103,5 +107,6 @@ mod tests {
         let seed = [1; 64];
         let wrapped = kem_wrap(&kem_public(&seed)).unwrap();
         assert_eq!(kem_unwrap(&seed, &wrapped.sent), Some(wrapped.secret));
+        assert_eq!(kem_unwrap(&[1; 32], &wrapped.sent), None);
     }
 }

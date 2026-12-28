@@ -20,6 +20,18 @@ fn wipe(bytes: &mut [u8]) {
     zeroize::optimization_barrier(bytes);
 }
 
+/// Wipes `len` bytes at `ptr` (which may be uninitialized) without creating a `&mut [u8]` over uninitialized memory.
+///
+/// # Safety
+/// `ptr` must be valid for writes of `len` bytes.
+unsafe fn wipe_raw(ptr: *mut u8, len: usize) {
+    // SAFETY: `write_bytes` is valid on uninitialized memory; afterwards all `len` bytes are initialized to 0.
+    unsafe {
+        std::ptr::write_bytes(ptr, 0, len);
+        zeroize::optimization_barrier(std::slice::from_raw_parts_mut(ptr, len));
+    }
+}
+
 /// What this build of the core offers, as a number a face checks against its own before anything else.
 #[unsafe(no_mangle)]
 pub extern "C" fn uplink_contract() -> u32 {
@@ -74,7 +86,7 @@ pub unsafe extern "C" fn uplink_free(room: *mut u8) {
         // SAFETY: the caller's word that this is a room, and theirs to give back.
         unsafe {
             let len = uplink_len(room);
-            wipe(std::slice::from_raw_parts_mut(room, len));
+            wipe_raw(room, len);
             dealloc(room.sub(BEFORE), layout(len));
         }
     }
@@ -105,7 +117,8 @@ pub fn random(bytes: &mut [u8]) {
 unsafe fn run(number: u32, room: *mut u8, len: usize) -> Vec<u8> {
     // SAFETY: the caller's word on it, and never more than the room has.
     unsafe {
-        let said = answer(number, std::slice::from_raw_parts(room, len.min(uplink_len(room))));
+        let bytes = if room.is_null() { &[] } else { std::slice::from_raw_parts(room, len.min(uplink_len(room))) };
+        let said = answer(number, bytes);
         uplink_free(room);
         said
     }
@@ -134,7 +147,7 @@ pub unsafe extern "C" fn uplink_call(number: u32, room: *mut u8, len: usize) -> 
 #[cfg(not(target_family = "wasm"))]
 mod aside {
     use super::*;
-    use crate::calls::all;
+    use crate::calls::get;
     use std::collections::VecDeque;
     use std::ffi::c_void;
     use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
@@ -171,15 +184,35 @@ mod aside {
         }
 
         /// Has `job` done by a thread that is idle, or else a new one, so that a letter typed never waits for a film to be
-        /// sealed.
-        fn put_aside(&'static self, job: Job) {
+        /// sealed. Returns `false` (dropping `job`) if no worker exists and spawning a new one failed.
+        fn put_aside(&'static self, job: Job) -> bool {
+            self.put_aside_with(job, || std::thread::Builder::new().name("uplink-core".into()).spawn(|| self.work()).map(drop))
+        }
+
+        fn put_aside_with(&self, job: Job, spawn: impl FnOnce() -> std::io::Result<()>) -> bool {
             let mut now = self.now();
             now.jobs.push_back(job);
             if now.idle >= now.jobs.len() {
                 self.more.notify_one();
+                true
             } else if now.all < (self.most)() {
                 now.all += 1;
-                std::thread::Builder::new().name("uplink-core".into()).spawn(|| self.work()).expect("a thread for the core");
+                if spawn().is_err() {
+                    now.all -= 1;
+                    if now.all > 0 {
+                        self.more.notify_one();
+                        true
+                    } else {
+                        let dropped = now.jobs.pop_back();
+                        drop(now);
+                        drop(dropped);
+                        false
+                    }
+                } else {
+                    true
+                }
+            } else {
+                true
             }
         }
 
@@ -228,7 +261,8 @@ mod aside {
     }
 
     /// Answers a request on one of the core's threads, posting it to `port` with `ticket` in the four bytes after the
-    /// outcome. `post` is the Dart VM's own `Dart_PostCObject`.
+    /// outcome. `post` is the Dart VM's own `Dart_PostCObject`. Returns `false` (after freeing `room`) if no worker
+    /// thread could be started.
     ///
     /// # Safety
     /// As [`uplink_call`] for `room`, and `post` must be that function of the running VM.
@@ -240,16 +274,22 @@ mod aside {
         number: u32,
         room: *mut u8,
         len: usize,
-    ) {
+    ) -> bool {
         struct Room(*mut u8);
         // SAFETY: a room is one owner's at a time, and was handed over with the request.
         unsafe impl Send for Room {}
+        impl Drop for Room {
+            fn drop(&mut self) {
+                // SAFETY: freed once if the job is dropped before running (e.g. thread spawn failure).
+                unsafe { uplink_free(self.0) };
+            }
+        }
         let room = Room(room);
         let job = move || {
-            // The whole of it moves here, not the pointer alone.
-            let room = room;
+            let mut room = room;
+            let ptr = std::mem::replace(&mut room.0, std::ptr::null_mut());
             // SAFETY: the caller's word on it, and nothing else holds it now.
-            let mut said = Box::new(unsafe { run(number, room.0, len) });
+            let mut said = Box::new(unsafe { run(number, ptr, len) });
             said[4..8].copy_from_slice(&ticket.to_le_bytes());
             let (length, data) = (said.len() as isize, said.as_mut_ptr());
             let peer = Box::into_raw(said).cast();
@@ -259,8 +299,35 @@ mod aside {
                 let_go(std::ptr::null_mut(), peer);
             }
         };
-        let running = all().nth(number as usize).is_some_and(|call| call.way.runs());
-        if running { &TURNS } else { &ASIDE }.put_aside(Box::new(job));
+        let running = get(number).is_some_and(|call| call.way.runs());
+        if running { &TURNS } else { &ASIDE }.put_aside(Box::new(job))
+    }
+
+    #[cfg(test)]
+    pub(super) fn test_spawn_failure_drops_without_running_inline() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let hands = Hands::new(|| 1);
+        let ran = Arc::new(AtomicBool::new(false));
+        let dropped = Arc::new(AtomicBool::new(false));
+        struct Guard(Arc<AtomicBool>);
+        impl Drop for Guard {
+            fn drop(&mut self) {
+                self.0.store(true, Ordering::SeqCst);
+            }
+        }
+        let ran_in = ran.clone();
+        let guard = Guard(dropped.clone());
+        let enqueued = hands.put_aside_with(
+            Box::new(move || {
+                let _guard = guard;
+                ran_in.store(true, Ordering::SeqCst);
+            }),
+            || Err(std::io::Error::other("spawn failed")),
+        );
+        assert!(!enqueued);
+        assert!(!ran.load(Ordering::SeqCst));
+        assert!(dropped.load(Ordering::SeqCst));
     }
 }
 
@@ -269,7 +336,12 @@ mod aside {
 mod android {
     use jni::JNIEnv;
     use jni::objects::{JByteArray, JObject, JString};
-    use jni::sys::jbyteArray;
+    use jni::sys::{jbyteArray, jint};
+
+    #[unsafe(no_mangle)]
+    pub extern "system" fn Java_com_infamousvague_ghostmessaging_Core_contract(_: JNIEnv, _: JObject) -> jint {
+        crate::calls::contract() as jint
+    }
 
     #[unsafe(no_mangle)]
     pub extern "system" fn Java_com_infamousvague_ghostmessaging_Core_call(
@@ -280,9 +352,9 @@ mod android {
     ) -> jbyteArray {
         let mut run = || {
             let name: String = env.get_string(&name).ok()?.into();
-            let number = crate::calls::all().position(|call| call.name == name)?;
+            let number = crate::calls::by_name(&name)?;
             let mut request = env.convert_byte_array(&request).ok()?;
-            let mut said = crate::calls::answer(number as u32, &request);
+            let mut said = crate::calls::answer(number, &request);
             super::wipe(&mut request);
             let given = env.byte_array_from_slice(&said).ok()?.into_raw();
             super::wipe(&mut said);
@@ -309,6 +381,9 @@ mod tests {
             uplink_free(given);
             uplink_free(std::ptr::null_mut());
             assert!(uplink_room(std::ptr::null_mut(), MOST + 1).is_null());
+            let from_null = uplink_call(u32::MAX, std::ptr::null_mut(), 0);
+            assert_eq!(std::slice::from_raw_parts(from_null, uplink_len(from_null)), [Outcome::Unread as u32, 0].map(u32::to_le_bytes).concat());
+            uplink_free(from_null);
         }
     }
 
@@ -343,10 +418,11 @@ mod tests {
         }
         for ticket in 0..20 {
             // SAFETY: as above.
-            unsafe { aside::uplink_ask(1, post, ticket, u32::MAX, uplink_room(std::ptr::null_mut(), 0), 0) };
+            assert!(unsafe { aside::uplink_ask(1, post, ticket, u32::MAX, uplink_room(std::ptr::null_mut(), 0), 0) });
         }
         let mut tickets: Vec<_> = (0..20).map(|_| SAID.1.lock().unwrap().recv().unwrap()[4]).collect();
         tickets.sort_unstable();
         assert_eq!(tickets, (0..20).collect::<Vec<u8>>());
+        aside::test_spawn_failure_drops_without_running_inline();
     }
 }

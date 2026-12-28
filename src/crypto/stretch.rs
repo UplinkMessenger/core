@@ -2,18 +2,24 @@
 use crate::calls;
 use argon2::{Algorithm, Argon2, Params, Version};
 use sha2::{Sha256, Sha512};
+use zeroize::Zeroizing;
 
 calls! {
     now {
         /// The seed of an account's recovery words, written with one space between them (BIP-39): 64 bytes.
         pub fn words_seed(words: &str, passphrase: &str) -> Vec<u8> {
-            pbkdf2::pbkdf2_hmac_array::<Sha512, 64>(words.as_bytes(), format!("mnemonic{passphrase}").as_bytes(), 2048).to_vec()
+            let salt = Zeroizing::new(format!("mnemonic{passphrase}"));
+            let mut key = vec![0; 64];
+            pbkdf2::pbkdf2_hmac::<Sha512>(words.as_bytes(), salt.as_bytes(), 2048, &mut key);
+            key
         }
     }
     aside {
         /// PBKDF2 with HMAC-SHA256: a key of 32 bytes.
         pub fn pbkdf2(words: &[u8], salt: &[u8], rounds: u32) -> Vec<u8> {
-            pbkdf2::pbkdf2_hmac_array::<Sha256, 32>(words, salt, rounds).to_vec()
+            let mut key = vec![0; 32];
+            pbkdf2::pbkdf2_hmac::<Sha256>(words, salt, rounds, &mut key);
+            key
         }
         /// Argon2id (RFC 9106): a key of 32 bytes, in `memory` KiB gone over `passes` times.
         pub fn argon2id(password: &[u8], salt: &[u8], memory: u32, passes: u32, lanes: u32) -> Vec<u8> {

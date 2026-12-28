@@ -83,7 +83,7 @@ impl Going {
         let is_there = |file: &File| alike(new, file) >= alike(old, file);
         let step = |file: &File| match is_there(file) {
             true => Some(Do::Delete(file.id.clone())),
-            false => Some(Do::Copy(file.id.clone())).filter(|_| !self.going.contains(&file.id)),
+            false => (!self.going.contains(&file.id)).then_some(Do::Copy(file.id.clone())),
         };
         folders.into_iter().cloned().map(Do::Folder).chain(old.files.iter().filter_map(step)).collect()
     }

@@ -84,13 +84,13 @@ impl Account {
     }
 
     fn options(&self, words: &LinkedWords) -> Map {
-        let is = |it: bool| Some(true).filter(|_| it);
+        let is = |it: bool| it.then_some(true);
         let mut it = Map::default();
         put(&mut it, "paged", is(self.service == LinkedService::Slack));
-        put(&mut it, "entities", Some(entities(&words.mentions)).filter(|_| !words.mentions.is_empty()));
+        put(&mut it, "entities", (!words.mentions.is_empty()).then_some(entities(&words.mentions)));
         put(&mut it, "notify_author", is(words.notify && self.service == LinkedService::Discord));
         put(&mut it, "broadcast", is(words.broadcast));
-        put(&mut it, "thread", Some(words.thread.clone().unwrap_or_default()).filter(|_| self.service == LinkedService::Matrix));
+        put(&mut it, "thread", (self.service == LinkedService::Matrix).then_some(words.thread.clone().unwrap_or_default()));
         it
     }
 
@@ -172,8 +172,8 @@ impl Account {
         put(&mut args, "quote", quote.clone());
         // Only TDLib needs separate flags. Other helpers use the media type.
         let tells = self.service == LinkedService::Telegram;
-        put(&mut args, "voice", Some(true).filter(|_| tells && file.voice));
-        put(&mut args, "sticker", Some(true).filter(|_| tells && is_sticker));
+        put(&mut args, "voice", (tells && file.voice).then_some(true));
+        put(&mut args, "sticker", (tells && is_sticker).then_some(true));
         let sending = Sending { file, text: text.into(), options, quote, is_sticker };
         Ok(self.ask("send_media", args.into(), chat, Then::File(Box::new(sending))))
     }
@@ -193,7 +193,7 @@ impl Account {
         }
         self.may_write(chat, Some(id))?;
         let mut args = Map(vec![("to".into(), chat.into()), ("target".into(), id.into()), ("text".into(), text.into())]);
-        put(&mut args, "entities", Some(entities(mentions)).filter(|_| !mentions.is_empty()));
+        put(&mut args, "entities", (!mentions.is_empty()).then_some(entities(mentions)));
         Ok(self.ask("edit", args.into(), chat, Then::Edited(id.into(), text.into(), entities(mentions))))
     }
 
@@ -247,7 +247,7 @@ impl Account {
         }
         let (service, is_slack) = (self.service, self.service == LinkedService::Slack);
         let mut args = Map(vec![("chat".into(), chat.into())]);
-        put(&mut args, "paged", Some(true).filter(|_| is_slack));
+        put(&mut args, "paged", is_slack.then_some(true));
         if let Some(it) = self.opened(chat) {
             let own = || it.all().iter().filter(|it| !in_thread(service, it));
             // A count of unread messages, and none held that says how far: they are missing here.
@@ -329,7 +329,7 @@ impl Account {
             it.all().iter().rev().find(|it| !it.mine() && (service.counts() || !in_thread(service, it))).map(|it| it.id.clone())
         };
         let mut args = Map(vec![("to".into(), chat.into())]);
-        put(&mut args, "paged", Some(true).filter(|_| is_slack && upto.is_some()));
+        put(&mut args, "paged", (is_slack && upto.is_some()).then_some(true));
         put(&mut args, "upto", upto);
         self.tell(("read", args.into()), chat);
     }
@@ -528,7 +528,7 @@ impl Account {
         }
         if is_new {
             let mut media = json!({"mime": mime_of(self.service, &file), "name": file.name.as_str()}).into_map();
-            put(&mut media, "sticker", Some(true).filter(|_| is_sticker));
+            put(&mut media, "sticker", is_sticker.then_some(true));
             // The service may say what it made of it.
             for (key, one) in answer.get("media").map(Json::members).unwrap_or_default() {
                 media.set(key, one.clone());

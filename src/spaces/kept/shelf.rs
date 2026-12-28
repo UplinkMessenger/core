@@ -66,7 +66,7 @@ pub struct Shelves {
 impl Shelves {
     #[cfg(not(target_family = "wasm"))]
     pub fn in_database(database: crate::database::Database) -> Self {
-        Self::over(Box::new(super::database::Shelved(database)), super::history::MOST)
+        Self::over(Box::new(super::database::Shelved::new(database)), super::history::MOST)
     }
     /// From the blocks a browser kept, with at most so many messages of a room; none where one of them makes no sense.
     pub fn in_blocks(blocks: &[Block], most: usize) -> Option<Self> {
