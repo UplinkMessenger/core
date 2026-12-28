@@ -69,9 +69,15 @@ calls! {
                 true if bound => Scheme::Bound,
                 true => Scheme::PostQuantum,
             };
-            let mut packet = Vec::with_capacity(scheme.mark().len() + 1 + KEY + readers.len() * Layout::entry(scheme) + 12 + clear.len() + 16);
+            let count = u8::try_from(readers.len()).ok().filter(|&count| count > 0)?;
+            let capacity = usize::from(count)
+                .checked_mul(Layout::entry(scheme))?
+                .checked_add(scheme.mark().len() + 1 + KEY + 12 + 16)?
+                .checked_add(clear.len())?;
+            let mut packet = Vec::new();
+            packet.try_reserve_exact(capacity).ok()?;
             packet.extend_from_slice(scheme.mark());
-            packet.push(u8::try_from(readers.len()).ok().filter(|&count| count > 0)?);
+            packet.push(count);
             let once_vec = compressed(&own);
             let once: [u8; KEY] = once_vec.as_slice().try_into().ok()?;
             packet.extend_from_slice(&once);

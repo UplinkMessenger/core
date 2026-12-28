@@ -18,9 +18,10 @@ export function buildCore(folders) {
   const run = (cmd, args) => {
     if (spawnSync(cmd, args, { cwd: crate, stdio: ['ignore', 'inherit', 'inherit'] }).status !== 0) throw new Error(`${cmd} ${args.join(' ')} failed in ${crate}`);
   };
+  const targetDir = join(crate, 'target');
   run('rustup', ['target', 'add', target]);
-  run('cargo', ['build', '--quiet', '--release', '--locked', '--no-default-features', '--lib', '--target', target]);
-  const built = join(crate, 'target', target, 'release/uplink_core.wasm');
+  run('cargo', ['build', '--quiet', '--release', '--locked', '--no-default-features', '--lib', '--target', target, '--target-dir', targetDir]);
+  const built = join(targetDir, target, 'release/uplink_core.wasm');
   for (const folder of folders) {
     copyFileSync(built, join(folder, 'uplink_core.wasm'));
     copyFileSync(join(crate, 'web/uplink_core.js'), join(folder, 'uplink_core.js'));

@@ -227,6 +227,13 @@ thread_local! {
 
 /// Runs one request and writes its answer.
 pub fn answer(number: u32, request: &[u8]) -> Vec<u8> {
+    run_answer(|out| match get(number) {
+        Some(call) => (call.run)(&mut In::new(request), out),
+        None => Outcome::Unread,
+    })
+}
+
+fn run_answer(what: impl FnOnce(&mut Out) -> Outcome) -> Vec<u8> {
     static QUIET: Once = Once::new();
     // The usual message of a failure can quote what was being worked on, and goes to a log. Only the place is kept.
     QUIET.call_once(|| {
@@ -242,10 +249,7 @@ pub fn answer(number: u32, request: &[u8]) -> Vec<u8> {
     let mut out = Out(vec![0; HEAD]);
     // A failure in one call is that call's and not the app's end. What a part keeps between calls it holds behind a
     // lock, and a lock whose holder failed fails the next call too, rather than go on from half a change.
-    let went = catch_unwind(AssertUnwindSafe(|| match get(number) {
-        Some(call) => (call.run)(&mut In::new(request), &mut out),
-        None => Outcome::Unread,
-    }));
+    let went = catch_unwind(AssertUnwindSafe(|| what(&mut out)));
     let went = went.unwrap_or_else(|fault| {
         out.0.truncate(HEAD);
         if let Ok(why) = fault.downcast::<Refusal>() {
@@ -271,7 +275,8 @@ pub const fn contract() -> u32 {
 pub fn compute_contract() -> u32 {
     static SAID: LazyLock<u32> = LazyLock::new(|| {
         let mut book = Book::new();
-        let mut said = String::new();
+        // Bump protocol tag whenever the wire/FFI envelope changes incompatibly (e.g. refusal without parcel, bool uplink_ask).
+        let mut said = String::from("wire:v2\n");
         for call in all() {
             said += &format!("{} {:?} {:?}\n", call.name, call.way, (call.shape)(&mut book));
         }
@@ -372,18 +377,8 @@ mod tests {
     #[test]
     fn stopped_refusal_becomes_refused_outcome() {
         use crate::wire::Take;
-        let mut out = Out(vec![0; HEAD]);
-        let went = catch_unwind(AssertUnwindSafe(|| -> Outcome { Refusal::full().stop() }));
-        let went = went.unwrap_or_else(|fault| {
-            out.0.truncate(HEAD);
-            if let Ok(why) = fault.downcast::<Refusal>() {
-                why.0.put(&mut out);
-                Outcome::Refused
-            } else {
-                Outcome::Failed
-            }
-        });
-        assert_eq!(went, Outcome::Refused);
-        assert_eq!(String::take(&mut In::new(&out.0[HEAD..])).as_deref(), Some(Refusal::FULL));
+        let said = run_answer(|_| Refusal::full().stop());
+        assert_eq!(u32::from_le_bytes(said[..4].try_into().unwrap()), Outcome::Refused as u32);
+        assert_eq!(String::take(&mut In::new(&said[HEAD..])).as_deref(), Some(Refusal::FULL));
     }
 }

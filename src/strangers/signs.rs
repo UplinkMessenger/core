@@ -89,7 +89,10 @@ pub fn found(text: &str) -> Found<'_> {
     {
         let from = Input::new(&letters).range(at..).anchored(Anchored::Yes);
         if RULES.all.try_which_overlapping_matches(&mut known, &from, &mut met).is_err() {
-            break;
+            *known = RULES.all.create_cache();
+            if RULES.all.try_which_overlapping_matches(&mut known, &from, &mut met).is_err() {
+                break;
+            }
         }
     }
     Found { text, signs: met.iter().map(|at| RULES.of[at]).collect() }

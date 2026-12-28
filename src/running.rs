@@ -893,18 +893,25 @@ impl Core {
 
     /// The host can still report a late reply, but the work must go on once the shorter deadline passes.
     pub(crate) fn ask_within(&mut self, ms: u32, ask: impl FnOnce(&mut Core)) {
-        let first = self.questions.saturating_add(1);
+        let before = self.to_ask.len();
         ask(self);
         let until = self.now.saturating_add(i64::from(ms));
-        for (_, reply) in self.waiting.range_mut(first..) {
-            reply.until = reply.until.min(until);
+        for asked in &self.to_ask[before..] {
+            if let Some(reply) = self.waiting.get_mut(&asked.ticket) {
+                reply.until = reply.until.min(until);
+            }
         }
     }
 
     fn ask(&mut self, question: u32, given: Vec<u8>, then: Option<Then>) {
         let mut ticket = 0;
         if let Some(then) = then {
-            self.questions = self.questions.wrapping_add(1).max(1);
+            loop {
+                self.questions = self.questions.wrapping_add(1);
+                if self.questions != 0 && !self.waiting.contains_key(&self.questions) {
+                    break;
+                }
+            }
             ticket = self.questions;
             self.waiting.insert(ticket, Waiting { until: self.now + PATIENCE, then });
         }

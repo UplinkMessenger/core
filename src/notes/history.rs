@@ -282,9 +282,22 @@ fn read_changes(value: &Json) -> Option<Vec<lines::Change>> {
         let drop = usize::try_from(drop.int()?).ok()?;
         let mut lines = Vec::new();
         for line in put.list()? {
-            lines.push(line.text()?.into_owned());
+            lines.push(line.str()?.to_owned());
         }
         changes.push((at, drop, lines));
     }
     Some(changes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn read_changes_rejects_unpaired_surrogates() {
+        let valid = Json::read(r#"[[0, 0, ["hello"]]]"#).unwrap();
+        assert_eq!(read_changes(&valid), Some(vec![(0, 0, vec!["hello".into()])]));
+        let malformed = Json::read(r#"[[0, 0, ["bad \ud83d"]]]"#).unwrap();
+        assert_eq!(read_changes(&malformed), None);
+    }
 }

@@ -86,9 +86,11 @@ calls! {
         pub fn voice_wav(raw: &str, rate: u32, channels: u32, wav: &str) -> Result<Waveform, Refusal> {
             let (rate, channels) = (rate.max(1) as usize, channels.max(1) as usize);
             let (whole, part) = (wav, Path::new(wav).with_extension("part.wav"));
+            // Open the source before creating the temporary file so a missing input never deletes an unrelated partial.
+            let mut raw = File::open(raw)?;
+            let mut wav = File::create(&part)?;
             // Close the temporary file before renaming it, including on Windows.
             let write = || -> std::io::Result<Waveform> {
-                let (mut raw, mut wav) = (File::open(raw)?, File::create(&part)?);
                 let (mut bytes, mut converted, mut wave) = (Vec::new(), Vec::new(), Waveform { peaks: Vec::new(), samples: 0 });
                 wav.write_all(&wav_header(0))?;
                 // By whole seconds, so that each begins on a sample of both rates.
@@ -106,6 +108,7 @@ calls! {
                 wav.rewind()?;
                 wav.write_all(&wav_header(wave.samples * 2))?;
                 wav.sync_all()?;
+                drop(wav);
                 Ok(wave)
             };
             let wave = write().inspect_err(|_| {

@@ -24,8 +24,8 @@ external void _free(Pointer<Uint8> room);
 @Native<Pointer<Uint8> Function(Uint32, Pointer<Uint8>, Size)>(symbol: 'uplink_call')
 external Pointer<Uint8> _call(int number, Pointer<Uint8> room, int length);
 
-@Native<Void Function(Int64, Pointer, Uint32, Uint32, Pointer<Uint8>, Size)>(symbol: 'uplink_ask', isLeaf: true)
-external void _ask(int port, Pointer post, int ticket, int number, Pointer<Uint8> room, int length);
+@Native<Bool Function(Int64, Pointer, Uint32, Uint32, Pointer<Uint8>, Size)>(symbol: 'uplink_ask', isLeaf: true)
+external bool _ask(int port, Pointer post, int ticket, int number, Pointer<Uint8> room, int length);
 
 /// A request, written where the core will read it.
 class _Request extends Out {
@@ -90,7 +90,11 @@ class Door {
     final answer = Completer<Uint8List>();
     _asked[ticket] = answer;
     _port.keepIsolateAlive = true;
-    _ask(_port.sendPort.nativePort, NativeApi.postCObject, ticket, number, request.at, request.length);
+    if (!_ask(_port.sendPort.nativePort, NativeApi.postCObject, ticket, number, request.at, request.length)) {
+      _asked.remove(ticket);
+      if (_asked.isEmpty) _port.keepIsolateAlive = false;
+      return Future.error(CoreFault('the core could not start a worker thread'));
+    }
     return answer.future;
   }
 

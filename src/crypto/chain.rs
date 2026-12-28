@@ -28,11 +28,12 @@ calls! {
                     from.copy_from_slice(own.public_key().to_sec1_point(true).as_bytes());
                 }
                 let (tweak, next) = halves(Zeroizing::new(hmac512(&code[..], &[&from[..], &step.to_be_bytes()])));
-                let next_key = (Option::<Scalar>::from(Scalar::from_repr(*tweak))? + *own.to_nonzero_scalar()).to_repr();
-                *key = next_key;
+                let next_key = Zeroizing::new((Option::<Scalar>::from(Scalar::from_repr(*tweak))? + *own.to_nonzero_scalar()).to_repr());
+                *key = *next_key;
                 code = next;
             }
-            Some(SecretKey::from_bytes(&key).ok()?.to_bytes().to_vec())
+            let final_key = SecretKey::from_bytes(&key).ok()?;
+            Some(Zeroizing::new(final_key.to_bytes()).to_vec())
         }
         /// The public key of a private one.
         pub fn chain_public(own: &[u8]) -> Option<Vec<u8>> {
