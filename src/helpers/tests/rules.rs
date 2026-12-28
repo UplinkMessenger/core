@@ -309,6 +309,22 @@ fn a_group_on_signal_says_what_the_account_may_do_and_goes_as_it_is_left() {
 }
 
 #[test]
+fn a_confirmed_attachment_is_separate_from_topic_eligibility() {
+    let mut on = signal();
+    for (at, confirmed) in [(10, None), (11, Some(false)), (12, Some(true))] {
+        let media = Json::read(r#"[{"pointer":{"key":"k"},"mime":"image/png","name":"a.png"}]"#).unwrap();
+        let picture = with(from("jo", at, "caption"), "media", media);
+        on.says(match confirmed {
+            Some(stays) => with(picture, "durable_media", stays),
+            None => picture,
+        });
+        let row = on.last("g");
+        assert_eq!(row.durable_media, confirmed == Some(true));
+        assert!(!row.stays);
+    }
+}
+
+#[test]
 fn a_topic_is_made_only_of_what_is_known_to_stay() {
     let mut on = signal();
     for (chat, stays) in [("jo", true), ("g", false)] {

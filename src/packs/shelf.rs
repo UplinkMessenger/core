@@ -143,6 +143,7 @@ const BUILT_IN: &[BuiltIn] = &[
     ("spotify",       Area::Optional,      Group::Tools,    Circle, false, false),
     ("wallet",        Area::Wallet,        Group::Tools,    Device, false, false),
     ("discordcloner", Area::Optional,      Group::Tools,    Device, false, false),
+    ("torrents",      Area::Optional,      Group::Tools,    Device, false, false),
 ];
 
 const NETWORKS: &[&str] =

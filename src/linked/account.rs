@@ -547,6 +547,10 @@ impl Account {
             cards: message::cards(&it.is),
             cards_only: flag(it.is.get("cards_only")),
             stays: self.stays(chat, it),
+            durable_media: matches!(self.service, LinkedService::Signal | LinkedService::WhatsApp)
+                && !list("media").is_empty()
+                && !flag(it.is.get("locked"))
+                && flag(it.is.get("durable_media")),
             unsends: if self.service == LinkedService::Telegram { flag(it.is.get("for_all")) } else { it.mine() && it.is_named() },
         }
     }

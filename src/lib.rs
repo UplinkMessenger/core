@@ -28,8 +28,10 @@ mod friends;
 mod games;
 mod helpers;
 mod hosting;
+mod iroh_files;
 mod json;
 mod linked;
+mod linked_composer;
 mod list;
 mod locks;
 mod look;
@@ -47,6 +49,7 @@ mod pair;
 mod panels;
 #[path = "settings/shortcuts.rs"]
 mod shortcuts;
+mod torrent_links;
 pub use packs::command as plugin_command;
 #[path = "clone/page.rs"]
 mod copy_page;
@@ -456,4 +459,7 @@ static PARTS: &[&[&[calls::Call]]] = &[
     packs::embeds::CALLS,
     packs::contributions::CALLS,
     office::CALLS,
+    iroh_files::CALLS,
+    linked_composer::CALLS,
+    torrent_links::CALLS,
 ];

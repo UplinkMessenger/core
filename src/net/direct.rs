@@ -483,6 +483,16 @@ pub fn relay_up(core: &Core) -> bool {
 pub fn proved(core: &Core) -> BTreeMap<(String, String), u32> {
     core.net.direct.lines.iter().filter_map(|(number, l)| Some(((l.account.clone()?, l.node.clone()), *number))).collect()
 }
+/// Recheck card expiry and current admission in addition to the established packet proof.
+pub(crate) fn file_peers(core: &Core, me: &str) -> Vec<String> {
+    let d = &core.net.direct;
+    devices(core, me)
+        .filter(|peer| {
+            d.up && d.allowed.contains(peer.node()) && d.lines.values().any(|line| line.node == peer.node() && line.account.as_deref() == Some(me))
+        })
+        .map(|peer| peer.node().to_owned())
+        .collect()
+}
 pub fn proved_node(core: &Core, who: &str, line: u32) -> Option<String> {
     let l = core.net.direct.lines.get(&line)?;
     (l.account.as_deref() == Some(who)).then(|| l.node.clone())
