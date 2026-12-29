@@ -32,6 +32,11 @@ const GIVE_UP: i64 = 10 * MINUTE;
 const PAID: usize = 400;
 const LOOKS: usize = 500;
 
+/// Reviews carry the checksummed spelling, while the deployment pin uses lowercase.
+pub(super) fn is_username_contract(address: &str) -> bool {
+    read_payee("0x914c2cc6966be297b95217a4eac0799e6896afbf").as_deref() == Some(address)
+}
+
 /// A payment as the person asked for it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Order {
@@ -417,7 +422,7 @@ impl Payments {
         if self.username.is_some() {
             return Err(Why::Busy);
         }
-        if payment.reviewed.contract != "0x914c2cc6966be297b95217a4eac0799e6896afbf" {
+        if !is_username_contract(&payment.reviewed.contract) {
             return Err(Why::Declined);
         }
         let (_, address) = self.place().ok_or(Why::NoAccount)?;

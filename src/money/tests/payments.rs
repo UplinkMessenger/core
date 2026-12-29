@@ -449,6 +449,65 @@ fn a_wallet_connected_just_now_is_the_one_that_pays() {
 }
 
 #[test]
+fn a_username_mint_asks_the_selected_monad_wallet_once_and_returns_the_hash_without_a_card() {
+    use crate::crypto::{chain_sign, public_key};
+    use crate::files::unhex;
+    use crate::money::collectibles::monad::*;
+    use crate::money::tx::hexed;
+    let mut host = Host::connected();
+    let topic = host.it.connect.session().unwrap().topic.clone();
+    let key = public_key(&[4; 32]).unwrap().to_vec();
+    let network = CollectibleNetwork {
+        chain: 143,
+        contract: "0x914c2cc6966be297b95217a4eac0799e6896afbf".into(),
+        registrar: OWN.into(), // disposable test issuer
+        usdc: None,
+    };
+    let alias = CollectibleAlias { name: "maya".into(), reply: hexed(&[0; 256]) };
+    let context = CollectibleContext { wallet: WALLET.into(), network, alias, now: NOW };
+    let mut voucher = CollectibleCheckout {
+        context,
+        mode: "holderMint".into(),
+        directory: "0x1111111111111111111111111111111111111111".into(),
+        priority_ends_at: NOW / 1000 + 86400,
+        deadline: NOW / 1000 + 480,
+        nonce: hexed(&[0; 32]),
+        signature: String::new(),
+        legacy: CollectibleLegacy { holder: format!("0x{:064x}{:0192x}", 96, 0), nonce: 0 },
+    };
+    let digest = collectible_checkout_digest(voucher.clone(), &key).unwrap();
+    voucher.signature = hexed(&chain_sign(&unhex(OWN_KEY).unwrap(), &digest).unwrap());
+    let reviewed = collectible_checkout(voucher.clone(), &key, &[]).unwrap();
+    let payment = CollectiblePayment {
+        checkout: Some(voucher),
+        binding: None,
+        key,
+        signature: vec![],
+        reviewed: reviewed.clone(),
+        approved: true,
+        nonce: "5".into(),
+        gas: "360000".into(),
+        tip: "2000000000".into(),
+        most: "112200000000".into(),
+    };
+    assert_eq!(host.it.username("unrelated", payment.clone(), NOW), Err(Why::NoWallet));
+    host.phone.says = Some(("result", HASH.into()));
+    let id = host.it.username(&topic, payment.clone(), NOW).unwrap();
+    assert_eq!(host.it.username(&topic, payment, NOW), Err(Why::Busy));
+    host.go();
+    let words = Json::read(text(at(host.phone.letters.last().unwrap(), "words"))).unwrap();
+    let params = at(&words, "params");
+    assert_eq!(text(at(params, "chainId")), "eip155:143");
+    let request = at(params, "request");
+    assert_eq!(text(at(request, "method")), "eth_sendTransaction");
+    let tx = &list(at(request, "params"))[0];
+    assert_eq!(text(at(tx, "data")), reviewed.data);
+    assert_eq!(text(at(tx, "value")), "0xde0b6b3a7640000");
+    assert_eq!(text(at(tx, "to")), reviewed.contract);
+    assert_eq!(host.done(), [Do::Payment(id, State::Sent(HASH.into()))]);
+}
+
+#[test]
 fn a_connected_wallet_is_asked_once_it_is_kept_what_for() {
     let mut host = Host::connected();
     host.phone.says = Some(("result", HASH.to_uppercase().replace("0X", "0x").into()));

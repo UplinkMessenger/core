@@ -549,6 +549,14 @@ fn atomic_upgrade_matches_foundry_and_cannot_release_a_name_separately() {
 }
 
 #[test]
+fn connected_wallet_accepts_the_reviews_canonical_mainnet_address_only() {
+    use crate::money::payments::is_username_contract;
+    let deployed = read_payee("0x914c2cc6966be297b95217a4eac0799e6896afbf").unwrap();
+    assert!(is_username_contract(&deployed));
+    assert!(!is_username_contract(OWNER));
+}
+
+#[test]
 fn connected_wallet_gets_only_an_approved_current_username_call() {
     let pay = payment();
     let now = pay.reviewed.deadline.unwrap() * 1000 - 180_000;
