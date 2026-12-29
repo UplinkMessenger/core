@@ -7906,8 +7906,10 @@ typedef FaceBadges = ({
   String? shown,
   bool premium,
   int? premiumUntil,
+  String? displayAs,
+  int? displayUntil,
 });
-FaceBadges _readFaceBadges(In i) => (face: _readBadgeFace(i), verified: i.maybe(() => i.flag()), badges: [for (var n = i.u32(); n > 0; n--) i.text()], shown: i.maybe(() => i.text()), premium: i.flag(), premiumUntil: i.maybe(() => i.i64()));
+FaceBadges _readFaceBadges(In i) => (face: _readBadgeFace(i), verified: i.maybe(() => i.flag()), badges: [for (var n = i.u32(); n > 0; n--) i.text()], shown: i.maybe(() => i.text()), premium: i.flag(), premiumUntil: i.maybe(() => i.i64()), displayAs: i.maybe(() => i.text()), displayUntil: i.maybe(() => i.i64()));
 
 typedef FallbackNow = ({
   OnCircle? on,
@@ -24384,6 +24386,8 @@ ProfileNote _readProfileNote(In i) => (at: i.f64(), duration: i.f64(), step: i.u
 
 typedef ProfileNow = ({
   String username,
+  String? displayAs,
+  List<String> linkedNames,
   String? taken,
   String? takenAt,
   String? chain,
@@ -24400,7 +24404,7 @@ typedef ProfileNow = ({
   String worn,
   List<ProfilePart> parts,
 });
-ProfileNow _readProfileNow(In i) => (username: i.text(), taken: i.maybe(() => i.text()), takenAt: i.maybe(() => i.text()), chain: i.maybe(() => i.text()), shown: i.text(), name: i.text(), bio: i.text(), status: i.text(), mode: i.text(), owner: i.text(), notes: i.text(), seen: i.flag(), shares: i.flag(), own: i.text(), worn: i.text(), parts: [for (var n = i.u32(); n > 0; n--) _readProfilePart(i)]);
+ProfileNow _readProfileNow(In i) => (username: i.text(), displayAs: i.maybe(() => i.text()), linkedNames: [for (var n = i.u32(); n > 0; n--) i.text()], taken: i.maybe(() => i.text()), takenAt: i.maybe(() => i.text()), chain: i.maybe(() => i.text()), shown: i.text(), name: i.text(), bio: i.text(), status: i.text(), mode: i.text(), owner: i.text(), notes: i.text(), seen: i.flag(), shares: i.flag(), own: i.text(), worn: i.text(), parts: [for (var n = i.u32(); n > 0; n--) _readProfilePart(i)]);
 
 /// One part of the person's own profile, and when it was last changed on any of the account's devices.
 typedef ProfilePart = ({

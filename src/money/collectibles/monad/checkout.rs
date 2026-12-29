@@ -78,8 +78,8 @@ impl Live {
                 Mode::Mint
             }
             ("holderMint", None) if legacy.nonce == 0 => {
-                // This voucher is specific to the authenticated pre-activation
-                // relay holder. It cannot be used as a public mint voucher.
+                // The registrar checks an existing relay name or a live secondary
+                // claim. Both must bind this account, even on activation day.
                 let id = account(key)?;
                 let domain = Domain { name: "Uplink Collectibles", version: "1", chain: MONAD.id, contract: &network.contract };
                 digest = domain.hash_to_sign(

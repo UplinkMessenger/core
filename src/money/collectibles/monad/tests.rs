@@ -493,6 +493,22 @@ fn holder_voucher_matches_foundry_and_cannot_change_the_claimant_or_turn_into_a_
 }
 
 #[test]
+fn secondary_checkout_on_activation_day_is_bound_to_the_account_and_wallet() {
+    let key = public_key(&uint(3).unwrap()).unwrap();
+    let priority_ends_at = NOW / 1000 + 90 * 86400;
+    let request = CollectibleCheckout { priority_ends_at, ..public_checkout() };
+    assert!(collectible_checkout(request.clone(), &key, &[]).is_none());
+    let (checkout, _) = issued(CollectibleCheckout { mode: "holderMint".into(), ..request }, &key);
+    let review = collectible_checkout(checkout.clone(), &key, &[]).unwrap();
+    assert_eq!(review.identity, name_of(&key));
+    assert_eq!(review.value, "1000000000000000000");
+    assert!(collectible_checkout(checkout.clone(), &public_key(&uint(4).unwrap()).unwrap(), &[]).is_none());
+    let context = CollectibleContext { wallet: OTHER.into(), ..checkout.context.clone() };
+    assert!(collectible_checkout(CollectibleCheckout { context, ..checkout.clone() }, &key, &[]).is_none());
+    assert!(collectible_checkout(CollectibleCheckout { mode: "mint".into(), ..checkout }, &key, &[]).is_none());
+}
+
+#[test]
 fn atomic_upgrade_matches_foundry_and_cannot_release_a_name_separately() {
     let own = uint(1).unwrap();
     let key = public_key(&own).unwrap();

@@ -23,6 +23,8 @@ use crate::{calls, json, wire};
 use std::collections::BTreeMap;
 use std::mem::take;
 
+pub(crate) mod display;
+
 pub const TIMER: &str = "profile: directory";
 pub(super) const TAGGED_ALIAS: &str = "me_tagged_alias";
 const CHANGED: &str = "connection";
@@ -60,6 +62,7 @@ pub struct Directory {
     lookups: Lookups,
     chain: Names,
     serial: u64,
+    display: display::Display,
     #[cfg(test)]
     pub(super) sent: Option<Vec<String>>,
 }
@@ -85,6 +88,7 @@ enum Action {
     Lookup(String),
     Tagged { name: String, then: Lookup, direct: bool },
     Badges { direct: bool },
+    Display { number: Option<u32>, serial: i64, direct: bool, expected: Option<String>, select: bool },
 }
 
 /// A connected, authenticated relay from the built-in WSS list. Neither an
@@ -215,6 +219,7 @@ pub fn cancel_requests(core: &mut Core) {
 }
 
 pub fn reset(core: &mut Core) {
+    display::reset(core);
     badges::invalidate(core);
     if active(core) {
         updates::afresh(core);
@@ -429,6 +434,9 @@ fn finish(core: &mut Core, network: &str, action: Action, said: Option<&Json>, e
             }
             core.own_profile.directory.lookups.heard_with(success, core.now, |id| core.net.moves.retired(id))
         }
+        Action::Display { number, serial, direct, expected, select } => {
+            display::done(core, success.filter(|_| direct), number, serial, expected, select)
+        }
         Action::Badges { direct } => badges::heard(core, success, direct),
         Action::Tagged { name, then, direct } => {
             let result = success.filter(|_| direct && official_directory(core)).and_then(|reply| tagged_answer(core, &name, reply));
@@ -554,6 +562,7 @@ pub fn heard(core: &mut Core, link: u32, words: &str) -> bool {
             }
             let url = core.net.links.link(link).map(|it| it.url.clone()).unwrap_or_default();
             greeted(core, &url, true);
+            display::refresh(core);
             pass = true;
         }
         "souls" | "souls-gifts" => {
@@ -619,7 +628,8 @@ pub fn heard(core: &mut Core, link: u32, words: &str) -> bool {
     {
         save_alias(core, &said);
     }
-    if let Some(Pending { action: Action::Badges { direct } | Action::Tagged { direct, .. }, .. }) = core.own_profile.directory.waiting.get_mut(&key)
+    if let Some(Pending { action: Action::Badges { direct } | Action::Tagged { direct, .. } | Action::Display { direct, .. }, .. }) =
+        core.own_profile.directory.waiting.get_mut(&key)
     {
         *direct = true;
     }
@@ -876,6 +886,11 @@ fn woke(core: &mut Core) {
 
 calls! {
     turn {
+        /// List, remember a newly linked spelling, or choose which one to show.
+        /// Selecting the empty spelling returns to the default username.
+        pub fn profile_display_as(core: &mut Core, number: u32, name: Option<&str>, select: bool) {
+            display::request_display(core, Some(number), name, select);
+        }
         /// A question for one of the other account services on the same directory.
         /// Session-specific request numbers take priority over the legacy matching key.
         pub fn profile_ask(core: &mut Core, number: u32, frame: &str, reply: Option<&str>, within: Option<i64>) {

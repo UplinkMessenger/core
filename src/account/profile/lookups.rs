@@ -191,6 +191,17 @@ impl Badges {
         None
     }
 
+    /// A selected spelling can change independently of verification by phone.
+    pub(crate) fn want_display(&mut self, id: &str, now: i64) {
+        if self.wanted[0].len() < MOST_KNOWN
+            && self.failed.is_none_or(|at| !(0..BACK_OFF).contains(&now.saturating_sub(at)))
+            && self.asked.as_ref().is_none_or(|asked| !asked[0].iter().any(|item| item == id))
+            && !self.wanted[0].iter().any(|item| item == id)
+        {
+            self.wanted[0].push(id.to_owned());
+        }
+    }
+
     pub(crate) fn invalidate_premium(&mut self) {
         self.premium = Premium::default();
     }

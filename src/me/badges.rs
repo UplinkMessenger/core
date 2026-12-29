@@ -28,6 +28,8 @@ wire! {
         pub shown: Option<String>,
         pub premium: bool,
         pub premium_until: Option<i64>,
+        pub display_as: Option<String>,
+        pub display_until: Option<i64>,
     }
     pub struct ProfileHeld {
         pub special: Vec<String>,
@@ -44,6 +46,8 @@ type RankedBadges = (Vec<String>, Option<String>);
 #[derive(Default)]
 pub struct Book {
     numbers: Badges,
+    display_id: Option<i64>,
+    display: BTreeMap<String, (Option<String>, i64)>,
     extras: [HashMap<String, RankedBadges>; 2],
     faces: BTreeMap<(String, String), FaceBadges>,
     changed: Vec<(String, String)>,
@@ -80,7 +84,13 @@ impl Book {
         let (badges, shown) = ranked(&all, both.iter().flatten().find_map(|it| it.1.as_ref()));
         let key = (id.clone(), face.username.clone());
         let premium_until = self.numbers.premium_until(id, &face.username, now, request);
-        let next = FaceBadges { face, verified, badges, shown, premium: premium_until.is_some(), premium_until };
+        let choice = self.display.get(id).filter(|(_, until)| (1..=PREMIUM_LASTS).contains(&until.saturating_sub(now)));
+        if choice.is_none() && request && crate::files::is_hex(id, 32) {
+            self.numbers.want_display(id, now);
+        }
+        let display_as = choice.and_then(|(name, _)| name.clone());
+        let display_until = choice.and_then(|(name, until)| name.as_ref().map(|_| *until));
+        let next = FaceBadges { face, verified, badges, shown, premium: premium_until.is_some(), premium_until, display_as, display_until };
         if self.faces.get(&key) != Some(&next) {
             if self.faces.len() >= MOST && !self.faces.contains_key(&key) {
                 self.faces.clear();
@@ -98,6 +108,16 @@ fn expire(core: &mut Core) {
     let book = &mut core.own_profile.badges;
     let mut earliest = None;
     for (key, row) in &mut book.faces {
+        if let Some(until) = row.display_until {
+            let left = until.saturating_sub(core.now);
+            if (1..=PREMIUM_LASTS).contains(&left) {
+                earliest = Some(left.min(earliest.unwrap_or(left)));
+            } else {
+                row.display_as = None;
+                row.display_until = None;
+                book.changed.push(key.clone());
+            }
+        }
         let Some(until) = row.premium_until else { continue };
         let left = until.saturating_sub(core.now);
         if (1..=PREMIUM_LASTS).contains(&left) {
@@ -118,9 +138,13 @@ fn expire(core: &mut Core) {
 pub(super) fn invalidate(core: &mut Core) {
     core.not_later(EXPIRY);
     let book = &mut core.own_profile.badges;
+    book.display.clear();
+    book.display_id = None;
     book.numbers.invalidate_premium();
     for (key, row) in &mut book.faces {
-        if row.premium {
+        if row.premium || row.display_as.is_some() {
+            row.display_as = None;
+            row.display_until = None;
             row.premium = false;
             row.premium_until = None;
             book.changed.push(key.clone());
@@ -136,7 +160,14 @@ pub fn want(core: &mut Core, faces: Vec<BadgeFace>) {
     ask(core);
 }
 fn ask(core: &mut Core) {
-    if let Some(what) = core.own_profile.badges.numbers.ask() {
+    let direct = outside::official_directory(core);
+    let book = &mut core.own_profile.badges;
+    if let Some(mut what) = book.numbers.ask() {
+        if direct && book.numbers.requested().is_some_and(|rows| rows[0].iter().any(|id| crate::files::is_hex(id, 32))) {
+            let id = (i64::from_le_bytes(crate::crypto::random()) & ((1 << 52) - 1)) + 1;
+            book.display_id = Some(id);
+            what = what.and("displayId", Some(id));
+        }
         outside::ask_badges(core, what)
     }
 }
@@ -149,6 +180,19 @@ pub fn heard(core: &mut Core, said: Option<&Json>, direct: bool) {
     let Some(requested) = book.numbers.requested().cloned() else { return };
     book.numbers.heard(said, core.now);
     let Some(answer) = said else { return };
+    // A profile is allowed to show a selected spelling only on a correlated
+    // reply for this exact id. No fallback by name, phone, or another relay.
+    if let Some(serial) = book.display_id.take() {
+        let valid = answer.get_str("dir") == Some("badges") && answer.get("displayId").and_then(Json::int) == Some(serial);
+        let display = answer.get("display").filter(|it| valid && it.members().len() <= 64);
+        if book.display.len() + requested[0].len() > MOST {
+            book.display.clear();
+        }
+        for id in requested[0].iter().filter(|id| crate::files::is_hex(id, 32)) {
+            let choice = display.and_then(|it| it.get_str(id)).filter(|name| outside::display::linked_spelling(name));
+            book.display.insert(id.clone(), (choice.map(str::to_owned), core.now.saturating_add(PREMIUM_LASTS)));
+        }
+    }
     for (n, keys) in requested.iter().enumerate() {
         let field = |name| {
             answer

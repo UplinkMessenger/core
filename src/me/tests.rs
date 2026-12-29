@@ -961,3 +961,105 @@ fn an_account_whose_username_is_not_kept_has_it_back_from_the_relay() {
     assert_eq!(after(&[account], r#"{"dir":"err","about":"name","err":"Offline"}"#), "");
     assert_eq!(after(&[], &held), "", "no account, nothing asked");
 }
+
+fn display_ask(d: &mut Device, choice: Option<&str>, select: bool) -> (i64, String) {
+    d.turn(|c| outside::profile_display_as(c, 21, choice, select));
+    let frames = sent(d);
+    assert_eq!(frames.len(), 1);
+    let ask = Json::read(&frames[0]).unwrap();
+    assert_eq!(ask.get_str("dir"), Some("displayAs"));
+    assert_eq!(ask.get_str("name"), choice);
+    let id = d.core.net.links.link(7).unwrap().id.clone();
+    (ask.get("displayId").unwrap().int().unwrap(), id)
+}
+
+#[test]
+fn display_choice_keeps_the_original_login_and_rechecks_after_a_transfer() {
+    let mut d = Device::new([("acct_address", "account"), ("me_username", "maya")]);
+    d.turn(|c| connected(c, crate::relays::choice::HOME));
+    let (serial, account) = display_ask(&mut d, Some("second"), true);
+    let selected = json!({"dir":"displayAs","ok":true,"displayId":serial,"id":account.clone(),"names":vec!["second","third"],"selected":"second"});
+    assert!(d.turn(|c| heard(c, 7, &selected.to_string())));
+    let view = profile_now(&d.core).unwrap();
+    assert_eq!(view.display_as.as_deref(), Some("second"));
+    assert_eq!(view.linked_names, ["second", "third"]);
+    assert_eq!(view.shown, "second");
+    assert_eq!(view.username, "maya");
+    assert_eq!(d.kept("me_username"), "maya");
+    let (serial, _) = display_ask(&mut d, None, false);
+    let transferred = json!({"dir":"displayAs","ok":true,"displayId":serial,"id":account,"names":vec!["third"],"selected":""});
+    assert!(d.turn(|c| heard(c, 7, &transferred.to_string())));
+    let view = profile_now(&d.core).unwrap();
+    assert_eq!(view.linked_names, ["third"]);
+    assert_eq!(view.display_as, None);
+    assert_eq!(view.shown, "maya");
+}
+
+#[test]
+fn display_choice_rejects_other_identities_unlinked_names_adapters_and_stale_replies() {
+    for bad in ["other", "unlinked", "protected", "adapter", "stale", "tagged", "wrong"] {
+        let mut d = Device::new([("acct_address", "account"), ("me_username", "maya")]);
+        d.turn(|c| connected(c, crate::relays::choice::HOME));
+        let (serial, id) = display_ask(&mut d, Some("second"), true);
+        let id = if bad == "other" { ALICE.into() } else { id };
+        let serial = if bad == "stale" { serial + 1 } else { serial };
+        let names = match bad {
+            "protected" => json!(["second", "matt"]),
+            "tagged" => json!(["second", "maya#0123"]),
+            "unlinked" => json!([]),
+            _ => json!(["second", "third"]),
+        };
+        let choice = if bad == "wrong" { "third" } else { "second" };
+        let result = json!({"dir":"displayAs","ok":true,"displayId":serial,"id":id,"names":names,"selected":choice});
+        if bad == "adapter" {
+            d.turn(|c| outside::message(c, &result));
+        } else {
+            d.turn(|c| heard(c, 7, &result.to_string()));
+        }
+        assert_eq!(profile_now(&d.core).unwrap().display_as, None, "{bad}");
+    }
+}
+
+#[test]
+fn display_choice_expires_offline_and_reverts_without_reassigning_the_account() {
+    for disconnect in [true, false] {
+        let mut d = Device::new([("acct_address", "account"), ("me_username", "maya")]);
+        d.turn(|c| connected(c, crate::relays::choice::HOME));
+        let (serial, account) = display_ask(&mut d, None, false);
+        let reply = json!({"dir":"displayAs","ok":true,"displayId":serial,"id":account,"names":vec!["second"],"selected":"second"});
+        d.turn(|c| heard(c, 7, &reply.to_string()));
+        assert_eq!(profile_now(&d.core).unwrap().shown, "second");
+        if disconnect {
+            d.turn(outside::reset);
+        } else {
+            d.now = 60_000;
+            d.turn(|_| {});
+        }
+        assert_eq!(profile_now(&d.core).unwrap().shown, "maya");
+        assert_eq!(d.kept("me_username"), "maya");
+    }
+}
+
+#[test]
+fn visible_profiles_use_only_the_current_selected_handle_for_that_identity() {
+    for case in ["valid", "unmatched", "other", "protected", "adapter"] {
+        let mut d = Device::new([]);
+        d.turn(|c| connected(c, crate::relays::choice::HOME));
+        let request = ask_faces(&mut d, vec![portrait_face(ALICE, "matt")]);
+        let token = request.get("displayId").unwrap().int().unwrap() + i64::from(case == "unmatched");
+        let name = if case == "protected" { "matt" } else { "sunrise" };
+        let id = if case == "other" { BOB } else { ALICE };
+        let reply = format!(r#"{{"dir":"badges","displayId":{token},"display":{{"{id}":"{name}"}}}}"#);
+        if case == "adapter" {
+            d.turn(|c| outside::message(c, &Json::read(&reply).unwrap()));
+        } else {
+            d.turn(|c| heard(c, 7, &reply));
+        }
+        let row = face_badges(&d.core, true).unwrap().rows.pop().unwrap();
+        assert_eq!(row.display_as.as_deref(), (case == "valid").then_some("sunrise"));
+        assert!(!row.premium, "a display choice never verifies the original name");
+        d.now = 60_000;
+        d.turn(|_| {});
+        assert!(face_badges(&d.core, true).unwrap().rows[0].display_as.is_none());
+    }
+}

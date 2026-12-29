@@ -55,6 +55,8 @@ impl Engine for Me {
 wire! {
     pub struct ProfileNow {
         pub username: String,
+        pub display_as: Option<String>,
+        pub linked_names: Vec<String>,
         pub taken: Option<String>,
         pub taken_at: Option<String>,
         pub chain: Option<String>,
@@ -128,6 +130,8 @@ fn portrait(profile: &Profile, names: Option<&usernames::Usernames>, mode: &str,
     let shown = if profile.name().is_empty() { username } else { profile.name() };
     ProfileNow {
         username: username.into(),
+        display_as: None,
+        linked_names: Vec::new(),
         taken,
         taken_at,
         chain: names.and_then(usernames::Usernames::on_chain).map(Into::into),
@@ -366,6 +370,11 @@ calls! {
                 if profile.name().is_empty() { view.shown.clone_from(&alias); }
                 view.username = alias;
                 view.chain = None;
+            }
+            view.linked_names = outside::display::choices(core);
+            if let Some(selected) = outside::display::selected(core) {
+                if profile.name().is_empty() { view.shown = selected.to_owned(); }
+                view.display_as = Some(selected.to_owned());
             }
             Some(view)
         }
