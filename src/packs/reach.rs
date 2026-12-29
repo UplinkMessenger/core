@@ -46,6 +46,9 @@ pub fn lines(pack: &Pack, on_phone: bool) -> Vec<String> {
         }
         Does::Tool(tool) => {
             say(if tool.is_calls() { "tool.call" } else { "tool" }, "");
+            if tool.usernames.is_some() {
+                say("tool.usernames", "");
+            }
             if !tool.pads.is_empty() {
                 say("tool.sounds", &tool.pads.len().to_string());
             }

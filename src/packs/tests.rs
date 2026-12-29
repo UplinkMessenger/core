@@ -217,3 +217,40 @@ fn a_letter_or_a_number_is_one_in_every_script() {
         (at, is_word) = (end, !is_word);
     }
 }
+
+#[test]
+fn username_tool_only_opens_the_host_page_and_adds_consent() {
+    let source = r#"{
+        "id":"namefinder","name":"Name Finder","version":"1.0.0","format":"uplink-plugin/1",
+        "tagline":"Look up a username","description":"Type the name to look up on the username page.",
+        "hue":"blue","shelf":"tools","labels":["work"],"permissions":["ui.tool","usernames.open"],
+        "rules":{"tool":{"slots":["list.header"],"inputs":{"name":"Username"},"lines":{"Name":[["read","name"]]},"usernames":{"input":"name"}}}
+    }"#;
+    let check = |source: &str| read(source.as_bytes(), Asked::default());
+    let checked = check(source);
+    let pack = checked.pack.expect("valid username tool");
+    let old = vec!["tool".to_string(), "tool.in list.header".to_string()];
+    let lines = super::reach::lines(&pack, false);
+    assert!(!super::reach::are_all_in(&lines, &old));
+    let (_, digest) = checked.canonical.unwrap();
+    let disclosure = super::messages::pack_disclosures(&digest, Some(source.as_bytes()), false).unwrap();
+    assert!(disclosure.codes.iter().any(|code| code == "tool.usernames"));
+    assert!(disclosure.adds.iter().any(|field| field.name == "tool.usernames"));
+    let replace = |value| source.replace(r#"{"input":"name"}"#, value);
+    for bad in [
+        replace("null"),
+        replace(r#"{"input":"other"}"#),
+        replace(r#"{"input":"name","wallet":true}"#),
+        source.replace("list.header", "workspace.menu"),
+        source.replace("list.header", r#"list.header","conversation.composer"#),
+        source.replace(r#","usernames.open"#, ""),
+        source.replace(r#""ui.tool","#, ""),
+        source.replace("usernames.open", r#"usernames.open","usernames.open"#),
+        source.replace(r#","usernames":{"input":"name"}"#, ""),
+        source
+            .replace("usernames.open", r#"usernames.open","copy"#)
+            .replace(r#""slots""#, r#""buttons":{"Copy":{"copy":[["read","name"]]}},"slots""#),
+    ] {
+        assert!(check(&bad).pack.is_none(), "{bad}");
+    }
+}

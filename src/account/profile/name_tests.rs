@@ -163,6 +163,28 @@ fn badges_are_asked_for_as_they_were() {
     }
 }
 
+#[test]
+fn a_batch_never_separates_a_registration_from_its_hub_id() {
+    let mut badges = Badges::default();
+    let id = "00000000000000000000000000000001";
+    for i in 0..70 {
+        let name = format!("name{i:02}");
+        assert_eq!(badges.premium_until(id, &name, 1, true), None);
+        badges.of(id, &name, 1);
+    }
+    for n in [64, 6] {
+        let request = badges.ask().unwrap();
+        assert_eq!(request.get("ids").unwrap(), &json!([id]));
+        assert_eq!(request.get("names").unwrap().list().unwrap().len(), n);
+        assert!(request.get("badgeId").unwrap().int().unwrap() > 0);
+        badges.heard(Some(&json!({"dir":"badges","ids":[id],"names":[]})), 1);
+    }
+    assert_eq!(badges.ask(), None);
+    assert_eq!(badges.of(id, "name00", 2), Some(true));
+    assert_eq!(badges.premium_until(id, "name00", 2, true), None);
+    assert_eq!(badges.ask(), None, "old relays do not cause a refresh loop");
+}
+
 // --- the rules
 
 const NOW: i64 = 1_765_000_000_000;

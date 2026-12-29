@@ -9,6 +9,7 @@ use crate::account::profile::{
 use crate::json::Json;
 use crate::money::{
     chain,
+    collectibles::directory::{directory_reply, directory_request},
     names::{self, Names, Verdict},
     told::Ask,
 };
@@ -81,7 +82,23 @@ enum Action {
     Name,
     Held,
     Lookup(String),
-    Badges,
+    Tagged { name: String, then: Lookup, direct: bool },
+    Badges { direct: bool },
+}
+
+/// A connected, authenticated relay from the built-in WSS list. Neither an
+/// adapter, a paired device nor a lookalike URL may attest a registration.
+pub(super) fn official_directory(core: &Core) -> bool {
+    let dir = &core.own_profile.directory;
+    active(core)
+        && !dir.paired
+        && dir.up
+        && dir.link.and_then(|link| core.net.links.link(link)).is_some_and(|link| {
+            link.state == LinkPhase::Up
+                && link.trouble.is_none()
+                && crate::relays::choice::official(&link.url).is_some_and(|relay| relay.hub() == link.url)
+                && crate::crypto::name_of(&link.key).as_deref() == Some(link.id.as_str())
+        })
 }
 
 pub fn begin(core: &mut Core, key: &[u8], paired: bool) {
@@ -139,7 +156,7 @@ pub fn state(core: &mut Core, link: u32, phase: LinkPhase) {
 
 pub fn cancel_requests(core: &mut Core) {
     let waiting = &mut core.own_profile.directory.waiting;
-    let cancelled: Vec<_> = waiting.extract_if(.., |_, it| matches!(it.action, Action::Account(..))).collect();
+    let cancelled: Vec<_> = waiting.extract_if(.., |_, it| matches!(it.action, Action::Account(..) | Action::Tagged { .. })).collect();
     for ((_, network), wait) in cancelled {
         finish(core, &network, wait.action, None, Some(CHANGED));
     }
@@ -147,6 +164,7 @@ pub fn cancel_requests(core: &mut Core) {
 }
 
 pub fn reset(core: &mut Core) {
+    badges::invalidate(core);
     if active(core) {
         updates::afresh(core);
     }
@@ -360,7 +378,11 @@ fn finish(core: &mut Core, network: &str, action: Action, said: Option<&Json>, e
             }
             core.own_profile.directory.lookups.heard_with(success, core.now, |id| core.net.moves.retired(id))
         }
-        Action::Badges => badges::heard(core, success),
+        Action::Badges { direct } => badges::heard(core, success, direct),
+        Action::Tagged { name, then, direct } => {
+            let result = success.filter(|_| direct && official_directory(core)).and_then(|reply| tagged_answer(core, &name, reply));
+            then(core, result)
+        }
         Action::Browser(n, within) => {
             let Some(url) = success.and_then(|it| it.get_str("url")) else { return profile_done(core, n, error.or(Some("address")), &body()) };
             let key = ("linked".to_string(), network.to_string());
@@ -540,6 +562,10 @@ pub fn heard(core: &mut Core, link: u32, words: &str) -> bool {
         _ if !core.own_profile.directory.waiting.contains_key(&key) => return false,
         _ => {}
     }
+    if let Some(Pending { action: Action::Badges { direct } | Action::Tagged { direct, .. }, .. }) = core.own_profile.directory.waiting.get_mut(&key)
+    {
+        *direct = true;
+    }
     answer_one(core, key, Some(&said), error);
     work(core);
     !pass
@@ -568,7 +594,7 @@ pub(super) fn message(core: &mut Core, frame: &Json) {
 }
 
 pub fn ask_badges(core: &mut Core, what: Json) {
-    ask(core, what, Action::Badges)
+    ask(core, what, Action::Badges { direct: false })
 }
 
 pub fn held_name(core: &mut Core, then: impl FnOnce(&mut Core, Option<String>) + Send + 'static) {
@@ -580,11 +606,42 @@ pub fn held_name(core: &mut Core, then: impl FnOnce(&mut Core, Option<String>) +
 }
 
 pub fn lookup(core: &mut Core, name: &str, then: impl FnOnce(&mut Core, Option<WhoIs>) + Send + 'static) {
+    if name.contains('#') {
+        if official_directory(core)
+            && let Some(frame) = directory_request(name, "lookup").and_then(|text| Json::read(&text))
+        {
+            return ask(core, frame, Action::Tagged { name: name.into(), then: Box::new(then), direct: false });
+        }
+        return then(core, None);
+    }
     let name = tidy_username(name);
     let dir = &mut core.own_profile.directory;
     dir.looking.entry(name.clone()).or_default().push(Box::new(then));
     dir.lookups.look_up(&name);
     work(core)
+}
+
+fn tagged_answer(core: &Core, name: &str, reply: &Json) -> Option<WhoIs> {
+    if reply.get_str("dir") != Some("tagged") || reply.get_str("op") != Some("lookup") {
+        return None;
+    }
+    let (who, too_many) = match reply.get("ok")?.bool()? {
+        true => {
+            let value = directory_reply(name, "lookup", &reply.to_string())?;
+            let id = value.id?;
+            if core.net.moves.retired(&id) {
+                return None;
+            }
+            (Some(AccountKey { id, key: value.key? }), false)
+        }
+        false => match reply.get_str("err")? {
+            "none" => (None, false),
+            "limit" => (None, true),
+            _ => return None,
+        },
+    };
+    let trouble = if too_many { "Too many lookups".into() } else { String::new() };
+    Some(WhoIs { who, home: String::new(), here: true, talks: true, too_many, trouble })
 }
 
 fn found(core: &mut Core, name: &str, who: Option<AccountKey>, trouble: String) {

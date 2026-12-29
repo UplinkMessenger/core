@@ -1,2 +1,2 @@
 //! Written by `make`. Change it there.
-pub const CONTRACT: u32 = 0x20e894c8;
+pub const CONTRACT: u32 = 0x3803fbd3;

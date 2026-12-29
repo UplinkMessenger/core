@@ -177,6 +177,7 @@ calls! {
     turn {
         /// The account's key changed while the connection remained open.
         pub fn profile_afresh(core: &mut Core) {
+            badges::invalidate(core);
             updates::afresh(core);
             outside::cancel_requests(core);
         }

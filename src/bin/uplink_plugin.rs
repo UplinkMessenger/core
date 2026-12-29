@@ -7,7 +7,7 @@ use std::{
     process::ExitCode,
 };
 use uplink_core::plugin_command::{LIMIT, prepare};
-const USAGE: &str = "uplink_plugin init ID OUT [--template=tool|sounds|music]
+const USAGE: &str = "uplink_plugin init ID OUT [--template=tool|sounds|music|usernames]
               check FILE [--submission]
               build FILE OUT [--submission]
               migrate FILE OUT

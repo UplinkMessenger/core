@@ -23,9 +23,9 @@ const TOLD: usize = 99;
 /// What a pack may ask for. Those with a dot in their names came with [`FORMAT`]: a pack of an older one has some of them
 /// without asking.
 #[rustfmt::skip]
-pub const PERMISSIONS: [&str; 15] = [
+pub const PERMISSIONS: [&str; 16] = [
     "sort", "move", "markread", "mute", "copy", "write", "links", "sms.read", "ui.card", "ui.tool", "call.sounds", "call.music", "call.dj",
-    "ui.spaces", "mcp.images",
+    "ui.spaces", "mcp.images", "usernames.open",
 ];
 
 /// A fault, or something to look at twice.
@@ -631,6 +631,7 @@ fn is_value(text: &str) -> bool {
 fn uses(tool: &Tool) -> Vec<&'static str> {
     let is_so = [
         ("ui.tool", true),
+        ("usernames.open", tool.usernames.is_some()),
         ("call.sounds", !tool.pads.is_empty()),
         ("call.music", tool.music.is_some()),
         ("call.dj", tool.music == Some(true)),

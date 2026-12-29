@@ -116,6 +116,10 @@ struct Typed {
 
 impl Typed {
     fn read(core: &Core, typed: &str) -> Result<Self, No> {
+        if typed.contains('#') {
+            let name = super::choices::tagged_query(typed).ok_or(No::NotAnAddress)?;
+            return Ok(Self { name, host: String::new() });
+        }
         let (name, host) = split_username(typed);
         let relay = core.people.relay.as_ref();
         let Some(host) = host.filter(|host| !relay.is_some_and(|relay| relay.is_host(host))) else { return Ok(Self { name, host: String::new() }) };

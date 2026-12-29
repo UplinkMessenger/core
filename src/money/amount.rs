@@ -30,7 +30,7 @@ impl Amount {
         self.0.checked_mul(&by.0).into_option().map(Self)
     }
     /// How many times `by` goes into it, and what is left. `by` is never none.
-    fn split(self, by: u64) -> (Self, u64) {
+    pub(super) fn split(self, by: u64) -> (Self, u64) {
         let by = U256::from_u64(by).to_nz().expect("a number to divide by");
         let (whole, left) = self.0.div_rem_vartime(&by);
         (Self(whole), u64::from_be_bytes(Self(left).word()[24..].try_into().expect("8 bytes")))

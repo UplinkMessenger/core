@@ -222,6 +222,9 @@ pub struct Tool {
     pub pads: Vec<(String, Sound)>,
     /// Whether it has a player, and whether that offers to play to everyone.
     pub music: Option<bool>,
+    /// A typed input the person may open in Uplink's own username page.
+    /// No result or wallet state flows back into the tool's program.
+    pub usernames: Option<String>,
 }
 
 impl Tool {
@@ -230,7 +233,7 @@ impl Tool {
         !self.pads.is_empty() || self.music.is_some()
     }
     pub fn read(it: &Json) -> Option<Self> {
-        let tool = it.map().filter(|tool| only(tool, &["slots", "inputs", "state", "lines", "buttons", "pads", "music"]))?;
+        let tool = it.map().filter(|tool| only(tool, &["slots", "inputs", "state", "lines", "buttons", "pads", "music", "usernames"]))?;
         let pads = tool.get("pads").map_or(Some(Vec::new()), pads)?;
         let music = tool.get("music").map(player).map_or(Some(None), |it| it.map(Some))?;
         let in_call = !pads.is_empty() || music.is_some();
@@ -270,9 +273,17 @@ impl Tool {
             };
             (program.gives == takes).then_some(Button { label: label(name)?, does, program })
         };
-        let buttons = named("buttons")?.into_iter().map(button).collect::<Option<_>>()?;
+        let buttons = named("buttons")?.into_iter().map(button).collect::<Option<Vec<_>>>()?;
+        let usernames = match tool.get("usernames") {
+            None => None,
+            Some(page) => {
+                let input = page.map().filter(|it| only(it, &["input"]))?.get("input")?.str()?;
+                let allowed = slots == ["list.header"] && !in_call && !buttons.iter().any(|button| button.does == Press::Copy);
+                Some(inputs.iter().find(|(name, _)| allowed && name == input)?.0.clone())
+            }
+        };
         let slots = slots.into_iter().map(Into::into).collect();
-        is_whole.then_some(Self { slots, inputs, lines, buttons, pads, music, first })
+        is_whole.then_some(Self { slots, inputs, lines, buttons, pads, music, usernames, first })
     }
 }
 

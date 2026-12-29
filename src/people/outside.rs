@@ -219,6 +219,14 @@ pub fn friends_here(core: &mut Core, ids: Vec<String>, then: impl FnOnce(&mut Co
 /// is one person on all of its relays. `dial` where the person waits for it, so that a relay that is not connected is
 /// dialled. None where it could not be asked at all.
 pub fn who_is(core: &mut Core, name: &str, host: &str, dial: bool, then: impl FnOnce(&mut Core, Option<WhoIs>) + Send + 'static) {
+    if name.contains('#') {
+        if host.is_empty()
+            && let Some(tag) = super::choices::tagged_query(name)
+        {
+            return me::outside::lookup(core, &tag, then);
+        }
+        return then(core, None);
+    }
     #[cfg(test)]
     if net::is_played(core) {
         return crate::running::who_is(core, name, host, dial, then);

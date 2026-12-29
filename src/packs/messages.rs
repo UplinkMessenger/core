@@ -250,6 +250,9 @@ fn disclosures(lines: Vec<String>) -> PackDisclosures {
         for count in values("tool.sounds ") {
             add("tool.sounds", count);
         }
+        if has("tool.usernames") {
+            add("tool.usernames", "");
+        }
         if has("tool.music") {
             add("tool.music", "");
         }

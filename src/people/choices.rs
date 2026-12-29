@@ -11,6 +11,16 @@ use crate::text::{is_gap, units::trim};
 use crate::{calls, names, wire};
 use std::collections::{HashMap, HashSet};
 
+/// Numbered free handles live exclusively on the official directory. A
+/// foreign host or partial suffix must not fall back to the legacy name.
+pub(super) fn tagged_query(typed: &str) -> Option<String> {
+    if !typed.is_ascii() || typed.trim_start().starts_with("@@") {
+        return None;
+    }
+    let checked = crate::money::collectibles::directory::directory_name(typed)?;
+    (checked.suffix.is_some() && !checked.protected).then_some(checked.name)
+}
+
 names! {
     /// Whose directory may supply an Uplink presence for an address.
     pub enum PresenceLookup {
@@ -159,6 +169,9 @@ calls! {
         }
         /// Begins looking only once the username is whole. A remote relay waits for Add.
         pub fn friend_query(typed: &str) -> Option<FriendQuery> {
+            if typed.contains('#') {
+                return Some(FriendQuery { name: tagged_query(typed)?, relay: None, delay: 350 });
+            }
             let (name, relay) = split_username(typed);
             if !is_username(&name) || relay.as_ref().is_some_and(|relay| !is_relay_host(relay)) {
                 return None;
@@ -434,6 +447,20 @@ calls! {
 mod tests {
     use super::*;
     use crate::people::{outside::AccountKey, people_begin};
+
+    #[test]
+    fn numbered_free_search_keeps_all_digits_and_never_switches_directories() {
+        let query = friend_query(" @MaYa#0012 ").unwrap();
+        assert_eq!(query.name, "maya#0012");
+        assert!(query.relay.is_none());
+        assert_eq!(query.delay, 350);
+        for typed in
+            ["maya#", "maya#0000", "maya#00", "maya#00012", "maya#1234@relay.example", "admin#0001", "maya#１234", "maİa#1234", "@@maya#0012"]
+        {
+            assert!(friend_query(typed).is_none(), "{typed}");
+        }
+        assert_eq!(friend_query("maya").unwrap().name, "maya");
+    }
 
     #[test]
     fn only_an_unknown_person_found_here_can_have_a_price() {

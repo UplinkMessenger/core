@@ -11,6 +11,15 @@ fn start(core: &mut Core) {
     dir.up = true;
     dir.sent = Some(vec![]);
 }
+fn connected(core: &mut Core, url: &str) {
+    use crate::net::links::{self, LinkAbout};
+    use crate::relays::link::LinkPhase;
+    start(core);
+    let key = crate::crypto::public_key(&[3; 32]).unwrap();
+    let id = crate::crypto::name_of(&key).unwrap();
+    let about = LinkAbout { link: 7, url, id: &id, key: &key, device: "", keeps: false, pace: None };
+    links::make(core, about, |link| link.state = LinkPhase::Up);
+}
 fn sent(device: &mut Device) -> Vec<String> {
     std::mem::take(device.core.own_profile.directory.sent.as_mut().unwrap())
 }
@@ -232,6 +241,173 @@ fn badges_and_items_have_their_own_orders() {
     assert_eq!(rows[0].badges, ["founder", "alpha", "helper"]);
     assert_eq!(rows[0].shown.as_deref(), Some("alpha"));
     assert_eq!(rows[0].verified, Some(true));
+    assert!(!rows[0].premium);
+    assert_eq!(rows[0].premium_until, None);
+}
+
+const ALICE: &str = "abcdef0123456789abcdef0123456789";
+const BOB: &str = "fedcba9876543210fedcba9876543210";
+
+fn portrait_face(id: &str, name: &str) -> BadgeFace {
+    BadgeFace { id: id.into(), username: name.into() }
+}
+fn ask_faces(d: &mut Device, faces: Vec<BadgeFace>) -> Json {
+    d.turn(|c| profile_badges(c, faces));
+    let asked = sent(d);
+    assert_eq!(asked.len(), 1);
+    Json::read(&asked[0]).unwrap()
+}
+fn marks(d: &Device) -> Vec<badges::FaceBadges> {
+    face_badges(&d.core, true).unwrap().rows.into_iter().filter(|row| row.premium).collect()
+}
+fn granted(ask: &Json, id: &str, names: &[&str]) -> String {
+    let hashes = names.iter().map(|name| usernames::name_key(name)).collect::<Vec<_>>().join("\",\"");
+    let token = ask.get("badgeId").and_then(Json::int).unwrap_or(1);
+    format!(r#"{{"dir":"badges","badgeId":{token},"ids":["{id}"],"names":[],"premium":{{"{id}":["{hashes}"]}}}}"#)
+}
+
+#[test]
+fn an_exact_registration_is_independent_of_phone_or_username_fallback() {
+    let mut d = Device::new([]);
+    d.turn(|c| connected(c, crate::relays::choice::HOME));
+    let mut faces = vec![portrait_face(BOB, "maya"), portrait_face(&ALICE.to_uppercase(), "maya")];
+    faces.extend(
+        ["Maya", "alice", "other", "support", "maya#0112", "maya@relay.net", "@maya", " maya", "maİa"].map(|name| portrait_face(ALICE, name)),
+    );
+    let ask = ask_faces(&mut d, faces.clone());
+    assert!(ask.get("badgeId").unwrap().int().unwrap() > 0);
+    let proof = granted(&ask, ALICE, &["maya", "alice", "support", "maia"]);
+    assert!(d.turn(|c| heard(c, 7, &proof)));
+    let rows = marks(&d);
+    assert_eq!(rows.iter().map(|it| &*it.face.username).collect::<Vec<_>>(), ["Maya", "alice"]);
+    assert!(rows.iter().all(|r| r.face.id == ALICE && r.verified == Some(true) && r.premium_until == Some(60_000)));
+    d.now = 59_999;
+    d.turn(|c| profile_badges(c, faces.clone()));
+    assert!(sent(&mut d).is_empty());
+    d.now += 1;
+    let expired = d.turn(|c| face_badges(c, false)).unwrap();
+    assert_eq!(expired.rows.len(), 2);
+    assert!(expired.rows.iter().all(|r| !r.premium && r.premium_until.is_none() && r.verified == Some(true)));
+    assert!(marks(&d).is_empty());
+    assert!(sent(&mut d).is_empty(), "off-screen rows never refresh themselves");
+    let refresh = ask_faces(&mut d, vec![portrait_face(ALICE, "maya")]);
+    assert_eq!(refresh.get("ids").unwrap(), &json!([ALICE]));
+    assert_eq!(refresh.get("names").unwrap(), &json!(["maya"]));
+    assert_ne!(ask.get("badgeId"), refresh.get("badgeId"));
+    assert!(d.turn(|c| heard(c, 7, &proof)));
+    assert!(marks(&d).is_empty(), "an older response cannot extend the mark");
+}
+
+#[test]
+fn a_new_owner_replaces_the_old_mark_and_reset_or_key_change_clears_live_rows() {
+    let mut d = Device::new([]);
+    d.turn(|c| connected(c, crate::relays::choice::HOME));
+    for id in [ALICE, BOB] {
+        let ask = ask_faces(&mut d, vec![portrait_face(id, "maya")]);
+        d.turn(|c| heard(c, 7, &granted(&ask, id, &["maya"])));
+        let rows = marks(&d);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].face.id, id);
+    }
+    d.turn(profile_afresh);
+    assert!(marks(&d).is_empty());
+    let ask = ask_faces(&mut d, vec![portrait_face(BOB, "maya")]);
+    d.turn(|c| heard(c, 7, &granted(&ask, BOB, &["maya"])));
+    assert_eq!(marks(&d).len(), 1);
+    let ask = ask_faces(&mut d, vec![portrait_face(ALICE, "notmine")]);
+    let denied = granted(&ask, ALICE, &["notmine"]).replacen("{", r#"{"ok":false,"err":"denied","#, 1);
+    d.turn(|c| heard(c, 7, &denied));
+    assert!(marks(&d).is_empty());
+    let ask = ask_faces(&mut d, vec![portrait_face(BOB, "maya")]);
+    d.turn(|c| heard(c, 7, &granted(&ask, BOB, &["maya"])));
+    assert_eq!(marks(&d).len(), 1);
+    d.turn(outside::reset);
+    assert!(marks(&d).is_empty());
+}
+
+#[test]
+fn only_the_signed_in_official_link_can_answer_a_registration_request() {
+    for url in ["wss://community.example/hub", "ws://deepspaceshipping.co/hub", "wss://deepspaceshipping.co:5000/hub"] {
+        let mut d = Device::new([]);
+        d.turn(|c| connected(c, url));
+        let ask = ask_faces(&mut d, vec![portrait_face(ALICE, "maya")]);
+        assert!(ask.get("badgeId").is_none());
+        d.turn(|c| heard(c, 7, &granted(&ask, ALICE, &["maya"])));
+        assert!(marks(&d).is_empty());
+    }
+    for case in ["adapter", "malformed", "uppercase", "missing", "denied", "unauthenticated", "wrong_id", "conflicting", "disconnect"] {
+        let mut d = Device::new([]);
+        d.turn(|c| connected(c, crate::relays::choice::HOME));
+        let ask = ask_faces(&mut d, vec![portrait_face(ALICE, "maya")]);
+        let proof = granted(&ask, ALICE, &["maya"]);
+        let hash = usernames::name_key("maya");
+        d.turn(|c| {
+            let words = match case {
+                "adapter" => return profile_message(c, &proof),
+                "malformed" => proof.replace(&hash, &format!("{hash}\",\"BAD")),
+                "uppercase" => proof.replace(&hash, &hash.to_uppercase()),
+                "missing" => proof.replace("badgeId", "old"),
+                "denied" => proof.replacen("{", r#"{"ok":false,"err":"denied","#, 1),
+                "unauthenticated" => {
+                    c.net.links.one_mut(7).id.clear();
+                    proof
+                }
+                "wrong_id" => proof.replace(ALICE, BOB),
+                "conflicting" => proof.replace("]}}", &format!(r#"],"{BOB}":["{hash}"]}}}}"#)),
+                "disconnect" => {
+                    outside::reset(c);
+                    proof
+                }
+                _ => unreachable!(),
+            };
+            heard(c, 7, &words);
+        });
+        assert!(marks(&d).is_empty(), "{case}");
+    }
+}
+
+#[test]
+fn a_tagged_friend_lookup_uses_the_exact_official_key_or_nobody() {
+    use crate::people::outside::who_is;
+    let mut d = Device::new([]);
+    d.turn(|c| connected(c, crate::relays::choice::HOME));
+    let public = crate::crypto::public_key(&[4; 32]).unwrap();
+    let id = crate::crypto::name_of(&public).unwrap();
+    let key = crate::text::base64::encode(&public);
+    let valid = json!({"dir":"tagged","op":"lookup","ok":true,"name":"maya#0012","id":id.clone(),"key":key.clone()}).to_string();
+    for case in ["found", "other", "bare", "wrong_key", "none", "limited", "adapter", "disconnected", "host"] {
+        let (send, result) = std::sync::mpsc::channel();
+        let host = if case == "host" { "elsewhere.example" } else { "" };
+        d.turn(|c| who_is(c, "@Maya#0012", host, false, move |_, who| send.send(who).unwrap()));
+        if case != "host" {
+            assert_eq!(sent(&mut d), [json!({"dir":"tagged","op":"lookup","name":"maya#0012"}).to_string()]);
+            d.turn(|c| {
+                let reply = match case {
+                    "adapter" => return profile_message(c, &valid),
+                    "other" => valid.replace("0012", "0013"),
+                    "bare" => valid.replace("#0012", ""),
+                    "wrong_key" => valid.replace(&id, ALICE),
+                    "none" => json!({"dir":"tagged","op":"lookup","ok":false,"err":"none"}).to_string(),
+                    "limited" => json!({"dir":"tagged","op":"lookup","ok":false,"err":"limit"}).to_string(),
+                    "disconnected" => return outside::reset(c),
+                    _ => valid.clone(),
+                };
+                assert!(heard(c, 7, &reply));
+            });
+        }
+        let answer = result.try_recv().unwrap();
+        match case {
+            "found" => {
+                let got = answer.unwrap().who.unwrap();
+                assert_eq!(got.id, id);
+                assert_eq!(got.key, key);
+            }
+            "none" => assert!(answer.unwrap().who.is_none()),
+            "limited" => assert!(answer.unwrap().too_many),
+            _ => assert!(answer.is_none(), "{case}"),
+        }
+        assert!(sent(&mut d).is_empty(), "never try the bare name or another relay");
+    }
 }
 
 #[test]

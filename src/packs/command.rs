@@ -11,6 +11,7 @@ fn starter(template: &str, id: &str) -> Option<Vec<u8>> {
         "tool" => include_str!("templates/tool.json"),
         "sounds" => include_str!("templates/sounds.json"),
         "music" => include_str!("templates/music.json"),
+        "usernames" => include_str!("templates/usernames.json"),
         _ => return None,
     };
     let mut values = Json::read(source)?.into_map();

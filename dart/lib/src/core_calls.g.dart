@@ -27016,3 +27016,198 @@ IrohFileRequest? irohMatchProof({required Uint8List key, required String room, r
       o.bytes(challenge);
       o.bytes(proof);
     }, (i) => i.maybe(() => _readIrohFileRequest(i)));
+
+/// A canonical official-directory username, or none for a malformed name.
+CollectibleName? collectibleName(String typed) => _door.call(6308, (o) => o.text(typed), (i) => i.maybe(() => _readCollectibleName(i)));
+
+/// Send only through the signed-in official directory. Never take an account id from the caller.
+String? collectibleRequest(String typed, String op) => _door.call(6309, (o) {
+      o.text(typed);
+      o.text(op);
+    }, (i) => i.maybe(() => i.text()));
+
+/// Match the name and operation of this request. A missing, malformed or old reply grants nothing.
+CollectibleStatus collectibleStatus({required String typed, required String op, required String reply, required int now}) => _door.call(6310, (o) {
+      o.text(typed);
+      o.text(op);
+      o.text(reply);
+      o.i64(now);
+    }, (i) => _readCollectibleStatus(i));
+
+/// A positive amount in the specified coin. Naming a coin does not enable it on a chain.
+CollectiblePrice? collectiblePrice(String symbol, String typed) => _door.call(6311, (o) {
+      o.text(symbol);
+      o.text(typed);
+    }, (i) => i.maybe(() => _readCollectiblePrice(i)));
+
+/// The provisional testnet mint rate. A positive sale price is chosen independently by its seller.
+CollectiblePrice? collectibleMintPrice(String symbol) => _door.call(6312, (o) => o.text(symbol), (i) => i.maybe(() => _readCollectiblePrice(i)));
+
+/// Calldata for a direct finalized read. No arbitrary function or token id is accepted.
+String? collectibleRead(String typed, String field) => _door.call(6313, (o) {
+      o.text(typed);
+      o.text(field);
+    }, (i) => i.maybe(() => i.text()));
+
+/// Decode the collection's lookup result. Missing, malformed or unknown answers are never a free name.
+CollectibleView? collectibleView({required CollectibleNetwork network, required CollectibleAlias alias, required int now}) => _door.call(6314, (o) {
+      _putCollectibleNetwork(o, network);
+      _putCollectibleAlias(o, alias);
+      o.i64(now);
+    }, (i) => i.maybe(() => _readCollectibleView(i)));
+
+/// Choose only an alias freshly bound to this account's public key. To recheck a saved primary, include its epoch.
+/// Never fall through to a different alias after a transfer, even when the same wallet bought the token back.
+CollectiblePrimary? collectiblePrimary({required CollectibleNetwork network, required List<CollectibleAlias> aliases, required String typed, required Uint8List key, String? epoch, required int now}) => _door.call(6315, (o) {
+      _putCollectibleNetwork(o, network);
+      o.each(aliases.length, (n0) => _putCollectibleAlias(o, aliases[n0]));
+      o.text(typed);
+      o.bytes(key);
+      o.maybe(epoch, (v) => o.text(v));
+      o.i64(now);
+    }, (i) => i.maybe(() => _readCollectiblePrimary(i)));
+
+/// A registrar-authorized mint for this connected buyer. Mainnet mints cost one MON.
+/// Nonce is the full direct mintNonce reply and deadline is in Unix seconds.
+CollectibleReview? collectibleMint({required CollectibleContext context, required String symbol, required String nonce, required int deadline, required String signature}) => _door.call(6316, (o) {
+      _putCollectibleContext(o, context);
+      o.text(symbol);
+      o.text(nonce);
+      o.i64(deadline);
+      o.text(signature);
+    }, (i) => i.maybe(() => _readCollectibleReview(i)));
+
+/// A legacy release is a separate authorization. Only the pinned testnet directory is supported.
+Uint8List? collectibleReleaseWords({required CollectibleContext context, required CollectibleLegacy legacy, required int deadline}) => _door.call(6317, (o) {
+      _putCollectibleContext(o, context);
+      _putCollectibleLegacy(o, legacy);
+      o.i64(deadline);
+    }, (i) => i.maybe(() => i.bytes()));
+
+/// Submit a verified legacy release and checkout together. If the transaction
+/// fails, the directory must reconcile both contracts before releasing the hold.
+CollectibleReview? collectibleUpgrade({required CollectibleContext context, required String symbol, required String nonce, required int deadline, required String signature, required CollectibleLegacy legacy, required Uint8List release}) => _door.call(6318, (o) {
+      _putCollectibleContext(o, context);
+      o.text(symbol);
+      o.text(nonce);
+      o.i64(deadline);
+      o.text(signature);
+      _putCollectibleLegacy(o, legacy);
+      o.bytes(release);
+    }, (i) => i.maybe(() => _readCollectibleReview(i)));
+
+/// A direct gift transfers only the token. It clears any identity binding and sale.
+CollectibleReview? collectibleGift(CollectibleContext context, String recipient) => _door.call(6319, (o) {
+      _putCollectibleContext(o, context);
+      o.text(recipient);
+    }, (i) => i.maybe(() => _readCollectibleReview(i)));
+
+/// A private sale to the specified wallet, or a public listing only when buyer is explicitly absent.
+CollectibleReview? collectibleList({required CollectibleContext context, String? buyer, required String symbol, required String typed, required int deadline}) => _door.call(6320, (o) {
+      _putCollectibleContext(o, context);
+      o.maybe(buyer, (v) => o.text(v));
+      o.text(symbol);
+      o.text(typed);
+      o.i64(deadline);
+    }, (i) => i.maybe(() => _readCollectibleReview(i)));
+
+/// Cancel this wallet's live listing.
+CollectibleReview? collectibleCancel(CollectibleContext context) => _door.call(6321, (o) => _putCollectibleContext(o, context), (i) => i.maybe(() => _readCollectibleReview(i)));
+
+/// Check the seller, revision, currency and exact base units against the offer the person saw.
+CollectibleReview? collectibleBuy({required CollectibleContext context, required String seller, required String revision, required String symbol, required String units}) => _door.call(6322, (o) {
+      _putCollectibleContext(o, context);
+      o.text(seller);
+      o.text(revision);
+      o.text(symbol);
+      o.text(units);
+    }, (i) => i.maybe(() => _readCollectibleReview(i)));
+
+/// The message the account approves for this wallet, token, ownership epoch, binding nonce and deadline.
+Uint8List? collectibleBindingWords({required CollectibleContext context, required String nonce, required int deadline}) => _door.call(6323, (o) {
+      _putCollectibleContext(o, context);
+      o.text(nonce);
+      o.i64(deadline);
+    }, (i) => i.maybe(() => i.bytes()));
+
+/// Check the account's signature before asking the owner wallet to confirm the same binding.
+CollectibleReview? collectibleBind({required CollectibleContext context, required String nonce, required int deadline, required Uint8List key, required Uint8List signature}) => _door.call(6324, (o) {
+      _putCollectibleContext(o, context);
+      o.text(nonce);
+      o.i64(deadline);
+      o.bytes(key);
+      o.bytes(signature);
+    }, (i) => i.maybe(() => _readCollectibleReview(i)));
+
+/// Detach the alias and invalidate prior binding authorizations. Account and wallet stay intact.
+CollectibleReview? collectibleUnbind(CollectibleContext context) => _door.call(6325, (o) => _putCollectibleContext(o, context), (i) => i.maybe(() => _readCollectibleReview(i)));
+
+/// The exact issuance price for this chain. Mainnet checkout takes only MON.
+CollectiblePrice? collectibleMintQuote(int chain, String symbol) => _door.call(6326, (o) {
+      o.i64(chain);
+      o.text(symbol);
+    }, (i) => i.maybe(() => _readCollectiblePrice(i)));
+
+/// Exact decimal base units. Mainnet's 3% fee rounds down, with a 34-unit minimum listing price.
+CollectibleSaleQuote? collectibleSaleQuote({required int chain, required String symbol, required String units}) => _door.call(6327, (o) {
+      o.i64(chain);
+      o.text(symbol);
+      o.text(units);
+    }, (i) => i.maybe(() => _readCollectibleSaleQuote(i)));
+
+/// After explicit native confirmation, re-read the wallet, chain, lookup, nonce and clock.
+/// Only an exact match to the signed, displayed checkout can proceed to the wallet.
+CollectibleReview? collectibleConfirmMint({required CollectibleContext context, required String symbol, required String nonce, required int deadline, required String signature, required CollectibleReview reviewed, required bool approved}) => _door.call(6328, (o) {
+      _putCollectibleContext(o, context);
+      o.text(symbol);
+      o.text(nonce);
+      o.i64(deadline);
+      o.text(signature);
+      _putCollectibleReview(o, reviewed);
+      o.flag(approved);
+    }, (i) => i.maybe(() => _readCollectibleReview(i)));
+
+/// A plain name or a complete free handle. Never guess or silently remove a suffix.
+DirectoryName? directoryName(String typed) => _door.call(6329, (o) => o.text(typed), (i) => i.maybe(() => _readDirectoryName(i)));
+
+/// A verified collectible binding can show the bare spelling after migration.
+/// Free names must have a server-assigned suffix. Legacy accounts keep their old spelling.
+String? directoryDisplay({required String base, String? suffix, required bool migrated, required bool collectible}) => _door.call(6330, (o) {
+      o.text(base);
+      o.maybe(suffix, (v) => o.text(v));
+      o.flag(migrated);
+      o.flag(collectible);
+    }, (i) => i.maybe(() => i.text()));
+
+/// Require canonical wire spelling, exact suffix and the correct kind of binding.
+/// Never use a bare-name result for an exact free-handle lookup, or the reverse.
+bool directoryMatch({required String typed, required String returned, required bool migrated, required bool collectible}) => _door.call(6331, (o) {
+      o.text(typed);
+      o.text(returned);
+      o.flag(migrated);
+      o.flag(collectible);
+    }, (i) => i.flag());
+
+/// Send through the authenticated tagged directory only once it is enabled.
+/// Claim asks for a base. Lookup always identifies all four digits. Mine takes an empty string.
+String? directoryRequest(String typed, String op) => _door.call(6332, (o) {
+      o.text(typed);
+      o.text(op);
+    }, (i) => i.maybe(() => i.text()));
+
+/// Match a signed-in directory answer to the exact request. A bad or missing response is never a fallback.
+TaggedReply? directoryReply({required String typed, required String op, required String reply}) => _door.call(6333, (o) {
+      o.text(typed);
+      o.text(op);
+      o.text(reply);
+    }, (i) => i.maybe(() => _readTaggedReply(i)));
+
+/// The 90-day priority begins with permanent registration. Use authenticated snapshot and current
+/// ownership facts. Expiry never makes an occupied name available to another account.
+CollectiblePriority collectiblePriority({required int started, required int now, required bool previousHolder, required bool mine, required bool occupiedByOther}) => _door.call(6334, (o) {
+      o.i64(started);
+      o.i64(now);
+      o.flag(previousHolder);
+      o.flag(mine);
+      o.flag(occupiedByOther);
+    }, (i) => _readCollectiblePriority(i));

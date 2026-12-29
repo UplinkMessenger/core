@@ -466,4 +466,7 @@ static PARTS: &[&[&[calls::Call]]] = &[
     linked_composer::CALLS,
     torrent_links::CALLS,
     iroh_access::CALLS,
+    money::collectibles::CALLS,
+    money::collectibles::monad::CALLS,
+    money::collectibles::directory::CALLS,
 ];

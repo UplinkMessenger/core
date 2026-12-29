@@ -1,6 +1,6 @@
 //! A relay answers in batches, about the ids and usernames it was asked about.
 use super::outside;
-use crate::account::profile::lookups::Badges;
+use crate::account::profile::lookups::{Badges, PREMIUM_LASTS};
 use crate::json::Json;
 use crate::running::Core;
 use crate::text::fold;
@@ -10,6 +10,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 pub const KEYS: [&str; 4] = ["me_special", "me_packs", "me_owned", "me_showcase"];
 const ORDER: [&str; 6] = ["team", "founder", "bughunter", "alpha", "helper", "supporter"];
 const MOST: usize = 4096;
+const EXPIRY: &str = "profile: registered names";
 
 wire! {
     pub struct BadgeFace {
@@ -25,6 +26,8 @@ wire! {
         pub verified: Option<bool>,
         pub badges: Vec<String>,
         pub shown: Option<String>,
+        pub premium: bool,
+        pub premium_until: Option<i64>,
     }
     pub struct ProfileHeld {
         pub special: Vec<String>,
@@ -68,7 +71,7 @@ impl Book {
         (!self.changed.is_empty())
             .then(|| BadgeChanges { replace: false, rows: self.changed.iter().filter_map(|key| self.faces.get(key).cloned()).collect() })
     }
-    fn show(&mut self, face: BadgeFace, now: i64) {
+    fn show(&mut self, face: BadgeFace, now: i64, request: bool) {
         let id = &face.id;
         let username: String = fold(&face.username).collect();
         let verified = self.numbers.of(id, &username, now);
@@ -76,7 +79,8 @@ impl Book {
         let all: Vec<_> = both.iter().flatten().flat_map(|it| it.0.iter().cloned()).collect();
         let (badges, shown) = ranked(&all, both.iter().flatten().find_map(|it| it.1.as_ref()));
         let key = (id.clone(), face.username.clone());
-        let next = FaceBadges { face, verified, badges, shown };
+        let premium_until = self.numbers.premium_until(id, &face.username, now, request);
+        let next = FaceBadges { face, verified, badges, shown, premium: premium_until.is_some(), premium_until };
         if self.faces.get(&key) != Some(&next) {
             if self.faces.len() >= MOST && !self.faces.contains_key(&key) {
                 self.faces.clear();
@@ -87,9 +91,47 @@ impl Book {
         }
     }
 }
+
+/// Remove marks already displayed, even when no further frame was drawn.
+/// Only another request from a visible face can initiate a network refresh.
+fn expire(core: &mut Core) {
+    let book = &mut core.own_profile.badges;
+    let mut earliest = None;
+    for (key, row) in &mut book.faces {
+        let Some(until) = row.premium_until else { continue };
+        let left = until.saturating_sub(core.now);
+        if (1..=PREMIUM_LASTS).contains(&left) {
+            earliest = Some(left.min(earliest.unwrap_or(left)));
+        } else {
+            row.premium_until = None;
+            row.premium = false;
+            book.changed.push(key.clone());
+        }
+    }
+    if let Some(left) = earliest {
+        core.later(EXPIRY, left, expire);
+    } else {
+        core.not_later(EXPIRY);
+    }
+}
+
+pub(super) fn invalidate(core: &mut Core) {
+    core.not_later(EXPIRY);
+    let book = &mut core.own_profile.badges;
+    book.numbers.invalidate_premium();
+    for (key, row) in &mut book.faces {
+        if row.premium {
+            row.premium = false;
+            row.premium_until = None;
+            book.changed.push(key.clone());
+        }
+    }
+}
+
 pub fn want(core: &mut Core, faces: Vec<BadgeFace>) {
+    let trusted = outside::official_directory(core);
     for face in faces.into_iter().take(MOST) {
-        core.own_profile.badges.show(face, core.now)
+        core.own_profile.badges.show(face, core.now, trusted)
     }
     ask(core);
 }
@@ -98,7 +140,11 @@ fn ask(core: &mut Core) {
         outside::ask_badges(core, what)
     }
 }
-pub fn heard(core: &mut Core, said: Option<&Json>) {
+pub fn heard(core: &mut Core, said: Option<&Json>, direct: bool) {
+    let refused = said.is_none_or(|it| it.get("err").is_some() || it.get("ok").is_some_and(|ok| ok.bool() != Some(true)));
+    if !direct || !outside::official_directory(core) || refused {
+        invalidate(core);
+    }
     let book = &mut core.own_profile.badges;
     let Some(requested) = book.numbers.requested().cloned() else { return };
     book.numbers.heard(said, core.now);
@@ -134,8 +180,9 @@ pub fn heard(core: &mut Core, said: Option<&Json>) {
         .map(|it| it.face.clone())
         .collect();
     for face in changed {
-        book.show(face, core.now)
+        book.show(face, core.now, false)
     }
+    expire(core);
     ask(core)
 }
 
@@ -186,16 +233,16 @@ mod tests {
         let mut book = Book::fresh();
         let face = |n: usize| BadgeFace { id: n.to_string(), username: String::new() };
         for n in 0..MOST {
-            book.show(face(n), 0)
+            book.show(face(n), 0, false)
         }
         assert_eq!(book.shown(false).unwrap().rows.len(), MOST);
         book.settle();
         book.extras[0].insert("0".into(), (vec!["alpha".into()], None));
-        book.show(face(0), 0);
+        book.show(face(0), 0, false);
         let one = book.shown(false).unwrap();
         assert!(!one.replace);
         assert_eq!(one.rows.len(), 1);
-        book.show(face(MOST), 0);
+        book.show(face(MOST), 0, false);
         let next = book.shown(false).unwrap();
         assert!(next.replace);
         assert_eq!(next.rows.len(), 1);

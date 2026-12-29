@@ -1,0 +1,42 @@
+{
+  "description": "Choose a username here and open the Uplink directory to check availability. You approve any reservation in Uplink.",
+  "format": "uplink-plugin/1",
+  "hue": "blue",
+  "id": "devstarter",
+  "labels": [
+    "shopping"
+  ],
+  "name": "Name finder",
+  "permissions": [
+    "ui.tool",
+    "usernames.open"
+  ],
+  "rules": {
+    "tool": {
+      "inputs": {
+        "name": "Username"
+      },
+      "lines": {
+        "Search for": [
+          [
+            "read",
+            "name"
+          ],
+          [
+            "trim"
+          ]
+        ]
+      },
+      "slots": [
+        "list.header"
+      ],
+      "usernames": {
+        "input": "name"
+      }
+    }
+  },
+  "shelf": "tools",
+  "symbol": "search",
+  "tagline": "Look up a username in Uplink",
+  "version": "1.0.0"
+}

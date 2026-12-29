@@ -4730,6 +4730,178 @@ typedef CoinSeen = ({
 });
 CoinSeen _readCoinSeen(In i) => (id: i.text(), chain: i.i64(), symbol: i.text(), name: i.text(), places: i.u32(), token: i.maybe(() => i.text()), own: i.flag());
 
+/// A fresh lookup from the configured contract, tied to the name the host queried.
+typedef CollectibleAlias = ({
+  String name,
+  String reply,
+});
+void _putCollectibleAlias(Out o, CollectibleAlias v) {
+  o.text(v.name);
+  o.text(v.reply);
+}
+
+/// A fresh lookup and the connected wallet. Supply the host clock in Unix milliseconds.
+typedef CollectibleContext = ({
+  CollectibleNetwork network,
+  CollectibleAlias alias,
+  String wallet,
+  int now,
+});
+void _putCollectibleContext(Out o, CollectibleContext v) {
+  _putCollectibleNetwork(o, v.network);
+  _putCollectibleAlias(o, v.alias);
+  o.text(v.wallet);
+  o.i64(v.now);
+}
+
+/// Fresh UplinkNames.holderOf result and nonceOf(holder.id). The
+/// identity authorizes the existing release message, never an account move.
+typedef CollectibleLegacy = ({
+  String holder,
+  int nonce,
+});
+void _putCollectibleLegacy(Out o, CollectibleLegacy v) {
+  o.text(v.holder);
+  o.i64(v.nonce);
+}
+
+typedef CollectibleName = ({
+  String name,
+  /// The existing username directory key. The same 32 bytes are the token id.
+  String key,
+  bool protected,
+});
+CollectibleName _readCollectibleName(In i) => (name: i.text(), key: i.text(), protected: i.flag());
+
+/// Trusted host configuration, never a listing, plugin or directory reply.
+typedef CollectibleNetwork = ({
+  int chain,
+  String contract,
+  String registrar,
+  /// None disables USDC. Never assume a mainnet token on the testnet.
+  String? usdc,
+});
+void _putCollectibleNetwork(Out o, CollectibleNetwork v) {
+  o.i64(v.chain);
+  o.text(v.contract);
+  o.text(v.registrar);
+  o.maybe(v.usdc, (v) => o.text(v));
+}
+
+typedef CollectibleOffer = ({
+  /// None is an open listing. Some limits it to that buyer.
+  String? buyer,
+  CollectiblePrice price,
+  /// Exclusive Unix seconds.
+  int deadline,
+});
+CollectibleOffer _readCollectibleOffer(In i) => (buyer: i.maybe(() => i.text()), price: _readCollectiblePrice(i), deadline: i.i64());
+
+typedef CollectiblePrice = ({
+  String symbol,
+  /// The full decimal integer in base units, safe across JavaScript's integer limit.
+  String units,
+  /// The amount in whole coins with every significant decimal place.
+  String display,
+});
+CollectiblePrice _readCollectiblePrice(In i) => (symbol: i.text(), units: i.text(), display: i.text());
+void _putCollectiblePrice(Out o, CollectiblePrice v) {
+  o.text(v.symbol);
+  o.text(v.units);
+  o.text(v.display);
+}
+
+typedef CollectiblePrimary = ({
+  String name,
+  String epoch,
+});
+CollectiblePrimary _readCollectiblePrimary(In i) => (name: i.text(), epoch: i.text());
+
+typedef CollectiblePriority = ({
+  /// Eligibility for a review only. The directory arbitrates live claims and reservations.
+  bool eligible,
+  /// Exclusive priority deadline in Unix milliseconds for a pre-activation claim.
+  int? until,
+});
+CollectiblePriority _readCollectiblePriority(In i) => (eligible: i.flag(), until: i.maybe(() => i.i64()));
+
+/// Present the exact action and terms in native UI. Rebuild after confirmation,
+/// compare all fields, and abort if anything changed. No signature or payment is sent.
+typedef CollectibleReview = ({
+  String action,
+  String name,
+  int chain,
+  String contract,
+  String wallet,
+  String? other,
+  CollectiblePrice? price,
+  /// Token contract, or the zero address for MON.
+  String? currency,
+  /// Native MON in wei to send with this transaction, as decimal digits.
+  String value,
+  String data,
+  /// Only for USDC checkout. If needed, separately confirm this exact allowance
+  /// on the currency contract, then re-check the purchase before signing.
+  String? approvalData,
+  /// Exclusive Unix seconds.
+  int? deadline,
+  String? identity,
+  bool clearsBinding,
+  /// Present on a listing or purchase. Gifts and primary mints have no sale split.
+  CollectibleSaleQuote? sale,
+});
+CollectibleReview _readCollectibleReview(In i) => (action: i.text(), name: i.text(), chain: i.i64(), contract: i.text(), wallet: i.text(), other: i.maybe(() => i.text()), price: i.maybe(() => _readCollectiblePrice(i)), currency: i.maybe(() => i.text()), value: i.text(), data: i.text(), approvalData: i.maybe(() => i.text()), deadline: i.maybe(() => i.i64()), identity: i.maybe(() => i.text()), clearsBinding: i.flag(), sale: i.maybe(() => _readCollectibleSaleQuote(i)));
+void _putCollectibleReview(Out o, CollectibleReview v) {
+  o.text(v.action);
+  o.text(v.name);
+  o.i64(v.chain);
+  o.text(v.contract);
+  o.text(v.wallet);
+  o.maybe(v.other, (v) => o.text(v));
+  o.maybe(v.price, (v) => _putCollectiblePrice(o, v));
+  o.maybe(v.currency, (v) => o.text(v));
+  o.text(v.value);
+  o.text(v.data);
+  o.maybe(v.approvalData, (v) => o.text(v));
+  o.maybe(v.deadline, (v) => o.i64(v));
+  o.maybe(v.identity, (v) => o.text(v));
+  o.flag(v.clearsBinding);
+  o.maybe(v.sale, (v) => _putCollectibleSaleQuote(o, v));
+}
+
+/// The buyer pays the agreed price and their own gas. The fee comes out of the price.
+typedef CollectibleSaleQuote = ({
+  CollectiblePrice price,
+  CollectiblePrice fee,
+  CollectiblePrice proceeds,
+});
+CollectibleSaleQuote _readCollectibleSaleQuote(In i) => (price: _readCollectiblePrice(i), fee: _readCollectiblePrice(i), proceeds: _readCollectiblePrice(i));
+void _putCollectibleSaleQuote(Out o, CollectibleSaleQuote v) {
+  _putCollectiblePrice(o, v.price);
+  _putCollectiblePrice(o, v.fee);
+  _putCollectiblePrice(o, v.proceeds);
+}
+
+typedef CollectibleStatus = ({
+  String name,
+  String status,
+  bool canReserve,
+  /// Exclusive deadline in Unix milliseconds, only for this account's hold.
+  int? expires,
+});
+CollectibleStatus _readCollectibleStatus(In i) => (name: i.text(), status: i.text(), canReserve: i.flag(), expires: i.maybe(() => i.i64()));
+
+typedef CollectibleView = ({
+  String name,
+  String? owner,
+  /// Absent until both the identity and the wallet approve a binding.
+  String? identity,
+  String epoch,
+  String revision,
+  CollectibleOffer? offer,
+});
+CollectibleView _readCollectibleView(In i) => (name: i.text(), owner: i.maybe(() => i.text()), identity: i.maybe(() => i.text()), epoch: i.text(), revision: i.text(), offer: i.maybe(() => _readCollectibleOffer(i)));
+
 typedef CollectionChannel = ({
   String handle,
   String label,
@@ -6589,6 +6761,16 @@ void _putDirectoryKey(Out o, DirectoryKey v) {
   o.text(v.key);
 }
 
+typedef DirectoryName = ({
+  String base,
+  /// Exactly four ASCII digits, retaining leading zeroes. No hash sign.
+  String? suffix,
+  /// Full canonical spelling without the leading at sign.
+  String name,
+  bool protected,
+});
+DirectoryName _readDirectoryName(In i) => (base: i.text(), suffix: i.maybe(() => i.text()), name: i.text(), protected: i.flag());
+
 typedef DirectoryPerson = ({
   String state,
   String name,
@@ -7651,8 +7833,10 @@ typedef FaceBadges = ({
   bool? verified,
   List<String> badges,
   String? shown,
+  bool premium,
+  int? premiumUntil,
 });
-FaceBadges _readFaceBadges(In i) => (face: _readBadgeFace(i), verified: i.maybe(() => i.flag()), badges: [for (var n = i.u32(); n > 0; n--) i.text()], shown: i.maybe(() => i.text()));
+FaceBadges _readFaceBadges(In i) => (face: _readBadgeFace(i), verified: i.maybe(() => i.flag()), badges: [for (var n = i.u32(); n > 0; n--) i.text()], shown: i.maybe(() => i.text()), premium: i.flag(), premiumUntil: i.maybe(() => i.i64()));
 
 typedef FallbackNow = ({
   OnCircle? on,
@@ -33866,6 +34050,15 @@ void _putSyncedListing(Out o, SyncedListing v) {
   o.flag(v.effects);
   o.flag(v.newer);
 }
+
+/// A self reply names only the signed-in account's own handle.
+/// A lookup includes the exact matching identity and its compressed key.
+typedef TaggedReply = ({
+  String name,
+  String? id,
+  String? key,
+});
+TaggedReply _readTaggedReply(In i) => (name: i.text(), id: i.maybe(() => i.text()), key: i.maybe(() => i.text()));
 
 typedef TaskArrangement = ({
   String layout,

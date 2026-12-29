@@ -13,5 +13,10 @@
     "template": "music",
     "bytes": "{\"description\":\"Speakers can queue Spotify tracks and control playback. A DJ can explicitly share their desktop player with the call.\",\"format\":\"uplink-plugin/1\",\"hue\":\"green\",\"id\":\"devstarter\",\"labels\":[\"events\"],\"name\":\"Listening room\",\"permissions\":[\"ui.tool\",\"call.music\",\"call.dj\"],\"rules\":{\"tool\":{\"buttons\":{\"Request a song\":{\"music.add\":[[\"read\",\"track\"],[\"trim\"]]}},\"inputs\":{\"track\":\"Spotify track link\"},\"lines\":{\"On deck\":[[\"read\",\"music.live\"],[\"read\",\"music.waiting\"],[\"text\"],\" waiting\",[\"concat\"],\"Waiting for a DJ\",[\"if\"]],\"Status\":[[\"read\",\"music.playing\"],\"Playing\",\"Idle\",[\"if\"]]},\"music\":{\"host\":true,\"provider\":\"spotify\"},\"slots\":[\"call.controls\",\"space.header\"]}},\"shelf\":\"tools\",\"symbol\":\"play\",\"tagline\":\"Build a shared playlist in a circle call\",\"version\":\"1.0.0\"}",
     "sha256": "695ca8c672d33ea4ac745453a525ade4b9df41cdb0a151a860adc85bc6f5c28c"
+  },
+  {
+    "template": "usernames",
+    "bytes": "{\"description\":\"Choose a username here and open the Uplink directory to check availability. You approve any reservation in Uplink.\",\"format\":\"uplink-plugin/1\",\"hue\":\"blue\",\"id\":\"devstarter\",\"labels\":[\"shopping\"],\"name\":\"Name finder\",\"permissions\":[\"ui.tool\",\"usernames.open\"],\"rules\":{\"tool\":{\"inputs\":{\"name\":\"Username\"},\"lines\":{\"Search for\":[[\"read\",\"name\"],[\"trim\"]]},\"slots\":[\"list.header\"],\"usernames\":{\"input\":\"name\"}}},\"shelf\":\"tools\",\"symbol\":\"search\",\"tagline\":\"Look up a username in Uplink\",\"version\":\"1.0.0\"}",
+    "sha256": "b6f12a3805f45b75cafd95731bb7a81b27a6303f9e86dc1f54c0c10c7753088c"
   }
 ]
