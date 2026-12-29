@@ -4429,14 +4429,21 @@ Future<void> walletHeard(int line, String words) => _turn(4209, (o) {
       o.text(words);
     }, (i) {});
 
-Stream<WalletNow> wallet() => _watch(4210, (o) {}, (i) => _readWalletNow(i));
+/// Request an approved Monad username registration or link from the selected external wallet.
+Future<void> walletUsername({required int number, required String topic, required CollectiblePayment payment}) => _turn(4210, (o) {
+      o.u32(number);
+      o.text(topic);
+      _putCollectiblePayment(o, payment);
+    }, (i) {});
+
+Stream<WalletNow> wallet() => _watch(4211, (o) {}, (i) => _readWalletNow(i));
 
 /// All of it first, and then what changed.
-Stream<WalletNews> walletNews() => _watch(4211, (o) {}, (i) => _readWalletNews(i));
+Stream<WalletNews> walletNews() => _watch(4212, (o) {}, (i) => _readWalletNews(i));
 
 /// Begins the network of an account, on this device. `replaced`: the device whose place this one took, and when. The
 /// links, the routes and the keys are told after it. What was on its way is said not to have gone.
-Future<bool> netBegin({required String me, required String device, String? replaced, required int replacedAt}) => _turn(4213, (o) {
+Future<bool> netBegin({required String me, required String device, String? replaced, required int replacedAt}) => _turn(4214, (o) {
       o.text(me);
       o.text(device);
       o.maybe(replaced, (v) => o.text(v));
@@ -4445,120 +4452,120 @@ Future<bool> netBegin({required String me, required String device, String? repla
 
 /// What the system's store has under `fs_prekeys`, empty where it has nothing. Never told while the store can't be
 /// read: new keys would be written over those it has.
-Future<void> netUnlock(String secrets) => _turn(4214, (o) => o.text(secrets), (i) {});
+Future<void> netUnlock(String secrets) => _turn(4215, (o) => o.text(secrets), (i) {});
 
 /// Keeps now what would be kept in a while: the app is put away.
-Future<void> netSave() => _turn(4215, (o) {}, (i) {});
+Future<void> netSave() => _turn(4216, (o) {}, (i) {});
 
 /// Forgets the device's keys and all that is kept, for signing out. The network goes on where the app does: a device
 /// that is off its account's list still talks to its friends, with new keys.
-Future<void> netForget() => _turn(4216, (o) {}, (i) {});
+Future<void> netForget() => _turn(4217, (o) {}, (i) {});
 
 /// Whether this device is set to use post-quantum packets.
-Future<void> netPostQuantum(bool on) => _turn(4217, (o) => o.flag(on), (i) {});
+Future<void> netPostQuantum(bool on) => _turn(4218, (o) => o.flag(on), (i) {});
 
 /// A host address book is a snapshot. Rows without keys are absent,
 /// not tombstones for an earlier key of the same account. Avoid refreshing
 /// every Direct card and LAN connection when nothing changed.
-Future<void> netBook(List<NetKey> peers) => _turn(4218, (o) => o.each(peers.length, (n0) => _putNetKey(o, peers[n0])), (i) {});
+Future<void> netBook(List<NetKey> peers) => _turn(4219, (o) => o.each(peers.length, (n0) => _putNetKey(o, peers[n0])), (i) {});
 
 /// The keys that changed of the people this account knows, itself among them; with `whole` all there are.
-Future<void> netKeys(bool whole, List<NetKey> keys) => _turn(4219, (o) {
+Future<void> netKeys(bool whole, List<NetKey> keys) => _turn(4220, (o) {
       o.flag(whole);
       o.each(keys.length, (n0) => _putNetKey(o, keys[n0]));
     }, (i) {});
 
 /// Adds a route, or tells what it is now.
-Future<void> routeIs(RouteIs route) => _turn(4220, (o) => _putRouteIs(o, route), (i) {});
+Future<void> routeIs(RouteIs route) => _turn(4221, (o) => _putRouteIs(o, route), (i) {});
 
-Future<void> routeGone(String id) => _turn(4221, (o) => o.text(id), (i) {});
+Future<void> routeGone(String id) => _turn(4222, (o) => o.text(id), (i) {});
 
 /// The order the routes are tried in, and those that are turned off.
-Future<void> routesAre(List<String> order, List<String> off) => _turn(4222, (o) {
+Future<void> routesAre(List<String> order, List<String> off) => _turn(4223, (o) {
       o.each(order.length, (n0) => o.text(order[n0]));
       o.each(off.length, (n0) => o.text(off[n0]));
     }, (i) {});
 
 /// Something came by a route that is not a link's.
-Future<void> routeCame(RouteCame it) => _turn(4223, (o) => _putRouteCame(o, it), (i) {});
+Future<void> routeCame(RouteCame it) => _turn(4224, (o) => _putRouteCame(o, it), (i) {});
 
 /// What everyone was last reached by, from the last run, the one longest quiet first.
-Future<void> routesUsedBefore(List<RouteUsed> kept) => _turn(4224, (o) => o.each(kept.length, (n0) => _putRouteUsed(o, kept[n0])), (i) {});
+Future<void> routesUsedBefore(List<RouteUsed> kept) => _turn(4225, (o) => o.each(kept.length, (n0) => _putRouteUsed(o, kept[n0])), (i) {});
 
-Future<void> routesUsedForget() => _turn(4225, (o) {}, (i) {});
+Future<void> routesUsedForget() => _turn(4226, (o) {}, (i) {});
 
 /// Sends an envelope by the first route that brings it to them.
-Future<void> netSend(NetSend it) => _turn(4226, (o) => _putNetSend(o, it), (i) {});
+Future<void> netSend(NetSend it) => _turn(4227, (o) => _putNetSend(o, it), (i) {});
 
 /// An envelope to someone that they haven't answered, as JSON, while it may still be sent again.
-Future<Uint8List?> netUnanswered(String who, String id) => _turn(4227, (o) {
+Future<Uint8List?> netUnanswered(String who, String id) => _turn(4228, (o) {
       o.text(who);
       o.text(id);
     }, (i) => i.maybe(() => i.bytes()));
 
 /// It is known by another way that they have it.
-Future<void> netHas(String who, String id) => _turn(4228, (o) {
+Future<void> netHas(String who, String id) => _turn(4229, (o) {
       o.text(who);
       o.text(id);
     }, (i) {});
 
 /// Whether someone keeps a ledger of what goes and comes: `net_logged` tells of it.
-Future<void> netLog(bool on) => _turn(4229, (o) => o.flag(on), (i) {});
+Future<void> netLog(bool on) => _turn(4230, (o) => o.flag(on), (i) {});
 
 /// Lets go of all that is held for someone, who is no friend any more.
-Future<void> netLetGo(String who) => _turn(4230, (o) => o.text(who), (i) {});
+Future<void> netLetGo(String who) => _turn(4231, (o) => o.text(who), (i) {});
 
 /// What everyone was last reached by, the one longest quiet first.
-Stream<RoutesUsed> routesUsed() => _watch(4231, (o) {}, (i) => _readRoutesUsed(i));
+Stream<RoutesUsed> routesUsed() => _watch(4232, (o) {}, (i) => _readRoutesUsed(i));
 
 /// The account's other devices that something is sealed for.
-Stream<List<NetDevice>> netDevices() => _watch(4232, (o) {}, (i) => [for (var n = i.u32(); n > 0; n--) _readNetDevice(i)]);
+Stream<List<NetDevice>> netDevices() => _watch(4233, (o) {}, (i) => [for (var n = i.u32(); n > 0; n--) _readNetDevice(i)]);
 
 /// Begins Direct for this account, after the board and its keys.
-Future<void> directBegin(DirectStart it) => _turn(4255, (o) => _putDirectStart(o, it), (i) {});
+Future<void> directBegin(DirectStart it) => _turn(4256, (o) => _putDirectStart(o, it), (i) {});
 
 /// The app is leaving this account or has switched Direct off.
-Future<void> directEnd() => _turn(4256, (o) {}, (i) {});
+Future<void> directEnd() => _turn(4257, (o) {}, (i) {});
 
 /// A change of routes, visibility, or use of the app.
-Future<void> directSet({required bool wanted, required bool invisible, required bool away}) => _turn(4257, (o) {
+Future<void> directSet({required bool wanted, required bool invisible, required bool away}) => _turn(4258, (o) {
       o.flag(wanted);
       o.flag(invisible);
       o.flag(away);
     }, (i) {});
 
 /// A new network can try addresses that failed on the old one.
-Future<void> directChanged() => _turn(4258, (o) {}, (i) {});
+Future<void> directChanged() => _turn(4259, (o) {}, (i) {});
 
-Future<void> directHelpersOnly(bool only) => _turn(4259, (o) => o.flag(only), (i) {});
+Future<void> directHelpersOnly(bool only) => _turn(4260, (o) => o.flag(only), (i) {});
 
 /// This node has a new address.
-Future<void> directHere(int generation, String hint) => _turn(4260, (o) {
+Future<void> directHere(int generation, String hint) => _turn(4261, (o) {
       o.u32(generation);
       o.text(hint);
     }, (i) {});
 
 /// A packet stream opened from another device.
-Future<void> directOpened({required int generation, required int line, required String node}) => _turn(4261, (o) {
+Future<void> directOpened({required int generation, required int line, required String node}) => _turn(4262, (o) {
       o.u32(generation);
       o.u32(line);
       o.text(node);
     }, (i) {});
 
-Future<void> directClosed(int line) => _turn(4262, (o) => o.u32(line), (i) {});
+Future<void> directClosed(int line) => _turn(4263, (o) => o.u32(line), (i) {});
 
 /// One whole frame, in the order in which it came.
-Future<void> directFrame(int line, Uint8List frame) => _turn(4263, (o) {
+Future<void> directFrame(int line, Uint8List frame) => _turn(4264, (o) {
       o.u32(line);
       o.bytes(frame);
     }, (i) {});
 
 /// The node went down after it started.
-Future<void> directDown(int generation) => _turn(4264, (o) => o.u32(generation), (i) {});
+Future<void> directDown(int generation) => _turn(4265, (o) => o.u32(generation), (i) {});
 
 /// The node is needed for a connection outside the packet route.
 /// A host with a packet already prepared can submit it to the same route as the board.
-Future<void> directPacket({required int number, required String to, required Uint8List packet, required RouteBy by, required int line}) => _turn(4265, (o) {
+Future<void> directPacket({required int number, required String to, required Uint8List packet, required RouteBy by, required int line}) => _turn(4266, (o) {
       o.u32(number);
       o.text(to);
       o.bytes(packet);
@@ -4566,112 +4573,112 @@ Future<void> directPacket({required int number, required String to, required Uin
       o.u32(line);
     }, (i) {});
 
-Future<void> directNeeded() => _turn(4266, (o) {}, (i) {});
+Future<void> directNeeded() => _turn(4267, (o) {}, (i) {});
 
-Future<void> directBusy(bool busy) => _turn(4267, (o) => o.flag(busy), (i) {});
+Future<void> directBusy(bool busy) => _turn(4268, (o) => o.flag(busy), (i) {});
 
-Future<void> directRefresh() => _turn(4268, (o) {}, (i) {});
+Future<void> directRefresh() => _turn(4269, (o) {}, (i) {});
 
-Future<void> directHelpers(List<String> said) => _turn(4269, (o) => o.each(said.length, (n0) => o.text(said[n0])), (i) {});
+Future<void> directHelpers(List<String> said) => _turn(4270, (o) => o.each(said.length, (n0) => o.text(said[n0])), (i) {});
 
-Stream<DirectNow> directNow() => _watch(4270, (o) {}, (i) => _readDirectNow(i));
+Stream<DirectNow> directNow() => _watch(4271, (o) {}, (i) => _readDirectNow(i));
 
 /// Begins with the contents of the files on this device.
-Future<void> ledgerBegin(String device, List<Kept> files) => _turn(4332, (o) {
+Future<void> ledgerBegin(String device, List<Kept> files) => _turn(4333, (o) {
       o.text(device);
       o.each(files.length, (n0) => _putKept(o, files[n0]));
     }, (i) {});
 
 /// Ends the comparison. While paused the app goes on without keeping a list.
-Future<void> ledgerEnd(bool paused) => _turn(4333, (o) => o.flag(paused), (i) {});
+Future<void> ledgerEnd(bool paused) => _turn(4334, (o) => o.flag(paused), (i) {});
 
 /// Tries a comparison now. How many friends it dials.
-Future<int> ledgerCheck() => _turn(4334, (o) {}, (i) => i.u32());
+Future<int> ledgerCheck() => _turn(4335, (o) {}, (i) => i.u32());
 
-Stream<LedgerNow> ledgerNow() => _watch(4335, (o) {}, (i) => _readLedgerNow(i));
+Stream<LedgerNow> ledgerNow() => _watch(4336, (o) {}, (i) => _readLedgerNow(i));
 
 /// The phone can open the routes before either address book has started.
 /// A failed read keeps the last good list from that source for this account.
-Future<List<String>> networkContacts(String? names, List<NumberPeer>? numbers) => _turn(4362, (o) {
+Future<List<String>> networkContacts(String? names, List<NumberPeer>? numbers) => _turn(4363, (o) {
       o.maybe(names, (v) => o.text(v));
       o.maybe(numbers, (v) => o.each(v.length, (n0) => _putNumberPeer(o, v[n0])));
     }, (i) => [for (var n = i.u32(); n > 0; n--) i.text()]);
 
 /// A saved node id without its local key marks a restore. None for a store that could not be read.
-Future<DeviceName> networkDevice(String? nodeKey) => _turn(4363, (o) => o.maybe(nodeKey, (v) => o.text(v)), (i) => _readDeviceName(i));
+Future<DeviceName> networkDevice(String? nodeKey) => _turn(4364, (o) => o.maybe(nodeKey, (v) => o.text(v)), (i) => _readDeviceName(i));
 
 /// Routes to run, in order, after the keys are available.
-Future<RoutePlan> networkPlan(NetworkPlanInput setup) => _turn(4364, (o) => _putNetworkPlanInput(o, setup), (i) => _readRoutePlan(i));
+Future<RoutePlan> networkPlan(NetworkPlanInput setup) => _turn(4365, (o) => _putNetworkPlanInput(o, setup), (i) => _readRoutePlan(i));
 
 /// The file of recently used routes, outside backups.
-Future<void> routesRead(String? text) => _turn(4365, (o) => o.maybe(text, (v) => o.text(v)), (i) {});
+Future<void> routesRead(String? text) => _turn(4366, (o) => o.maybe(text, (v) => o.text(v)), (i) {});
 
-Future<void> routesWipe() => _turn(4366, (o) {}, (i) {});
+Future<void> routesWipe() => _turn(4367, (o) {}, (i) {});
 
 /// Makes a short-lived room for a pairing code. The link is shown only after joining.
-Future<void> pairRoomOpen(int number) => _turn(4367, (o) => o.u32(number), (i) {});
+Future<void> pairRoomOpen(int number) => _turn(4368, (o) => o.u32(number), (i) {});
 
-Future<void> pairRoomShow(int number, String url) => _turn(4368, (o) {
+Future<void> pairRoomShow(int number, String url) => _turn(4369, (o) {
       o.u32(number);
       o.text(url);
     }, (i) {});
 
-Future<void> pairRoomDone(int number) => _turn(4369, (o) => o.u32(number), (i) {});
+Future<void> pairRoomDone(int number) => _turn(4370, (o) => o.u32(number), (i) {});
 
-Future<void> pairRoomClose(int number) => _turn(4370, (o) => o.u32(number), (i) {});
+Future<void> pairRoomClose(int number) => _turn(4371, (o) => o.u32(number), (i) {});
 
 /// Follows the relays of circles while the map is visible.
-Future<void> circlePlacesFollow(bool on) => _turn(4371, (o) => o.flag(on), (i) {});
+Future<void> circlePlacesFollow(bool on) => _turn(4372, (o) => o.flag(on), (i) {});
 
-Future<void> circlePlacesRefresh() => _turn(4372, (o) {}, (i) {});
+Future<void> circlePlacesRefresh() => _turn(4373, (o) {}, (i) {});
 
-Stream<List<CirclePlace>> circlePlaces() => _watch(4373, (o) {}, (i) => [for (var n = i.u32(); n > 0; n--) _readCirclePlace(i)]);
+Stream<List<CirclePlace>> circlePlaces() => _watch(4374, (o) {}, (i) => [for (var n = i.u32(); n > 0; n--) _readCirclePlace(i)]);
 
 /// A phone's key store can be locked until the first unlock after a restart.
 /// A successful read or dropping the route cancels the outstanding retry.
-Future<void> networkLoaded(NetworkLoad which, bool ready) => _turn(4403, (o) {
+Future<void> networkLoaded(NetworkLoad which, bool ready) => _turn(4404, (o) {
       o.u8(which.index);
       o.flag(ready);
     }, (i) {});
 
-Stream<List<NetworkLoad>> networkLoads() => _watch(4404, (o) {}, (i) => [for (var n = i.u32(); n > 0; n--) NetworkLoad.values[i.u8()]]);
+Stream<List<NetworkLoad>> networkLoads() => _watch(4405, (o) {}, (i) => [for (var n = i.u32(); n > 0; n--) NetworkLoad.values[i.u8()]]);
 
 /// Begins, from where the app was when it last ran.
-Future<void> fallbackBegin() => _turn(4408, (o) {}, (i) {});
+Future<void> fallbackBegin() => _turn(4409, (o) {}, (i) {});
 
 /// The person was asked whether someone may see this device's address (`circle_ask`). None: nobody could be asked.
-Future<void> fallbackSaid(bool? yes) => _turn(4409, (o) => o.maybe(yes, (v) => o.flag(v)), (i) {});
+Future<void> fallbackSaid(bool? yes) => _turn(4410, (o) => o.maybe(yes, (v) => o.flag(v)), (i) {});
 
-Stream<FallbackNow> fallback() => _watch(4410, (o) {}, (i) => _readFallbackNow(i));
+Stream<FallbackNow> fallback() => _watch(4411, (o) {}, (i) => _readFallbackNow(i));
 
 /// Begins with what was kept of where an account lives.
-Future<void> homesBegin({required String me, required Uint8List key, HomesPace? pace}) => _turn(4412, (o) {
+Future<void> homesBegin({required String me, required Uint8List key, HomesPace? pace}) => _turn(4413, (o) {
       o.text(me);
       o.bytes(key);
       o.maybe(pace, (v) => _putHomesPace(o, v));
     }, (i) {});
 
 /// The link to the relay the account uses; none where it lets go of it.
-Future<void> homesAt(int? link) => _turn(4413, (o) => o.maybe(link, (v) => o.u32(v)), (i) {});
+Future<void> homesAt(int? link) => _turn(4414, (o) => o.maybe(link, (v) => o.u32(v)), (i) {});
 
 /// Sees to it that there is a record that names the relay in use, and is new enough. `homes_done` says under `number`
 /// that it was seen to.
-Future<void> homesEnsure(int number) => _turn(4414, (o) => o.u32(number), (i) {});
+Future<void> homesEnsure(int number) => _turn(4415, (o) => o.u32(number), (i) {});
 
 /// The account is about to move to the relay with this address, dialled at `url` with this pass phrase. That relay is
 /// given the record first, then the one that is left, and then the friends whose relay that is. `homes_done` says
 /// under `number` that the move can be made.
-Future<void> homesMove({required int number, required String address, required String url, String? pass}) => _turn(4415, (o) {
+Future<void> homesMove({required int number, required String address, required String url, String? pass}) => _turn(4416, (o) {
       o.u32(number);
       o.text(address);
       o.text(url);
       o.maybe(pass, (v) => o.text(v));
     }, (i) {});
 
-Stream<HomesNow> homes() => _watch(4416, (o) {}, (i) => _readHomesNow(i));
+Stream<HomesNow> homes() => _watch(4417, (o) {}, (i) => _readHomesNow(i));
 
 /// Applies the person's choice, how they are shown, and whether the app is away.
-Future<void> lanStart({required bool wanted, required bool computer, required bool invisible, required bool away}) => _turn(4418, (o) {
+Future<void> lanStart({required bool wanted, required bool computer, required bool invisible, required bool away}) => _turn(4419, (o) {
       o.flag(wanted);
       o.flag(computer);
       o.flag(invisible);
@@ -4679,29 +4686,29 @@ Future<void> lanStart({required bool wanted, required bool computer, required bo
     }, (i) {});
 
 /// The device changed networks.
-Future<void> lanChanged() => _turn(4419, (o) {}, (i) {});
+Future<void> lanChanged() => _turn(4420, (o) {}, (i) {});
 
 /// The listener was closed by the system.
-Future<void> lanLost(int session) => _turn(4420, (o) => o.u32(session), (i) {});
+Future<void> lanLost(int session) => _turn(4421, (o) => o.u32(session), (i) {});
 
 /// The list of friends or the keys they use changed.
-Future<void> lanRefresh() => _turn(4421, (o) {}, (i) {});
+Future<void> lanRefresh() => _turn(4422, (o) {}, (i) {});
 
 /// A datagram and the source address the socket gave it.
-Future<void> lanHeard({required int session, required String address, required Uint8List bytes}) => _turn(4422, (o) {
+Future<void> lanHeard({required int session, required String address, required Uint8List bytes}) => _turn(4423, (o) {
       o.u32(session);
       o.text(address);
       o.bytes(bytes);
     }, (i) {});
 
 /// An incoming TCP connection. Zero means to close it without reading.
-Future<int> lanAccept(int session, String address) => _turn(4423, (o) {
+Future<int> lanAccept(int session, String address) => _turn(4424, (o) {
       o.u32(session);
       o.text(address);
     }, (i) => i.u32());
 
 /// A chunk of a connection's byte stream.
-Future<void> lanBytes({required int session, required int line, required Uint8List bytes}) => _turn(4424, (o) {
+Future<void> lanBytes({required int session, required int line, required Uint8List bytes}) => _turn(4425, (o) {
       o.u32(session);
       o.u32(line);
       o.bytes(bytes);
@@ -4709,84 +4716,84 @@ Future<void> lanBytes({required int session, required int line, required Uint8Li
 
 /// The device has a framed socket already. The byte-oriented reader
 /// and this entry share the same frame bounds and processing.
-Future<void> lanFrame({required int session, required int line, required Uint8List frame}) => _turn(4425, (o) {
+Future<void> lanFrame({required int session, required int line, required Uint8List frame}) => _turn(4426, (o) {
       o.u32(session);
       o.u32(line);
       o.bytes(frame);
     }, (i) {});
 
-Future<void> lanClosed(int session, int line) => _turn(4426, (o) {
+Future<void> lanClosed(int session, int line) => _turn(4427, (o) {
       o.u32(session);
       o.u32(line);
     }, (i) {});
 
-Stream<LanNow> lanNow() => _watch(4427, (o) {}, (i) => _readLanNow(i));
+Stream<LanNow> lanNow() => _watch(4428, (o) {}, (i) => _readLanNow(i));
 
 /// Makes a link. It dials once it is started.
-Future<void> linkMake(LinkAbout about) => _turn(4435, (o) => _putLinkAbout(o, about), (i) {});
+Future<void> linkMake(LinkAbout about) => _turn(4436, (o) => _putLinkAbout(o, about), (i) {});
 
 /// Ends a link, and forgets it.
-Future<void> linkDrop(int link) => _turn(4436, (o) => o.u32(link), (i) {});
+Future<void> linkDrop(int link) => _turn(4437, (o) => o.u32(link), (i) {});
 
-Future<void> linkStart(int link) => _turn(4437, (o) => o.u32(link), (i) {});
+Future<void> linkStart(int link) => _turn(4438, (o) => o.u32(link), (i) {});
 
-Future<void> linkStop(int link) => _turn(4438, (o) => o.u32(link), (i) {});
+Future<void> linkStop(int link) => _turn(4439, (o) => o.u32(link), (i) {});
 
 /// The app is in use again, after `away` milliseconds. A dial that waits is made now, and a connection held for long
 /// is asked whether it is there.
-Future<void> linkNudge(int link, int away) => _turn(4439, (o) {
+Future<void> linkNudge(int link, int away) => _turn(4440, (o) {
       o.u32(link);
       o.i64(away);
     }, (i) {});
 
 /// Dials anew: the way out is another now.
-Future<void> linkDialAgain(int link) => _turn(4440, (o) => o.u32(link), (i) {});
+Future<void> linkDialAgain(int link) => _turn(4441, (o) => o.u32(link), (i) {});
 
 /// The pass phrase for its relay. A link that is down for want of one dials.
-Future<void> linkPass(int link, String phrase) => _turn(4441, (o) {
+Future<void> linkPass(int link, String phrase) => _turn(4442, (o) {
       o.u32(link);
       o.text(phrase);
     }, (i) {});
 
 /// A new phrase from the user is tried at once. A phrase from the store
 /// goes through link_pass instead, so a dial in progress is left alone.
-Future<void> linkPassAgain(int link, String phrase) => _turn(4442, (o) {
+Future<void> linkPassAgain(int link, String phrase) => _turn(4443, (o) {
       o.u32(link);
       o.text(phrase);
     }, (i) {});
 
 /// Whether the app is put away.
-Future<void> linkAway(int link, bool away) => _turn(4443, (o) {
+Future<void> linkAway(int link, bool away) => _turn(4444, (o) {
       o.u32(link);
       o.flag(away);
     }, (i) {});
 
-Future<void> linkMode(int link, LinkMode mode) => _turn(4444, (o) {
+Future<void> linkMode(int link, LinkMode mode) => _turn(4445, (o) {
       o.u32(link);
       o.u8(mode.index);
     }, (i) {});
 
 /// How the relay wakes this app when it is closed, as JSON.
-Future<void> linkPush(int link, String? push) => _turn(4445, (o) {
+Future<void> linkPush(int link, String? push) => _turn(4446, (o) {
       o.u32(link);
       o.maybe(push, (v) => o.text(v));
     }, (i) {});
 
 /// Asks to be told when these come and go, now and on every connection to come.
-Future<void> linkWatch(int link, List<String> ids) => _turn(4446, (o) {
+Future<void> linkWatch(int link, List<String> ids) => _turn(4447, (o) {
       o.u32(link);
       o.each(ids.length, (n0) => o.text(ids[n0]));
     }, (i) {});
 
 /// Says something to the relay's keeper of names, as JSON. False where the link is not up.
-Future<bool> linkTell(int link, String what) => _turn(4447, (o) {
+Future<bool> linkTell(int link, String what) => _turn(4448, (o) {
       o.u32(link);
       o.text(what);
     }, (i) => i.flag());
 
 /// Asks whether the connection is there, and with `rooms` the relay that keeps the rooms: `link_yes` answers under
 /// `number`, within so many milliseconds.
-Future<void> linkAsk({required int link, required int number, required int within, required bool rooms}) => _turn(4448, (o) {
+Future<void> linkAsk({required int link, required int number, required int within, required bool rooms}) => _turn(4449, (o) {
       o.u32(link);
       o.u32(number);
       o.i64(within);
@@ -4794,7 +4801,7 @@ Future<void> linkAsk({required int link, required int number, required int withi
     }, (i) {});
 
 /// Sends a packet to a name: `link_sent` says under `number` what became of it. A quiet one wakes no app that is closed.
-Future<void> linkSend({required int link, required int number, required String to, required Uint8List packet, required bool quiet}) => _turn(4449, (o) {
+Future<void> linkSend({required int link, required int number, required String to, required Uint8List packet, required bool quiet}) => _turn(4450, (o) {
       o.u32(link);
       o.u32(number);
       o.text(to);
@@ -4804,53 +4811,53 @@ Future<void> linkSend({required int link, required int number, required String t
 
 /// The connection with this number is there. For a relay in someone's app, `node` is the device it was found on, as
 /// the way there proved.
-Future<void> linkOpened({required int link, required int line, String? node}) => _turn(4450, (o) {
+Future<void> linkOpened({required int link, required int line, String? node}) => _turn(4451, (o) {
       o.u32(link);
       o.u32(line);
       o.maybe(node, (v) => o.text(v));
     }, (i) {});
 
 /// What came on it, in order. Much that came at once is best told at once.
-Future<void> linkHeard({required int link, required int line, required List<LinkHeard> all}) => _turn(4451, (o) {
+Future<void> linkHeard({required int link, required int line, required List<LinkHeard> all}) => _turn(4452, (o) {
       o.u32(link);
       o.u32(line);
       o.each(all.length, (n0) => _putLinkHeard(o, all[n0]));
     }, (i) {});
 
 /// A connection ended, with the code the relay closed it with.
-Future<void> linkClosed({required int link, required int line, int? code}) => _turn(4452, (o) {
+Future<void> linkClosed({required int link, required int line, int? code}) => _turn(4453, (o) {
       o.u32(link);
       o.u32(line);
       o.maybe(code, (v) => o.u16(v));
     }, (i) {});
 
 /// A dial failed, and why in the words of the way there.
-Future<void> linkFailed({required int link, required int line, required String why}) => _turn(4453, (o) {
+Future<void> linkFailed({required int link, required int line, required String why}) => _turn(4454, (o) {
       o.u32(link);
       o.u32(line);
       o.text(why);
     }, (i) {});
 
 /// Joins a room, now and on every connection to come, until it is left.
-Future<void> linkJoin(int link, LinkJoin join) => _turn(4454, (o) {
+Future<void> linkJoin(int link, LinkJoin join) => _turn(4455, (o) {
       o.u32(link);
       _putLinkJoin(o, join);
     }, (i) {});
 
-Future<void> linkLeave(int link, String room) => _turn(4455, (o) {
+Future<void> linkLeave(int link, String room) => _turn(4456, (o) {
       o.u32(link);
       o.text(room);
     }, (i) {});
 
 /// The newer list of who may write in a room that is read only, as JSON.
-Future<void> linkAnchor({required int link, required String room, required String grants}) => _turn(4456, (o) {
+Future<void> linkAnchor({required int link, required String room, required String grants}) => _turn(4457, (o) {
       o.u32(link);
       o.text(room);
       o.text(grants);
     }, (i) {});
 
 /// Sends a packet to a room, or with `ToOne` to one who is there. False where it can't be sent now.
-Future<bool> linkRoomSend({required int link, required String room, required Uint8List packet, required RoomHow how, String? to}) => _turn(4457, (o) {
+Future<bool> linkRoomSend({required int link, required String room, required Uint8List packet, required RoomHow how, String? to}) => _turn(4458, (o) {
       o.u32(link);
       o.text(room);
       o.bytes(packet);
@@ -4859,7 +4866,7 @@ Future<bool> linkRoomSend({required int link, required String room, required Uin
     }, (i) => i.flag());
 
 /// Sends a packet for a room to keep. `link_yes` says under `number`, within so many milliseconds, whether it does.
-Future<void> linkRoomKeep({required int link, required int number, required String room, required Uint8List packet, required int within}) => _turn(4458, (o) {
+Future<void> linkRoomKeep({required int link, required int number, required String room, required Uint8List packet, required int within}) => _turn(4459, (o) {
       o.u32(link);
       o.u32(number);
       o.text(room);
@@ -4868,76 +4875,76 @@ Future<void> linkRoomKeep({required int link, required int number, required Stri
     }, (i) {});
 
 /// All that a room handed over up to `CaughtUp` with this number is written down.
-Future<void> linkRoomKept({required int link, required String room, required int tag}) => _turn(4459, (o) {
+Future<void> linkRoomKept({required int link, required String room, required int tag}) => _turn(4460, (o) {
       o.u32(link);
       o.text(room);
       o.u32(tag);
     }, (i) {});
 
 /// Has the next join of a room hand over all it keeps: what came before is here no more.
-Future<void> linkRoomAfresh(int link, String room) => _turn(4460, (o) {
+Future<void> linkRoomAfresh(int link, String room) => _turn(4461, (o) {
       o.u32(link);
       o.text(room);
     }, (i) {});
 
 /// Asks who is in a room without being in it, now and on every connection to come.
-Future<void> linkLook({required int link, required String room, required String token}) => _turn(4461, (o) {
+Future<void> linkLook({required int link, required String room, required String token}) => _turn(4462, (o) {
       o.u32(link);
       o.text(room);
       o.text(token);
     }, (i) {});
 
-Future<void> linkUnlook(int link, String room) => _turn(4462, (o) {
+Future<void> linkUnlook(int link, String room) => _turn(4463, (o) {
       o.u32(link);
       o.text(room);
     }, (i) {});
 
 /// Every link there is.
-Stream<List<LinkNow>> links() => _watch(4463, (o) {}, (i) => [for (var n = i.u32(); n > 0; n--) _readLinkNow(i)]);
+Stream<List<LinkNow>> links() => _watch(4464, (o) {}, (i) => [for (var n = i.u32(); n > 0; n--) _readLinkNow(i)]);
 
 /// A send receipt alone must not notify the presence listeners.
-Stream<List<LinkUpdate>> linkUpdates() => _watch(4464, (o) {}, (i) => [for (var n = i.u32(); n > 0; n--) _readLinkUpdate(i)]);
+Stream<List<LinkUpdate>> linkUpdates() => _watch(4465, (o) {}, (i) => [for (var n = i.u32(); n > 0; n--) _readLinkUpdate(i)]);
 
 /// Everyone a relay was asked about, or something was sent to.
-Stream<List<LinkPerson>> linkPeople() => _watch(4465, (o) {}, (i) => [for (var n = i.u32(); n > 0; n--) _readLinkPerson(i)]);
+Stream<List<LinkPerson>> linkPeople() => _watch(4466, (o) {}, (i) => [for (var n = i.u32(); n > 0; n--) _readLinkPerson(i)]);
 
 /// Begins or ends a link to the selected board.
-Future<void> loraStart(bool wanted) => _turn(4470, (o) => o.flag(wanted), (i) {});
+Future<void> loraStart(bool wanted) => _turn(4471, (o) => o.flag(wanted), (i) {});
 
-Future<void> loraLost(int session) => _turn(4471, (o) => o.u32(session), (i) {});
+Future<void> loraLost(int session) => _turn(4472, (o) => o.u32(session), (i) {});
 
 /// A chunk of serial or TCP bytes. Board log lines can come between frames.
-Future<void> loraHeard(int session, Uint8List bytes) => _turn(4472, (o) {
+Future<void> loraHeard(int session, Uint8List bytes) => _turn(4473, (o) {
       o.u32(session);
       o.bytes(bytes);
     }, (i) {});
 
-Stream<RadioNow> loraNow() => _watch(4473, (o) {}, (i) => _readRadioNow(i));
+Stream<RadioNow> loraNow() => _watch(4474, (o) {}, (i) => _readRadioNow(i));
 
 /// Begins with the moves that were kept.
-Future<void> movesBegin() => _turn(4474, (o) {}, (i) {});
+Future<void> movesBegin() => _turn(4475, (o) {}, (i) {});
 
 /// Moves were heard together, as JSON, from anywhere: each is known before anything is done about one. `old`: whose
 /// they are, where whoever passed them on said that. `checked`: when they were made has been looked at before, and
 /// may be ahead of the clock now.
-Future<List<MoveTook>> movesHeard({required List<String> said, String? old, required bool checked}) => _turn(4475, (o) {
+Future<List<MoveTook>> movesHeard({required List<String> said, String? old, required bool checked}) => _turn(4476, (o) {
       o.each(said.length, (n0) => o.text(said[n0]));
       o.maybe(old, (v) => o.text(v));
       o.flag(checked);
     }, (i) => [for (var n = i.u32(); n > 0; n--) MoveTook.values[i.u8()]]);
 
 /// The person says that `old` went to `to`, having compared a number with them. False where no such move was heard.
-Future<bool> moveChosen(String old, String to) => _turn(4476, (o) {
+Future<bool> moveChosen(String old, String to) => _turn(4477, (o) {
       o.text(old);
       o.text(to);
     }, (i) => i.flag());
 
 /// Everyone who moved.
-Stream<AllMoved> moved() => _watch(4477, (o) {}, (i) => _readAllMoved(i));
+Stream<AllMoved> moved() => _watch(4478, (o) {}, (i) => _readAllMoved(i));
 
 /// Goes into the room of the account whose devices share this key, over a link, as the device with this name; or with
 /// no link leaves the one there is. Its two routes are there after it.
-Future<void> ownBegin({int? link, required Uint8List key, required String device, OwnPace? pace}) => _turn(4478, (o) {
+Future<void> ownBegin({int? link, required Uint8List key, required String device, OwnPace? pace}) => _turn(4479, (o) {
       o.maybe(link, (v) => o.u32(v));
       o.bytes(key);
       o.text(device);
@@ -4945,154 +4952,154 @@ Future<void> ownBegin({int? link, required Uint8List key, required String device
     }, (i) {});
 
 /// Sends something to the account's other devices.
-Future<void> ownSend(OwnSend it) => _turn(4479, (o) => _putOwnSend(o, it), (i) {});
+Future<void> ownSend(OwnSend it) => _turn(4480, (o) => _putOwnSend(o, it), (i) {});
 
-Stream<OwnRoomNow> ownRoom() => _watch(4480, (o) {}, (i) => _readOwnRoomNow(i));
+Stream<OwnRoomNow> ownRoom() => _watch(4481, (o) {}, (i) => _readOwnRoomNow(i));
 
 /// Begins with the relays the person added. With `picks` the app looks for a nearer relay by itself from now on, as long
 /// as it may.
-Future<void> relaysBegin(bool picks) => _turn(4491, (o) => o.flag(picks), (i) {});
+Future<void> relaysBegin(bool picks) => _turn(4492, (o) => o.flag(picks), (i) {});
 
 /// Which of them someone is looking at.
-Future<void> relaysShown(Shown shown) => _turn(4492, (o) => o.u8(shown.index), (i) {});
+Future<void> relaysShown(Shown shown) => _turn(4493, (o) => o.u8(shown.index), (i) {});
 
 /// The app came into sight, or went.
-Future<void> relaysSight(bool inSight) => _turn(4493, (o) => o.flag(inSight), (i) {});
+Future<void> relaysSight(bool inSight) => _turn(4494, (o) => o.flag(inSight), (i) {});
 
 /// Asks the one in use now, where anyone sees how it stands: the way to it is another.
-Future<void> relaysAsk() => _turn(4494, (o) {}, (i) {});
+Future<void> relaysAsk() => _turn(4495, (o) {}, (i) {});
 
 /// Looks for a nearer relay now, as the app does by itself from time to time.
-Future<void> relaysLook() => _turn(4495, (o) {}, (i) {});
+Future<void> relaysLook() => _turn(4496, (o) {}, (i) {});
 
 /// Begin a group of concurrent probes. A late answer must never stand for a later round on the same relay.
-Future<int> relayRoundBegin(List<String> hubs, String current) => _turn(4496, (o) {
+Future<int> relayRoundBegin(List<String> hubs, String current) => _turn(4497, (o) {
       o.each(hubs.length, (n0) => o.text(hubs[n0]));
       o.text(current);
     }, (i) => i.u32());
 
 /// One completed probe, or none when the transport stopped before reporting them all.
-Future<bool> relayRoundSaid(int number, RelayMeasured? answer) => _turn(4497, (o) {
+Future<bool> relayRoundSaid(int number, RelayMeasured? answer) => _turn(4498, (o) {
       o.u32(number);
       o.maybe(answer, (v) => _putRelayMeasured(o, v));
     }, (i) => i.flag());
 
 /// What came of measuring some of those that `relays_measure` named, each once.
-Future<void> relaysMeasured(List<RelayMeasured> all) => _turn(4498, (o) => o.each(all.length, (n0) => _putRelayMeasured(o, all[n0])), (i) {});
+Future<void> relaysMeasured(List<RelayMeasured> all) => _turn(4499, (o) => o.each(all.length, (n0) => _putRelayMeasured(o, all[n0])), (i) {});
 
 /// Adds a relay at the address the person typed, once one answers there: `relay_added` says under `number` what came
 /// of it.
-Future<void> relayAdd(int number, String typed) => _turn(4499, (o) {
+Future<void> relayAdd(int number, String typed) => _turn(4500, (o) {
       o.u32(number);
       o.text(typed);
     }, (i) {});
 
-Future<void> relayRemove(String address) => _turn(4500, (o) => o.text(address), (i) {});
+Future<void> relayRemove(String address) => _turn(4501, (o) => o.text(address), (i) {});
 
 /// Uplink's own relays, and those the person added.
-Stream<RelaysNow> relays() => _watch(4501, (o) {}, (i) => _readRelaysNow(i));
+Stream<RelaysNow> relays() => _watch(4502, (o) {}, (i) => _readRelaysNow(i));
 
 /// Asks whether a relay is at this address, over the link with this number: `relay_met` says it. It is given nothing of
 /// this account. `within`: how long it is given to be reached, and then to answer.
-Future<void> relayVisit({required int link, required String address, required int within}) => _turn(4502, (o) {
+Future<void> relayVisit({required int link, required String address, required int within}) => _turn(4503, (o) {
       o.u32(link);
       o.text(address);
       o.i64(within);
     }, (i) {});
 
 /// Records the way in use before Direct is allowed to start.
-Future<bool> waysOpen(TunnelWay way, bool vpn) => _turn(4537, (o) {
+Future<bool> waysOpen(TunnelWay way, bool vpn) => _turn(4538, (o) {
       o.u8(way.index);
       o.flag(vpn);
     }, (i) => i.flag());
 
 /// Schedule only the next sample. The host reads the native library
 /// on request, and reports whether it is still bootstrapping.
-Future<void> waysTorWatch(bool poll) => _turn(4538, (o) => o.flag(poll), (i) {});
+Future<void> waysTorWatch(bool poll) => _turn(4539, (o) => o.flag(poll), (i) {});
 
-Future<void> waysChoose(TunnelWay way, String hop) => _turn(4539, (o) {
+Future<void> waysChoose(TunnelWay way, String hop) => _turn(4540, (o) {
       o.u8(way.index);
       o.text(hop);
     }, (i) {});
 
-Future<void> waysTwoHops(bool on) => _turn(4540, (o) => o.flag(on), (i) {});
+Future<void> waysTwoHops(bool on) => _turn(4541, (o) => o.flag(on), (i) {});
 
-Future<void> waysOnion(String host, String onion) => _turn(4541, (o) {
+Future<void> waysOnion(String host, String onion) => _turn(4542, (o) {
       o.text(host);
       o.text(onion);
     }, (i) {});
 
-Stream<bool> waysTorDue() => _watch(4542, (o) {}, (i) => i.flag());
+Stream<bool> waysTorDue() => _watch(4543, (o) {}, (i) => i.flag());
 
 /// The device's vault item under vpn, read again after any restart.
-Future<void> vpnBegin({required String authority, required bool offered, required String kept, required int interval}) => _turn(4570, (o) {
+Future<void> vpnBegin({required String authority, required bool offered, required String kept, required int interval}) => _turn(4571, (o) {
       o.text(authority);
       o.flag(offered);
       o.text(kept);
       o.i64(interval);
     }, (i) {});
 
-Future<void> vpnNodes(int number) => _turn(4571, (o) => o.u32(number), (i) {});
+Future<void> vpnNodes(int number) => _turn(4572, (o) => o.u32(number), (i) {});
 
-Future<void> vpnUsage(int number, bool poll) => _turn(4572, (o) {
+Future<void> vpnUsage(int number, bool poll) => _turn(4573, (o) {
       o.u32(number);
       o.flag(poll);
     }, (i) {});
 
-Future<void> vpnChoose(int number, String code) => _turn(4573, (o) {
+Future<void> vpnChoose(int number, String code) => _turn(4574, (o) {
       o.u32(number);
       o.text(code);
     }, (i) {});
 
-Future<void> vpnOn(int number) => _turn(4574, (o) => o.u32(number), (i) {});
+Future<void> vpnOn(int number) => _turn(4575, (o) => o.u32(number), (i) {});
 
 /// An answer from a wallet is for one attempt only.
-Future<void> vpnSigned(int ticket, VpnSigned reply) => _turn(4575, (o) {
+Future<void> vpnSigned(int ticket, VpnSigned reply) => _turn(4576, (o) {
       o.u32(ticket);
       _putVpnSigned(o, reply);
     }, (i) {});
 
-Future<void> vpnSpent(String id, VpnProblem? problem) => _turn(4576, (o) {
+Future<void> vpnSpent(String id, VpnProblem? problem) => _turn(4577, (o) {
       o.text(id);
       o.maybe(problem, (v) => _putVpnProblem(o, v));
     }, (i) {});
 
-Future<void> vpnOff(int number, VpnProblem? why) => _turn(4577, (o) {
+Future<void> vpnOff(int number, VpnProblem? why) => _turn(4578, (o) {
       o.u32(number);
       o.maybe(why, (v) => _putVpnProblem(o, v));
     }, (i) {});
 
 /// A resume never asks for a new lease.
-Future<void> vpnResume(int number, bool up) => _turn(4578, (o) {
+Future<void> vpnResume(int number, bool up) => _turn(4579, (o) {
       o.u32(number);
       o.flag(up);
     }, (i) {});
 
-Future<void> vpnStateChanged(VpnDeviceState state) => _turn(4579, (o) => o.u8(state.index), (i) {});
+Future<void> vpnStateChanged(VpnDeviceState state) => _turn(4580, (o) => o.u8(state.index), (i) {});
 
-Future<void> vpnDropped() => _turn(4580, (o) {}, (i) {});
+Future<void> vpnDropped() => _turn(4581, (o) {}, (i) {});
 
 /// The price is the one the person saw, even if the list changed meanwhile.
-Future<void> vpnBuy({required int number, required int gb, required int price, required bool chain}) => _turn(4581, (o) {
+Future<void> vpnBuy({required int number, required int gb, required int price, required bool chain}) => _turn(4582, (o) {
       o.u32(number);
       o.i64(gb);
       o.i64(price);
       o.flag(chain);
     }, (i) {});
 
-Stream<VpnNow> vpnNow() => _watch(4582, (o) {}, (i) => _readVpnNow(i));
+Stream<VpnNow> vpnNow() => _watch(4583, (o) {}, (i) => _readVpnNow(i));
 
 /// The account's key changed while the connection remained open.
-Future<void> profileAfresh() => _turn(4609, (o) {}, (i) {});
+Future<void> profileAfresh() => _turn(4610, (o) {}, (i) {});
 
 /// Merge words and callsign, telling the caller once no further write is needed.
-Future<void> profileSync(int number) => _turn(4610, (o) => o.u32(number), (i) {});
+Future<void> profileSync(int number) => _turn(4611, (o) => o.u32(number), (i) {});
 
 /// An answer supplied by a directory adapter in place of the current link.
-Future<void> profileMessage(String text) => _turn(4611, (o) => o.text(text), (i) {});
+Future<void> profileMessage(String text) => _turn(4612, (o) => o.text(text), (i) {});
 
 /// An answer from the device. Only the field corresponding to the task is read.
-Future<void> profileAnswer({required int ticket, bool? yes, String? said, ProfileReply? reply}) => _turn(4612, (o) {
+Future<void> profileAnswer({required int ticket, bool? yes, String? said, ProfileReply? reply}) => _turn(4613, (o) {
       o.u32(ticket);
       o.maybe(yes, (v) => o.flag(v));
       o.maybe(said, (v) => o.text(v));
@@ -5100,7 +5107,7 @@ Future<void> profileAnswer({required int ticket, bool? yes, String? said, Profil
     }, (i) {});
 
 /// Begins with what was kept. The public key is the one that signs a claim on a username.
-Future<void> profileBegin({required Uint8List key, required int device, required int devices, required bool paired}) => _turn(4613, (o) {
+Future<void> profileBegin({required Uint8List key, required int device, required int devices, required bool paired}) => _turn(4614, (o) {
       o.bytes(key);
       o.u32(device);
       o.u32(devices);
@@ -5108,109 +5115,109 @@ Future<void> profileBegin({required Uint8List key, required int device, required
     }, (i) {});
 
 /// Ends outstanding requests before this device changes accounts.
-Future<void> profileEnd() => _turn(4614, (o) {}, (i) {});
+Future<void> profileEnd() => _turn(4615, (o) {}, (i) {});
 
-Future<void> profileDevices(int device, int devices) => _turn(4615, (o) {
+Future<void> profileDevices(int device, int devices) => _turn(4616, (o) {
       o.u32(device);
       o.u32(devices);
     }, (i) {});
 
-Future<void> profileWake() => _turn(4616, (o) {}, (i) {});
+Future<void> profileWake() => _turn(4617, (o) {}, (i) {});
 
-Future<void> profilePresence(String mode) => _turn(4617, (o) => o.text(mode), (i) {});
+Future<void> profilePresence(String mode) => _turn(4618, (o) => o.text(mode), (i) {});
 
-Future<void> profileWords({String? name, String? bio, String? status, String? picture}) => _turn(4618, (o) {
+Future<void> profileWords({String? name, String? bio, String? status, String? picture}) => _turn(4619, (o) {
       o.maybe(name, (v) => o.text(v));
       o.maybe(bio, (v) => o.text(v));
       o.maybe(status, (v) => o.text(v));
       o.maybe(picture, (v) => o.text(v));
     }, (i) {});
 
-Future<void> profileShareLinks(bool on) => _turn(4619, (o) => o.flag(on), (i) {});
+Future<void> profileShareLinks(bool on) => _turn(4620, (o) => o.flag(on), (i) {});
 
-Future<void> profileSetLinks(String text) => _turn(4620, (o) => o.text(text), (i) {});
+Future<void> profileSetLinks(String text) => _turn(4621, (o) => o.text(text), (i) {});
 
-Future<void> profileSetWorn(String text) => _turn(4621, (o) => o.text(text), (i) {});
+Future<void> profileSetWorn(String text) => _turn(4622, (o) => o.text(text), (i) {});
 
-Future<void> profilePick({required String kind, required String id, required List<String> picked}) => _turn(4622, (o) {
+Future<void> profilePick({required String kind, required String id, required List<String> picked}) => _turn(4623, (o) {
       o.text(kind);
       o.text(id);
       o.each(picked.length, (n0) => o.text(picked[n0]));
     }, (i) {});
 
-Future<void> profilePicture({required String sharp, required String small, required String large}) => _turn(4623, (o) {
+Future<void> profilePicture({required String sharp, required String small, required String large}) => _turn(4624, (o) {
       o.text(sharp);
       o.text(small);
       o.text(large);
     }, (i) {});
 
-Future<void> profileForgetPast(String picture) => _turn(4624, (o) => o.text(picture), (i) {});
+Future<void> profileForgetPast(String picture) => _turn(4625, (o) => o.text(picture), (i) {});
 
-Future<void> profileBanner(String picture) => _turn(4625, (o) => o.text(picture), (i) {});
+Future<void> profileBanner(String picture) => _turn(4626, (o) => o.text(picture), (i) {});
 
 /// Signup can give the running profile an account after it already claimed a username.
-Future<void> profileRefreshOwner() => _turn(4626, (o) {}, (i) {});
+Future<void> profileRefreshOwner() => _turn(4627, (o) {}, (i) {});
 
-Future<void> profileSetNotes(String owner, String key) => _turn(4627, (o) {
+Future<void> profileSetNotes(String owner, String key) => _turn(4628, (o) {
       o.text(owner);
       o.text(key);
     }, (i) {});
 
-Future<void> profileNotesSeen(String owner) => _turn(4628, (o) => o.text(owner), (i) {});
+Future<void> profileNotesSeen(String owner) => _turn(4629, (o) => o.text(owner), (i) {});
 
 /// A sealed record the account opened. Only what has to go back is returned.
-Future<String?> profileRecord(String? record) => _turn(4629, (o) => o.maybe(record, (v) => o.text(v)), (i) => i.maybe(() => i.text()));
+Future<String?> profileRecord(String? record) => _turn(4630, (o) => o.maybe(record, (v) => o.text(v)), (i) => i.maybe(() => i.text()));
 
-Future<List<String>> profilePart(String part) => _turn(4630, (o) => o.text(part), (i) => [for (var n = i.u32(); n > 0; n--) i.text()]);
+Future<List<String>> profilePart(String part) => _turn(4631, (o) => o.text(part), (i) => [for (var n = i.u32(); n > 0; n--) i.text()]);
 
-Future<bool> profileTake({required String part, required int at, required String said}) => _turn(4631, (o) {
+Future<bool> profileTake({required String part, required int at, required String said}) => _turn(4632, (o) {
       o.text(part);
       o.i64(at);
       o.text(said);
     }, (i) => i.flag());
 
-Future<void> handleListed(bool on, bool shared) => _turn(4632, (o) {
+Future<void> handleListed(bool on, bool shared) => _turn(4633, (o) {
       o.flag(on);
       o.flag(shared);
     }, (i) {});
 
-Future<int> handleWatch(String network, List<String> handles) => _turn(4633, (o) {
+Future<int> handleWatch(String network, List<String> handles) => _turn(4634, (o) {
       o.text(network);
       o.each(handles.length, (n0) => o.text(handles[n0]));
     }, (i) => i.u32());
 
-Future<void> handleRemove(WatchedHandle who) => _turn(4634, (o) => _putWatchedHandle(o, who), (i) {});
+Future<void> handleRemove(WatchedHandle who) => _turn(4635, (o) => _putWatchedHandle(o, who), (i) {});
 
-Future<void> handleSeen() => _turn(4635, (o) {}, (i) {});
+Future<void> handleSeen() => _turn(4636, (o) {}, (i) {});
 
 /// A batch of faces drawn together. Any answers come back on the feed.
-Future<void> profileBadges(List<BadgeFace> faces) => _turn(4636, (o) => o.each(faces.length, (n0) => _putBadgeFace(o, faces[n0])), (i) {});
+Future<void> profileBadges(List<BadgeFace> faces) => _turn(4637, (o) => o.each(faces.length, (n0) => _putBadgeFace(o, faces[n0])), (i) {});
 
 /// A reading of the shop or the account's holdings from its own service.
-Future<void> profileHoldings(String said) => _turn(4637, (o) => o.text(said), (i) {});
+Future<void> profileHoldings(String said) => _turn(4638, (o) => o.text(said), (i) {});
 
-Stream<ProfileNow?> profileNow() => _watch(4638, (o) {}, (i) => i.maybe(() => _readProfileNow(i)));
+Stream<ProfileNow?> profileNow() => _watch(4639, (o) {}, (i) => i.maybe(() => _readProfileNow(i)));
 
-Stream<List<WornChoice>> profileChoices(String kind) => _watch(4639, (o) => o.text(kind), (i) => [for (var n = i.u32(); n > 0; n--) _readWornChoice(i)]);
+Stream<List<WornChoice>> profileChoices(String kind) => _watch(4640, (o) => o.text(kind), (i) => [for (var n = i.u32(); n > 0; n--) _readWornChoice(i)]);
 
-Stream<HandlesNow> handlesNow() => _watch(4640, (o) {}, (i) => _readHandlesNow(i));
+Stream<HandlesNow> handlesNow() => _watch(4641, (o) {}, (i) => _readHandlesNow(i));
 
 /// Subscribe once before profile_begin. Phone, browser and chain reads, and completed operations.
-Stream<List<ProfileTask>> profileTasks() => _watch(4641, (o) {}, (i) => [for (var n = i.u32(); n > 0; n--) _readProfileTask(i)]);
+Stream<List<ProfileTask>> profileTasks() => _watch(4642, (o) {}, (i) => [for (var n = i.u32(); n > 0; n--) _readProfileTask(i)]);
 
-Stream<ProfileHeld> profileHeld() => _watch(4642, (o) {}, (i) => _readProfileHeld(i));
+Stream<ProfileHeld> profileHeld() => _watch(4643, (o) {}, (i) => _readProfileHeld(i));
 
-Stream<ProfilePhotos> profilePhotos() => _watch(4643, (o) {}, (i) => _readProfilePhotos(i));
+Stream<ProfilePhotos> profilePhotos() => _watch(4644, (o) {}, (i) => _readProfilePhotos(i));
 
-Stream<HandleRows> handleRows() => _watch(4644, (o) {}, (i) => _readHandleRows(i));
+Stream<HandleRows> handleRows() => _watch(4645, (o) {}, (i) => _readHandleRows(i));
 
-Stream<HandleChanges> handleChanges() => _watch(4645, (o) {}, (i) => _readHandleChanges(i));
+Stream<HandleChanges> handleChanges() => _watch(4646, (o) {}, (i) => _readHandleChanges(i));
 
-Stream<BadgeChanges> faceBadges() => _watch(4646, (o) {}, (i) => _readBadgeChanges(i));
+Stream<BadgeChanges> faceBadges() => _watch(4647, (o) {}, (i) => _readBadgeChanges(i));
 
 /// List, remember a newly linked spelling, or choose which one to show.
 /// Selecting the empty spelling returns to the default username.
-Future<void> profileDisplayAs({required int number, String? name, required bool select}) => _turn(4709, (o) {
+Future<void> profileDisplayAs({required int number, String? name, required bool select}) => _turn(4710, (o) {
       o.u32(number);
       o.maybe(name, (v) => o.text(v));
       o.flag(select);
@@ -5218,7 +5225,7 @@ Future<void> profileDisplayAs({required int number, String? name, required bool 
 
 /// A question for one of the other account services on the same directory.
 /// Session-specific request numbers take priority over the legacy matching key.
-Future<void> profileAsk({required int number, required String frame, String? reply, int? within}) => _turn(4710, (o) {
+Future<void> profileAsk({required int number, required String frame, String? reply, int? within}) => _turn(4711, (o) {
       o.u32(number);
       o.text(frame);
       o.maybe(reply, (v) => o.text(v));
@@ -5226,38 +5233,38 @@ Future<void> profileAsk({required int number, required String frame, String? rep
     }, (i) {});
 
 /// The direct link on an installation which starts before the room of its own account.
-Future<void> profileHub(int? link) => _turn(4711, (o) => o.maybe(link, (v) => o.u32(v)), (i) {});
+Future<void> profileHub(int? link) => _turn(4712, (o) => o.maybe(link, (v) => o.u32(v)), (i) {});
 
 /// An isolated directory can use a signer supplied by its host. A live
 /// relay always uses its own connection's identity and clock.
-Future<void> profileStandIn({required Uint8List key, required int every, required int tries}) => _turn(4712, (o) {
+Future<void> profileStandIn({required Uint8List key, required int every, required int tries}) => _turn(4713, (o) {
       o.bytes(key);
       o.i64(every);
       o.u8(tries);
     }, (i) {});
 
-Future<void> profileChain(int number) => _turn(4713, (o) => o.u32(number), (i) {});
+Future<void> profileChain(int number) => _turn(4714, (o) => o.u32(number), (i) {});
 
-Future<void> profileGreeted(String url, bool chain) => _turn(4714, (o) {
+Future<void> profileGreeted(String url, bool chain) => _turn(4715, (o) {
       o.text(url);
       o.flag(chain);
     }, (i) {});
 
-Future<void> handleBadges({required int number, required List<String> ids, required List<String> names}) => _turn(4715, (o) {
+Future<void> handleBadges({required int number, required List<String> ids, required List<String> names}) => _turn(4716, (o) {
       o.u32(number);
       o.each(ids.length, (n0) => o.text(ids[n0]));
       o.each(names.length, (n0) => o.text(names[n0]));
     }, (i) {});
 
 /// How long to wait for an account to be linked after opening the browser.
-Future<void> handleSignIn({required int number, required String network, required int within}) => _turn(4716, (o) {
+Future<void> handleSignIn({required int number, required String network, required int within}) => _turn(4717, (o) {
       o.u32(number);
       o.text(network);
       o.i64(within);
     }, (i) {});
 
 /// Begins one operation. The result goes to profile_done with its number.
-Future<void> handleRequest({required int number, required String op, required String network, required String handle, required String code}) => _turn(4717, (o) {
+Future<void> handleRequest({required int number, required String op, required String network, required String handle, required String code}) => _turn(4718, (o) {
       o.u32(number);
       o.text(op);
       o.text(network);
@@ -5265,179 +5272,179 @@ Future<void> handleRequest({required int number, required String op, required St
       o.text(code);
     }, (i) {});
 
-Stream<NameVerdict?> profileVerdict(String name) => _watch(4718, (o) => o.text(name), (i) => i.maybe(() => _readNameVerdict(i)));
+Stream<NameVerdict?> profileVerdict(String name) => _watch(4719, (o) => o.text(name), (i) => i.maybe(() => _readNameVerdict(i)));
 
 /// Begins as the account `me`, with the list of friends as it was kept, and before anything else here is asked.
-Future<void> peopleBegin(AccountKey me, String list) => _turn(4720, (o) {
+Future<void> peopleBegin(AccountKey me, String list) => _turn(4721, (o) {
       _putAccountKey(o, me);
       o.text(list);
     }, (i) {});
 
 /// Has what waits be said, in a moment and then every few minutes: the app runs with this account from now on.
-Future<void> peopleStart() => _turn(4721, (o) {}, (i) {});
+Future<void> peopleStart() => _turn(4722, (o) {}, (i) {});
 
 /// Lets go of everyone, and of all that was to be done.
-Future<void> peopleEnd() => _turn(4722, (o) {}, (i) {});
+Future<void> peopleEnd() => _turn(4723, (o) {}, (i) {});
 
 /// What this account says of itself, whenever something of it changed.
-Future<void> peopleMine(MyProfile mine) => _turn(4723, (o) => _putMyProfile(o, mine), (i) {});
+Future<void> peopleMine(MyProfile mine) => _turn(4724, (o) => _putMyProfile(o, mine), (i) {});
 
 /// A part of the profile was changed by the person on this device, after [`people_mine`] was told so: `words`,
 /// `picture`, `banner` or `callsign`. The account's other devices are told.
-Future<void> peopleChangedMine(String part) => _turn(4724, (o) => o.text(part), (i) {});
+Future<void> peopleChangedMine(String part) => _turn(4725, (o) => o.text(part), (i) {});
 
 /// Finds out who has a username, which [`outside::friend_did`] answers with their account, or why it has none.
-Future<void> friendFind(int number, String username) => _turn(4725, (o) {
+Future<void> friendFind(int number, String username) => _turn(4726, (o) {
       o.u32(number);
       o.text(username);
     }, (i) {});
 
 /// Asks someone to be friends, or says yes where they asked already. A link says how the name of their account has
 /// to begin (`key`); `pay` is what was paid to ask, empty for nothing.
-Future<void> friendAdd({required int number, required String username, String? key, required String pay}) => _turn(4726, (o) {
+Future<void> friendAdd({required int number, required String username, String? key, required String pay}) => _turn(4727, (o) {
       o.u32(number);
       o.text(username);
       o.maybe(key, (v) => o.text(v));
       o.text(pay);
     }, (i) {});
 
-Future<void> friendAccept(int number, String id) => _turn(4727, (o) {
+Future<void> friendAccept(int number, String id) => _turn(4728, (o) {
       o.u32(number);
       o.text(id);
     }, (i) {});
 
-Future<void> friendDecline(int number, String id) => _turn(4728, (o) {
+Future<void> friendDecline(int number, String id) => _turn(4729, (o) {
       o.u32(number);
       o.text(id);
     }, (i) {});
 
 /// Lets go of a friend, who is told.
-Future<void> friendRemove(int number, String id) => _turn(4729, (o) {
+Future<void> friendRemove(int number, String id) => _turn(4730, (o) {
       o.u32(number);
       o.text(id);
     }, (i) {});
 
 /// Blocks an account. Its key and username are for one that is not in the list.
-Future<void> friendBlock({required int number, required String id, required String key, required String username}) => _turn(4730, (o) {
+Future<void> friendBlock({required int number, required String id, required String key, required String username}) => _turn(4731, (o) {
       o.u32(number);
       o.text(id);
       o.text(key);
       o.text(username);
     }, (i) {});
 
-Future<void> friendUnblock(String id) => _turn(4731, (o) => o.text(id), (i) {});
+Future<void> friendUnblock(String id) => _turn(4732, (o) => o.text(id), (i) {});
 
 /// Says which of the accounts that claim to be a friend is the friend. The others are blocked.
-Future<void> friendChoose(String id, String to) => _turn(4732, (o) {
+Future<void> friendChoose(String id, String to) => _turn(4733, (o) {
       o.text(id);
       o.text(to);
     }, (i) {});
 
 /// Vouches for a friend, or takes it back.
-Future<void> friendVouch({required int number, required String id, required bool on}) => _turn(4733, (o) {
+Future<void> friendVouch({required int number, required String id, required bool on}) => _turn(4734, (o) {
       o.u32(number);
       o.text(id);
       o.flag(on);
     }, (i) {});
 
 /// Whether friends are told who vouches for this account.
-Future<void> vouchesHide(bool hide) => _turn(4734, (o) => o.flag(hide), (i) {});
+Future<void> vouchesHide(bool hide) => _turn(4735, (o) => o.flag(hide), (i) {});
 
 /// Tells every friend the profile as it is now.
-Future<void> friendsTell() => _turn(4735, (o) {}, (i) {});
+Future<void> friendsTell() => _turn(4736, (o) {}, (i) {});
 
 /// Tells a friend in the clear that this account goes on under new keys, whose signed word is `statement`: nothing they
 /// seal can be opened there yet.
-Future<void> friendTellMove({required int number, required String id, required String statement}) => _turn(4736, (o) {
+Future<void> friendTellMove({required int number, required String id, required String statement}) => _turn(4737, (o) {
       o.u32(number);
       o.text(id);
       o.text(statement);
     }, (i) {});
 
 /// Announces the move to everyone eligible when this request starts. Already delivered ids survive retries.
-Future<void> friendTellMoves({required int number, required String statement, required List<String> done}) => _turn(4737, (o) {
+Future<void> friendTellMoves({required int number, required String statement, required List<String> done}) => _turn(4738, (o) {
       o.u32(number);
       o.text(statement);
       o.each(done.length, (n0) => o.text(done[n0]));
     }, (i) {});
 
 /// Tells every friend what this person plays or listens to, as a JSON object; nothing, where it is empty.
-Future<void> friendsTellPlaying(String playing) => _turn(4738, (o) => o.text(playing), (i) {});
+Future<void> friendsTellPlaying(String playing) => _turn(4739, (o) => o.text(playing), (i) {});
 
 /// Joins a list of friends that another device or a copy of the account held, and `gone`, whom it let go of and
 /// when, to the one here. How many friends are new.
-Future<int> friendsJoin(String list, String gone) => _turn(4739, (o) {
+Future<int> friendsJoin(String list, String gone) => _turn(4740, (o) {
       o.text(list);
       o.text(gone);
     }, (i) => i.u32());
 
 /// Puts a question to friends: whether they know somebody for it.
-Future<void> introductionAsk({required int number, required String question, required List<String> friends}) => _turn(4740, (o) {
+Future<void> introductionAsk({required int number, required String question, required List<String> friends}) => _turn(4741, (o) {
       o.u32(number);
       o.text(question);
       o.each(friends.length, (n0) => o.text(friends[n0]));
     }, (i) {});
 
 /// Offers the friend `candidate` for the question of an introduction, with a word about them.
-Future<void> introductionOffer({required int number, required String id, required String candidate, required String note}) => _turn(4741, (o) {
+Future<void> introductionOffer({required int number, required String id, required String candidate, required String note}) => _turn(4742, (o) {
       o.u32(number);
       o.text(id);
       o.text(candidate);
       o.text(note);
     }, (i) {});
 
-Future<void> introductionAccept(int number, String id) => _turn(4742, (o) {
+Future<void> introductionAccept(int number, String id) => _turn(4743, (o) {
       o.u32(number);
       o.text(id);
     }, (i) {});
 
-Future<void> introductionClose(String id) => _turn(4743, (o) => o.text(id), (i) {});
+Future<void> introductionClose(String id) => _turn(4744, (o) => o.text(id), (i) {});
 
 /// Lets go of what is only this account's own: its introductions and what the watch on names found.
-Future<void> peopleForget() => _turn(4744, (o) {}, (i) {});
+Future<void> peopleForget() => _turn(4745, (o) {}, (i) {});
 
 /// Who vouches for someone; for this account, where `id` is empty.
-Stream<FriendVouches> friendVouches(String id) => _watch(4745, (o) => o.text(id), (i) => _readFriendVouches(i));
+Stream<FriendVouches> friendVouches(String id) => _watch(4746, (o) => o.text(id), (i) => _readFriendVouches(i));
 
 /// Whether friends are not told who vouches for this account.
-Stream<bool> vouchesHidden() => _watch(4746, (o) {}, (i) => i.flag());
+Stream<bool> vouchesHidden() => _watch(4747, (o) {}, (i) => i.flag());
 
-Stream<Introductions> introductions() => _watch(4747, (o) {}, (i) => _readIntroductions(i));
+Stream<Introductions> introductions() => _watch(4748, (o) {}, (i) => _readIntroductions(i));
 
 /// The friends who can be asked for an introduction, or introduced.
-Stream<List<String>> introducible() => _watch(4748, (o) {}, (i) => [for (var n = i.u32(); n > 0; n--) i.text()]);
+Stream<List<String>> introducible() => _watch(4749, (o) {}, (i) => [for (var n = i.u32(); n > 0; n--) i.text()]);
 
-Stream<NamesWatched> namesWatched() => _watch(4749, (o) {}, (i) => _readNamesWatched(i));
+Stream<NamesWatched> namesWatched() => _watch(4750, (o) {}, (i) => _readNamesWatched(i));
 
 /// When new devices of a friend's were heard from, the oldest first.
-Stream<List<NewDevices>> friendDevices(String id) => _watch(4750, (o) => o.text(id), (i) => [for (var n = i.u32(); n > 0; n--) _readNewDevices(i)]);
+Stream<List<NewDevices>> friendDevices(String id) => _watch(4751, (o) => o.text(id), (i) => [for (var n = i.u32(); n > 0; n--) _readNewDevices(i)]);
 
 /// Everyone in the list of friends, in the order they came to it.
-Stream<FriendList> friendList() => _watch(4751, (o) {}, (i) => _readFriendList(i));
+Stream<FriendList> friendList() => _watch(4752, (o) {}, (i) => _readFriendList(i));
 
-Stream<bool> friendOutdated(String id, int at) => _watch(4774, (o) {
+Stream<bool> friendOutdated(String id, int at) => _watch(4775, (o) {
       o.text(id);
       o.i64(at);
     }, (i) => i.flag());
 
 /// The phone still reads this exact JSON while the app is closed. Changes solely to
 /// reachability, claims or other temporary state do not rewrite the list.
-Stream<String> friendsKept() => _watch(4775, (o) {}, (i) => i.text());
+Stream<String> friendsKept() => _watch(4776, (o) {}, (i) => i.text());
 
 /// Start once the initial list has arrived. Stop when the paired view closes.
 /// Device changes affect directory lookup sharing. An unchanged share
 /// must not republish this profile on every contact lookup.
-Future<void> buddyProfileDevices(int index, int count) => _turn(4804, (o) {
+Future<void> buddyProfileDevices(int index, int count) => _turn(4805, (o) {
       o.u32(index);
       o.u32(count);
     }, (i) {});
 
-Future<void> desktopFriendsPoll(bool open) => _turn(4805, (o) => o.flag(open), (i) {});
+Future<void> desktopFriendsPoll(bool open) => _turn(4806, (o) => o.flag(open), (i) {});
 
-Stream<bool> desktopFriendsDue() => _watch(4806, (o) {}, (i) => i.flag());
+Stream<bool> desktopFriendsDue() => _watch(4807, (o) {}, (i) => i.flag());
 
 /// Starts a page. A fresh session makes late answers for a closed screen harmless.
-Future<EntryPageStep> entryBegin({required int session, required EntryPage page, required bool referral, required bool password, required bool made}) => _turn(4858, (o) {
+Future<EntryPageStep> entryBegin({required int session, required EntryPage page, required bool referral, required bool password, required bool made}) => _turn(4859, (o) {
       o.u32(session);
       o.u8(page.index);
       o.flag(referral);
@@ -5446,59 +5453,59 @@ Future<EntryPageStep> entryBegin({required int session, required EntryPage page,
     }, (i) => _readEntryPageStep(i));
 
 /// The outcome for the page that asked. None for stale or out-of-order answers.
-Future<EntryPageStep?> entryAdvance({required int session, required int ticket, required EntryEvent event}) => _turn(4859, (o) {
+Future<EntryPageStep?> entryAdvance({required int session, required int ticket, required EntryEvent event}) => _turn(4860, (o) {
       o.u32(session);
       o.u32(ticket);
       o.u8(event.index);
     }, (i) => i.maybe(() => _readEntryPageStep(i)));
 
-Future<void> entryClosed(int session) => _turn(4860, (o) => o.u32(session), (i) {});
+Future<void> entryClosed(int session) => _turn(4861, (o) => o.u32(session), (i) {});
 
-Stream<EntryPageStep?> entryPage(int session) => _watch(4861, (o) => o.u32(session), (i) => i.maybe(() => _readEntryPageStep(i)));
+Stream<EntryPageStep?> entryPage(int session) => _watch(4862, (o) => o.u32(session), (i) => i.maybe(() => _readEntryPageStep(i)));
 
 /// As a new device without a scan, or as the phone that read it. A fresh session
 /// number is required whenever either side begins again.
-Future<bool> transferStart({required int session, required String relay, String? scan}) => _turn(4881, (o) {
+Future<bool> transferStart({required int session, required String relay, String? scan}) => _turn(4882, (o) {
       o.u32(session);
       o.text(relay);
       o.maybe(scan, (v) => o.text(v));
     }, (i) => i.flag());
 
 /// The short-lived picture shown on the device that asked to join.
-Future<String?> transferPicture(int session) => _turn(4882, (o) => o.u32(session), (i) => i.maybe(() => i.text()));
+Future<String?> transferPicture(int session) => _turn(4883, (o) => o.u32(session), (i) => i.maybe(() => i.text()));
 
 /// The socket finished joining the room. A late answer is ignored.
-Future<void> transferJoined(int session, bool joined) => _turn(4883, (o) {
+Future<void> transferJoined(int session, bool joined) => _turn(4884, (o) {
       o.u32(session);
       o.flag(joined);
     }, (i) {});
 
 /// A room packet from the socket.
-Future<void> transferPacket(int session, Uint8List packet) => _turn(4884, (o) {
+Future<void> transferPacket(int session, Uint8List packet) => _turn(4885, (o) {
       o.u32(session);
       o.bytes(packet);
     }, (i) {});
 
 /// The person compared the digits and passed this phone's lock.
-Future<bool> transferConfirm(int session, String words) => _turn(4885, (o) {
+Future<bool> transferConfirm(int session, String words) => _turn(4886, (o) {
       o.u32(session);
       o.text(words);
     }, (i) => i.flag());
 
 /// Gives the words to sign-in exactly once after a successful transfer.
-Future<String?> transferTake(int session) => _turn(4886, (o) => o.u32(session), (i) => i.maybe(() => i.text()));
+Future<String?> transferTake(int session) => _turn(4887, (o) => o.u32(session), (i) => i.maybe(() => i.text()));
 
 /// The page went away or the person said no.
-Future<void> transferClose(int session) => _turn(4887, (o) => o.u32(session), (i) {});
+Future<void> transferClose(int session) => _turn(4888, (o) => o.u32(session), (i) {});
 
 /// What this sign-in page shows, or none when another took its place.
-Stream<TransferView?> transferView(int session) => _watch(4888, (o) => o.u32(session), (i) => i.maybe(() => _readTransferView(i)));
+Stream<TransferView?> transferView(int session) => _watch(4889, (o) => o.u32(session), (i) => i.maybe(() => _readTransferView(i)));
 
 /// Listen before starting this session. Preserve packet order, including a last packet before leaving.
-Stream<List<TransferOrder>> transferOrders(int session) => _watch(4889, (o) => o.u32(session), (i) => [for (var n = i.u32(); n > 0; n--) _readTransferOrder(i)]);
+Stream<List<TransferOrder>> transferOrders(int session) => _watch(4890, (o) => o.u32(session), (i) => [for (var n = i.u32(); n > 0; n--) _readTransferOrder(i)]);
 
 /// Begins an exchange for a single feature.
-Future<void> dropBegin({required int wire, required String account, required String device, required bool location}) => _turn(4933, (o) {
+Future<void> dropBegin({required int wire, required String account, required String device, required bool location}) => _turn(4934, (o) {
       o.u32(wire);
       o.text(account);
       o.text(device);
@@ -5506,47 +5513,47 @@ Future<void> dropBegin({required int wire, required String account, required Str
     }, (i) {});
 
 /// Ends all its sessions, including any requests for the clipboard.
-Future<void> dropClose(int wire) => _turn(4934, (o) => o.u32(wire), (i) {});
+Future<void> dropClose(int wire) => _turn(4935, (o) => o.u32(wire), (i) {});
 
 /// Makes an offer, or asks for what is on the clipboard where there is no body.
-Future<DropReply?> dropOffer({required int wire, required String peer, String? body}) => _turn(4935, (o) {
+Future<DropReply?> dropOffer({required int wire, required String peer, String? body}) => _turn(4936, (o) {
       o.u32(wire);
       o.text(peer);
       o.maybe(body, (v) => o.text(v));
     }, (i) => i.maybe(() => _readDropReply(i)));
 
 /// A packet from a verified device on a sealed route.
-Future<DropReply?> dropReceive({required int wire, required String peer, required String packet}) => _turn(4936, (o) {
+Future<DropReply?> dropReceive({required int wire, required String peer, required String packet}) => _turn(4937, (o) {
       o.u32(wire);
       o.text(peer);
       o.text(packet);
     }, (i) => i.maybe(() => _readDropReply(i)));
 
 /// The result of a single clipboard request. The host checks the grant again before answering.
-Future<String?> dropClipboard({required int wire, required int number, String? words}) => _turn(4937, (o) {
+Future<String?> dropClipboard({required int wire, required int number, String? words}) => _turn(4938, (o) {
       o.u32(wire);
       o.u32(number);
       o.maybe(words, (v) => o.text(v));
     }, (i) => i.maybe(() => i.text()));
 
 /// The offers or incoming sessions that no longer have the person's permission.
-Future<void> dropCancel(int wire, List<String> slots) => _turn(4938, (o) {
+Future<void> dropCancel(int wire, List<String> slots) => _turn(4939, (o) {
       o.u32(wire);
       o.each(slots.length, (n0) => o.text(slots[n0]));
     }, (i) {});
 
 /// Reads only the pieces needed to decide if a player may open the file.
-Future<MediaRead> mediaRead({required int probe, required int offset, required Uint8List piece}) => _turn(4939, (o) {
+Future<MediaRead> mediaRead({required int probe, required int offset, required Uint8List piece}) => _turn(4940, (o) {
       o.u32(probe);
       o.i64(offset);
       o.bytes(piece);
     }, (i) => _readMediaRead(i));
 
 /// The file could not be read.
-Future<void> mediaStop(int probe) => _turn(4940, (o) => o.u32(probe), (i) {});
+Future<void> mediaStop(int probe) => _turn(4941, (o) => o.u32(probe), (i) {});
 
 /// Restore a long log in order before the first command for the space.
-Future<bool> filesRestore({required int space, required String seed, required int from, required List<String> entries}) => _turn(4975, (o) {
+Future<bool> filesRestore({required int space, required String seed, required int from, required List<String> entries}) => _turn(4976, (o) {
       o.u32(space);
       o.text(seed);
       o.u32(from);
@@ -5554,7 +5561,7 @@ Future<bool> filesRestore({required int space, required String seed, required in
     }, (i) => i.flag());
 
 /// Begins with the signed log this device has already shown.
-Future<bool> filesBegin({required int space, required FileRoom room, required String held, required int restored, FileStamp? stamp}) => _turn(4976, (o) {
+Future<bool> filesBegin({required int space, required FileRoom room, required String held, required int restored, FileStamp? stamp}) => _turn(4977, (o) {
       o.u32(space);
       _putFileRoom(o, room);
       o.text(held);
@@ -5563,30 +5570,30 @@ Future<bool> filesBegin({required int space, required FileRoom room, required St
     }, (i) => i.flag());
 
 /// Leaves this space. Late answers can no longer reach it.
-Future<void> filesEnd(int space) => _turn(4977, (o) => o.u32(space), (i) {});
+Future<void> filesEnd(int space) => _turn(4978, (o) => o.u32(space), (i) {});
 
 /// The room has a different roster now.
-Future<void> filesRoster({required int space, required String owner, String? roster}) => _turn(4978, (o) {
+Future<void> filesRoster({required int space, required String owner, String? roster}) => _turn(4979, (o) {
       o.u32(space);
       o.text(owner);
       o.maybe(roster, (v) => o.text(v));
     }, (i) {});
 
 /// Finds or creates the room before asking for space for an upload.
-Future<void> filesOpen({required int space, required int task, required bool again}) => _turn(4979, (o) {
+Future<void> filesOpen({required int space, required int task, required bool again}) => _turn(4980, (o) {
       o.u32(space);
       o.u32(task);
       o.flag(again);
     }, (i) {});
 
 /// Brings the list up to date.
-Future<void> filesRead(int space, int task) => _turn(4980, (o) {
+Future<void> filesRead(int space, int task) => _turn(4981, (o) {
       o.u32(space);
       o.u32(task);
     }, (i) {});
 
 /// Check the entire change before the first entry is written.
-Future<List<FileEdit>> filesPlan({required int space, required FileCommand command, required String target, String? value}) => _turn(4981, (o) {
+Future<List<FileEdit>> filesPlan({required int space, required FileCommand command, required String target, String? value}) => _turn(4982, (o) {
       o.u32(space);
       o.u8(command.index);
       o.text(target);
@@ -5594,32 +5601,32 @@ Future<List<FileEdit>> filesPlan({required int space, required FileCommand comma
     }, (i) => [for (var n = i.u32(); n > 0; n--) _readFileEdit(i)]);
 
 /// Adds an entry, or just the newest roster.
-Future<bool> filesWrite({required int space, required int task, String? entry}) => _turn(4982, (o) {
+Future<bool> filesWrite({required int space, required int task, String? entry}) => _turn(4983, (o) {
       o.u32(space);
       o.u32(task);
       o.maybe(entry, (v) => o.text(v));
     }, (i) => i.flag());
 
 /// The host already has the log it supplied. Send only what changes.
-Stream<FileChanges> filesShown(int space) => _watch(4983, (o) => o.u32(space), (i) => _readFileChanges(i));
+Stream<FileChanges> filesShown(int space) => _watch(4984, (o) => o.u32(space), (i) => _readFileChanges(i));
 
 /// A live relay change reports signed rosters in channel order. The
 /// initial observation is passive. Only a newer version can be pushed.
-Future<FileRelayWork> filesRelayWork(int account, List<FileRosterSeen> rosters) => _turn(5019, (o) {
+Future<FileRelayWork> filesRelayWork(int account, List<FileRosterSeen> rosters) => _turn(5020, (o) {
       o.i64(account);
       o.each(rosters.length, (n0) => _putFileRosterSeen(o, rosters[n0]));
     }, (i) => _readFileRelayWork(i));
 
-Future<void> filesDriveKept(int account) => _turn(5020, (o) => o.i64(account), (i) {});
+Future<void> filesDriveKept(int account) => _turn(5021, (o) => o.i64(account), (i) {});
 
 /// Which ids appear on a page, in order, from the book the core already holds.
-Future<FilesPage?> filesPage(int space, FilesLook look) => _turn(5171, (o) {
+Future<FilesPage?> filesPage(int space, FilesLook look) => _turn(5172, (o) {
       o.u32(space);
       _putFilesLook(o, look);
     }, (i) => i.maybe(() => _readFilesPage(i)));
 
 /// The actions for this file or folder, and the files a link to it would contain.
-Future<FilesMenu?> filesMenu({required int space, required String target, required bool isFolder, required FilesDevice device}) => _turn(5172, (o) {
+Future<FilesMenu?> filesMenu({required int space, required String target, required bool isFolder, required FilesDevice device}) => _turn(5173, (o) {
       o.u32(space);
       o.text(target);
       o.flag(isFolder);
@@ -5627,10 +5634,10 @@ Future<FilesMenu?> filesMenu({required int space, required String target, requir
     }, (i) => i.maybe(() => _readFilesMenu(i)));
 
 /// A single pass may begin. As long as removals are held nothing is sent for removal.
-Future<FolderDecision?> filesSyncStart(int handle) => _turn(5173, (o) => o.u32(handle), (i) => i.maybe(() => _readFolderDecision(i)));
+Future<FolderDecision?> filesSyncStart(int handle) => _turn(5174, (o) => o.u32(handle), (i) => i.maybe(() => _readFolderDecision(i)));
 
 /// A completed scan or a stopped one. Pending choices apply to this pass alone.
-Future<FolderReview?> filesSyncOver({required int handle, required List<String> here, required List<String> there, required bool stopped}) => _turn(5174, (o) {
+Future<FolderReview?> filesSyncOver({required int handle, required List<String> here, required List<String> there, required bool stopped}) => _turn(5175, (o) {
       o.u32(handle);
       o.each(here.length, (n0) => o.text(here[n0]));
       o.each(there.length, (n0) => o.text(there[n0]));
@@ -5638,10 +5645,10 @@ Future<FolderReview?> filesSyncOver({required int handle, required List<String> 
     }, (i) => i.maybe(() => _readFolderReview(i)));
 
 /// A folder changed on this device or elsewhere.
-Future<void> filesSyncChanged(int handle) => _turn(5175, (o) => o.u32(handle), (i) {});
+Future<void> filesSyncChanged(int handle) => _turn(5176, (o) => o.u32(handle), (i) {});
 
 /// A response to the exact list on screen. Old confirmations cannot release new removals.
-Future<bool> filesSyncDecide({required int handle, required List<String> here, required List<String> there, required bool remove}) => _turn(5176, (o) {
+Future<bool> filesSyncDecide({required int handle, required List<String> here, required List<String> there, required bool remove}) => _turn(5177, (o) {
       o.u32(handle);
       o.each(here.length, (n0) => o.text(here[n0]));
       o.each(there.length, (n0) => o.text(there[n0]));
@@ -5649,33 +5656,33 @@ Future<bool> filesSyncDecide({required int handle, required List<String> here, r
     }, (i) => i.flag());
 
 /// The chosen folder or account is no longer in use.
-Future<void> filesSyncLeave(int handle) => _turn(5177, (o) => o.u32(handle), (i) {});
+Future<void> filesSyncLeave(int handle) => _turn(5178, (o) => o.u32(handle), (i) {});
 
 /// A delivery still permitted after its last device check.
-Future<void> dropArrived({required String peer, required String body, required bool location}) => _turn(5178, (o) {
+Future<void> dropArrived({required String peer, required String body, required bool location}) => _turn(5179, (o) {
       o.text(peer);
       o.text(body);
       o.flag(location);
     }, (i) {});
 
 /// Forget expired and revoked deliveries. An empty set revokes them all.
-Future<void> dropClean({required List<String> peers, required List<String> pins, required bool locked}) => _turn(5179, (o) {
+Future<void> dropClean({required List<String> peers, required List<String> pins, required bool locked}) => _turn(5180, (o) {
       o.each(peers.length, (n0) => o.text(peers[n0]));
       o.each(pins.length, (n0) => o.text(pins[n0]));
       o.flag(locked);
     }, (i) {});
 
 /// Removes a single parcel from the in-memory inbox.
-Future<void> dropForget(bool location, DropItem item) => _turn(5180, (o) {
+Future<void> dropForget(bool location, DropItem item) => _turn(5181, (o) {
       o.flag(location);
       _putDropItem(o, item);
     }, (i) {});
 
 /// Allows one visible foreground clipboard request for two minutes, or disarms it.
-Future<int?> dropArm(bool visible) => _turn(5181, (o) => o.flag(visible), (i) => i.maybe(() => i.u32()));
+Future<int?> dropArm(bool visible) => _turn(5182, (o) => o.flag(visible), (i) => i.maybe(() => i.u32()));
 
 /// Call before and after the clipboard read. A stale answer never disarms a later grant.
-Future<bool> dropArmed({required int token, required bool visible, required bool resumed, required bool done}) => _turn(5182, (o) {
+Future<bool> dropArmed({required int token, required bool visible, required bool resumed, required bool done}) => _turn(5183, (o) {
       o.u32(token);
       o.flag(visible);
       o.flag(resumed);
@@ -5683,44 +5690,44 @@ Future<bool> dropArmed({required int token, required bool visible, required bool
     }, (i) => i.flag());
 
 /// The removals still awaiting a confirmation, and the time of the next pass.
-Stream<FolderReview?> filesSyncReview(int handle) => _watch(5183, (o) => o.u32(handle), (i) => i.maybe(() => _readFolderReview(i)));
+Stream<FolderReview?> filesSyncReview(int handle) => _watch(5184, (o) => o.u32(handle), (i) => i.maybe(() => _readFolderReview(i)));
 
 /// The newest 32 deliveries, for as long as access remains granted.
-Stream<List<DropItem>> dropInbox(bool location) => _watch(5184, (o) => o.flag(location), (i) => [for (var n = i.u32(); n > 0; n--) _readDropItem(i)]);
+Stream<List<DropItem>> dropInbox(bool location) => _watch(5185, (o) => o.flag(location), (i) => [for (var n = i.u32(); n > 0; n--) _readDropItem(i)]);
 
 /// Adds local files, including any recovered from the kept queue, before the first one starts.
-Future<void> uploadAdd({required int queue, required List<UploadInput> files, required int chunks}) => _turn(5212, (o) {
+Future<void> uploadAdd({required int queue, required List<UploadInput> files, required int chunks}) => _turn(5213, (o) {
       o.u32(queue);
       o.each(files.length, (n0) => _putUploadInput(o, files[n0]));
       o.u32(chunks);
     }, (i) {});
 
 /// Stops this device's queue without removing its files.
-Future<void> uploadEnd(int queue) => _turn(5213, (o) => o.u32(queue), (i) {});
+Future<void> uploadEnd(int queue) => _turn(5214, (o) => o.u32(queue), (i) {});
 
 /// Cancels the file, including any pieces the host prepared for it.
-Future<void> uploadCancel(int queue, int handle) => _turn(5214, (o) {
+Future<void> uploadCancel(int queue, int handle) => _turn(5215, (o) {
       o.u32(queue);
       o.u32(handle);
     }, (i) {});
 
 /// Tries again at the person's request.
-Future<void> uploadRetry(int queue, int handle) => _turn(5215, (o) {
+Future<void> uploadRetry(int queue, int handle) => _turn(5216, (o) {
       o.u32(queue);
       o.u32(handle);
     }, (i) {});
 
 /// The relay is reachable again.
-Future<void> uploadBack(int queue) => _turn(5216, (o) => o.u32(queue), (i) {});
+Future<void> uploadBack(int queue) => _turn(5217, (o) => o.u32(queue), (i) {});
 
 /// The device has signed out.
-Future<void> uploadLeave(int queue, String seed) => _turn(5217, (o) {
+Future<void> uploadLeave(int queue, String seed) => _turn(5218, (o) {
       o.u32(queue);
       o.text(seed);
     }, (i) {});
 
 /// The file's size and stamp, if it is still there.
-Future<void> uploadLooked({required int queue, required int handle, int? size, int? modified}) => _turn(5218, (o) {
+Future<void> uploadLooked({required int queue, required int handle, int? size, int? modified}) => _turn(5219, (o) {
       o.u32(queue);
       o.u32(handle);
       o.maybe(size, (v) => o.i64(v));
@@ -5728,14 +5735,14 @@ Future<void> uploadLooked({required int queue, required int handle, int? size, i
     }, (i) {});
 
 /// Its checksum. A resumed transfer is checked before its next piece.
-Future<void> uploadHashed({required int queue, required int handle, String? sha}) => _turn(5219, (o) {
+Future<void> uploadHashed({required int queue, required int handle, String? sha}) => _turn(5220, (o) {
       o.u32(queue);
       o.u32(handle);
       o.maybe(sha, (v) => o.text(v));
     }, (i) {});
 
 /// Its small picture, where there is one.
-Future<void> uploadDrawn({required int queue, required int handle, Uint8List? png, required int width, required int height}) => _turn(5220, (o) {
+Future<void> uploadDrawn({required int queue, required int handle, Uint8List? png, required int width, required int height}) => _turn(5221, (o) {
       o.u32(queue);
       o.u32(handle);
       o.maybe(png, (v) => o.bytes(v));
@@ -5744,7 +5751,7 @@ Future<void> uploadDrawn({required int queue, required int handle, Uint8List? pn
     }, (i) {});
 
 /// What the sealed piece consists of. The bytes stay with the host until the request.
-Future<void> uploadSealed({required int queue, required int number, String? sha, required int length}) => _turn(5221, (o) {
+Future<void> uploadSealed({required int queue, required int number, String? sha, required int length}) => _turn(5222, (o) {
       o.u32(queue);
       o.i64(number);
       o.maybe(sha, (v) => o.text(v));
@@ -5752,21 +5759,21 @@ Future<void> uploadSealed({required int queue, required int number, String? sha,
     }, (i) {});
 
 /// An answer to a request, which can take longer than a minute on a slow connection.
-Future<void> uploadAnswered({required int queue, required int number, required FileAnswer answer}) => _turn(5222, (o) {
+Future<void> uploadAnswered({required int queue, required int number, required FileAnswer answer}) => _turn(5223, (o) {
       o.u32(queue);
       o.i64(number);
       _putFileAnswer(o, answer);
     }, (i) {});
 
 /// The write has finished. A file waits for its key to be on disk before anything goes out.
-Future<void> uploadKept({required int queue, required int number, required bool written}) => _turn(5223, (o) {
+Future<void> uploadKept({required int queue, required int number, required bool written}) => _turn(5224, (o) {
       o.u32(queue);
       o.i64(number);
       o.flag(written);
     }, (i) {});
 
 /// Continue at the last whole chunk already on the device.
-Future<bool> downloadBegin({required int handle, required String file, required int length, required int ways}) => _turn(5227, (o) {
+Future<bool> downloadBegin({required int handle, required String file, required int length, required int ways}) => _turn(5228, (o) {
       o.u32(handle);
       o.text(file);
       o.i64(length);
@@ -5774,17 +5781,17 @@ Future<bool> downloadBegin({required int handle, required String file, required 
     }, (i) => i.flag());
 
 /// Stop without publishing any bytes still on their way.
-Future<void> downloadEnd(int handle) => _turn(5228, (o) => o.u32(handle), (i) {});
+Future<void> downloadEnd(int handle) => _turn(5229, (o) => o.u32(handle), (i) {});
 
 /// How much of the requested range has arrived.
-Future<void> downloadReading({required int handle, required int number, required int got}) => _turn(5229, (o) {
+Future<void> downloadReading({required int handle, required int number, required int got}) => _turn(5230, (o) {
       o.u32(handle);
       o.i64(number);
       o.i64(got);
     }, (i) {});
 
 /// The host has opened a lot or reports why it couldn't.
-Future<void> downloadCame({required int handle, required int number, required int status, int? pause}) => _turn(5230, (o) {
+Future<void> downloadCame({required int handle, required int number, required int status, int? pause}) => _turn(5231, (o) {
       o.u32(handle);
       o.i64(number);
       o.i64(status);
@@ -5792,77 +5799,77 @@ Future<void> downloadCame({required int handle, required int number, required in
     }, (i) {});
 
 /// Finish one ordered write.
-Future<void> downloadWritten({required int handle, required int number, required bool done}) => _turn(5231, (o) {
+Future<void> downloadWritten({required int handle, required int number, required bool done}) => _turn(5232, (o) {
       o.u32(handle);
       o.i64(number);
       o.flag(done);
     }, (i) {});
 
 /// Check the contents before publishing.
-Future<void> downloadHashed(int handle, String? sha) => _turn(5232, (o) {
+Future<void> downloadHashed(int handle, String? sha) => _turn(5233, (o) {
       o.u32(handle);
       o.maybe(sha, (v) => o.text(v));
     }, (i) {});
 
 /// The checked file has its final name.
-Future<void> downloadPlaced(int handle, bool done) => _turn(5233, (o) {
+Future<void> downloadPlaced(int handle, bool done) => _turn(5234, (o) {
       o.u32(handle);
       o.flag(done);
     }, (i) {});
 
 /// Devices use one signer for all shared spaces. A personal drive
 /// signs separately and therefore has its own allowance.
-Future<int> folderPause({String? drive, required bool deleting, required int now}) => _turn(5273, (o) {
+Future<int> folderPause({String? drive, required bool deleting, required int now}) => _turn(5274, (o) {
       o.maybe(drive, (v) => o.text(v));
       o.flag(deleting);
       o.i64(now);
     }, (i) => i.i64());
 
-Future<FolderJob> folderBegin(int handle, FolderInput input) => _turn(5274, (o) {
+Future<FolderJob> folderBegin(int handle, FolderInput input) => _turn(5275, (o) {
       o.u32(handle);
       _putFolderInput(o, input);
     }, (i) => _readFolderJob(i));
 
-Future<FolderJob?> folderNext(int handle, FolderResult answer) => _turn(5275, (o) {
+Future<FolderJob?> folderNext(int handle, FolderResult answer) => _turn(5276, (o) {
       o.u32(handle);
       _putFolderResult(o, answer);
     }, (i) => i.maybe(() => _readFolderJob(i)));
 
 /// The full state supersedes any remaining lines in this batch. A failure
 /// of that replacement itself must stop the pass without another retry.
-Future<RecordWrite?> folderRecover(int handle, RecordStep failed) => _turn(5276, (o) {
+Future<RecordWrite?> folderRecover(int handle, RecordStep failed) => _turn(5277, (o) {
       o.u32(handle);
       o.u8(failed.index);
     }, (i) => i.maybe(() => _readRecordWrite(i)));
 
 /// A failed journal is replaced by the complete state, before continuing.
-Future<RecordWrite?> folderWhole(int handle) => _turn(5277, (o) => o.u32(handle), (i) => i.maybe(() => _readRecordWrite(i)));
+Future<RecordWrite?> folderWhole(int handle) => _turn(5278, (o) => o.u32(handle), (i) => i.maybe(() => _readRecordWrite(i)));
 
-Future<void> folderEnd(int handle) => _turn(5278, (o) => o.u32(handle), (i) {});
+Future<void> folderEnd(int handle) => _turn(5279, (o) => o.u32(handle), (i) {});
 
 /// Begins from the folders of this device and the choices it kept.
-Future<void> packsBegin(PackStart start) => _turn(5323, (o) => _putPackStart(o, start), (i) {});
+Future<void> packsBegin(PackStart start) => _turn(5324, (o) => _putPackStart(o, start), (i) {});
 
 /// Checks a reviewed copy and returns the files to put in place, or the first reason to refuse.
-Future<PackWrite> packWant(PackWanted wanted, List<String>? team) => _turn(5324, (o) {
+Future<PackWrite> packWant(PackWanted wanted, List<String>? team) => _turn(5325, (o) {
       _putPackWanted(o, wanted);
       o.maybe(team, (v) => o.each(v.length, (n0) => o.text(v[n0])));
     }, (i) => _readPackWrite(i));
 
 /// Whether every file was written. None when the pack is running.
-Future<String?> packWritten(bool written) => _turn(5325, (o) => o.flag(written), (i) => i.maybe(() => i.text()));
+Future<String?> packWritten(bool written) => _turn(5326, (o) => o.flag(written), (i) => i.maybe(() => i.text()));
 
 /// Removes one installed copy and clears its switches.
-Future<bool> packRemove(String id, bool forget) => _turn(5326, (o) {
+Future<bool> packRemove(String id, bool forget) => _turn(5327, (o) {
       o.text(id);
       o.flag(forget);
     }, (i) => i.flag());
 
 /// Developer mode was switched on or off.
-Future<void> packDevelop(bool on) => _turn(5327, (o) => o.flag(on), (i) {});
+Future<void> packDevelop(bool on) => _turn(5328, (o) => o.flag(on), (i) {});
 
 /// A new development copy and the permission lines shown here.
-Future<String?> packLoad({required Uint8List package, required String source, required bool on, List<String>? shown}) => _turn(5328, (o) {
+Future<String?> packLoad({required Uint8List package, required String source, required bool on, List<String>? shown}) => _turn(5329, (o) {
       o.bytes(package);
       o.text(source);
       o.flag(on);
@@ -5870,65 +5877,65 @@ Future<String?> packLoad({required Uint8List package, required String source, re
     }, (i) => i.maybe(() => i.text()));
 
 /// The person has agreed to this exact copy.
-Future<String?> packAgree(String id, String sha256) => _turn(5329, (o) {
+Future<String?> packAgree(String id, String sha256) => _turn(5330, (o) {
       o.text(id);
       o.text(sha256);
     }, (i) => i.maybe(() => i.text()));
 
 /// Removes a development copy, including its old switches.
-Future<bool> packDrop(String id) => _turn(5330, (o) => o.text(id), (i) => i.flag());
+Future<bool> packDrop(String id) => _turn(5331, (o) => o.text(id), (i) => i.flag());
 
 /// Pauses a slow pack, or lets it run again.
-Future<void> packPause(String id, bool paused) => _turn(5331, (o) {
+Future<void> packPause(String id, bool paused) => _turn(5332, (o) {
       o.text(id);
       o.flag(paused);
     }, (i) {});
 
 /// Takes the signed withdrawals and retirements. How many packs stopped running.
-Future<int> packsWithdraw(String? list, List<String>? team) => _turn(5332, (o) {
+Future<int> packsWithdraw(String? list, List<String>? team) => _turn(5333, (o) {
       o.maybe(list, (v) => o.text(v));
       o.maybe(team, (v) => o.each(v.length, (n0) => o.text(v[n0])));
     }, (i) => i.u32());
 
 /// The plugin registry, with only new withdrawals after the first view.
-Stream<PacksShown> packsShown() => _watch(5333, (o) {}, (i) => _readPacksShown(i));
+Stream<PacksShown> packsShown() => _watch(5334, (o) {}, (i) => _readPacksShown(i));
 
 /// After startup, and again every six hours, ask the host to fetch the marketplace.
-Future<void> marketFollow(bool enabled) => _turn(5368, (o) => o.flag(enabled), (i) {});
+Future<void> marketFollow(bool enabled) => _turn(5369, (o) => o.flag(enabled), (i) {});
 
 /// Checks approvals, skipping only signatures this device has checked itself.
-Future<MarketPlan> marketLook({required String catalog, required List<String> verified, List<String>? team}) => _turn(5369, (o) {
+Future<MarketPlan> marketLook({required String catalog, required List<String> verified, List<String>? team}) => _turn(5370, (o) {
       o.text(catalog);
       o.each(verified.length, (n0) => o.text(verified[n0]));
       o.maybe(team, (v) => o.each(v.length, (n0) => o.text(v[n0])));
     }, (i) => _readMarketPlan(i));
 
 /// Whether this package belongs on the shelf and in the cache.
-Future<bool> marketTake(String sha256, Uint8List? package) => _turn(5370, (o) {
+Future<bool> marketTake(String sha256, Uint8List? package) => _turn(5371, (o) {
       o.text(sha256);
       o.maybe(package, (v) => o.bytes(v));
     }, (i) => i.flag());
 
 /// Only listings whose package was checked. The app draws them from the same bytes.
-Future<List<MarketListing>> marketListings(String app) => _turn(5371, (o) => o.text(app), (i) => [for (var n = i.u32(); n > 0; n--) _readMarketListing(i)]);
+Future<List<MarketListing>> marketListings(String app) => _turn(5372, (o) => o.text(app), (i) => [for (var n = i.u32(); n > 0; n--) _readMarketListing(i)]);
 
-Future<Uint8List?> marketCached(String key, bool shot) => _turn(5403, (o) {
+Future<Uint8List?> marketCached(String key, bool shot) => _turn(5404, (o) {
       o.text(key);
       o.flag(shot);
     }, (i) => i.maybe(() => i.bytes()));
 
-Future<bool> marketHold({required String key, required bool shot, required Uint8List bytes}) => _turn(5404, (o) {
+Future<bool> marketHold({required String key, required bool shot, required Uint8List bytes}) => _turn(5405, (o) {
       o.text(key);
       o.flag(shot);
       o.bytes(bytes);
     }, (i) => i.flag());
 
-Future<int> marketFinished() => _turn(5405, (o) {}, (i) => i.u32());
+Future<int> marketFinished() => _turn(5406, (o) {}, (i) => i.u32());
 
-Future<String?> marketNext() => _turn(5406, (o) {}, (i) => i.maybe(() => i.text()));
+Future<String?> marketNext() => _turn(5407, (o) {}, (i) => i.maybe(() => i.text()));
 
 /// Start a new account and take over previously received answers.
-Future<String> recapOpen({required int session, required String owner, required bool desktop, required RecapConfig config, required String inbox}) => _turn(5698, (o) {
+Future<String> recapOpen({required int session, required String owner, required bool desktop, required RecapConfig config, required String inbox}) => _turn(5699, (o) {
       o.u32(session);
       o.text(owner);
       o.flag(desktop);
@@ -5936,52 +5943,52 @@ Future<String> recapOpen({required int session, required String owner, required 
       o.text(inbox);
     }, (i) => i.text());
 
-Future<void> recapClose(int session) => _turn(5699, (o) => o.u32(session), (i) {});
+Future<void> recapClose(int session) => _turn(5700, (o) => o.u32(session), (i) {});
 
-Future<void> recapChoose(int session, RecapConfig config) => _turn(5700, (o) {
+Future<void> recapChoose(int session, RecapConfig config) => _turn(5701, (o) {
       o.u32(session);
       _putRecapConfig(o, config);
     }, (i) {});
 
 /// A request stays live until its caller leaves or an answer arrives.
-Future<RecapAdmission?> recapWant(RecapTask request) => _turn(5701, (o) => _putRecapTask(o, request), (i) => i.maybe(() => _readRecapAdmission(i)));
+Future<RecapAdmission?> recapWant(RecapTask request) => _turn(5702, (o) => _putRecapTask(o, request), (i) => i.maybe(() => _readRecapAdmission(i)));
 
-Future<void> recapCancel(int session, int id) => _turn(5702, (o) {
+Future<void> recapCancel(int session, int id) => _turn(5703, (o) {
       o.u32(session);
       o.u32(id);
     }, (i) {});
 
-Future<void> recapAnswer({required int session, required int ticket, String? answer, int? delay}) => _turn(5703, (o) {
+Future<void> recapAnswer({required int session, required int ticket, String? answer, int? delay}) => _turn(5704, (o) {
       o.u32(session);
       o.i64(ticket);
       o.maybe(answer, (v) => o.text(v));
       o.maybe(delay, (v) => o.i64(v));
     }, (i) {});
 
-Future<void> recapSave({required int session, required String kind, required String name, required String answer}) => _turn(5704, (o) {
+Future<void> recapSave({required int session, required String kind, required String name, required String answer}) => _turn(5705, (o) {
       o.u32(session);
       o.text(kind);
       o.text(name);
       o.text(answer);
     }, (i) {});
 
-Future<void> recapHeard({required int session, required String from, String? body}) => _turn(5705, (o) {
+Future<void> recapHeard({required int session, required String from, String? body}) => _turn(5706, (o) {
       o.u32(session);
       o.text(from);
       o.maybe(body, (v) => o.text(v));
     }, (i) {});
 
-Future<void> recapFlush(int session) => _turn(5706, (o) => o.u32(session), (i) {});
+Future<void> recapFlush(int session) => _turn(5707, (o) => o.u32(session), (i) {});
 
 /// Answers on this device for the current account.
-Stream<RecapRows> recapRows() => _watch(5707, (o) {}, (i) => _readRecapRows(i));
+Stream<RecapRows> recapRows() => _watch(5708, (o) {}, (i) => _readRecapRows(i));
 
-Future<void> cloneBegin(int run, CloneRequest choice) => _turn(5839, (o) {
+Future<void> cloneBegin(int run, CloneRequest choice) => _turn(5840, (o) {
       o.u32(run);
       _putCloneRequest(o, choice);
     }, (i) {});
 
-Future<void> cloneResult({required int run, required int number, String? value, String? error, required int at}) => _turn(5840, (o) {
+Future<void> cloneResult({required int run, required int number, String? value, String? error, required int at}) => _turn(5841, (o) {
       o.u32(run);
       o.u32(number);
       o.maybe(value, (v) => o.text(v));
@@ -5989,28 +5996,28 @@ Future<void> cloneResult({required int run, required int number, String? value, 
       o.i64(at);
     }, (i) {});
 
-Future<void> cloneWait({required int run, required String channel, double? seconds}) => _turn(5841, (o) {
+Future<void> cloneWait({required int run, required String channel, double? seconds}) => _turn(5842, (o) {
       o.u32(run);
       o.text(channel);
       o.maybe(seconds, (v) => o.f64(v));
     }, (i) {});
 
-Future<void> cloneCancel(int run) => _turn(5842, (o) => o.u32(run), (i) {});
+Future<void> cloneCancel(int run) => _turn(5843, (o) => o.u32(run), (i) {});
 
-Future<void> cloneForget(int run) => _turn(5843, (o) => o.u32(run), (i) {});
+Future<void> cloneForget(int run) => _turn(5844, (o) => o.u32(run), (i) {});
 
-Stream<CloneProgress?> cloneProgress(int run) => _watch(5844, (o) => o.u32(run), (i) => i.maybe(() => _readCloneProgress(i)));
+Stream<CloneProgress?> cloneProgress(int run) => _watch(5845, (o) => o.u32(run), (i) => i.maybe(() => _readCloneProgress(i)));
 
 /// A dropped connection or short response may be tried again twice. All readers
 /// waiting on the same request share one budget. A seek can discard its budget.
-Future<int?> streamRetry({required int handle, required int number, required int status}) => _turn(6000, (o) {
+Future<int?> streamRetry({required int handle, required int number, required int status}) => _turn(6001, (o) {
       o.u32(handle);
       o.i64(number);
       o.i64(status);
     }, (i) => i.maybe(() => i.u32()));
 
 /// The host reads the index and the length of its data file under the same file lock.
-Future<StreamOpened?> streamBegin({required int handle, required StreamConfig config, required Uint8List index, required int data}) => _turn(6001, (o) {
+Future<StreamOpened?> streamBegin({required int handle, required StreamConfig config, required Uint8List index, required int data}) => _turn(6002, (o) {
       o.u32(handle);
       _putStreamConfig(o, config);
       o.bytes(index);
@@ -6018,50 +6025,50 @@ Future<StreamOpened?> streamBegin({required int handle, required StreamConfig co
     }, (i) => i.maybe(() => _readStreamOpened(i)));
 
 /// An existing request gains a foreground reader before a seek can cancel it.
-Future<StreamRequest?> streamNeed({required int handle, required int first, required int through}) => _turn(6002, (o) {
+Future<StreamRequest?> streamNeed({required int handle, required int first, required int through}) => _turn(6003, (o) {
       o.u32(handle);
       o.i64(first);
       o.i64(through);
     }, (i) => i.maybe(() => _readStreamRequest(i)));
 
 /// The first read after a seek speculates less than sustained playback.
-Future<List<StreamFetch>> streamAhead({required int handle, required int from, int? probe}) => _turn(6003, (o) {
+Future<List<StreamFetch>> streamAhead({required int handle, required int from, int? probe}) => _turn(6004, (o) {
       o.u32(handle);
       o.i64(from);
       o.maybe(probe, (v) => o.i64(v));
     }, (i) => [for (var n = i.u32(); n > 0; n--) _readStreamFetch(i)]);
 
-Future<List<int>> streamSeek({required int handle, required int target, required bool saving}) => _turn(6004, (o) {
+Future<List<int>> streamSeek({required int handle, required int target, required bool saving}) => _turn(6005, (o) {
       o.u32(handle);
       o.i64(target);
       o.flag(saving);
     }, (i) => i.i64s());
 
 /// The host serializes writes, writes the data before the index, then acknowledges both.
-Future<StreamWrite?> streamWrite(int handle, int number) => _turn(6005, (o) {
+Future<StreamWrite?> streamWrite(int handle, int number) => _turn(6006, (o) {
       o.u32(handle);
       o.i64(number);
     }, (i) => i.maybe(() => _readStreamWrite(i)));
 
-Future<StreamStored?> streamStored(int handle, int slot) => _turn(6006, (o) {
+Future<StreamStored?> streamStored(int handle, int slot) => _turn(6007, (o) {
       o.u32(handle);
       o.i32(slot);
     }, (i) => i.maybe(() => _readStreamStored(i)));
 
-Future<void> streamFinished(int handle, int number) => _turn(6007, (o) {
+Future<void> streamFinished(int handle, int number) => _turn(6008, (o) {
       o.u32(handle);
       o.i64(number);
     }, (i) {});
 
-Future<void> streamEnd(int handle) => _turn(6008, (o) => o.u32(handle), (i) {});
+Future<void> streamEnd(int handle) => _turn(6009, (o) => o.u32(handle), (i) {});
 
 /// Retry state belongs to the device's registry, keyed by the reviewed
 /// artifact. The host clock supplies microseconds, as in 0.16.6.
-Future<PluginFetchPlan> pluginSyncOffer(PluginFetchInput input) => _turn(6217, (o) => _putPluginFetchInput(o, input), (i) => _readPluginFetchPlan(i));
+Future<PluginFetchPlan> pluginSyncOffer(PluginFetchInput input) => _turn(6218, (o) => _putPluginFetchInput(o, input), (i) => _readPluginFetchPlan(i));
 
 /// An installation can fail temporarily, fail permanently or complete.
 /// Permanent refusals schedule no further attempt for this switch.
-Future<String> pluginSyncResult({required String hash, required bool ok, required String code, required int now}) => _turn(6218, (o) {
+Future<String> pluginSyncResult({required String hash, required bool ok, required String code, required int now}) => _turn(6219, (o) {
       o.text(hash);
       o.flag(ok);
       o.text(code);
@@ -6069,51 +6076,51 @@ Future<String> pluginSyncResult({required String hash, required bool ok, require
     }, (i) => i.text());
 
 /// Pipe frames are checked and classified here, including v1 permission replies.
-Future<List<OfficeFrame>> officeFrames(int seat, String input) => _turn(6274, (o) {
+Future<List<OfficeFrame>> officeFrames(int seat, String input) => _turn(6275, (o) {
       o.u32(seat);
       o.text(input);
     }, (i) => [for (var n = i.u32(); n > 0; n--) _readOfficeFrame(i)]);
 
 /// A v1 command or a socket, timer or file result. Replies, changes and work for this adapter only.
-Future<List<String>> officeTurn(int seat, String input) => _turn(6275, (o) {
+Future<List<String>> officeTurn(int seat, String input) => _turn(6276, (o) {
       o.u32(seat);
       o.text(input);
     }, (i) => [for (var n = i.u32(); n > 0; n--) i.text()]);
 
 /// Sign using the existing install signer, including the whole address
 /// hint, both parties and the reader's one-use inbox in its statement.
-Future<Uint8List?> irohFileNotice({required String room, required String target, required Uint8List inbox, String? hint}) => _turn(6291, (o) {
+Future<Uint8List?> irohFileNotice({required String room, required String target, required Uint8List inbox, String? hint}) => _turn(6292, (o) {
       o.text(room);
       o.text(target);
       o.bytes(inbox);
       o.maybe(hint, (v) => o.text(v));
     }, (i) => i.maybe(() => i.bytes()));
 
-Future<IrohFileTicket?> irohFileTicket({required IrohFileMeeting meeting, required String from, required Uint8List sealed, Uint8List? own}) => _turn(6292, (o) {
+Future<IrohFileTicket?> irohFileTicket({required IrohFileMeeting meeting, required String from, required Uint8List sealed, Uint8List? own}) => _turn(6293, (o) {
       _putIrohFileMeeting(o, meeting);
       o.text(from);
       o.bytes(sealed);
       o.maybe(own, (v) => o.bytes(v));
     }, (i) => i.maybe(() => _readIrohFileTicket(i)));
 
-Future<bool> irohFilePresent(String account, int until) => _turn(6293, (o) {
+Future<bool> irohFilePresent(String account, int until) => _turn(6294, (o) {
       o.text(account);
       o.i64(until);
     }, (i) => i.flag());
 
 /// Probe only signed members' existing Direct routes. These are ordinary
 /// packet dials, without file, room or sharing metadata.
-Future<List<IrohFilePeer>> irohFileSources(List<String> others, bool seek) => _turn(6294, (o) {
+Future<List<IrohFilePeer>> irohFileSources(List<String> others, bool seek) => _turn(6295, (o) {
       o.each(others.length, (n0) => o.text(others[n0]));
       o.flag(seek);
     }, (i) => [for (var n = i.u32(); n > 0; n--) _readIrohFilePeer(i)]);
 
-Future<bool> irohFilePermits(String account, String node) => _turn(6295, (o) {
+Future<bool> irohFilePermits(String account, String node) => _turn(6296, (o) {
       o.text(account);
       o.text(node);
     }, (i) => i.flag());
 
 /// A node id, account name or signed device card alone is not a live account proof.
 /// Ask Direct to establish its normal packet connection before opening the range channel.
-Future<List<String>> irohFilePeers(bool seek) => _turn(6296, (o) => o.flag(seek), (i) => [for (var n = i.u32(); n > 0; n--) i.text()]);
+Future<List<String>> irohFilePeers(bool seek) => _turn(6297, (o) => o.flag(seek), (i) => [for (var n = i.u32(); n > 0; n--) i.text()]);
 }

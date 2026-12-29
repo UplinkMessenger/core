@@ -548,6 +548,26 @@ fn atomic_upgrade_matches_foundry_and_cannot_release_a_name_separately() {
     }
 }
 
+#[test]
+fn connected_wallet_gets_only_an_approved_current_username_call() {
+    let pay = payment();
+    let now = pay.reviewed.deadline.unwrap() * 1000 - 180_000;
+    let wallet = pay.reviewed.wallet.clone();
+    let params = peer_params(pay.clone(), &wallet, now).unwrap();
+    let tx = &params.list().unwrap()[0];
+    assert_eq!(tx.get_str("from"), Some(wallet.as_str()));
+    assert_eq!(tx.get_str("value"), Some("0xde0b6b3a7640000"));
+    assert_eq!(tx.get_str("to"), Some(pay.reviewed.contract.as_str()));
+    assert_eq!(tx.get_str("data"), Some(pay.reviewed.data.as_str()));
+    assert_eq!(tx.get_str("nonce"), Some("0x7"));
+    assert!(peer_params(pay.clone(), &wallet, now + 180_000).is_none());
+    assert!(peer_params(pay.clone(), "another wallet", now).is_none());
+    assert!(peer_params(CollectiblePayment { approved: false, ..pay.clone() }, &wallet, now).is_none());
+    let mut forged = pay;
+    forged.reviewed.data.push_str("00");
+    assert!(peer_params(forged, &wallet, now).is_none());
+}
+
 fn payment() -> CollectiblePayment {
     let checkout = public_checkout();
     CollectiblePayment {

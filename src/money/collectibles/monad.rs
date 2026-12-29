@@ -12,6 +12,7 @@ use crate::money::tx::{Domain, Signature, Word, call, read_signature, read_word,
 use crate::{calls, wire};
 
 mod checkout;
+pub(crate) use checkout::peer_params;
 use checkout::{Live, prepared};
 
 const MINT: &str = "Mint(bytes32 nameKey,address buyer,address currency,uint256 price,uint256 nonce,uint64 deadline)";

@@ -5,6 +5,7 @@ use super::book::Book;
 use super::cards::{Address, Card, Money, Payment, Request, is_like_card, is_request_id, preview, tidy_note};
 use super::catalog::WalletCardState;
 use super::chain::{Asset, BUILT_IN, CONNECTED, Chain, MONAD, TESTNET, read_hash, read_payee};
+use super::collectibles::monad::CollectiblePayment;
 use super::connect::{self, Setup};
 use super::names;
 use super::outside::ask;
@@ -505,6 +506,15 @@ calls! {
         }
         pub fn wallet_heard(core: &mut Core, line: u32, words: &str) {
             on_line(core, line, |it, now| it.line(now, |line| line.heard(words, now)));
+        }
+        /// Request an approved Monad username registration or link from the selected external wallet.
+        pub fn wallet_username(core: &mut Core, number: u32, topic: &str, payment: CollectiblePayment) {
+            let sent = core.money.wallet.payments.as_mut().ok_or(Why::NoWallet).and_then(|it| it.username(topic, payment, core.now));
+            match sent {
+                Ok(id) => drop(core.money.wallet.asked.insert(id, (number, to_app(number)))),
+                Err(why) => to_app(number)(core, Err(no(why))),
+            }
+            run(core);
         }
     }
     watch {

@@ -189,6 +189,24 @@ pub(super) fn prepared(payment: CollectiblePayment) -> Option<Prepared> {
     Some(Prepared { digest: keccak(&tx.unsigned()), wallet: review.wallet, tx })
 }
 
+/// WalletConnect gets exactly the reviewed transaction. It never receives
+/// an account key or a generic interface to arbitrary contract calls.
+pub(crate) fn peer_params(payment: CollectiblePayment, address: &str, now: i64) -> Option<crate::json::Json> {
+    let deadline = payment.reviewed.deadline?.checked_mul(1000)?;
+    if deadline <= now.saturating_add(4000) || deadline > now.saturating_add(600_000) {
+        return None;
+    }
+    let Prepared { tx, wallet, .. } = prepared(payment)?;
+    if wallet != address || tx.gas.int()? > 1_500_000 || tx.most.int()? > 250_000_000_000 {
+        return None;
+    }
+    Some(crate::json!([crate::json!({
+        "from": wallet.as_str(), "to": tx.to.as_str(), "data": tx.data.as_str(),
+        "value": tx.value.hex(), "gas": tx.gas.hex(), "nonce": tx.nonce.hex(),
+        "maxFeePerGas": tx.most.hex(), "maxPriorityFeePerGas": tx.tip.hex()
+    })]))
+}
+
 impl Prepared {
     pub(super) fn signed(self, bytes: &[u8]) -> Option<CollectibleSent> {
         let signature: &Signature = bytes.try_into().ok()?;

@@ -213,6 +213,7 @@ pub struct Payments {
     payments: Vec<Payment>,
     /// Texts that the connected wallet is asked to sign, by the request's id.
     texts: Vec<(i64, Signed)>,
+    username: Option<i64>,
     /// The cards found true, the oldest first, by [`claim_of`].
     paid: Vec<String>,
     looks: BTreeMap<String, Look>,
@@ -286,6 +287,7 @@ impl Payments {
             own: None,
             payments,
             texts: Vec::new(),
+            username: None,
             paid: texts(paid).unwrap_or_default(),
             looks: BTreeMap::new(),
             shown: BTreeMap::new(),
@@ -405,6 +407,27 @@ impl Payments {
         self.start(if is_own { Job::Sign(id) } else { Job::Gas(id) }, now);
         Ok(id)
     }
+    /// A single reviewed registration or binding for the active connected
+    /// wallet. Never turn it into a transfer or a payment card, or replay it.
+    pub fn username(&mut self, topic: &str, payment: super::collectibles::monad::CollectiblePayment, now: i64) -> Result<i64, Why> {
+        let session = self.connect.session().filter(|s| !self.uses_own() && s.topic == topic).ok_or(Why::NoWallet)?;
+        if !session.allows(SEND) {
+            return Err(Why::Reconnect);
+        }
+        if self.username.is_some() {
+            return Err(Why::Busy);
+        }
+        if payment.reviewed.contract != "0x914c2cc6966be297b95217a4eac0799e6896afbf" {
+            return Err(Why::Declined);
+        }
+        let (_, address) = self.place().ok_or(Why::NoAccount)?;
+        let params = super::collectibles::monad::peer_params(payment, &address, now).ok_or(Why::Declined)?;
+        let id = self.connect.next_id(now);
+        self.username = Some(id);
+        self.line(now, |connect| connect.request(id, &MONAD.named(), SEND, params, now));
+        Ok(id)
+    }
+
     /// Has a text signed. The signature comes as [`Do::Signed`], under the id that is given back.
     pub fn sign_text(&mut self, text: &str, now: i64) -> Result<i64, Why> {
         let session = self.connect.session().filter(|_| !self.uses_own());
@@ -570,6 +593,15 @@ impl Payments {
 
     /// The connected wallet's word on a request, which may come long after it was asked and in another run of the app.
     fn answered(&mut self, id: i64, result: Result<Json, Why>, now: i64) {
+        if self.username == Some(id) {
+            self.username = None;
+            let state = match result {
+                Ok(answer) => answer.str().and_then(read_hash).map_or(State::Unsure, State::Sent),
+                Err(Why::NoAnswer) => State::Unsure,
+                Err(why) => State::Over(why),
+            };
+            return self.out.push(Do::Payment(id, state));
+        }
         if let Some(at) = self.texts.iter().position(|it| it.0 == id) {
             let signed = self.texts.remove(at).1;
             let read = |said: Json| Some(said.str().filter(|it| read_signature(it).is_some())?.to_lowercase());
