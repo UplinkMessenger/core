@@ -99,6 +99,12 @@ type After = Box<dyn FnOnce(&mut Core, Option<String>) + Send>;
 
 impl Engine for Start {}
 
+impl Start {
+    pub(crate) fn is_computer(&self) -> bool {
+        self.on == Some(StartOn::Computer)
+    }
+}
+
 pub fn account_changed(core: &mut Core) {
     cancel_reads(core);
     if let Some(link) = core.start.hub.take() {

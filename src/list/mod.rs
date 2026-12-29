@@ -74,6 +74,8 @@ pub struct Row {
     pub packs: bool,
     /// One of the phone's own, which are read from it in lots (in phone pages).
     pub phone: bool,
+    /// A desktop conversation with a message in the local username store. A phone sender can also start with @.
+    desktop_dm: bool,
 }
 
 /// What the list can show.
@@ -518,11 +520,26 @@ impl List {
         let mut all: Vec<_> = self.lines.iter().filter(is_shown).collect();
         // They are in order but for the pinned, and nearly sorted takes hardly longer than sorted.
         match tab {
+            Tab::Messages if asked.is_none() => Self::merge_desktop_dms(&mut all),
             Tab::Messages | Tab::Archive => {}
             Tab::Network(_) => all.sort_by(|(a, _), (b, _)| b.at.cmp(&a.at).then_with(|| units::order(&a.key, &b.key))),
             _ => all.sort_by(|(a, _), (b, _)| a.order(b, false)),
         }
         all
+    }
+
+    /// Reading a DM on another device must not bury it under a backlog from linked services.
+    /// Leave pins and returning snoozes in place. Only merge DMs newer than a visible linked unread.
+    fn merge_desktop_dms(all: &mut [(&Place, &Line)]) {
+        let first = all.partition_point(|(p, _)| p.back || p.pinned);
+        let rows = &mut all[first..];
+        let up = rows.partition_point(|(p, _)| p.up);
+        let Some((oldest, _)) = rows[..up].iter().rfind(|(_, l)| l.up && l.row.network().is_some()) else { return };
+        let end = up + rows[up..].partition_point(|(p, _)| p.at > oldest.at);
+        let dm = |l: &Line| l.row.desktop_dm && !l.row.muted;
+        if rows[up..end].iter().any(|(_, l)| dm(l)) {
+            rows[..end].sort_by_key(|(p, l)| Reverse((p.up || dm(l), p.at)));
+        }
     }
 
     /// Whether a chat is one of a tab's. Where something is looked for, that is also what is otherwise not shown there.

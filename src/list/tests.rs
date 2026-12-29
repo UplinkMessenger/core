@@ -47,6 +47,18 @@ fn count(it: &List, tab: &Tab) -> (u32, u32) {
 // The order.
 
 #[test]
+fn only_visible_older_linked_unreads_change_where_the_computers_dms_stand() {
+    let dm = |key, age| Row { desktop_dm: true, ..row(key, age) };
+    let mut it = list([row("t:1", 1), dm("t:2", 2), dm("t:3", 10), unread("t:4", 20), unread("n:x:a", 1)]);
+    assert_eq!(order(&it), "n:x:a t:4 t:1 t:2 t:3");
+    it.put(unread("n:x:b", 10), NOW);
+    assert_eq!(order(&it), "n:x:a t:2 n:x:b t:4 t:1 t:3");
+    assert_eq!(it.keys(&Tab::Messages, "Chat").join(" "), "n:x:a n:x:b t:4 t:1 t:2 t:3");
+    it.put(Row { snoozed: Some(NOW + HOUR), ..unread("n:x:b", 10) }, NOW);
+    assert_eq!(order(&it), "n:x:a t:4 t:1 t:2 t:3");
+}
+
+#[test]
 fn the_pinned_come_first_then_the_unread_then_the_newest_and_ties_go_by_key() {
     let pinned = |row| Row { pinned: true, ..row };
     let rows = [row("t:1", 1), unread("t:2", 50), row("s:b", 3), row("s:a", 3), pinned(row("t:3", 90)), pinned(unread("t:4", 99)), row("n:x:1", 2)];

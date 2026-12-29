@@ -532,21 +532,27 @@ calls! {
             } else {
                 HashMap::new()
             };
+            let desktop = core.start.is_computer();
             for mut item in put {
                 let key = item.key.clone();
+                let mut desktop_dm = false;
                 if let Some(thread) = key.strip_prefix("t:").and_then(|it| it.parse::<i64>().ok())
                     && let Some(&(address, last, draft)) = own.get(&thread)
                     && item.address.strip_prefix("text:") == Some(address)
                 {
                     item.draft = draft.unwrap_or_default().into();
                     if let Some(last) = last {
+                        desktop_dm = desktop && address.starts_with('@') && address != crate::chats::NOTES;
                         item.mine = last.out && address != crate::chats::NOTES;
                         let said = crate::open_chat::words::message_line(&last.body);
                         item.said = if item.mine { format!("You: {said}") } else { said.into() };
                     }
                 }
                 match item.into_row(&core.linked) {
-                    Some(row) => { list.put(row, now); }
+                    Some(mut row) => {
+                        row.desktop_dm = desktop_dm;
+                        list.put(row, now);
+                    }
                     None => list.remove(&key, now),
                 }
             }
@@ -681,6 +687,41 @@ mod tests {
     }
     fn show(d: &mut Device, put: Vec<ListItem>) {
         d.turn(|core| list_show(core, update(1, "", None, put)));
+    }
+
+    #[test]
+    fn desktop_messages_keep_recent_local_dms_ahead_of_older_linked_unreads() {
+        use crate::start::{StartDevice, StartOn, start};
+        for on in [StartOn::Computer, StartOn::Phone, StartOn::Page] {
+            let mut d = Device::new([]);
+            d.now = 100;
+            let device = StartDevice { on, linked: false, adopted: false, taken: false, offline: true, chats: None, network: None };
+            d.turn(|core| start(core, device)).unwrap();
+            let dm = d.turn(|core| crate::chats::chat_in(core, "@sam", "Hello", 60, true, None));
+            let key = format!("t:{}", dm.thread);
+            let mut local = item(&key, 60, 1);
+            local.address = "text:@sam".into();
+            let mut pin = item("t:2", 1, 0);
+            pin.pinned = true;
+            let mut phone = item("t:3", 90, 0);
+            phone.address = "text:@other".into();
+            let mut notes = item("t:4", 80, 0);
+            notes.address = format!("text:{}", crate::chats::NOTES);
+            show(&mut d, vec![item("n:x:old", 10, 1), item("n:x:new", 70, 1), pin, phone, notes, local.clone()]);
+            let order = |d: &Device| d.core.lists.views[&1].list.keys(&Tab::Messages, "").join(" ");
+            let recent = format!("t:2 n:x:new {key} n:x:old t:3 t:4");
+            let regular = format!("t:2 n:x:new n:x:old t:3 t:4 {key}");
+            assert_eq!(order(&d), recent);
+            d.turn(|core| crate::chats::chat_read_up_to(core, "@sam", 60));
+            local.unread = 0;
+            show(&mut d, vec![local.clone()]);
+            let expected = if on == StartOn::Computer { &recent } else { &regular };
+            assert_eq!(&order(&d), expected);
+            assert_eq!(d.core.lists.views[&1].list.count(&Tab::Messages).unread, 2);
+            local.muted = true;
+            show(&mut d, vec![local]);
+            assert_eq!(order(&d), regular);
+        }
     }
 
     #[test]
