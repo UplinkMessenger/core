@@ -383,7 +383,19 @@ impl Payments {
     // What the person asks.
 
     /// Pays. What comes of it is told by the id that is given back.
-    pub fn send(&mut self, mut order: Order, now: i64) -> Result<i64, Why> {
+    pub fn send(&mut self, order: Order, now: i64) -> Result<i64, Why> {
+        self.start_payment(order, None, now)
+    }
+
+    /// Only the explicit mainnet send screen can opt the built-in wallet into
+    /// spending real MON. No calldata, token, request or implicit wallet switch.
+    pub fn mainnet_mon(&mut self, expected: &str, to: &str, value: Amount, now: i64) -> Result<i64, Why> {
+        let money = Money { asset: &MON, value, to: to.into(), note: String::new() };
+        let order = Order { money, chat: String::new(), request: None, call: None };
+        self.start_payment(order, Some(expected), now)
+    }
+
+    fn start_payment(&mut self, mut order: Order, mainnet_from: Option<&str>, now: i64) -> Result<i64, Why> {
         let money = &mut order.money;
         // Contracts are called from the own wallet alone, though another may be connected.
         let is_own = order.call.is_some() || self.uses_own();
@@ -394,7 +406,11 @@ impl Payments {
             self.place().ok_or(Why::NoAccount)?.1
         };
         if order.call.is_none() {
-            if !self.assets().contains(&money.asset) {
+            if let Some(expected) = mainnet_from {
+                if !is_own || !same_address(expected, &from) || money.asset != &MON {
+                    return Err(Why::NoAccount);
+                }
+            } else if !self.assets().contains(&money.asset) {
                 return Err(Why::NotItsCoin);
             }
             money.to = read_target(money.asset, &money.to, &from)?;
@@ -830,6 +846,11 @@ fn quote(told: &mut Told, id: i64, from: &str, order: &Order) -> Result<Quote, H
     let sums = || Some((gas.times(base.plus(tip)?)?, base.plus(base)?.plus(tip)?));
     let (fee, most) = sums().ok_or(Why::Silent)?;
     let tx = Tx { chain: chain.id, nonce, tip, most, gas, to: to.into(), value: paid, data };
+    // Never ask for approval on an implausible mainnet quote, even if
+    // a provider lies about the fee or how much gas a recipient needs.
+    if *asset == &MON && (base.is_zero() || most > 250_000_000_000.into() || gas < PLAIN_GAS.into() || gas > 1_500_000.into()) {
+        return Err(Why::Silent.into());
+    }
     let most_fee = tx.most_fee().ok_or(Why::Silent)?;
     if paid.plus(most_fee).is_none_or(|all| own < all) {
         return Err(if paid.is_zero() { Why::NoFee(most_fee) } else { Why::TooMuch(own) }.into());

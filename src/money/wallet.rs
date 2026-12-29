@@ -443,6 +443,18 @@ calls! {
             pay(core, number, order.ok_or(Why::NotAnAmount), to_app(number));
             run(core);
         }
+        /// Native MON only, from the named built-in wallet on chain 143.
+        /// A fee review is required in the same way as for wallet_pay.
+        pub fn wallet_mainnet_mon(core: &mut Core, number: u32, from: &str, to: &str, amount: &str) {
+            let paid = Amount::read(amount).ok_or(Why::NotAnAmount).and_then(|value| {
+                core.money.wallet.payments.as_mut().ok_or(Why::NoWallet)?.mainnet_mon(from, to, value, core.now)
+            });
+            match paid {
+                Ok(id) => drop(core.money.wallet.asked.insert(id, (number, to_app(number)))),
+                Err(why) => to_app(number)(core, Err(no(why))),
+            }
+            run(core);
+        }
         /// What the person said to `wallet_agree`.
         pub fn wallet_agreed(core: &mut Core, number: u32, yes: bool) {
             if let Some((_, step, at)) = core.money.wallet.agreeing.take_if(|it| it.0 == number) {

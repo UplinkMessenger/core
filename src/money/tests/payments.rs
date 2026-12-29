@@ -192,6 +192,48 @@ fn the_person_sees_what_it_costs_before_anything_is_signed() {
 }
 
 #[test]
+fn native_mainnet_requires_the_selected_account_and_an_exact_review() {
+    let mut h = Host::new();
+    assert_eq!(h.it.mainnet_mon(MAYA, MAYA, 1.into(), NOW), Err(Why::NoAccount));
+    assert_eq!(h.it.mainnet_mon(OWN, OWN, 1.into(), NOW), Err(Why::OwnAddress));
+    assert_eq!(h.it.mainnet_mon(OWN, MAYA, 0.into(), NOW), Err(Why::NoAmount));
+    assert_eq!(h.it.send(order(&MON, 1), NOW), Err(Why::NotItsCoin));
+    h.agrees = false;
+    let id = h.it.mainnet_mon(OWN, MAYA, 42.into(), NOW).unwrap();
+    h.go();
+    assert_eq!(h.done(), [over(id, Why::Declined)]);
+    assert!(!h.log.iter().any(|it| it == "sign" || it == "eth_sendRawTransaction"));
+    let q = &h.quotes[0];
+    assert_eq!(q.shown, Shown { asset: &MON, to: MAYA.into(), value: 42.into(), what: "" });
+    assert_eq!((q.tx.chain, q.tx.data.as_str(), q.tx.most_fee()), (143, "0x", Some((21_000 * 202).into())));
+    assert_eq!(q.bytes, q.tx.unsigned());
+    let mut external = Host::connected();
+    assert_eq!(external.it.mainnet_mon(OWN, MAYA, 1.into(), NOW), Err(Why::NoAccount));
+}
+
+#[test]
+fn mainnet_mon_signs_only_the_approved_transfer_and_rejects_unsafe_fees() {
+    let mut h = Host::new();
+    h.chain.insert("eth_sendRawTransaction", HASH.into());
+    let id = h.it.mainnet_mon(OWN, MAYA, 42.into(), NOW).unwrap();
+    h.go();
+    let hash = hash_of(&h.quotes[0]);
+    assert!(h.done().contains(&Do::Payment(id, State::Sent(hash))));
+    assert_eq!(
+        h.log.iter().filter(|s| matches!(s.as_str(), "agree" | "sign" | "eth_sendRawTransaction")).collect::<Vec<_>>(),
+        ["agree", "sign", "eth_sendRawTransaction"]
+    );
+    for (method, value) in [("eth_maxPriorityFeePerGas", "0xde0b6b3a7640000"), ("eth_getBalance", "0x2a")] {
+        let mut h = Host::new();
+        h.chain.insert(method, value.into());
+        h.it.mainnet_mon(OWN, MAYA, 42.into(), NOW).unwrap();
+        h.go();
+        assert!(h.quotes.is_empty());
+        assert!(!h.log.iter().any(|it| it == "sign" || it == "eth_sendRawTransaction"));
+    }
+}
+
+#[test]
 fn a_payment_is_kept_before_it_leaves_the_device() {
     let mut host = Host::new();
     host.chain.insert("eth_sendRawTransaction", HASH.into());
