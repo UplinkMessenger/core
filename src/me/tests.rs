@@ -411,6 +411,37 @@ fn a_tagged_friend_lookup_uses_the_exact_official_key_or_nobody() {
 }
 
 #[test]
+fn only_an_explicit_migration_changes_the_display_and_keeps_the_private_claim() {
+    let mut d = Device::new([("me_username", "maya")]);
+    d.turn(|c| connected(c, crate::relays::choice::HOME));
+    let hash = usernames::name_key("maya");
+    let reply = |data: &str| format!(r#"{{"dir":"name","k":"{hash}","n":"maya"{data}}}"#);
+    let tagged = reply(r#","tagged":true,"alias":"maya#0123""#);
+    let ask = |d: &mut Device, words: &str| {
+        d.turn(|c| outside::held_name(c, |_, _| {}));
+        assert_eq!(sent(d), [r#"{"dir":"name"}"#]);
+        assert!(d.turn(|c| heard(c, 7, words)));
+        assert_eq!(d.kept("me_username"), "maya");
+        let now = profile_now(&d.core).unwrap();
+        assert_eq!(now.owner, "maya");
+        assert_eq!(now.shown, now.username);
+        now.username
+    };
+    assert_eq!(ask(&mut d, &reply("")), "maya");
+    assert_eq!(ask(&mut d, &tagged), "maya#0123");
+    assert_eq!(ask(&mut d, &reply("")), "maya#0123");
+    for bad in ["maya#0000", "maya#123", "alice#0123", "MAYA#0123", "support#0123"] {
+        assert_eq!(ask(&mut d, &tagged.replace("maya#0123", bad)), "");
+    }
+    assert_eq!(ask(&mut d, &reply(r#","tagged":true"#)), "");
+    assert_eq!(ask(&mut d, &tagged), "maya#0123");
+    assert_eq!(ask(&mut d, &reply(r#","tagged":false"#)), "maya");
+    let mut community = Device::new([("me_username", "maya")]);
+    community.turn(|c| connected(c, "wss://example.com/hub"));
+    assert_eq!(ask(&mut community, &tagged), "maya");
+}
+
+#[test]
 fn newer_words_and_pictures_stay_after_reopening() {
     let mut d = Device::new([("acct_address", "OWN"), ("me_callsign_own", "orbit-15"), ("me_username", "old")]);
     observe(&mut d);

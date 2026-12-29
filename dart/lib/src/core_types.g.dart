@@ -4740,6 +4740,44 @@ void _putCollectibleAlias(Out o, CollectibleAlias v) {
   o.text(v.reply);
 }
 
+typedef CollectibleBinding = ({
+  CollectibleContext context,
+  String nonce,
+  int deadline,
+});
+void _putCollectibleBinding(Out o, CollectibleBinding v) {
+  _putCollectibleContext(o, v.context);
+  o.text(v.nonce);
+  o.i64(v.deadline);
+}
+
+/// Trusted, fresh mainnet checkout inputs. The directory address comes
+/// from host configuration. A voucher or plugin may not select it.
+typedef CollectibleCheckout = ({
+  CollectibleContext context,
+  String directory,
+  /// The activated collection's priorityEndsAt(), Unix seconds.
+  int priorityEndsAt,
+  /// Full 0x-prefixed mintNonce result from the collection.
+  String nonce,
+  int deadline,
+  /// Registrar voucher as 0x-prefixed r || s || v. Empty only for issuance.
+  String signature,
+  CollectibleLegacy legacy,
+  /// mint, holderMint, or upgrade.
+  String mode,
+});
+void _putCollectibleCheckout(Out o, CollectibleCheckout v) {
+  _putCollectibleContext(o, v.context);
+  o.text(v.directory);
+  o.i64(v.priorityEndsAt);
+  o.text(v.nonce);
+  o.i64(v.deadline);
+  o.text(v.signature);
+  _putCollectibleLegacy(o, v.legacy);
+  o.text(v.mode);
+}
+
 /// A fresh lookup and the connected wallet. Supply the host clock in Unix milliseconds.
 typedef CollectibleContext = ({
   CollectibleNetwork network,
@@ -4796,6 +4834,33 @@ typedef CollectibleOffer = ({
   int deadline,
 });
 CollectibleOffer _readCollectibleOffer(In i) => (buyer: i.maybe(() => i.text()), price: _readCollectiblePrice(i), deadline: i.i64());
+
+/// One independently reviewed registration or binding. Wallet nonce,
+/// gas limit and both fees per gas in wei are unsigned decimal strings.
+typedef CollectiblePayment = ({
+  CollectibleCheckout? checkout,
+  CollectibleBinding? binding,
+  Uint8List key,
+  Uint8List signature,
+  CollectibleReview reviewed,
+  bool approved,
+  String nonce,
+  String gas,
+  String tip,
+  String most,
+});
+void _putCollectiblePayment(Out o, CollectiblePayment v) {
+  o.maybe(v.checkout, (v) => _putCollectibleCheckout(o, v));
+  o.maybe(v.binding, (v) => _putCollectibleBinding(o, v));
+  o.bytes(v.key);
+  o.bytes(v.signature);
+  _putCollectibleReview(o, v.reviewed);
+  o.flag(v.approved);
+  o.text(v.nonce);
+  o.text(v.gas);
+  o.text(v.tip);
+  o.text(v.most);
+}
 
 typedef CollectiblePrice = ({
   String symbol,
@@ -4881,6 +4946,12 @@ void _putCollectibleSaleQuote(Out o, CollectibleSaleQuote v) {
   _putCollectiblePrice(o, v.fee);
   _putCollectiblePrice(o, v.proceeds);
 }
+
+typedef CollectibleSent = ({
+  String raw,
+  String hash,
+});
+CollectibleSent _readCollectibleSent(In i) => (raw: i.text(), hash: i.text());
 
 typedef CollectibleStatus = ({
   String name,

@@ -169,7 +169,7 @@ calls! {
             let mut keys = profile.kept_names();
             keys.push(seen_key(profile.owner()));
             keys.extend(
-                handles::KEYS.into_iter().chain(usernames::KEYS).chain(badges::KEYS).chain(["acct_address", "me_presence"]).map(str::to_owned),
+                handles::KEYS.into_iter().chain(usernames::KEYS).chain(badges::KEYS).chain(["acct_address", "me_presence", outside::TAGGED_ALIAS]).map(str::to_owned),
             );
             keys
         }
@@ -361,7 +361,13 @@ calls! {
         pub fn profile_now(core: &Core) -> Option<ProfileNow> {
             let profile = core.own_profile.profile.as_ref()?;
             let names = core.own_profile.directory.names.as_ref()?;
-            Some(portrait(profile, Some(names), &core.own_profile.mode, core.own_profile.notes_seen))
+            let mut view = portrait(profile, Some(names), &core.own_profile.mode, core.own_profile.notes_seen);
+            if let Some(alias) = outside::tagged_display(core, names.name()) {
+                if profile.name().is_empty() { view.shown.clone_from(&alias); }
+                view.username = alias;
+                view.chain = None;
+            }
+            Some(view)
         }
         pub fn profile_choices(core: &Core, kind: &str) -> Vec<WornChoice> {
             let Some(profile) = core.own_profile.profile.as_ref() else { return vec![] };

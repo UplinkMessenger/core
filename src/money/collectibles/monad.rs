@@ -8,8 +8,11 @@ use crate::files::{hex, unhex};
 use crate::money::amount::Amount;
 use crate::money::chain::{MONAD, NOWHERE, TESTNET, USDC, read_payee};
 use crate::money::names::{self, Act};
-use crate::money::tx::{Domain, Word, call, read_signature, read_word, signer, word};
+use crate::money::tx::{Domain, Signature, Word, call, read_signature, read_word, signer, word};
 use crate::{calls, wire};
+
+mod checkout;
+use checkout::{Live, prepared};
 
 const MINT: &str = "Mint(bytes32 nameKey,address buyer,address currency,uint256 price,uint256 nonce,uint64 deadline)";
 // The same token pinned by UplinkCollectibles on Monad testnet.
@@ -66,6 +69,45 @@ wire! {
         pub holder: String,
         pub nonce: i64,
     }
+    /// Trusted, fresh mainnet checkout inputs. The directory address comes
+    /// from host configuration. A voucher or plugin may not select it.
+    pub struct CollectibleCheckout {
+        pub context: CollectibleContext,
+        pub directory: String,
+        /// The activated collection's priorityEndsAt(), Unix seconds.
+        pub priority_ends_at: i64,
+        /// Full 0x-prefixed mintNonce result from the collection.
+        pub nonce: String,
+        pub deadline: i64,
+        /// Registrar voucher as 0x-prefixed r || s || v. Empty only for issuance.
+        pub signature: String,
+        pub legacy: CollectibleLegacy,
+        /// mint, holderMint, or upgrade.
+        pub mode: String,
+    }
+    pub struct CollectibleBinding {
+        pub context: CollectibleContext,
+        pub nonce: String,
+        pub deadline: i64,
+    }
+    /// One independently reviewed registration or binding. Wallet nonce,
+    /// gas limit and both fees per gas in wei are unsigned decimal strings.
+    pub struct CollectiblePayment {
+        pub checkout: Option<CollectibleCheckout>,
+        pub binding: Option<CollectibleBinding>,
+        pub key: Vec<u8>,
+        pub signature: Vec<u8>,
+        pub reviewed: CollectibleReview,
+        pub approved: bool,
+        pub nonce: String,
+        pub gas: String,
+        pub tip: String,
+        pub most: String,
+    }
+    pub struct CollectibleSent {
+        pub raw: String,
+        pub hash: String,
+    }
     /// The buyer pays the agreed price and their own gas. The fee comes out of the price.
     pub struct CollectibleSaleQuote {
         pub price: CollectiblePrice,
@@ -111,6 +153,7 @@ calls! {
                 "lookup" => "lookup(bytes32)",
                 "bindingNonce" => "bindingNonce(bytes32)",
                 "mintNonce" => "mintNonce(bytes32)",
+                "holder" => "holderOf(bytes32)",
                 _ => return None,
             };
             Some(call(method, &[word(&tradable(typed)?.key)]))
@@ -131,9 +174,10 @@ calls! {
             }
             Some(CollectiblePrimary { name: selected, epoch: chosen.epoch })
         }
-        /// A registrar-authorized mint for this connected buyer. Mainnet mints cost one MON.
+        /// A registrar-authorized testnet mint. Mainnet also requires the live directory reads in collectibleCheckout.
         /// Nonce is the full direct mintNonce reply and deadline is in Unix seconds.
         pub fn collectible_mint(context: CollectibleContext, symbol: &str, nonce: &str, deadline: i64, signature: &str) -> Option<CollectibleReview> {
+            if context.network.chain != TESTNET.id { return None; }
             Current::read(context)?.checkout(symbol, nonce, deadline, signature, None)
         }
         /// A legacy release is a separate authorization. Only the pinned testnet directory is supported.
@@ -237,6 +281,44 @@ calls! {
             if !approved { return None; }
             let fresh = collectible_mint(context, symbol, nonce, deadline, signature)?;
             (fresh == reviewed).then_some(fresh)
+        }
+        /// Read nonceOf from the configured UplinkNames directory at the same block as holderOf.
+        pub fn collectible_nonce_read(key: &[u8]) -> Option<String> {
+            Some(call("nonceOf(bytes16)", &[checkout::account(key)?]))
+        }
+        /// Issuer only. Sign this raw EIP-712 digest after checking the hold and holder rights.
+        pub fn collectible_checkout_digest(checkout: CollectibleCheckout, key: &[u8]) -> Option<Vec<u8>> {
+            if !checkout.signature.is_empty() { return None; }
+            Some(Live::read(checkout, key)?.digest.to_vec())
+        }
+        /// An account signs these exact bytes for a single atomic mainnet upgrade.
+        /// This is never a standalone directory release or a wallet signature.
+        pub fn collectible_upgrade_words(checkout: CollectibleCheckout, key: &[u8]) -> Option<Vec<u8>> {
+            Live::verified(checkout, key)?.upgrade_words()
+        }
+        /// Review one mainnet registration. Only an upgrade needs a P-256 account signature.
+        pub fn collectible_checkout(checkout: CollectibleCheckout, key: &[u8], signature: &[u8]) -> Option<CollectibleReview> {
+            Live::verified(checkout, key)?.review(signature)
+        }
+        /// Recheck the signed price, buyer, directory state and exact calldata after explicit approval.
+        pub fn collectible_confirm_checkout(checkout: CollectibleCheckout, key: &[u8], signature: &[u8], reviewed: CollectibleReview, approved: bool) -> Option<CollectibleReview> {
+            if !approved { return None; }
+            let fresh = collectible_checkout(checkout, key, signature)?;
+            (fresh == reviewed).then_some(fresh)
+        }
+        /// Recheck the ownership epoch, wallet, binding nonce and identity proof after explicit approval.
+        pub fn collectible_confirm_bind(context: CollectibleContext, nonce: &str, deadline: i64, key: &[u8], signature: &[u8], reviewed: CollectibleReview, approved: bool) -> Option<CollectibleReview> {
+            if !approved { return None; }
+            let fresh = collectible_bind(context, nonce, deadline, key, signature)?;
+            (fresh == reviewed).then_some(fresh)
+        }
+        /// Raw EIP-1559 digest for the configured mainnet wallet. Only a revalidated registration or binding is eligible.
+        pub fn collectible_tx_hash(payment: CollectiblePayment) -> Option<Vec<u8>> {
+            Some(prepared(payment)?.digest.to_vec())
+        }
+        /// Verify the wallet's 65-byte signature and return the signed bytes and expected transaction hash. No submission.
+        pub fn collectible_signed_tx(payment: CollectiblePayment, signature: &[u8]) -> Option<CollectibleSent> {
+            prepared(payment)?.signed(signature)
         }
     }
 }
@@ -408,17 +490,26 @@ impl Current {
         let amount = collectible_mint_quote(self.network.chain, symbol)?;
         let token = self.network.currency(symbol)?;
         let digest = self.mint_digest(&token, &amount, nonce, deadline)?;
+        let signed = self.voucher(&digest, signature)?;
+        self.issuance(amount, token, deadline, signed, release.map_or(Issue::Mint, Issue::Upgrade))
+    }
+    fn voucher(&self, digest: &Word, signature: &str) -> Option<Signature> {
         let signed = read_signature(signature)?;
-        if !matches!(signed[64], 27 | 28) || signer(&digest, &signed)? != self.network.registrar {
-            return None;
-        }
+        (matches!(signed[64], 27 | 28) && signer(digest, &signed)? == self.network.registrar).then_some(signed)
+    }
+    fn issuance(&self, amount: CollectiblePrice, token: String, deadline: i64, signed: Signature, issue: Issue) -> Option<CollectibleReview> {
         // The head contains a byte offset to the 65-byte signature, padded to three words.
-        let (action, method, offset) = match release {
-            Some(_) => ("upgrade", "upgrade(bytes32,address,uint256,uint64,bytes,bytes32,uint64,bytes32,bytes32)", 9 * 32),
-            None => ("mint", "mint(bytes32,address,uint256,uint64,bytes)", 5 * 32),
+        let mut fields = vec![self.key];
+        let (action, method, offset) = match issue {
+            Issue::Upgrade(_) => ("upgrade", "upgrade(bytes32,address,uint256,uint64,bytes,bytes32,uint64,bytes32,bytes32)", 9 * 32),
+            Issue::Holder(id) => {
+                fields.push(id);
+                ("holderMint", "holderMint(bytes32,bytes16,address,uint256,uint64,bytes)", 6 * 32)
+            }
+            Issue::Mint => ("mint", "mint(bytes32,address,uint256,uint64,bytes)", 5 * 32),
         };
-        let mut fields = vec![self.key, word(&token), amount.word()?, uint(deadline)?, uint(offset)?];
-        if let Some(release) = release {
+        fields.extend([word(&token), amount.word()?, uint(deadline)?, uint(offset)?]);
+        if let Issue::Upgrade(release) = issue {
             fields.extend(release);
         }
         fields.push(uint(65)?);
@@ -455,7 +546,7 @@ impl Current {
             Some(price) => Some(self.network.currency(&price.symbol)?),
             None => None,
         };
-        let pays = matches!(action, "mint" | "upgrade" | "buy");
+        let pays = matches!(action, "mint" | "holderMint" | "upgrade" | "buy");
         let approval_data = match &price {
             Some(price) if price.symbol == "USDC" && pays => Some(call("approve(address,uint256)", &[word(&self.network.contract), price.word()?])),
             _ => None,
@@ -488,6 +579,12 @@ impl Current {
             sale,
         })
     }
+}
+
+enum Issue {
+    Mint,
+    Holder(Word),
+    Upgrade([Word; 4]),
 }
 
 #[cfg(test)]

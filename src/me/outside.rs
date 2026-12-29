@@ -9,7 +9,7 @@ use crate::account::profile::{
 use crate::json::Json;
 use crate::money::{
     chain,
-    collectibles::directory::{directory_reply, directory_request},
+    collectibles::directory::{directory_name, directory_reply, directory_request},
     names::{self, Names, Verdict},
     told::Ask,
 };
@@ -24,6 +24,7 @@ use std::collections::BTreeMap;
 use std::mem::take;
 
 pub const TIMER: &str = "profile: directory";
+pub(super) const TAGGED_ALIAS: &str = "me_tagged_alias";
 const CHANGED: &str = "connection";
 const BUSY: &str = "busy";
 const UNREACHABLE: &str = "unreachable";
@@ -99,6 +100,56 @@ pub(super) fn official_directory(core: &Core) -> bool {
                 && crate::relays::choice::official(&link.url).is_some_and(|relay| relay.hub() == link.url)
                 && crate::crypto::name_of(&link.key).as_deref() == Some(link.id.as_str())
         })
+}
+
+/// The relay keeps the private legacy spelling for ownership and recovery.
+/// Only a correlated answer on our authenticated official link can change
+/// its public display. Missing digits must never promote a free name.
+fn save_alias(core: &mut Core, said: &Json) {
+    let Some(hash) = said.get_str("k").filter(|it| crate::files::is_hex(it, 64)) else { return };
+    if said.get("err").is_some() || said.get("ok").is_some_and(|it| it.bool() != Some(true)) {
+        return;
+    }
+    let Some(link) = core.own_profile.directory.link.and_then(|n| core.net.links.link(n)) else { return };
+    let stored = match said.get("tagged") {
+        Some(Json::Bool(true)) => {
+            let value = said.get_str("alias").unwrap_or_default();
+            let alias = directory_name(value)
+                .filter(|it| !it.protected && it.suffix.is_some() && it.name == value && usernames::name_key(&it.base) == hash)
+                .map(|it| it.name)
+                .unwrap_or_default();
+            json!({"id":link.id.as_str(),"k":hash,"alias":alias}).to_string()
+        }
+        // Older relays omit this field. Omission cannot undo a migration.
+        Some(Json::Bool(false)) if said.get("alias").is_none() => String::new(),
+        _ => return,
+    };
+    if core.kept(TAGGED_ALIAS) != stored {
+        core.keep(TAGGED_ALIAS, stored);
+    }
+}
+
+pub(super) fn tagged_display(core: &Core, username: &str) -> Option<String> {
+    let saved = core.kept(TAGGED_ALIAS);
+    if saved.is_empty() || username.is_empty() {
+        return None;
+    }
+    let relay = core.kept(usernames::RELAY);
+    if !relay.is_empty() && crate::relays::choice::official(relay).is_none() {
+        return None;
+    }
+    let data = Json::read(saved)?;
+    if data.get_str("k")? != usernames::name_key(username) {
+        return None;
+    }
+    let dir = &core.own_profile.directory;
+    let current =
+        dir.link.and_then(|n| core.net.links.link(n)).map(|link| link.id.clone()).or_else(|| dir.key.and_then(|key| crate::crypto::name_of(&key)));
+    let alias = data.get_str("alias")?;
+    let matching = current.as_deref() == Some(data.get_str("id")?)
+        && directory_name(alias)
+            .is_some_and(|checked| checked.suffix.is_some() && !checked.protected && checked.name == alias && checked.base == username);
+    Some(if matching { alias.into() } else { String::new() })
 }
 
 pub fn begin(core: &mut Core, key: &[u8], paired: bool) {
@@ -561,6 +612,12 @@ pub fn heard(core: &mut Core, link: u32, words: &str) -> bool {
         "release" => key.0 = "released".into(),
         _ if !core.own_profile.directory.waiting.contains_key(&key) => return false,
         _ => {}
+    }
+    if dir == "name"
+        && official_directory(core)
+        && matches!(core.own_profile.directory.waiting.get(&key), Some(Pending { action: Action::Name | Action::Held, .. }))
+    {
+        save_alias(core, &said);
     }
     if let Some(Pending { action: Action::Badges { direct } | Action::Tagged { direct, .. }, .. }) = core.own_profile.directory.waiting.get_mut(&key)
     {

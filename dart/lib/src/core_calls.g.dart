@@ -27067,7 +27067,7 @@ CollectiblePrimary? collectiblePrimary({required CollectibleNetwork network, req
       o.i64(now);
     }, (i) => i.maybe(() => _readCollectiblePrimary(i)));
 
-/// A registrar-authorized mint for this connected buyer. Mainnet mints cost one MON.
+/// A registrar-authorized testnet mint. Mainnet also requires the live directory reads in collectibleCheckout.
 /// Nonce is the full direct mintNonce reply and deadline is in Unix seconds.
 CollectibleReview? collectibleMint({required CollectibleContext context, required String symbol, required String nonce, required int deadline, required String signature}) => _door.call(6316, (o) {
       _putCollectibleContext(o, context);
@@ -27167,12 +27167,64 @@ CollectibleReview? collectibleConfirmMint({required CollectibleContext context, 
       o.flag(approved);
     }, (i) => i.maybe(() => _readCollectibleReview(i)));
 
+/// Read nonceOf from the configured UplinkNames directory at the same block as holderOf.
+String? collectibleNonceRead(Uint8List key) => _door.call(6329, (o) => o.bytes(key), (i) => i.maybe(() => i.text()));
+
+/// Issuer only. Sign this raw EIP-712 digest after checking the hold and holder rights.
+Uint8List? collectibleCheckoutDigest(CollectibleCheckout checkout, Uint8List key) => _door.call(6330, (o) {
+      _putCollectibleCheckout(o, checkout);
+      o.bytes(key);
+    }, (i) => i.maybe(() => i.bytes()));
+
+/// An account signs these exact bytes for a single atomic mainnet upgrade.
+/// This is never a standalone directory release or a wallet signature.
+Uint8List? collectibleUpgradeWords(CollectibleCheckout checkout, Uint8List key) => _door.call(6331, (o) {
+      _putCollectibleCheckout(o, checkout);
+      o.bytes(key);
+    }, (i) => i.maybe(() => i.bytes()));
+
+/// Review one mainnet registration. Only an upgrade needs a P-256 account signature.
+CollectibleReview? collectibleCheckout({required CollectibleCheckout checkout, required Uint8List key, required Uint8List signature}) => _door.call(6332, (o) {
+      _putCollectibleCheckout(o, checkout);
+      o.bytes(key);
+      o.bytes(signature);
+    }, (i) => i.maybe(() => _readCollectibleReview(i)));
+
+/// Recheck the signed price, buyer, directory state and exact calldata after explicit approval.
+CollectibleReview? collectibleConfirmCheckout({required CollectibleCheckout checkout, required Uint8List key, required Uint8List signature, required CollectibleReview reviewed, required bool approved}) => _door.call(6333, (o) {
+      _putCollectibleCheckout(o, checkout);
+      o.bytes(key);
+      o.bytes(signature);
+      _putCollectibleReview(o, reviewed);
+      o.flag(approved);
+    }, (i) => i.maybe(() => _readCollectibleReview(i)));
+
+/// Recheck the ownership epoch, wallet, binding nonce and identity proof after explicit approval.
+CollectibleReview? collectibleConfirmBind({required CollectibleContext context, required String nonce, required int deadline, required Uint8List key, required Uint8List signature, required CollectibleReview reviewed, required bool approved}) => _door.call(6334, (o) {
+      _putCollectibleContext(o, context);
+      o.text(nonce);
+      o.i64(deadline);
+      o.bytes(key);
+      o.bytes(signature);
+      _putCollectibleReview(o, reviewed);
+      o.flag(approved);
+    }, (i) => i.maybe(() => _readCollectibleReview(i)));
+
+/// Raw EIP-1559 digest for the configured mainnet wallet. Only a revalidated registration or binding is eligible.
+Uint8List? collectibleTxHash(CollectiblePayment payment) => _door.call(6335, (o) => _putCollectiblePayment(o, payment), (i) => i.maybe(() => i.bytes()));
+
+/// Verify the wallet's 65-byte signature and return the signed bytes and expected transaction hash. No submission.
+CollectibleSent? collectibleSignedTx(CollectiblePayment payment, Uint8List signature) => _door.call(6336, (o) {
+      _putCollectiblePayment(o, payment);
+      o.bytes(signature);
+    }, (i) => i.maybe(() => _readCollectibleSent(i)));
+
 /// A plain name or a complete free handle. Never guess or silently remove a suffix.
-DirectoryName? directoryName(String typed) => _door.call(6329, (o) => o.text(typed), (i) => i.maybe(() => _readDirectoryName(i)));
+DirectoryName? directoryName(String typed) => _door.call(6337, (o) => o.text(typed), (i) => i.maybe(() => _readDirectoryName(i)));
 
 /// A verified collectible binding can show the bare spelling after migration.
 /// Free names must have a server-assigned suffix. Legacy accounts keep their old spelling.
-String? directoryDisplay({required String base, String? suffix, required bool migrated, required bool collectible}) => _door.call(6330, (o) {
+String? directoryDisplay({required String base, String? suffix, required bool migrated, required bool collectible}) => _door.call(6338, (o) {
       o.text(base);
       o.maybe(suffix, (v) => o.text(v));
       o.flag(migrated);
@@ -27181,7 +27233,7 @@ String? directoryDisplay({required String base, String? suffix, required bool mi
 
 /// Require canonical wire spelling, exact suffix and the correct kind of binding.
 /// Never use a bare-name result for an exact free-handle lookup, or the reverse.
-bool directoryMatch({required String typed, required String returned, required bool migrated, required bool collectible}) => _door.call(6331, (o) {
+bool directoryMatch({required String typed, required String returned, required bool migrated, required bool collectible}) => _door.call(6339, (o) {
       o.text(typed);
       o.text(returned);
       o.flag(migrated);
@@ -27190,13 +27242,13 @@ bool directoryMatch({required String typed, required String returned, required b
 
 /// Send through the authenticated tagged directory only once it is enabled.
 /// Claim asks for a base. Lookup always identifies all four digits. Mine takes an empty string.
-String? directoryRequest(String typed, String op) => _door.call(6332, (o) {
+String? directoryRequest(String typed, String op) => _door.call(6340, (o) {
       o.text(typed);
       o.text(op);
     }, (i) => i.maybe(() => i.text()));
 
 /// Match a signed-in directory answer to the exact request. A bad or missing response is never a fallback.
-TaggedReply? directoryReply({required String typed, required String op, required String reply}) => _door.call(6333, (o) {
+TaggedReply? directoryReply({required String typed, required String op, required String reply}) => _door.call(6341, (o) {
       o.text(typed);
       o.text(op);
       o.text(reply);
@@ -27204,7 +27256,7 @@ TaggedReply? directoryReply({required String typed, required String op, required
 
 /// The 90-day priority begins with permanent registration. Use authenticated snapshot and current
 /// ownership facts. Expiry never makes an occupied name available to another account.
-CollectiblePriority collectiblePriority({required int started, required int now, required bool previousHolder, required bool mine, required bool occupiedByOther}) => _door.call(6334, (o) {
+CollectiblePriority collectiblePriority({required int started, required int now, required bool previousHolder, required bool mine, required bool occupiedByOther}) => _door.call(6342, (o) {
       o.i64(started);
       o.i64(now);
       o.flag(previousHolder);

@@ -265,20 +265,21 @@ fn mainnet_domains_match_foundry_and_cannot_use_testnet_approvals() {
 #[test]
 fn mainnet_issuance_requires_exactly_one_mon_and_never_authorizes_a_testnet_release() {
     let free = mainnet(OWNER, [[0; 32]; 8]);
-    let mint = |symbol, voucher: &str| collectible_mint(free.clone(), symbol, &nonce(0), UNTIL, voucher);
+    let mint = |voucher: &str| collectible_checkout(CollectibleCheckout { signature: voucher.into(), ..public_checkout() }, &[], &[]);
     let voucher = authorize(free.clone(), "MON");
-    let plan = mint("MON", &voucher).unwrap();
+    assert!(collectible_mint(free.clone(), "MON", &nonce(0), UNTIL, &voucher).is_none());
+    let plan = mint(&voucher).unwrap();
     assert_eq!(plan.chain, 143);
     assert!(plan.sale.is_none());
     assert_eq!(plan.value, "1000000000000000000");
     assert_eq!(plan.currency.as_deref(), Some(NOWHERE));
     assert!(plan.approval_data.is_none());
-    assert!(mint("USDC", &authorize(free.clone(), "USDC")).is_none());
+    assert!(mint(&authorize(free.clone(), "USDC")).is_none());
     let state = Current::read(free.clone()).unwrap();
     let different = collectible_price("MON", "1.000000000000000001").unwrap();
     let digest = state.mint_digest(NOWHERE, &different, &nonce(0), UNTIL).unwrap();
     let changed = hexed(&chain_sign(&unhex(TEST_REGISTRAR).unwrap(), &digest).unwrap());
-    assert!(mint("MON", &changed).is_none());
+    assert!(mint(&changed).is_none());
 
     let key = public_key(&[7; 32]).unwrap();
     let holder = format!("0x{:064x}{:0<64}{:064x}{:064x}{:0<128}", 96, name_of(&key).unwrap(), 10, 33, hex(&key));
@@ -399,9 +400,9 @@ fn listing_and_checkout_enforce_mainnet_minimum_and_currency_rules() {
 #[test]
 fn mint_approval_is_explicit_and_only_for_the_exact_fresh_checkout() {
     let free = mainnet(OWNER, [[0; 32]; 8]);
-    let voucher = authorize(free.clone(), "MON");
-    let review = collectible_mint(free.clone(), "MON", &nonce(0), UNTIL, &voucher).unwrap();
-    let confirm = |ctx, shown, yes| collectible_confirm_mint(ctx, "MON", &nonce(0), UNTIL, &voucher, shown, yes);
+    let checkout = public_checkout();
+    let review = collectible_checkout(checkout.clone(), &[], &[]).unwrap();
+    let confirm = |ctx, shown, yes| collectible_confirm_checkout(CollectibleCheckout { context: ctx, ..checkout.clone() }, &[], &[], shown, yes);
     assert_eq!(confirm(free.clone(), review.clone(), true), Some(review.clone()));
     assert!(confirm(free.clone(), review.clone(), false).is_none());
     assert!(confirm(CollectibleContext { wallet: OTHER.into(), ..free.clone() }, review.clone(), true).is_none());
@@ -416,5 +417,184 @@ fn mint_approval_is_explicit_and_only_for_the_exact_fresh_checkout() {
         CollectibleReview { name: "other".into(), ..review.clone() },
     ] {
         assert!(confirm(free.clone(), changed, true).is_none());
+    }
+}
+
+fn public_checkout() -> CollectibleCheckout {
+    let context = mainnet(OWNER, [[0; 32]; 8]);
+    CollectibleCheckout {
+        signature: authorize(context.clone(), "MON"),
+        context,
+        directory: "0x1111111111111111111111111111111111111111".into(),
+        priority_ends_at: NOW / 1000,
+        nonce: nonce(0),
+        deadline: UNTIL,
+        legacy: CollectibleLegacy { holder: format!("0x{:064x}{:0192x}", 96, 0), nonce: 0 },
+        mode: "mint".into(),
+    }
+}
+
+fn issued(mut request: CollectibleCheckout, key: &[u8]) -> (CollectibleCheckout, String) {
+    request.signature.clear();
+    let digest = collectible_checkout_digest(request.clone(), key).unwrap();
+    request.signature = hexed(&chain_sign(&unhex(TEST_REGISTRAR).unwrap(), &digest).unwrap());
+    (request, hex(&digest))
+}
+
+fn old_claim(key: &[u8], since: i64) -> CollectibleLegacy {
+    let holder = format!("0x{:064x}{:0<64}{:064x}{:064x}{:0<128}", 96, name_of(key).unwrap(), since, 33, hex(key));
+    CollectibleLegacy { holder, nonce: 1 }
+}
+
+#[test]
+fn mainnet_requires_active_directory_and_exactly_ninety_days_before_a_public_mint() {
+    let request = public_checkout();
+    assert!(collectible_checkout(request.clone(), &[], &[]).is_some());
+    let key = public_key(&uint(1).unwrap()).unwrap();
+    assert_eq!(collectible_nonce_read(&key).unwrap(), format!("0xfdf545a4{:0<64}", name_of(&key).unwrap()));
+    assert!(collectible_read("alice", "holder").unwrap().starts_with("0xfe6a9a8c"));
+    for changed in [
+        CollectibleCheckout { context: context(OWNER, [[0; 32]; 8]), ..request.clone() },
+        CollectibleCheckout { priority_ends_at: 0, ..request.clone() },
+        CollectibleCheckout { priority_ends_at: NOW / 1000 + 1, ..request.clone() },
+        CollectibleCheckout { priority_ends_at: NOW / 1000 + 90 * 86400 + 1, ..request.clone() },
+        CollectibleCheckout { directory: names::CONTRACT.into(), ..request.clone() },
+        CollectibleCheckout { directory: CONTRACT.into(), ..request.clone() },
+        CollectibleCheckout { directory: NOWHERE.into(), ..request.clone() },
+        CollectibleCheckout { directory: String::new(), ..request.clone() },
+        CollectibleCheckout { legacy: old_claim(&key, 10), ..request.clone() },
+        CollectibleCheckout { legacy: CollectibleLegacy { holder: "0x".into(), nonce: 0 }, ..request.clone() },
+        CollectibleCheckout { legacy: CollectibleLegacy { holder: format!("{}00", request.legacy.holder), nonce: 0 }, ..request.clone() },
+        CollectibleCheckout { nonce: nonce(1), ..request.clone() },
+    ] {
+        assert!(collectible_checkout(changed, &[], &[]).is_none());
+    }
+}
+
+#[test]
+fn holder_voucher_matches_foundry_and_cannot_change_the_claimant_or_turn_into_a_public_mint() {
+    let key = public_key(&uint(1).unwrap()).unwrap();
+    let id = name_of(&key).unwrap();
+    assert_eq!(id, "5baff89de7de5c1d7b6193a1567ceeeb");
+    let request = CollectibleCheckout { mode: "holderMint".into(), priority_ends_at: NOW / 1000 + 1, ..public_checkout() };
+    assert!(collectible_checkout(request.clone(), &key, &[]).is_none());
+    let (checkout, digest) = issued(request, &key);
+    assert_eq!(digest, "6339ca383362635a13f231a27f5149c01b63f360af5c7b623bdf0351460cc3e1");
+    let review = collectible_checkout(checkout.clone(), &key, &[]).unwrap();
+    assert_eq!(review.action, "holderMint");
+    assert_eq!(review.identity, Some(id));
+    assert_eq!(review.data.len(), 10 + 10 * 64);
+    assert_eq!(review.value, "1000000000000000000");
+    assert!(collectible_upgrade_words(checkout.clone(), &key).is_none());
+    assert!(collectible_checkout(checkout.clone(), &public_key(&[2; 32]).unwrap(), &[]).is_none());
+    assert!(collectible_checkout(checkout.clone(), &[], &[]).is_none());
+    assert!(collectible_checkout(CollectibleCheckout { legacy: old_claim(&key, 10), ..checkout.clone() }, &key, &[]).is_none());
+    assert!(collectible_checkout(CollectibleCheckout { signature: checkout.signature, ..public_checkout() }, &key, &[]).is_none());
+}
+
+#[test]
+fn atomic_upgrade_matches_foundry_and_cannot_release_a_name_separately() {
+    let own = uint(1).unwrap();
+    let key = public_key(&own).unwrap();
+    let start = NOW / 1000 - 1;
+    let request = CollectibleCheckout {
+        mode: "upgrade".into(),
+        priority_ends_at: start + 90 * 86400,
+        nonce: nonce(1),
+        legacy: old_claim(&key, start),
+        ..public_checkout()
+    };
+    assert!(collectible_upgrade_words(request.clone(), &key).is_none());
+    let (checkout, digest) = issued(request, &key);
+    assert_eq!(digest, "bb5a0dd69e33651ce1dce99a06a63c84210c7db47424abd38c8761ea1c4dcac9");
+    let words = collectible_upgrade_words(checkout.clone(), &key).unwrap();
+    assert_eq!(words.len(), 235);
+    assert_eq!(hex(&sha256(&words)), "5386db4d9b6afee32265aef33413cc6bd95822577aaec7708d52b91daf69c5ab");
+    let proof = sign(&own, &words).unwrap();
+    let review = collectible_checkout(checkout.clone(), &key, &proof).unwrap();
+    assert_eq!(review.action, "upgrade");
+    assert_eq!(review.value, "1000000000000000000");
+    assert_eq!(review.data.len(), 10 + 13 * 64);
+    assert_eq!(review.identity, name_of(&key));
+    assert!(collectible_checkout(checkout.clone(), &key, &[]).is_none());
+    assert!(collectible_upgrade_words(checkout.clone(), &public_key(&[2; 32]).unwrap()).is_none());
+    assert!(collectible_release_words(checkout.context.clone(), checkout.legacy.clone(), UNTIL).is_none());
+    for changed in [
+        CollectibleCheckout { directory: "0x2222222222222222222222222222222222222222".into(), ..checkout.clone() },
+        CollectibleCheckout { nonce: nonce(2), ..checkout.clone() },
+        CollectibleCheckout { deadline: UNTIL - 1, ..checkout.clone() },
+        CollectibleCheckout { legacy: old_claim(&key, start + 1), ..checkout.clone() },
+        CollectibleCheckout { legacy: CollectibleLegacy { nonce: 2, ..checkout.legacy.clone() }, ..checkout.clone() },
+        CollectibleCheckout { legacy: CollectibleLegacy { nonce: -1, ..checkout.legacy.clone() }, ..checkout.clone() },
+        CollectibleCheckout { context: CollectibleContext { wallet: OTHER.into(), ..checkout.context.clone() }, ..checkout.clone() },
+    ] {
+        assert!(collectible_confirm_checkout(changed, &key, &proof, review.clone(), true).is_none());
+    }
+}
+
+fn payment() -> CollectiblePayment {
+    let checkout = public_checkout();
+    CollectiblePayment {
+        reviewed: collectible_checkout(checkout.clone(), &[], &[]).unwrap(),
+        approved: true,
+        checkout: Some(checkout),
+        binding: None,
+        key: vec![],
+        signature: vec![],
+        nonce: "7".into(),
+        gas: "345678".into(),
+        tip: "2000000000".into(),
+        most: "50000000000".into(),
+    }
+}
+
+#[test]
+fn a_wallet_can_only_sign_a_reconstructed_confirmed_mainnet_registration_or_binding() {
+    use crate::money::tx::{Tx, keccak};
+    let pay = payment();
+    let own = uint(1).unwrap();
+    let key = public_key(&own).unwrap();
+    let context = mainnet(OWNER, raw(OWNER, None, 1, 1));
+    let words = collectible_binding_words(context.clone(), &nonce(0), UNTIL).unwrap();
+    let signature = sign(&own, &words).unwrap();
+    let binding = CollectibleBinding { context: context.clone(), nonce: nonce(0), deadline: UNTIL };
+    let review = collectible_bind(context, &nonce(0), UNTIL, &key, &signature).unwrap();
+    let bind = CollectiblePayment { checkout: None, binding: Some(binding.clone()), reviewed: review, key, signature, ..pay.clone() };
+    for request in [pay.clone(), bind.clone()] {
+        let digest = collectible_tx_hash(request.clone()).unwrap();
+        let expected = Tx {
+            chain: 143,
+            nonce: 7.into(),
+            tip: 2_000_000_000.into(),
+            most: 50_000_000_000.into(),
+            gas: 345_678.into(),
+            to: CONTRACT.into(),
+            data: request.reviewed.data.clone(),
+            value: Amount::read(&request.reviewed.value).unwrap(),
+        };
+        assert_eq!(digest, keccak(&expected.unsigned()));
+        let wrong = chain_sign(&[4; 32], &digest).unwrap();
+        assert!(collectible_signed_tx(request.clone(), &wrong).is_none());
+        let wallet = chain_sign(&own, &digest).unwrap();
+        let signed = collectible_signed_tx(request.clone(), &wallet).unwrap();
+        assert_eq!((signed.raw, signed.hash), expected.signed(wallet.as_slice().try_into().unwrap()));
+        let changed = CollectiblePayment { gas: "345679".into(), ..request.clone() };
+        assert!(collectible_signed_tx(changed, &wallet).is_none());
+    }
+    for changed in [
+        CollectiblePayment { approved: false, ..pay.clone() },
+        CollectiblePayment { binding: Some(binding), ..pay.clone() },
+        CollectiblePayment { checkout: None, ..pay.clone() },
+        CollectiblePayment { reviewed: CollectibleReview { contract: OTHER.into(), ..pay.reviewed.clone() }, ..pay.clone() },
+        CollectiblePayment { reviewed: CollectibleReview { data: "0xdeadbeef".into(), ..pay.reviewed.clone() }, ..pay.clone() },
+        CollectiblePayment { reviewed: CollectibleReview { value: "1".into(), ..pay.reviewed.clone() }, ..pay.clone() },
+        CollectiblePayment { reviewed: CollectibleReview { chain: 10143, ..pay.reviewed.clone() }, ..pay.clone() },
+        CollectiblePayment { nonce: "01".into(), ..pay.clone() },
+        CollectiblePayment { tip: "50000000001".into(), ..pay.clone() },
+        CollectiblePayment { gas: "0".into(), ..pay.clone() },
+        CollectiblePayment { most: "0".into(), ..pay.clone() },
+        CollectiblePayment { signature: vec![], ..bind.clone() },
+    ] {
+        assert!(collectible_tx_hash(changed).is_none());
     }
 }
