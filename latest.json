@@ -1,7 +1,7 @@
 {
-  "sha": "4bf65a8b58ba8749ff0504983a3ef67c43889cef",
-  "run": "52414883942",
-  "ended": "2026-12-29T01:04:48.829Z",
+  "sha": "dbb96def43f1c0a0692ed0e9e7a8721610d04d6a",
+  "run": "52594036777",
+  "ended": "2026-12-29T20:14:33.120Z",
   "results": {
     "linux": {
       "Chats": {
@@ -9,7 +9,7 @@
         "failed": 0
       },
       "Friends": {
-        "passed": 180,
+        "passed": 181,
         "failed": 0
       },
       "Spaces": {
@@ -29,7 +29,7 @@
         "failed": 0
       },
       "Accounts & devices": {
-        "passed": 310,
+        "passed": 315,
         "failed": 0
       },
       "Network & relays": {
@@ -49,7 +49,7 @@
         "failed": 0
       },
       "Money": {
-        "passed": 185,
+        "passed": 209,
         "failed": 0
       },
       "Assistant & agents": {
@@ -57,7 +57,7 @@
         "failed": 0
       },
       "Plugins": {
-        "passed": 191,
+        "passed": 192,
         "failed": 0
       },
       "Recaps & notes": {
@@ -83,7 +83,7 @@
         "failed": 0
       },
       "Friends": {
-        "passed": 180,
+        "passed": 181,
         "failed": 0
       },
       "Spaces": {
@@ -103,7 +103,7 @@
         "failed": 0
       },
       "Accounts & devices": {
-        "passed": 310,
+        "passed": 315,
         "failed": 0
       },
       "Network & relays": {
@@ -123,7 +123,7 @@
         "failed": 0
       },
       "Money": {
-        "passed": 185,
+        "passed": 209,
         "failed": 0
       },
       "Assistant & agents": {
@@ -131,7 +131,7 @@
         "failed": 0
       },
       "Plugins": {
-        "passed": 191,
+        "passed": 192,
         "failed": 0
       },
       "Recaps & notes": {
@@ -157,7 +157,7 @@
         "failed": 0
       },
       "Friends": {
-        "passed": 180,
+        "passed": 181,
         "failed": 0
       },
       "Spaces": {
@@ -177,7 +177,7 @@
         "failed": 0
       },
       "Accounts & devices": {
-        "passed": 310,
+        "passed": 315,
         "failed": 0
       },
       "Network & relays": {
@@ -197,7 +197,7 @@
         "failed": 0
       },
       "Money": {
-        "passed": 185,
+        "passed": 209,
         "failed": 0
       },
       "Assistant & agents": {
@@ -205,7 +205,7 @@
         "failed": 0
       },
       "Plugins": {
-        "passed": 191,
+        "passed": 192,
         "failed": 0
       },
       "Recaps & notes": {
