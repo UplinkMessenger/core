@@ -177,7 +177,7 @@ fn a_batch_never_separates_a_registration_from_its_hub_id() {
         assert_eq!(request.get("ids").unwrap(), &json!([id]));
         assert_eq!(request.get("names").unwrap().list().unwrap().len(), n);
         assert!(request.get("badgeId").unwrap().int().unwrap() > 0);
-        badges.heard(Some(&json!({"dir":"badges","ids":[id],"names":[]})), 1);
+        badges.heard(Some(&json!({"dir":"badges","ids":json!([id]),"names":json!([])})), 1);
     }
     assert_eq!(badges.ask(), None);
     assert_eq!(badges.of(id, "name00", 2), Some(true));
