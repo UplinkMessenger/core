@@ -47,6 +47,13 @@ wire! {
         pub key: String,
         pub protected: bool,
     }
+    /// Only valid, distinct spellings can enter the queue. No reservation or signature.
+    pub struct CollectibleBatch {
+        pub names: Vec<String>,
+        pub rejected: Vec<String>,
+        pub duplicates: u32,
+        pub total: CollectiblePrice,
+    }
     pub struct CollectibleStatus {
         pub name: String,
         pub status: String,
@@ -73,6 +80,36 @@ calls! {
             let name = tidy_username(typed);
             let protected = PROTECTED.contains(&name.as_str()) || automod::check_name(&name, &automod::Rules::default()).is_some();
             Some(CollectibleName { key: name_key(&name), name, protected })
+        }
+        /// A paste is bounded by the same 32-name window as the account's private alias list.
+        /// Never silently truncate a purchase list. The price excludes gas and creates no approval.
+        pub fn collectible_batch(typed: &str) -> Option<CollectibleBatch> {
+            if typed.len() > 4096 {
+                return None;
+            }
+            let mut names = Vec::new();
+            let mut rejected = Vec::new();
+            let mut duplicates = 0;
+            for item in typed.split(|c: char| c.is_whitespace() || matches!(c, ',' | ';')).filter(|s| !s.is_empty()) {
+                if names.len() + rejected.len() >= 32 {
+                    return None;
+                }
+                match tradable(item) {
+                    Some(row) if !names.contains(&row.name) => names.push(row.name),
+                    Some(_) => duplicates += 1,
+                    None => rejected.push(item.to_owned()),
+                }
+            }
+            let mint = monad::collectible_mint_quote(super::chain::MONAD.id, "MON")?;
+            let total = price("MON", Amount::read(&mint.units)?.times((names.len() as u64).into())?)?;
+            Some(CollectibleBatch { names, rejected, duplicates, total })
+        }
+        /// An SDK array is stricter than a free-form paste. One item cannot introduce a second
+        /// name, and invalid entries never silently turn into a smaller order.
+        pub fn collectible_registration(names: Vec<String>) -> Option<CollectibleBatch> {
+            if !(1..=32).contains(&names.len()) { return None }
+            let names = names.iter().map(|name| tradable(name).map(|it| it.name)).collect::<Option<Vec<_>>>()?;
+            collectible_batch(&names.join("\n"))
         }
         /// Send only through the signed-in official directory. Never take an account id from the caller.
         pub fn collectible_request(typed: &str, op: &str) -> Option<String> {

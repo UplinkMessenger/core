@@ -140,7 +140,7 @@ calls! {
             values
         }
         pub fn api_gate(verb: &str, auth: &str, token: &str, local: bool, agents: bool, loopback: bool) -> ApiGate {
-            let mut gate = ApiGate { bearer: None, refusal: None, via: "http".into(), body: false };
+            let mut gate = ApiGate { bearer: None, refusal: None, via: if loopback { "http" } else { "lan" }.into(), body: false };
             let kind = api_access(auth, token, local, agents, loopback);
             if kind == ApiAccess::Agent {
                 gate.bearer = auth.strip_prefix("Bearer ").map(|v| units::trim(v).to_owned());

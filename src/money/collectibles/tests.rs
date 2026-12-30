@@ -74,3 +74,27 @@ fn priority_cannot_be_reported_as_an_available_name_or_returned_for_the_wrong_op
     assert_eq!(collectible_status("maya", "cancel", &lookup.replace("lookup", "cancel"), 100).status, "down");
     assert_eq!(collectible_status("maya", "lookup", &reserve.replace("reserve", "lookup"), 100).status, "down");
 }
+
+#[test]
+fn pasted_names_are_distinct_valid_and_never_silently_truncated() {
+    let set = collectible_batch("@Alice, BOB\nalice; @matt bad!").unwrap();
+    assert_eq!(set.names, ["alice", "bob"]);
+    assert_eq!(set.rejected, ["@matt", "bad!"]);
+    assert_eq!(set.duplicates, 1);
+    assert_eq!(set.total.units, "2000000000000000000");
+    assert!(collectible_batch(&(0..33).map(|i| format!("user{i} ")).collect::<String>()).is_none());
+    assert!(collectible_batch(&"a".repeat(4097)).is_none());
+}
+
+#[test]
+fn registration_arguments_are_atomic_and_bounded_before_deduplication() {
+    let plan = collectible_registration(vec!["@Maya".into(), "maya".into(), "luna".into()]).unwrap();
+    assert_eq!(plan.names, ["maya", "luna"]);
+    assert_eq!(plan.duplicates, 1);
+    assert_eq!(plan.total.units, "2000000000000000000");
+    for bad in ["", "luna,alice", "luna alice", "luna\nalice", "luna#1234", "admin", "@matt"] {
+        assert!(collectible_registration(vec!["maya".into(), bad.into()]).is_none());
+    }
+    assert!(collectible_registration(vec![]).is_none());
+    assert!(collectible_registration(vec!["maya".into(); 33]).is_none());
+}

@@ -4740,6 +4740,15 @@ void _putCollectibleAlias(Out o, CollectibleAlias v) {
   o.text(v.reply);
 }
 
+/// Only valid, distinct spellings can enter the queue. No reservation or signature.
+typedef CollectibleBatch = ({
+  List<String> names,
+  List<String> rejected,
+  int duplicates,
+  CollectiblePrice total,
+});
+CollectibleBatch _readCollectibleBatch(In i) => (names: [for (var n = i.u32(); n > 0; n--) i.text()], rejected: [for (var n = i.u32(); n > 0; n--) i.text()], duplicates: i.u32(), total: _readCollectiblePrice(i));
+
 typedef CollectibleBinding = ({
   CollectibleContext context,
   String nonce,
@@ -4792,6 +4801,22 @@ void _putCollectibleContext(Out o, CollectibleContext v) {
   o.i64(v.now);
 }
 
+/// A gift is a safe transfer of one exact token. The original lookup
+/// pins the ownership epoch, listing and binding the sender reviewed.
+typedef CollectibleGift = ({
+  CollectibleContext context,
+  CollectibleAlias original,
+  String recipient,
+  /// Local confirmation expiry in seconds, not part of the ERC-721 calldata.
+  int until,
+});
+void _putCollectibleGift(Out o, CollectibleGift v) {
+  _putCollectibleContext(o, v.context);
+  _putCollectibleAlias(o, v.original);
+  o.text(v.recipient);
+  o.i64(v.until);
+}
+
 /// Fresh UplinkNames.holderOf result and nonceOf(holder.id). The
 /// identity authorizes the existing release message, never an account move.
 typedef CollectibleLegacy = ({
@@ -4835,11 +4860,12 @@ typedef CollectibleOffer = ({
 });
 CollectibleOffer _readCollectibleOffer(In i) => (buyer: i.maybe(() => i.text()), price: _readCollectiblePrice(i), deadline: i.i64());
 
-/// One independently reviewed registration or binding. Wallet nonce,
+/// One independently reviewed registration, binding or gift. Wallet nonce,
 /// gas limit and both fees per gas in wei are unsigned decimal strings.
 typedef CollectiblePayment = ({
   CollectibleCheckout? checkout,
   CollectibleBinding? binding,
+  CollectibleGift? gift,
   Uint8List key,
   Uint8List signature,
   CollectibleReview reviewed,
@@ -4852,6 +4878,7 @@ typedef CollectiblePayment = ({
 void _putCollectiblePayment(Out o, CollectiblePayment v) {
   o.maybe(v.checkout, (v) => _putCollectibleCheckout(o, v));
   o.maybe(v.binding, (v) => _putCollectibleBinding(o, v));
+  o.maybe(v.gift, (v) => _putCollectibleGift(o, v));
   o.bytes(v.key);
   o.bytes(v.signature);
   _putCollectibleReview(o, v.reviewed);

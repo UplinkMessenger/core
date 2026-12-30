@@ -526,6 +526,7 @@ fn a_username_mint_asks_the_selected_monad_wallet_once_and_returns_the_hash_with
     let payment = CollectiblePayment {
         checkout: Some(voucher),
         binding: None,
+        gift: None,
         key,
         signature: vec![],
         reviewed: reviewed.clone(),
