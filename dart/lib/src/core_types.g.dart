@@ -13800,6 +13800,12 @@ typedef LanNow = ({
 });
 LanNow _readLanNow(In i) => (state: LanState.values[i.u8()], phase: LinkPhase.values[i.u8()], linked: [for (var n = i.u32(); n > 0; n--) i.text()], seen: i.u32(), links: [for (var n = i.u32(); n > 0; n--) _readLanLink(i)], reachable: [for (var n = i.u32(); n > 0; n--) i.text()], changed: i.u32(), others: i.flag());
 
+typedef LedgerAccount = ({
+  String? address,
+  LedgerIssue? issue,
+});
+LedgerAccount _readLedgerAccount(In i) => (address: i.maybe(() => i.text()), issue: i.maybe(() => LedgerIssue.values[i.u8()]));
+
 typedef LedgerNow = ({
   List<RelayRecord> relays,
   int checked,
@@ -13807,6 +13813,29 @@ typedef LedgerNow = ({
   int refused,
 });
 LedgerNow _readLedgerNow(In i) => (relays: [for (var n = i.u32(); n > 0; n--) _readRelayRecord(i)], checked: i.i64(), canCheck: i.flag(), refused: i.u32());
+
+typedef LedgerSigned = ({
+  CollectibleSent? sent,
+  LedgerIssue? issue,
+});
+LedgerSigned _readLedgerSigned(In i) => (sent: i.maybe(() => _readCollectibleSent(i)), issue: i.maybe(() => LedgerIssue.values[i.u8()]));
+
+typedef LedgerTransfer = ({
+  String from,
+  String to,
+  String amount,
+  String held,
+  int nonce,
+  int price,
+});
+void _putLedgerTransfer(Out o, LedgerTransfer v) {
+  o.text(v.from);
+  o.text(v.to);
+  o.text(v.amount);
+  o.text(v.held);
+  o.i64(v.nonce);
+  o.i64(v.price);
+}
 
 typedef LedgerWrong = ({
   String kind,
@@ -22347,6 +22376,15 @@ typedef PaymentAsked = ({
   String what,
 });
 PaymentAsked _readPaymentAsked(In i) => (coin: i.text(), to: i.text(), amount: i.text(), fee: i.text(), mostFee: i.text(), held: i.text(), what: i.text());
+void _putPaymentAsked(Out o, PaymentAsked v) {
+  o.text(v.coin);
+  o.text(v.to);
+  o.text(v.amount);
+  o.text(v.fee);
+  o.text(v.mostFee);
+  o.text(v.held);
+  o.text(v.what);
+}
 
 /// A payment as the person asks for it.
 typedef PaymentOrder = ({

@@ -27263,3 +27263,29 @@ CollectiblePriority collectiblePriority({required int started, required int now,
       o.flag(mine);
       o.flag(occupiedByOther);
     }, (i) => _readCollectiblePriority(i));
+
+PaymentAsked? ledgerReview(LedgerTransfer order) => _door.call(6346, (o) => _putLedgerTransfer(o, order), (i) => i.maybe(() => _readPaymentAsked(i)));
+
+/// Only the exact plain MON transfer shown in the app can reach the signer.
+Future<LedgerSigned> ledgerMon({required int account, required LedgerTransfer order, required PaymentAsked review, required bool approved}) => _door.ask(6347, (o) {
+      o.u32(account);
+      _putLedgerTransfer(o, order);
+      _putPaymentAsked(o, review);
+      o.flag(approved);
+    }, (i) => _readLedgerSigned(i));
+
+/// Only a confirmed checkout or a proof binding a name to the same account.
+Future<LedgerSigned> ledgerUsername({required int account, required String expected, required CollectiblePayment payment}) => _door.ask(6348, (o) {
+      o.u32(account);
+      o.text(expected);
+      _putCollectiblePayment(o, payment);
+    }, (i) => _readLedgerSigned(i));
+
+/// Read the public address first, so it can be compared to the device display.
+Future<LedgerAccount> ledgerPreview(int account) => _door.ask(6349, (o) => o.u32(account), (i) => _readLedgerAccount(i));
+
+/// The challenge stays local to this call. Only an address is returned.
+Future<LedgerAccount> ledgerLogin(int account, String expected) => _door.ask(6350, (o) {
+      o.u32(account);
+      o.text(expected);
+    }, (i) => _readLedgerAccount(i));

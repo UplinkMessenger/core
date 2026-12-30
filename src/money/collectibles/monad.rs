@@ -15,6 +15,10 @@ mod checkout;
 pub(crate) use checkout::peer_params;
 use checkout::{Live, prepared};
 
+pub(crate) fn ledger_transaction(payment: CollectiblePayment) -> Option<crate::money::tx::Tx> {
+    Some(prepared(payment)?.tx)
+}
+
 const MINT: &str = "Mint(bytes32 nameKey,address buyer,address currency,uint256 price,uint256 nonce,uint64 deadline)";
 // The same token pinned by UplinkCollectibles on Monad testnet.
 const TEST_USDC: &str = "0x534b2f3A21130d7a60830c2Df862319e593943A3";

@@ -151,7 +151,7 @@ impl Live {
 }
 
 pub(super) struct Prepared {
-    tx: Tx,
+    pub(super) tx: Tx,
     wallet: String,
     pub(super) digest: Word,
 }
