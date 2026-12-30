@@ -1,7 +1,7 @@
 {
-  "sha": "69fa5dc5e7d99643944dcc9cd8d1cc239f6f4387",
-  "run": "52636187162",
-  "ended": "2026-12-30T00:09:51.209Z",
+  "sha": "5f88c5d9d4994db88e574209aa16772710cbe021",
+  "run": "52648048653",
+  "ended": "2026-12-30T01:41:24.358Z",
   "results": {
     "linux": {
       "Chats": {
@@ -49,7 +49,7 @@
         "failed": 0
       },
       "Money": {
-        "passed": 219,
+        "passed": 223,
         "failed": 0
       },
       "Assistant & agents": {
@@ -69,7 +69,7 @@
         "failed": 0
       },
       "Settings & looks": {
-        "passed": 135,
+        "passed": 136,
         "failed": 0
       },
       "Engine": {
@@ -123,7 +123,7 @@
         "failed": 0
       },
       "Money": {
-        "passed": 219,
+        "passed": 223,
         "failed": 0
       },
       "Assistant & agents": {
@@ -143,7 +143,7 @@
         "failed": 0
       },
       "Settings & looks": {
-        "passed": 135,
+        "passed": 136,
         "failed": 0
       },
       "Engine": {
@@ -197,7 +197,7 @@
         "failed": 0
       },
       "Money": {
-        "passed": 219,
+        "passed": 223,
         "failed": 0
       },
       "Assistant & agents": {
@@ -217,7 +217,7 @@
         "failed": 0
       },
       "Settings & looks": {
-        "passed": 135,
+        "passed": 136,
         "failed": 0
       },
       "Engine": {
