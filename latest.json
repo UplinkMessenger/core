@@ -1,7 +1,7 @@
 {
-  "sha": "cb704a219eb81ffa9034c2f1ef9cfa0d988edce1",
-  "run": "52628626999",
-  "ended": "2026-12-29T23:24:29.649Z",
+  "sha": "69fa5dc5e7d99643944dcc9cd8d1cc239f6f4387",
+  "run": "52636187162",
+  "ended": "2026-12-30T00:09:51.209Z",
   "results": {
     "linux": {
       "Chats": {
@@ -49,7 +49,7 @@
         "failed": 0
       },
       "Money": {
-        "passed": 214,
+        "passed": 219,
         "failed": 0
       },
       "Assistant & agents": {
@@ -123,7 +123,7 @@
         "failed": 0
       },
       "Money": {
-        "passed": 214,
+        "passed": 219,
         "failed": 0
       },
       "Assistant & agents": {
@@ -197,7 +197,7 @@
         "failed": 0
       },
       "Money": {
-        "passed": 214,
+        "passed": 219,
         "failed": 0
       },
       "Assistant & agents": {
