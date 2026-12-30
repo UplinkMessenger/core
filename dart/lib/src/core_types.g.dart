@@ -33768,6 +33768,62 @@ void _putSpokenTranscript(Out o, SpokenTranscript v) {
   o.maybe(v.summary, (v) => o.text(v));
 }
 
+typedef SponsoredData = ({
+  String data,
+  String signature,
+  String proof,
+});
+SponsoredData _readSponsoredData(In i) => (data: i.text(), signature: i.text(), proof: i.text());
+
+/// One sponsored registration. The host pins the router address and runtime, verifies
+/// its exact allowance, and reads all state independently of the issuer and plugins.
+typedef SponsoredRegistration = ({
+  CollectibleCheckout checkout,
+  String helper,
+  String buyer,
+  /// The issuer's 65-byte signature binding this checkout to the final wallet.
+  String delivery,
+  /// Current registration router nonce in canonical decimal, distinct from the collection nonce.
+  String nonce,
+  Uint8List key,
+  /// Empty before approval. For upgrade, both 64-byte identity signatures in order.
+  Uint8List proof,
+});
+void _putSponsoredRegistration(Out o, SponsoredRegistration v) {
+  _putCollectibleCheckout(o, v.checkout);
+  o.text(v.helper);
+  o.text(v.buyer);
+  o.text(v.delivery);
+  o.text(v.nonce);
+  o.bytes(v.key);
+  o.bytes(v.proof);
+}
+
+typedef SponsoredReview = ({
+  String name,
+  String helper,
+  String buyer,
+  String nonce,
+  String purchase,
+  int deadline,
+  /// Whole, spendable Stardust. The buyer pays no MON.
+  int count,
+  String mode,
+  String checkout,
+});
+SponsoredReview _readSponsoredReview(In i) => (name: i.text(), helper: i.text(), buyer: i.text(), nonce: i.text(), purchase: i.text(), deadline: i.i64(), count: i.i64(), mode: i.text(), checkout: i.text());
+void _putSponsoredReview(Out o, SponsoredReview v) {
+  o.text(v.name);
+  o.text(v.helper);
+  o.text(v.buyer);
+  o.text(v.nonce);
+  o.text(v.purchase);
+  o.i64(v.deadline);
+  o.i64(v.count);
+  o.text(v.mode);
+  o.text(v.checkout);
+}
+
 typedef StageCounts = ({
   int listening,
   int hands,
@@ -33884,6 +33940,41 @@ typedef StardustAnnouncement = ({
 });
 StardustAnnouncement _readStardustAnnouncement(In i) => (said: i.text(), loadWallet: i.flag());
 
+/// Host pins the router. Amount is an exact base-unit amount, or zero for a seller's per-token ERC-721 approval.
+typedef StardustApproval = ({
+  String helper,
+  String owner,
+  String name,
+  String purpose,
+  String amount,
+  BatchFees fees,
+});
+void _putStardustApproval(Out o, StardustApproval v) {
+  o.text(v.helper);
+  o.text(v.owner);
+  o.text(v.name);
+  o.text(v.purpose);
+  o.text(v.amount);
+  _putBatchFees(o, v.fees);
+}
+
+typedef StardustCancel = ({
+  String helper,
+  String name,
+  String seller,
+  String epoch,
+  String nonce,
+  int deadline,
+});
+void _putStardustCancel(Out o, StardustCancel v) {
+  o.text(v.helper);
+  o.text(v.name);
+  o.text(v.seller);
+  o.text(v.epoch);
+  o.text(v.nonce);
+  o.i64(v.deadline);
+}
+
 typedef StardustClaims = ({
   bool link,
   bool claims,
@@ -33923,6 +34014,31 @@ typedef StardustGuideTabs = ({
 });
 StardustGuideTabs _readStardustGuideTabs(In i) => (available: i.flag(), wallet: i.flag());
 
+/// Host checks the current owner, ownership epoch, revision and router listing nonce.
+typedef StardustListing = ({
+  String helper,
+  String name,
+  String seller,
+  /// Zero address for an open offer.
+  String buyer,
+  String price,
+  String epoch,
+  String revision,
+  String nonce,
+  int deadline,
+});
+void _putStardustListing(Out o, StardustListing v) {
+  o.text(v.helper);
+  o.text(v.name);
+  o.text(v.seller);
+  o.text(v.buyer);
+  o.text(v.price);
+  o.text(v.epoch);
+  o.text(v.revision);
+  o.text(v.nonce);
+  o.i64(v.deadline);
+}
+
 typedef StardustNetwork = ({
   int chain,
   String token,
@@ -33952,6 +34068,30 @@ typedef StardustReceipt = ({
   bool changed,
 });
 StardustReceipt _readStardustReceipt(In i) => (done: i.flag(), owned: i.flag(), tx: i.text(), error: i.maybe(() => i.text()), changed: i.flag());
+
+typedef StardustSaleQuote = ({
+  String price,
+  String fee,
+  String proceeds,
+  /// Full EIP-712 listing digest.
+  String listing,
+});
+StardustSaleQuote _readStardustSaleQuote(In i) => (price: i.text(), fee: i.text(), proceeds: i.text(), listing: i.text());
+
+typedef StardustTrade = ({
+  StardustListing listing,
+  String buyer,
+  String nonce,
+  int deadline,
+  String sellerSignature,
+});
+void _putStardustTrade(Out o, StardustTrade v) {
+  _putStardustListing(o, v.listing);
+  o.text(v.buyer);
+  o.text(v.nonce);
+  o.i64(v.deadline);
+  o.text(v.sellerSignature);
+}
 
 /// The device's conversations. A page supplies its blocks with what it kept.
 typedef StartChats = ({

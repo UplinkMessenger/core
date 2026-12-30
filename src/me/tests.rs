@@ -1063,3 +1063,22 @@ fn visible_profiles_use_only_the_current_selected_handle_for_that_identity() {
         assert!(face_badges(&d.core, true).unwrap().rows[0].display_as.is_none());
     }
 }
+
+#[test]
+fn sponsored_name_replies_stay_with_their_directory_request() {
+    let mut d = Device::new([]);
+    observe(&mut d);
+    d.turn(start);
+    let frame = r#"{"dir":"premiumStardust","op":"quote","name":"alice"}"#;
+    let reply = r#"{"dir":"premiumStardust","ok":true,"nonce":"7"}"#;
+    d.turn(|c| outside::profile_ask(c, 15, frame, Some("premiumStardust"), None));
+    let outgoing = sent(&mut d);
+    assert_eq!(outgoing.len(), 1);
+    assert_eq!(Json::read(&outgoing[0]), Json::read(frame));
+    assert!(!d.turn(|c| heard(c, 7, r#"{"dir":"collectible","ok":true}"#)));
+    assert!(d.turn(|c| heard(c, 7, reply)));
+    assert_eq!(results(&d), vec![(15, None)]);
+    let done = effects(&d).into_iter().find(|e| e.number == 15).unwrap();
+    assert_eq!(Json::read(&done.value), Json::read(reply));
+    assert!(!d.turn(|c| heard(c, 7, reply)));
+}

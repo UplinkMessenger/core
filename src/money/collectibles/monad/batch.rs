@@ -20,7 +20,7 @@ fn units(count: usize) -> Option<Amount> {
     Amount::from(MON_WEI).times(Amount::from(count as u64))
 }
 
-fn push_signature(out: &mut Vec<Word>, signature: Signature) {
+pub(super) fn push_signature(out: &mut Vec<Word>, signature: Signature) {
     out.push(Amount::from(65).word());
     let mut padded = [0; 96];
     padded[..65].copy_from_slice(&signature);

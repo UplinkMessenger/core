@@ -830,3 +830,5 @@ fn batch_receipts_require_final_helper_events_in_order_and_an_exact_refund() {
     assert_eq!(check(&receipt(changed)), Some(result));
     assert!(collectible_batch_settlement(order, &nonce(10), &valid).is_none());
 }
+
+mod sponsored_registration;

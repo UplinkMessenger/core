@@ -27337,3 +27337,110 @@ Future<LedgerAccount> ledgerLogin(int account, String expected) => _door.ask(636
       o.u32(account);
       o.text(expected);
     }, (i) => _readLedgerAccount(i));
+
+/// Review an authenticated registration for 5,000 SDUST, with the token going to the signing wallet.
+SponsoredReview? collectibleSponsoredReview(SponsoredRegistration request) => _door.call(6363, (o) => _putSponsoredRegistration(o, request), (i) => i.maybe(() => _readSponsoredReview(i)));
+
+/// For a directory upgrade only, the second identity message binds the delivery wallet.
+Uint8List? collectibleSponsoredWords(SponsoredRegistration request) => _door.call(6364, (o) => _putSponsoredRegistration(o, request), (i) => i.maybe(() => i.bytes()));
+
+/// Rebuild the exact Stardust purchase after approval. No arbitrary typed data or transaction is accepted.
+Uint8List? collectibleSponsoredHash({required SponsoredRegistration request, required SponsoredReview review, required bool approved, required int now}) => _door.call(6365, (o) {
+      _putSponsoredRegistration(o, request);
+      _putSponsoredReview(o, review);
+      o.flag(approved);
+      o.i64(now);
+    }, (i) => i.maybe(() => i.bytes()));
+
+/// Verify the payer's signature and recover the only allowed registration call and proof.
+SponsoredData? collectibleSponsoredData({required SponsoredRegistration request, required SponsoredReview review, required bool approved, required int now, required Uint8List signature}) => _door.call(6366, (o) {
+      _putSponsoredRegistration(o, request);
+      _putSponsoredReview(o, review);
+      o.flag(approved);
+      o.i64(now);
+      o.bytes(signature);
+    }, (i) => i.maybe(() => _readSponsoredData(i)));
+
+/// A finalized successful receipt must prove payment to the treasury and delivery of the original NFT.
+bool collectibleSponsoredSettled({required SponsoredReview review, required String hash, required String receipt, required String sponsor}) => _door.call(6367, (o) {
+      _putSponsoredReview(o, review);
+      o.text(hash);
+      o.text(receipt);
+      o.text(sponsor);
+    }, (i) => i.flag());
+
+/// Issue only exact ERC-20 or per-name ERC-721 approvals on chain 143. Never set operator approval.
+Uint8List? stardustApprovalHash(StardustApproval approval, bool approved) => _door.call(6368, (o) {
+      _putStardustApproval(o, approval);
+      o.flag(approved);
+    }, (i) => i.maybe(() => i.bytes()));
+
+/// Return only a signature matching the exact reviewed approval and account.
+CollectibleSent? stardustApprovalSigned({required StardustApproval approval, required bool approved, required Uint8List signature}) => _door.call(6369, (o) {
+      _putStardustApproval(o, approval);
+      o.flag(approved);
+      o.bytes(signature);
+    }, (i) => i.maybe(() => _readCollectibleSent(i)));
+
+/// The contract floors the 3% fee in base units. All remaining units go to the seller.
+StardustSaleQuote? stardustSaleQuote(StardustListing listing, int now) => _door.call(6370, (o) {
+      _putStardustListing(o, listing);
+      o.i64(now);
+    }, (i) => i.maybe(() => _readStardustSaleQuote(i)));
+
+/// Sign the seller’s offer for this exact ownership epoch, revision and listing nonce.
+Uint8List? stardustListingHash({required StardustListing listing, required bool approved, required int now}) => _door.call(6371, (o) {
+      _putStardustListing(o, listing);
+      o.flag(approved);
+      o.i64(now);
+    }, (i) => i.maybe(() => i.bytes()));
+
+/// Check the owner’s listing signature before sending it to the marketplace.
+String? stardustListingSigned({required StardustListing listing, required bool approved, required int now, required Uint8List signature}) => _door.call(6372, (o) {
+      _putStardustListing(o, listing);
+      o.flag(approved);
+      o.i64(now);
+      o.bytes(signature);
+    }, (i) => i.maybe(() => i.text()));
+
+/// A buyer’s purchase binds the verified listing, buyer nonce and checkout deadline.
+Uint8List? stardustBuyHash({required StardustTrade trade, required bool approved, required int now}) => _door.call(6373, (o) {
+      _putStardustTrade(o, trade);
+      o.flag(approved);
+      o.i64(now);
+    }, (i) => i.maybe(() => i.bytes()));
+
+String? stardustBuyData({required StardustTrade trade, required bool approved, required int now, required Uint8List signature}) => _door.call(6374, (o) {
+      _putStardustTrade(o, trade);
+      o.flag(approved);
+      o.i64(now);
+      o.bytes(signature);
+    }, (i) => i.maybe(() => i.text()));
+
+bool stardustBuySettled({required StardustTrade trade, required String hash, required String receipt, required String sponsor}) => _door.call(6375, (o) {
+      _putStardustTrade(o, trade);
+      o.text(hash);
+      o.text(receipt);
+      o.text(sponsor);
+    }, (i) => i.flag());
+
+/// Cancel this seller’s listing nonce without transferring or approving the NFT.
+Uint8List? stardustCancelHash({required StardustCancel cancel, required bool approved, required int now}) => _door.call(6376, (o) {
+      _putStardustCancel(o, cancel);
+      o.flag(approved);
+      o.i64(now);
+    }, (i) => i.maybe(() => i.bytes()));
+
+String? stardustCancelData({required StardustCancel cancel, required bool approved, required int now, required Uint8List signature}) => _door.call(6377, (o) {
+      _putStardustCancel(o, cancel);
+      o.flag(approved);
+      o.i64(now);
+      o.bytes(signature);
+    }, (i) => i.maybe(() => i.text()));
+
+bool stardustCancelSettled({required StardustCancel cancel, required String hash, required String receipt, required String sponsor}) => _door.call(6378, (o) {
+      _putStardustCancel(o, cancel);
+      o.text(hash);
+      o.text(receipt);
+      o.text(sponsor);
+    }, (i) => i.flag());

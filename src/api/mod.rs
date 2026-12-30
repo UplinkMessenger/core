@@ -94,7 +94,9 @@ calls! {
         }
         pub fn api_methods(store: bool) -> String {
             let dev = device::api_plugin_plan(store, "{}").available;
-            let list = METHODS.list().unwrap_or_default().iter().filter(|m| dev || !matches!(m.get_str("name"), Some("plugins.devInstall" | "plugins.devRemove" | "usernames.prepare" | "usernames.register" | "usernames.progress")));
+            let list = METHODS.list().unwrap_or_default().iter().filter(|m| {
+                dev || (m.get_str("group") != Some("usernames") && !matches!(m.get_str("name"), Some("plugins.devInstall" | "plugins.devRemove")))
+            });
             Json::List(list.cloned().collect()).to_string()
         }
         /// Only methods registered on this device are advertised. The desktop may run just the agent gateway.

@@ -32,7 +32,7 @@ fn calls_of_version_one() {
         };
         assert_eq!(Json::read(&actual).as_ref(), case.get("answer"), "{method}");
     }
-    assert_eq!(names.len(), 58);
+    assert_eq!(names.len(), 60);
     assert_eq!(Json::read(&api_methods(true)).unwrap().list().unwrap().len(), 53);
 }
 
@@ -193,10 +193,23 @@ fn released_list_limits_and_relay_envelopes() {
 fn registration_requires_a_local_user_and_never_an_agent() {
     let mut device = Device::new([]);
     assert_eq!(device::api_gate("POST", "Bearer abc", "abc", true, false, false).via, "lan");
-    for (via, agent) in [("relay", false), ("lan", false), ("http", true)] {
-        let step = device
-            .turn(|core| api_start(core, "POST", "/api", r#"{"id":1,"method":"usernames.register","params":{"names":["maya"]}}"#, "", agent, via));
-        assert_eq!(step.number, 0);
-        assert_eq!(step.request.status, 403);
+    let desktop = Json::read(&api_methods(false)).unwrap();
+    let store = Json::read(&api_methods(true)).unwrap();
+    for (method, params) in [
+        ("usernames.register", json!({"names":vec!["maya"]})),
+        ("usernames.stardust", json!({})),
+        ("usernames.market", json!({"name":"maya","selling":false})),
+    ] {
+        assert!(desktop.list().unwrap().iter().any(|spec| spec.get_str("name") == Some(method)));
+        assert!(!store.list().unwrap().iter().any(|spec| spec.get_str("name") == Some(method)));
+        let body = json!({"id":1,"method":method,"params":params}).to_string();
+        for (via, agent) in [("relay", false), ("lan", false), ("http", true)] {
+            let step = device.turn(|core| api_start(core, "POST", "/api", &body, "", agent, via));
+            assert_eq!(step.number, 0);
+            assert_eq!(step.request.status, 403);
+        }
+        let local = device.turn(|core| api_start(core, "POST", "/api", &body, "", false, "http"));
+        assert_ne!(local.number, 0);
+        assert_eq!(local.request.method, method);
     }
 }

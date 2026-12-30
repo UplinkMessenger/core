@@ -13,6 +13,7 @@ use crate::{calls, wire};
 
 mod batch;
 mod checkout;
+pub mod sponsored;
 pub(crate) use checkout::peer_params;
 use checkout::{Live, prepared};
 
