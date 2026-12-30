@@ -102,6 +102,8 @@ pub struct Telegram {
     client: Option<LinkedClient>,
     next: Option<Next>,
     rooms: HashMap<i64, Room>,
+    supergroups: HashMap<i64, MemberStanding>,
+    basic_groups: HashMap<i64, MemberStanding>,
     people: HashMap<i64, Someone>,
     /// Those who came or went since [`Telegram::came_or_went`] was last asked.
     seen: BTreeSet<i64>,
@@ -118,14 +120,44 @@ enum Whose {
     Person(i64),
 }
 
+/// What this account stands as in a Telegram group or channel.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum MemberStanding {
+    Creator,
+    Admin { can_post: bool },
+    Member,
+    Restricted { can_send: bool },
+    Out,
+}
+
+impl MemberStanding {
+    fn read(status: &Json) -> Option<Self> {
+        Some(match kind_of(Some(status)) {
+            "chatMemberStatusCreator" => Self::Creator,
+            "chatMemberStatusAdministrator" => Self::Admin { can_post: flag(at(status, &["rights", "can_post_messages"])) },
+            "chatMemberStatusMember" => Self::Member,
+            "chatMemberStatusRestricted" => Self::Restricted {
+                can_send: flag(status.get("is_member"))
+                    && at(status, &["permissions", "can_send_basic_messages"]).and_then(Json::bool) != Some(false),
+            },
+            "chatMemberStatusLeft" | "chatMemberStatusBanned" => Self::Out,
+            _ => return None,
+        })
+    }
+}
+
 /// A chat, as far as the account does not hold it.
 #[derive(Default)]
 struct Room {
     /// Whom it is with, where it is a chat of two.
     user: Option<i64>,
+    basic_group: Option<i64>,
+    supergroup: Option<i64>,
     is_group: bool,
-    /// Nobody but its owners writes in a channel, and no chat is shown of it.
+    /// A broadcast channel: only admins with posting rights write in it.
     is_channel: bool,
+    /// Default `can_send_basic_messages` permission for members, where TDLib gave `permissions`.
+    everyone_can_send: Option<bool>,
     is_cold: bool,
     /// Nothing in it may be taken out of it: it is secret or protected.
     is_closed: bool,
@@ -255,7 +287,35 @@ impl Network for Telegram {
                 it.network.rooms.entry(chat).and_modify(|it| it.is_closed = flag(m.get("has_protected_content")));
                 it.stands_so(chat);
             }
+            "updateChatPermissions" => {
+                let can_send = at(of("permissions"), &["can_send_basic_messages"]).and_then(Json::bool);
+                it.network.rooms.entry(chat).and_modify(|it| it.everyone_can_send = can_send);
+                it.stands_so(chat);
+            }
+            "updateSupergroup" => it.take_supergroup(of("supergroup")),
+            "updateBasicGroup" => it.take_basic_group(of("basic_group")),
             "updateChatBlockList" => it.is_blocked(chat, kind_of(m.get("block_list")) == "blockListMain"),
+            "updateChatAction" => {
+                let (Some(chat), Some(who)) = (whole(m.get("chat_id")), whole(of("sender_id").get("user_id"))) else { return };
+                let who = who.to_string();
+                if it.account.me_in("") == Some(who.as_str()) {
+                    return;
+                }
+                match kind_of(m.get("action")) {
+                    "chatActionCancel" => it.hear(json!({"ev": "typing", "chat": chat.to_string(), "from": who, "stop": true})),
+                    "chatActionTyping"
+                    | "chatActionRecordingVoiceNote"
+                    | "chatActionRecordingVideo"
+                    | "chatActionRecordingVideoNote"
+                    | "chatActionUploadingPhoto"
+                    | "chatActionUploadingVideo"
+                    | "chatActionUploadingDocument"
+                    | "chatActionUploadingVoiceNote"
+                    | "chatActionUploadingVideoNote"
+                    | "chatActionChoosingSticker" => it.hear(json!({"ev": "typing", "chat": chat.to_string(), "from": who})),
+                    _ => {}
+                }
+            }
             "updateFile" => it.take_file(of("file")),
             "updateNewMessage" => it.arrived(of("message")),
             "updateMessageSendSucceeded" => {
@@ -349,8 +409,7 @@ impl Network for Telegram {
                 let ids: Vec<Json> = ids.into_iter().map(Into::into).collect();
                 it.pass(ticket, "viewMessages", json!({"chat_id": chat, "message_ids": ids, "force_read": true}));
             }
-            // It is not told that somebody writes.
-            "typing" => it.answer(ticket, Ok(Json::Null)),
+            "typing" => it.pass(ticket, "sendChatAction", json!({"chat_id": chat, "action": json!({"@type": "chatActionTyping"})})),
             _ => it.account.refused(ticket, LinkedRefusal::Unknown, ""),
         }
     }
@@ -368,9 +427,6 @@ impl Telegram {
     /// Whether something the person gave to sign in with is on its way, or waits for another client.
     pub fn is_giving(&self) -> bool {
         self.is_giving || self.next.is_some()
-    }
-    fn is_channel(&self, chat: i64) -> bool {
-        self.rooms.get(&chat).is_some_and(|it| it.is_channel)
     }
     /// Only a private chat names a directory contact. Its user id is given
     /// separately by TDLib and may differ from the chat id.
@@ -649,8 +705,11 @@ impl Helper<Telegram> {
             id,
             Room {
                 user: whole(at(c, &["type", "user_id"])).filter(|_| kind == "chatTypePrivate"),
+                basic_group: whole(at(c, &["type", "basic_group_id"])).filter(|_| kind == "chatTypeBasicGroup"),
+                supergroup: whole(at(c, &["type", "supergroup_id"])).filter(|_| kind == "chatTypeSupergroup"),
                 is_group: ["chatTypeBasicGroup", "chatTypeSupergroup"].contains(&kind),
                 is_channel: kind == "chatTypeSupergroup" && flag(at(c, &["type", "is_channel"])),
+                everyone_can_send: at(c, &["permissions", "can_send_basic_messages"]).and_then(Json::bool).or(had.everyone_can_send),
                 is_cold: c.get("action_bar").is_some_and(is_cold),
                 is_closed: kind == "chatTypeSecret" || flag(c.get("has_protected_content")),
                 timer: whole(c.get("message_auto_delete_time")).unwrap_or(0),
@@ -689,14 +748,63 @@ impl Helper<Telegram> {
             _ => {}
         }
     }
+    fn take_supergroup(&mut self, sg: &Json) {
+        let Some(id) = whole(sg.get("id")) else { return };
+        if let Some(standing) = sg.get("status").and_then(MemberStanding::read) {
+            self.network.supergroups.insert(id, standing);
+        }
+        let is_channel = sg.get("is_channel").and_then(Json::bool);
+        let chats: Vec<i64> = self.network.rooms.iter().filter(|(_, it)| it.supergroup == Some(id)).map(|(chat, _)| *chat).collect();
+        for chat in chats {
+            if let (Some(is_channel), Some(room)) = (is_channel, self.network.rooms.get_mut(&chat)) {
+                room.is_channel = is_channel;
+            }
+            self.stands_so(chat);
+        }
+    }
+    fn take_basic_group(&mut self, bg: &Json) {
+        let Some(id) = whole(bg.get("id")) else { return };
+        if let Some(standing) = bg.get("status").and_then(MemberStanding::read) {
+            self.network.basic_groups.insert(id, standing);
+        }
+        let chats: Vec<i64> = self.network.rooms.iter().filter(|(_, it)| it.basic_group == Some(id)).map(|(chat, _)| *chat).collect();
+        for chat in chats {
+            self.stands_so(chat);
+        }
+    }
+    /// Whether this account may write in `it`, and whether only admins may post there.
+    fn write_access(&self, it: &Room) -> (bool, bool) {
+        if !it.is_group {
+            return (true, false);
+        }
+        let member = it
+            .supergroup
+            .and_then(|id| self.network.supergroups.get(&id))
+            .or_else(|| it.basic_group.and_then(|id| self.network.basic_groups.get(&id)))
+            .copied();
+        if it.is_channel {
+            let can_send = matches!(member, Some(MemberStanding::Creator | MemberStanding::Admin { can_post: true }));
+            return (can_send, true);
+        }
+        let admins_write = it.everyone_can_send == Some(false);
+        let can_send = match member {
+            Some(MemberStanding::Creator | MemberStanding::Admin { .. }) => true,
+            Some(MemberStanding::Restricted { can_send }) => can_send && !admins_write,
+            Some(MemberStanding::Out) => false,
+            Some(MemberStanding::Member) | None => !admins_write,
+        };
+        (can_send, admins_write)
+    }
     /// Where a chat stands, and what is known of whom it is with.
     fn standing_of(&self, chat: i64) -> Map {
         let Some(it) = self.network.rooms.get(&chat) else { return Map::default() };
         let someone = it.user.and_then(|it| self.network.people.get(&it));
         let is_official = it.user == Some(TELEGRAM) || someone.is_some_and(|it| it.is_bot);
         let is_cold = it.user.is_some() && it.is_cold;
+        let (can_send, admins_write) = self.write_access(it);
         json!({
-            "unlisted": it.is_channel || (it.main == 0 && it.archive == 0), "put_away": it.main == 0 && it.archive != 0,
+            "unlisted": it.main == 0 && it.archive == 0, "put_away": it.main == 0 && it.archive != 0,
+            "channel": it.is_channel, "can_send": can_send, "admins_write": admins_write,
             "pinned": it.is_pinned, "official": is_official, "cold": is_cold,
             "stranger": is_cold || someone.is_some_and(|it| it.is_contact == Some(false)),
             "mark": someone.map_or("", |it| it.mark), "fleeting": it.is_closed || it.timer > 0,
@@ -715,7 +823,7 @@ impl Helper<Telegram> {
     }
     /// Brings down the picture of a chat that is in the list.
     fn want_picture(&mut self, chat: i64) {
-        let Some(it) = self.network.rooms.get(&chat).filter(|it| !it.is_channel && it.main.max(it.archive) != 0) else { return };
+        let Some(it) = self.network.rooms.get(&chat).filter(|it| it.main.max(it.archive) != 0) else { return };
         let has_one = self.account.chat(&chat.to_string()).is_some_and(|it| it.get("avatar").is_some());
         if let Some(photo) = it.photo.filter(|_| !has_one) {
             self.bring_picture(photo);
@@ -1098,7 +1206,8 @@ impl Helper<Telegram> {
         // One on its way from here comes with the answer to what sent it.
         let is_going = !kind_of(m.get("sending_state")).is_empty() && all.iter().any(|it| it.state() == "sending" && !it.is_named());
         let is_shown = self.account.watching.as_ref() == Some(&name) || !all.is_empty();
-        if is_going || (self.network.is_channel(chat) && !is_shown) {
+        let is_unlisted_channel = self.network.rooms.get(&chat).is_some_and(|it| it.is_channel && it.main == 0 && it.archive == 0);
+        if is_going || (is_unlisted_channel && !is_shown) {
             return;
         }
         let mut line = self.message(m);

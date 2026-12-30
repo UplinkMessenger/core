@@ -13,10 +13,12 @@ const TYPING_FOR: i64 = 5000;
 
 /// What a service says of a chat, kept as it says it.
 const WORDS: [&str; 11] = ["team", "kind", "name", "topic", "purpose", "category", "category_id", "parent", "parent_name", "mark", "older"];
-const FLAGS: [&str; 18] = [
+const FLAGS: [&str; 20] = [
     "archived",
     "member",
     "can_send",
+    "channel",
+    "admins_write",
     "nsfw",
     "announce",
     "thread",
@@ -73,7 +75,14 @@ impl Account {
             "went" => self.went(&chat, &target, m),
             "receipt" => self.receipt(&chat, m),
             "deleted" => self.deleted(&chat, &target),
-            "typing" => self.writes(now, &chat, &word(m.get("from"))),
+            "typing" => {
+                let who = word(m.get("from"));
+                if flag(m.get("stop")) {
+                    self.stopped_writing(&chat, &who);
+                } else {
+                    self.writes(now, &chat, &who);
+                }
+            }
             "presence" => self.is_active(&id, &word(m.get("presence"))),
             "thread_sync" if self.service == LinkedService::Discord => self.threads_are(m),
             "left" => self.left_chat(&chat),
@@ -539,6 +548,17 @@ impl Account {
                 it.typing.push((who.into(), now));
                 self.news.chats.insert(chat.into());
             }
+        }
+    }
+    fn stopped_writing(&mut self, chat: &str, who: &str) {
+        if who.is_empty() || self.is_lost(chat) {
+            return;
+        }
+        let Some(it) = self.chats.get_mut(chat) else { return };
+        let had = it.typing.len();
+        it.typing.retain(|entry| entry.0 != who);
+        if it.typing.len() != had {
+            self.news.chats.insert(chat.into());
         }
     }
     /// Who writes in a chat now, by name. Empty for someone whose name isn't known.

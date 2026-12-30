@@ -224,6 +224,39 @@ fn a_mute_and_someone_typing_end_by_themselves() {
 }
 
 #[test]
+fn typing_stop_updates_only_typing_and_outgoing_typing_is_throttled_per_chat() {
+    let mut it = Seat::new(LinkedService::Signal);
+    it.answers("status", json!({"linked": true, "aci": "me", "number": "15550100"}));
+    it.answers("contacts", json!([json!({"aci": "jo", "name": "Jo", "number": "15550101"})]));
+    it.answers("groups", json!([]));
+    it.says(json!({"ev": "message", "chat": "jo", "from": "jo", "ts": NOW, "text": "hi"}));
+    it.asked.clear();
+
+    it.says(json!({"ev": "typing", "chat": "jo", "from": "jo"}));
+    assert_eq!(it.rows["jo"].typing, vec!["Jo"]);
+    assert_eq!(it.news.as_ref().unwrap().refresh.typing_only, vec!["jo"]);
+
+    it.says(json!({"ev": "typing", "chat": "jo", "from": "jo", "stop": true}));
+    assert!(it.rows["jo"].typing.is_empty());
+    assert_eq!(it.news.as_ref().unwrap().refresh.typing_only, vec!["jo"]);
+
+    // Repeated typing in the same chat within 3s is throttled; switching chats or waiting 3s sends again.
+    it.turn(|core| linked_typing(core, LinkedService::Signal, "jo"));
+    it.turn(|core| linked_typing(core, LinkedService::Signal, "jo"));
+    assert_eq!(it.ops(), ["typing"]);
+    it.answers("typing", Json::Null);
+
+    it.turn(|core| linked_typing(core, LinkedService::Signal, "other"));
+    assert_eq!(it.ops(), ["typing"]);
+    assert_eq!(it.asked[0].get_str("to"), Some("other"));
+    it.answers("typing", Json::Null);
+
+    it.wait(3000);
+    it.turn(|core| linked_typing(core, LinkedService::Signal, "other"));
+    assert_eq!(it.ops(), ["typing"]);
+}
+
+#[test]
 fn an_account_is_kept_and_carried_over_and_what_is_deleted_leaves_both_forms() {
     let folder = std::env::temp_dir().join(format!("uplink-core-{}-linked", std::process::id()));
     std::fs::create_dir_all(&folder).unwrap();

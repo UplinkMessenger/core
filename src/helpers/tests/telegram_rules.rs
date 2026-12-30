@@ -203,16 +203,72 @@ fn whom_a_message_names_is_counted_in_utf_16_units() {
 }
 
 #[test]
-fn a_channel_s_posts_are_held_only_while_one_looks() {
+fn a_listed_channel_is_shown_and_read_only_unless_the_account_may_post() {
     let mut on = telegram();
+    let row = on.it.account.list(NOW).into_iter().find(|it| it.id == "-6").expect("listed channel is shown");
+    assert!((row.group, row.channel, row.can_send, row.admins_write) == (true, true, false, true));
+    // Listed channels keep arriving posts even before they are opened.
     on.says(new(text(1, -6, 11, "a post")));
-    assert!(on.shows("-6").is_empty() && on.it.account.list(NOW).iter().all(|it| it.id != "-6"));
-    on.it.watch(NOW, Some("-6"));
-    assert_eq!(on.does("openChat", ok()), json!({"chat_id": -6}));
-    on.says(new(text(2, -6, 11, "a post")));
     assert_eq!(on.shows("-6").len(), 1);
+    // Sending is refused while read-only.
+    assert_eq!(on.it.account.send(NOW, "-6", &words("nope")), Err(LinkedRefusal::ChatGone));
+
+    // An admin without posting rights still cannot post.
+    let status = |s: Json| json!({"@type": "updateSupergroup", "supergroup": json!({"id": 6, "is_channel": true, "status": s})});
+    on.says(status(json!({"@type": "chatMemberStatusAdministrator", "rights": json!({"can_post_messages": false})})));
+    let row = on.it.account.row(NOW, "-6").unwrap();
+    assert!((row.channel, row.can_send, row.admins_write) == (true, false, true));
+
+    // An admin with posting rights (or the creator) can post, while admins_write stays true.
+    on.says(status(json!({"@type": "chatMemberStatusAdministrator", "rights": json!({"can_post_messages": true})})));
+    let row = on.it.account.row(NOW, "-6").unwrap();
+    assert!((row.channel, row.can_send, row.admins_write) == (true, true, true));
+    assert!(on.it.account.takes("-6"));
+
+    on.says(status(json!({"@type": "chatMemberStatusMember"})));
+    let row = on.it.account.row(NOW, "-6").unwrap();
+    assert!((row.channel, row.can_send, row.admins_write) == (true, false, true));
+}
+
+#[test]
+fn an_unlisted_channel_s_posts_are_held_only_while_one_looks() {
+    let mut on = telegram();
+    let kind = json!({"@type": "chatTypeSupergroup", "supergroup_id": 7, "is_channel": true});
+    on.says(json!({"@type": "updateNewChat", "chat": json!({"id": -7, "title": "Unlisted", "type": kind, "positions": Json::List(Vec::new())})}));
+    on.hear().clear();
+    on.says(new(text(1, -7, 11, "a post")));
+    assert!(on.shows("-7").is_empty() && on.it.account.list(NOW).iter().all(|it| it.id != "-7"));
+    on.it.watch(NOW, Some("-7"));
+    assert_eq!(on.does("openChat", ok()), json!({"chat_id": -7}));
+    on.says(new(text(2, -7, 11, "a post")));
+    assert_eq!(on.shows("-7").len(), 1);
     on.it.watch(NOW, None);
     assert_eq!(on.ops(), ["closeChat"]);
+}
+
+#[test]
+fn a_read_only_group_tracks_permissions_and_member_status() {
+    let mut on = telegram();
+    let row = on.it.account.row(NOW, "-5").unwrap();
+    assert!((row.group, row.channel, row.can_send, row.admins_write) == (true, false, true, false));
+
+    // Only admins can send messages: regular members become read-only.
+    on.says(json!({"@type": "updateChatPermissions", "chat_id": -5, "permissions": json!({"can_send_basic_messages": false})}));
+    let row = on.it.account.row(NOW, "-5").unwrap();
+    assert!((row.channel, row.can_send, row.admins_write) == (false, false, true));
+    assert!(!on.it.account.takes("-5"));
+
+    // Admins and creators can still write in an announcement-only group.
+    let status = |s: Json| json!({"@type": "updateSupergroup", "supergroup": json!({"id": 5, "is_channel": false, "status": s})});
+    on.says(status(json!({"@type": "chatMemberStatusAdministrator", "rights": json!({"can_post_messages": false})})));
+    let row = on.it.account.row(NOW, "-5").unwrap();
+    assert!((row.channel, row.can_send, row.admins_write) == (false, true, true));
+
+    // Restricted members in an open group cannot write, without marking admins_write.
+    on.says(json!({"@type": "updateChatPermissions", "chat_id": -5, "permissions": json!({"can_send_basic_messages": true})}));
+    on.says(status(json!({"@type": "chatMemberStatusRestricted", "is_member": true, "permissions": json!({"can_send_basic_messages": false})})));
+    let row = on.it.account.row(NOW, "-5").unwrap();
+    assert!((row.channel, row.can_send, row.admins_write) == (false, false, false));
 }
 
 #[test]
@@ -357,4 +413,49 @@ fn a_change_to_a_group_stops_at_the_first_that_is_refused() {
     assert_eq!(on.does("setChatTitle", ok()), json!({"chat_id": -5, "title": "New"}));
     on.refuses("setChatMessageAutoDeleteTime", "not yours");
     assert_eq!((on.ops().len(), on.end(ticket).words.as_str()), (0, "not yours"));
+}
+
+#[test]
+fn typing_actions_go_both_ways_on_telegram() {
+    let mut on = telegram();
+    let action = |chat: i64, user: i64, kind: &str| {
+        json!({
+            "@type": "updateChatAction",
+            "chat_id": chat,
+            "sender_id": json!({"@type": "messageSenderUser", "user_id": user}),
+            "action": json!({"@type": kind}),
+        })
+    };
+    // Own user and non-user senders are ignored.
+    on.says(action(11, 1, "chatActionTyping"));
+    on.says(json!({
+        "@type": "updateChatAction",
+        "chat_id": -5,
+        "sender_id": json!({"@type": "messageSenderChat", "chat_id": -5}),
+        "action": json!({"@type": "chatActionTyping"}),
+    }));
+    assert!(on.it.account.typing_in("11").is_empty());
+    assert!(on.it.account.typing_in("-5").is_empty());
+
+    // Incoming typing and cancel actions update immediately.
+    on.says(action(11, 11, "chatActionTyping"));
+    assert_eq!(on.it.account.typing_in("11"), vec!["Jo"]);
+    on.says(action(11, 11, "chatActionCancel"));
+    assert!(on.it.account.typing_in("11").is_empty());
+
+    // Recording / uploading actions also show typing, and cancel clears them.
+    on.says(action(-5, 11, "chatActionRecordingVoiceNote"));
+    assert_eq!(on.it.account.typing_in("-5"), vec!["Jo"]);
+    on.says(action(-5, 11, "chatActionCancel"));
+    assert!(on.it.account.typing_in("-5").is_empty());
+
+    // Outgoing typing sends TDLib sendChatAction with chatActionTyping.
+    on.it.account.writing("11");
+    on.it.settle();
+    assert_eq!(on.does("sendChatAction", ok()), json!({"chat_id": 11, "action": json!({"@type": "chatActionTyping"})}));
+
+    // Read-only channel does not send chat actions.
+    on.it.account.writing("-6");
+    on.it.settle();
+    assert!(on.ops().is_empty());
 }

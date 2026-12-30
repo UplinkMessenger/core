@@ -104,6 +104,7 @@ impl<N: Phone> Helper<N> {
             "contacts" => self.take_contacts(m.get("list")),
             "name" => self.take_person(m, None),
             "group" => self.take_group(m),
+            "typing" => self.hear(m.clone().into()),
             "disconnected" => self.up = Some(false),
             "connected" => {
                 self.up = Some(true);
@@ -282,15 +283,20 @@ impl<N: Phone> Helper<N> {
         if !self.is_group(chat) {
             return Err(LinkedRefusal::ChatGone);
         }
-        let ticket = self.account.ticket();
-        self.ask("group_info", json!({"to": chat}), move |it, answer| it.end(ticket, answer, |it, said, end| it.group_is(said, end)));
+        let (ticket, id) = (self.account.ticket(), chat.to_owned());
+        self.ask("group_info", json!({"to": chat}), move |it, answer| it.end(ticket, answer, |it, said, end| it.group_is(&id, said, end)));
         self.settle();
         Ok(ticket)
     }
-    pub(super) fn group_is(&mut self, said: Json, end: &mut LinkedEnd) {
+    pub(super) fn group_is(&mut self, chat: &str, said: Json, end: &mut LinkedEnd) {
         let Json::Map(m) = said else { return };
         self.take_group(&m);
         let mut group = LinkedGroup::read(&m);
+        let target = Some(word(m.get("id"))).filter(|it| !it.is_empty()).unwrap_or_else(|| chat.into());
+        if self.account.chat(&target).is_some() {
+            let can_send = !group.admins_write || group.admin;
+            self.hear(json!({"ev": "chat", "id": target, "can_send": can_send, "admins_write": group.admins_write}));
+        }
         let everyone = |key: &str| m.get(key).and_then(Json::list).unwrap_or_default();
         for (into, key) in [(&mut group.people, "people"), (&mut group.pending, "pending"), (&mut group.requesting, "requesting")] {
             for it in everyone(key) {

@@ -135,6 +135,9 @@ fn row(unread: u32, at: i64) -> LinkedChat {
         cold: false,
         flag: None,
         listed: true,
+        channel: false,
+        can_send: true,
+        admins_write: false,
     }
 }
 

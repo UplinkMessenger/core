@@ -43,7 +43,7 @@ impl Account {
 
     /// Whether a chat takes messages from the account while that is connected.
     pub fn takes(&self, chat: &str) -> bool {
-        !self.is_lost(chat) && (!self.service.has_workspaces() || self.is_open(chat))
+        !self.is_lost(chat) && !self.chats.get(chat).is_some_and(|it| it.denies("can_send")) && (!self.service.has_workspaces() || self.is_open(chat))
     }
 
     /// Whether a chat of a workspace, or a direct message on Discord, takes messages from the account.
@@ -228,7 +228,7 @@ impl Account {
 
     /// Says that the person writes in a chat.
     pub fn writing(&mut self, chat: &str) {
-        if self.is_ready() {
+        if self.is_ready() && self.takes(chat) {
             self.ask("typing", json!({"to": chat}), chat, Then::Nothing);
         }
     }

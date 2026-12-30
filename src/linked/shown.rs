@@ -83,6 +83,12 @@ wire! {
         pub cold: bool,
         /// What the network itself says of who it is with, where it marks them as a scam or a fake.
         pub flag: Option<String>,
+        /// A broadcast channel (such as a Telegram channel): read-only unless the account may post.
+        pub channel: bool,
+        /// Whether this account may write in the chat.
+        pub can_send: bool,
+        /// Whether only admins may post here, even when this account is one of them.
+        pub admins_write: bool,
     }
 
     pub struct LinkedMedia {
