@@ -63,7 +63,7 @@ wire! {
 impl DashboardScope {
     fn permits(&self, kind: &str) -> bool {
         match kind {
-            "circles" | "handoffs" | "planChanges" => self.key.is_none(),
+            "circles" | "handoffs" | "planChanges" | "walletBalances" | "walletActions" => self.key.is_none(),
             "callRewind" => !self.network,
             "dms" | "chats" => self.dms,
             _ => true,

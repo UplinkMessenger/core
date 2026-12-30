@@ -10,6 +10,31 @@ fn edit(previous: Option<DashboardEditor>, action: DashboardAction, key: &str) -
 }
 
 #[test]
+fn wallet_widgets_are_optional_and_only_on_the_personal_page() {
+    use DashboardAction::*;
+    let mut editor = edit(None, Edit, "");
+    for kind in ["walletBalances", "walletActions"] {
+        assert!(editor.choices.iter().any(|key| key == kind));
+        assert!(!editor.saved.contains(kind));
+        editor = edit(Some(editor), Add, kind);
+        assert_eq!(editor.reveal.as_deref(), Some(kind));
+        assert!(!editor.choices.iter().any(|key| key == kind));
+    }
+    let saved = edit(Some(editor), Save, "").saved;
+    for kind in ["walletBalances", "walletActions"] {
+        assert!(saved.contains(kind));
+        let space = dashboard_edit(
+            DashboardScope { key: Some("space".into()), network: false, dms: true },
+            "",
+            None,
+            DashboardChange { action: Add, key: kind, x: 0, y: 0, narrowest: 3, options: "" },
+        );
+        assert!(!space.available.iter().any(|s| s == kind));
+        assert!(!space.saved.contains(kind));
+    }
+}
+
+#[test]
 fn cancellation_undo_and_saving_are_separate() {
     use DashboardAction::*;
     let initial = edit(None, Edit, "");

@@ -323,7 +323,7 @@ calls! {
                 token: it.token.map(Into::into),
                 own,
             };
-            Asset::all().map(|it| seen(it, BUILT_IN.contains(&it))).collect()
+            Asset::holdings().map(|it| seen(it, BUILT_IN.contains(&it))).collect()
         }
         pub fn money_contracts() -> Contracts {
             Contracts { bridge: ACTIVE.bridge.into(), passes: PASSES.into(), names: "0xc7d1a734ebe3dfffa1327dcfaa1df4558a13d8ea".into() }
@@ -474,7 +474,7 @@ calls! {
         }
         /// Asks what the wallet in use has of a coin: `money_did` has it, in digits.
         pub fn wallet_ask_held(core: &mut Core, number: u32, coin: &str) {
-            if let Some(coin) = Asset::of(coin) {
+            if let Some(coin) = Asset::holdings().find(|asset| asset.id() == coin) {
                 with(core, |it, now| it.ask_held(number, coin, now));
             }
         }
@@ -900,6 +900,19 @@ mod device_tests {
                 _ => panic!(),
             }
         }
+    }
+
+    #[test]
+    fn stablecoin_balances_do_not_expand_transfer_permissions() {
+        let coins = money_coins();
+        for (id, symbol, places) in [("143:usdm", "USDm", 18), ("143:usdc", "USDC", 6)] {
+            let coin = coins.iter().find(|asset| asset.id == id).unwrap();
+            assert_eq!((coin.symbol.as_str(), coin.places), (symbol, places));
+            assert_eq!(coin.chain, 143);
+            assert!(!wallet_assets(true, 143).iter().any(|a| a == id));
+        }
+        assert!(Asset::of("143:usdm").is_none());
+        assert!(!wallet_assets(false, 143).iter().any(|a| a == "143:usdm"));
     }
 
     #[test]

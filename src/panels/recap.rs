@@ -58,7 +58,7 @@ calls! {
             let mut rows = vec![];
             let mut choices = vec![];
             let mut distinct = HashSet::new();
-            if !live && !upcoming {
+            if !live && !upcoming && !matches!(id, "walletBalances" | "walletActions") {
                 let selected: HashSet<_> = networks.into_iter().collect();
                 for (i, c) in cards.iter().enumerate() {
                     let matches = match id {

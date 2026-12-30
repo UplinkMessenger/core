@@ -59,6 +59,10 @@ pub struct Asset {
 }
 
 pub static MON: Asset = Asset { chain: &MONAD, symbol: "MON", name: "Monad", places: 18, token: None };
+/// Mento Dollar on Monad mainnet. Balance reads only.
+/// https://docs.mento.org/mento-v3/build/deployments/addresses
+pub static USDM: Asset =
+    Asset { chain: &MONAD, symbol: "USDm", name: "Mento Dollar", places: 18, token: Some("0xBC69212B8E4d445b2307C9D32dD68E2A4Df00115") };
 pub static USDC: Asset =
     Asset { chain: &MONAD, symbol: "USDC", name: "USD Coin", places: 6, token: Some("0x754704Bc059F8C67012fEd69BC8A327a5aafb603") };
 #[cfg(test)]
@@ -73,6 +77,11 @@ pub static BUILT_IN: [&Asset; 2] = [&MON, &STARDUST];
 impl Asset {
     pub fn all() -> impl Iterator<Item = &'static Self> {
         [&MON, &USDC, &STARDUST].into_iter()
+    }
+    /// Include watch-only tokens here. Payment parsing and signing
+    /// continue to accept only the assets in Self::all.
+    pub fn holdings() -> impl Iterator<Item = &'static Self> {
+        Self::all().chain([&USDM])
     }
     /// The one kept under `id`.
     pub fn of(id: &str) -> Option<&'static Self> {
