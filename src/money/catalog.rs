@@ -1,5 +1,5 @@
 //! The wallet choices common to all clients. Device keys and opening a pairing link belong to the host.
-use super::chain::{Asset, BUILT_IN, CONNECTED, Chain, MONAD, STARDUST, TESTNET, USDC};
+use super::chain::{Asset, BUILT_IN, CONNECTED, Chain, MONAD, STARDUST, USDC};
 use super::payments::PaymentStands;
 use crate::{calls, names, wire};
 
@@ -28,7 +28,6 @@ wire! {
     }
     pub struct WalletCatalog {
         pub monad: i64,
-        pub testnet: i64,
         pub stardust: String,
         pub usdc: String,
         pub chains: Vec<i64>,
@@ -67,7 +66,7 @@ calls! {
             ].into_iter().map(|(name, universal)| WalletTarget { name: name.into(), universal: universal.into() }).collect();
             let works_with = ["Coinbase Wallet", "MetaMask", "Phantom", "Trust Wallet", "Binance Wallet", "Kraken Wallet", "OKX Wallet",
                               "Rainbow", "Ledger Live"].map(String::from).into();
-            WalletCatalog { monad: MONAD.id, testnet: TESTNET.id, stardust: STARDUST.id(), usdc: USDC.id(), chains,
+            WalletCatalog { monad: MONAD.id, stardust: STARDUST.id(), usdc: USDC.id(), chains,
                 connected: CONNECTED.map(Asset::id).into(), built_in: BUILT_IN.map(Asset::id).into(), apps, works_with }
         }
         pub fn wallet_tx_page(chain: i64, hash: &str) -> Option<String> {
@@ -84,6 +83,7 @@ calls! {
             }).collect()
         }
         pub fn wallet_card_address(address: &str, chains: Vec<i64>, chain: i64) -> Option<String> {
+            Chain::of(chain)?;
             chains.contains(&chain).then(|| address.to_owned())
         }
         pub fn wallet_sharing(chain: Option<i64>, address: Option<&str>) -> Option<WalletSharing> {
@@ -100,7 +100,7 @@ mod tests {
     #[test]
     fn released_choices_and_address_cards() {
         // The choices, addresses and links from v0.16.6 lib/wallet/{wallet,own_wallet,chains,pay_card}.dart.
-        let old = Json::read(include_str!("../../vectors/wallet_catalog_v1.json")).unwrap();
+        let old = Json::read(include_str!("../../vectors/wallet_catalog_mainnet.json")).unwrap();
         let c = wallet_catalog();
         let networks = super::super::wallet::money_chains()
             .into_iter()
@@ -117,7 +117,7 @@ mod tests {
                 let details = wallet_receiving(ids.clone());
                 let names = details.iter().map(|it| it.name.as_str()).collect::<Vec<_>>().join(" and ");
                 let accepts = details.iter().map(|it| format!("{} on {}", it.symbols.join(" and "), it.name)).collect::<Vec<_>>().join(" · ");
-                let addresses = [c.monad, c.testnet].map(|id| wallet_card_address("a", ids.clone(), id)).to_vec();
+                let addresses = [c.monad, 10143].map(|id| wallet_card_address("a", ids.clone(), id)).to_vec();
                 json!([ids, names, accepts, addresses])
             })
             .collect::<Vec<_>>();

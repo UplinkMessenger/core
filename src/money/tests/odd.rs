@@ -182,7 +182,8 @@ fn whatever_happens_the_payments_go_on() {
                     let to = dice.one(&[MAYA, MAYA, MAYA, OWN, "x"]).to_string();
                     let asset = [&MON, &USDC, &TEST_MON][dice.below(3)];
                     let money = Money { asset, value: (dice.below(9) as u64).into(), to, note: String::new() };
-                    let _ = it.send(Order { money, chat: "@maya".into(), request: None, call: None }, now);
+                    let from = (asset == &MON && it.uses_own()).then_some(OWN);
+                    let _ = it.start_payment(Order { money, chat: "@maya".into(), request: None, call: None }, from, now);
                 }
                 1 => it.line(now, |line| line.start(vec!["eip155:143".into()], now)),
                 2 => {

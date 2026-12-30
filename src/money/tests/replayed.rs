@@ -1,9 +1,9 @@
 use super::super::amount::{Amount, coins, coins_about, parse_coins};
 use super::super::cards::{Address, Card, Money, Payment, Request, is_like_card, preview};
-use super::super::chain::{Asset, Fault, OWN as OWN_CHAIN, Way, balance_call, quantity, read_hash, read_reply, transfer_call};
+use super::super::chain::{Asset, Fault, TESTNET, Way, balance_call, quantity, read_hash, read_reply, transfer_call};
 use super::super::connect::{Peer, SIGN, Session};
 use super::super::names::{self, Names, read_holder};
-use super::super::payments::{Do, Order, PaymentStands, Payments, Quote, State, claim_of};
+use super::super::payments::{Do, PaymentStands, Payments, claim_of};
 use super::super::stardust::relay::{FirstMessage, Info, OnChain};
 use super::super::stardust::signed::{Chosen, Typed, Voucher, deposit, link_words};
 use super::super::stardust::{self, Request as Asked, Spent, Stardust, What, tips};
@@ -69,7 +69,13 @@ fn addresses_and_hashes_are_read_as_they_were() {
 fn cards_are_written_letter_for_letter_as_they_were() {
     for case in all("cards") {
         let get = |key| case.get_text(key).unwrap();
-        let asset = Asset::of(&get("asset")).unwrap();
+        let Some(asset) = Asset::of(&get("asset")) else {
+            assert!(get("asset").starts_with("10143"));
+            for key in ["payment", "ask", "address"] {
+                assert!(Card::read(&get(key)).is_none());
+            }
+            continue;
+        };
         let money = Money { asset, value: amount(at(case, "value")), to: get("to"), note: get("note") };
         let payment = Payment { money: money.clone(), hash: get("hash"), request: case.get_str("request").map(Into::into) };
         assert_eq!(claim_of(&payment), get("claim"));
@@ -95,6 +101,18 @@ fn cards_are_read_as_they_were() {
     for case in all("read") {
         let [said, read, short, like] = list(case) else { panic!() };
         let said = said.text().unwrap();
+        if read.get_str("asset").is_some_and(|id| id.starts_with("10143"))
+            || read.get("chains").and_then(Json::list).is_some_and(|ids| ids.iter().any(|id| id.int() == Some(10143)))
+        {
+            if let Some(card) = Card::read(&said) {
+                let Card::Address(addr) = card else { panic!() };
+                assert_eq!(addr.chains, [143]);
+                assert_eq!(read.get_str("address"), Some(addr.address.as_str()));
+            } else {
+                assert_eq!(preview(&said), said);
+            }
+            continue;
+        }
         assert_eq!(Json::from(Card::read(&said).as_ref().map(written)), whole(read), "{said:?}");
         assert_eq!(preview(&said), short.text().unwrap_or(said.clone()), "{said:?}");
         assert_eq!(Json::Bool(is_like_card(&said)), *like, "{said:?}");
@@ -146,7 +164,7 @@ fn what_stardust_is_signed_with_is_as_it_was() {
         let named = Chosen { name: "send:1", ..gift };
         let chosen =
             [&shop, &gift, &Chosen { to: Some(friend), ..gift }, &named, &Chosen { to: Some(friend), ..named }, &Chosen { count: 0, ..shop }];
-        let wrong: Vec<_> = chosen.iter().map(|chosen| Json::from(it.wrong(chosen, NOW))).collect();
+        let wrong: Vec<_> = chosen.iter().map(|chosen| Json::from(it.wrong_on(chosen, NOW, stardust::deployment::LEGACY))).collect();
         assert_eq!(wrong, list(at(case, "wrong")), "{case}");
     }
 }
@@ -186,70 +204,42 @@ fn a_chains_reply_is_read_as_it_was() {
 }
 
 #[test]
-fn a_payment_costs_and_is_signed_as_it_was() {
+fn historical_quotes_remain_reproducible_but_never_authorize_a_mainnet_transfer() {
     for case in all("quotes") {
-        let get = |key| text(at(case, key)).to_owned();
-        let money = Money { asset: Asset::of(&get("asset")).unwrap(), value: amount(at(case, "value")), to: get("to"), note: String::new() };
-        let call =
-            case.get_str("data").map(|data| super::super::payments::Call { contract: get("contract"), data: data.into(), what: "deposit".into() });
-        let mut it = Payments::new(None, "", setup(), NOW);
-        it.set_own(Some(OWN.into()));
-        it.send(Order { money, chat: String::new(), request: None, call }, NOW).unwrap();
-        let (mut asked, mut quoted, mut raw, mut over) = (Vec::new(), None::<Quote>, None, Json::Null);
-        loop {
-            let all = it.take();
-            if all.is_empty() || raw.is_some() {
-                break;
-            }
-            for one in all {
-                match one {
-                    Do::Ask(run, number, Ask::Chain(question, _)) if question.method == "eth_sendRawTransaction" => {
-                        raw = Some(list(&question.params)[0].clone());
-                        it.hear(run, number, Err(Fault::Silent), NOW);
-                    }
-                    Do::Ask(run, number, Ask::Chain(question, _)) => {
-                        asked.push(json!([question.method, question.params.clone()]));
-                        it.hear(run, number, from_table(at(case, "answers"), &question), NOW);
-                    }
-                    Do::Ask(run, number, Ask::Agree(quote)) => {
-                        quoted = Some(*quote);
-                        it.hear(run, number, Ok(true.into()), NOW);
-                    }
-                    Do::Ask(run, number, Ask::Sign(hash)) => it.hear(run, number, Ok(signed(&hash)), NOW),
-                    Do::Payment(_, State::Over(why)) => {
-                        over = match why {
-                            Why::TooMuch(_) => "too_much".into(),
-                            Why::NoFee(_) => "no_fee".into(),
-                            Why::Refused(words) => json!(["refused", words]),
-                            _ => "silent".into(),
-                        }
-                    }
-                    _ => {}
-                }
-            }
-        }
-        if let Some(were) = at(case, "asked").list() {
-            assert_eq!(asked, were);
-        }
+        let id = text(at(case, "asset"));
+        assert!(id == "10143" || id == "10143:sdust");
+        assert!(Asset::of(id).is_none());
         let result = at(case, "result");
-        if let Some(why) = result.get("over") {
-            assert_eq!(over, *why, "{case}");
+        if result.get("over").is_some() {
             continue;
         }
-        let Quote { tx, fee, held, .. } = quoted.unwrap();
-        let hash = tx.signed(&read_signature(text(&signed(&keccak(&tx.unsigned())))).unwrap()).1;
-        let made = json!({
-            "nonce": tx.nonce.digits(), "tip": tx.tip.digits(), "most": tx.most.digits(), "gas": tx.gas.digits(), "to": tx.to, "value": tx.value.digits(),
-            "data": tx.data, "fee": fee.digits(), "held": held.digits(), "raw": raw.unwrap(), "hash": hash,
-        });
-        assert_eq!(made, *result);
+        let get = |field| amount(at(result, field));
+        let tx = Tx {
+            chain: 10143,
+            nonce: get("nonce"),
+            tip: get("tip"),
+            most: get("most"),
+            gas: get("gas"),
+            value: get("value"),
+            to: text(at(result, "to")).into(),
+            data: text(at(result, "data")).into(),
+        };
+        let bytes = tx.unsigned();
+        assert!(super::super::shown::Shown::read(&bytes).is_none());
+        let (raw, hash) = tx.signed(&read_signature(text(&signed(&keccak(&bytes)))).unwrap());
+        assert_eq!(raw, text(at(result, "raw")));
+        assert_eq!(hash, text(at(result, "hash")));
     }
 }
 
 #[test]
 fn a_card_stands_as_it_did() {
     for case in all("checks") {
-        let Some(Card::Payment(card)) = Card::read(text(at(case, "card"))) else { panic!() };
+        let raw = text(at(case, "card"));
+        let Some(Card::Payment(card)) = Card::read(raw) else {
+            assert!(raw.contains("\"c\":10143"));
+            continue;
+        };
         let mut it = Payments::new(None, "", setup(), NOW);
         it.check(&card, NOW);
         let mut asked = Vec::new();
@@ -354,7 +344,7 @@ fn stardust_is_spent_as_it_was() {
             _ => What::FirstMessage { to: get("to"), id: get("id") },
         };
         let answers = list(at(case, "answers"));
-        let mut it = Stardust::default();
+        let mut it = Stardust::legacy();
         // The app tried to link the wallet by itself a while ago, and reached nobody.
         let before = NOW - 11 * 60_000;
         it.set_account("u1234", Some(OWN.into()), before);
@@ -440,7 +430,7 @@ fn the_claim_of_a_name_is_found_as_it_was() {
         let times: Vec<i64> = text(at(case, "times")).split(',').map(|it| (time += it.parse::<i64>().unwrap(), time).1).collect();
         let hexed = |number: i64| format!("0x{number:x}");
         let mut asked = Vec::new();
-        let mut it = Names::default();
+        let mut it = Names::historical();
         it.prove(text(at(case, "name")), NOW);
         let proof = loop {
             match it.take().pop().unwrap() {
@@ -466,7 +456,7 @@ fn the_claim_of_a_name_is_found_as_it_was() {
                         }
                         _ => panic!(),
                     };
-                    assert_eq!((question.way, question.chain), (Way::Straight, OWN_CHAIN));
+                    assert_eq!((question.way, question.chain), (Way::Straight, &TESTNET));
                     it.hear(run, number, Ok(said), NOW);
                 }
                 names::Do::Proof(_, proof) => break proof.unwrap(),

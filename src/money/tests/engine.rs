@@ -1,10 +1,11 @@
 //! The money of a whole core: what it asks of whoever runs it, in which order, and what it has them know.
 use super::super::cards::Card;
-use super::super::chain::{Asset, MON, STARDUST, STARDUST_TOKEN, TEST_MON};
+use super::super::chain::{Asset, MON, STARDUST};
 use super::super::connect;
 use super::super::holders::{NameStands, name_ask_holding, name_compare};
 use super::super::outside::{MoneyRelay, WebHeader, WebSaid};
 use super::super::spending::*;
+use super::super::stardust::deployment::ACTIVE;
 use super::super::tx::{hexed, keccak};
 use super::super::wallet::*;
 use super::connect::{Back, Phone};
@@ -224,8 +225,9 @@ impl Host {
     }
 
     fn pay(&mut self, number: u32, coin: &Asset, amount: &str, chat: &str) {
+        let from = (coin == &MON && self.now().uses_own).then_some(OWN);
         let coin = coin.id();
-        self.turn(|core| wallet_pay(core, number, PaymentOrder { coin: &coin, to: MAYA, amount, chat, note: "lunch", request: None }));
+        self.turn(|core| wallet_pay(core, number, PaymentOrder { from, coin: &coin, to: MAYA, amount, chat, note: "lunch", request: None }));
     }
     pub fn did(&mut self, number: u32) -> Option<(Option<MoneyNo>, String)> {
         self.did.remove(&number)
@@ -258,7 +260,7 @@ fn text_of(from: &mut In) -> String {
 fn a_payment_is_on_the_store_before_the_chain_hears_of_it() {
     let mut host = Host::new();
     host.slow = vec!["keep_secret"];
-    host.pay(1, &TEST_MON, "1000", "@maya");
+    host.pay(1, &MON, "1000", "@maya");
     assert_eq!((host.at("agree") < host.at("sign"), host.log.last().unwrap().as_str()), (true, "sign"));
     // However much happens meanwhile, it waits for the store.
     host.turn(|core| wallet_use_own(core, true));
@@ -275,7 +277,7 @@ fn a_payment_is_on_the_store_before_the_chain_hears_of_it() {
     // A store that says nothing for a minute holds nothing up for good.
     let mut host = Host::new();
     host.slow = vec!["keep_secret"];
-    host.pay(1, &TEST_MON, "1000", "");
+    host.pay(1, &MON, "1000", "");
     host.wait(2 * MINUTE);
     assert_eq!(host.did(1).unwrap().0, None);
 }
@@ -289,7 +291,7 @@ fn a_person_is_shown_what_is_signed_and_can_take_their_time() {
     assert_eq!((shown.coin, shown.to, shown.amount, shown.what), (STARDUST.id(), MAYA.into(), "5000000000000000000".into(), String::new()));
     assert_eq!((shown.fee, shown.most_fee, shown.held), ("5610000".into(), "11110000".into(), "1000000000000000000".into()));
     assert!(host.now().sending);
-    host.pay(2, &TEST_MON, "1", "");
+    host.pay(2, &MON, "1", "");
     assert_eq!(host.did(2), Some((Some(MoneyNo::Busy), String::new())));
     host.wait(10 * MINUTE);
     host.turn(|core| wallet_agreed(core, 2, true));
@@ -305,7 +307,7 @@ fn a_person_is_shown_what_is_signed_and_can_take_their_time() {
     host.pay(3, &STARDUST, "5", "");
     assert_eq!(host.did(3), Some((Some(MoneyNo::TooMuch), "4".into())));
     host.chain.remove("eth_getTransactionCount");
-    host.pay(4, &TEST_MON, "5", "");
+    host.pay(4, &MON, "5", "");
     assert_eq!(host.did(4), Some((Some(MoneyNo::Refused), "Not here.".into())));
 }
 
@@ -314,7 +316,7 @@ fn an_app_that_closed_on_the_way_goes_on_and_pays_nothing_twice() {
     let mut host = Host::new();
     host.chain.remove("eth_sendRawTransaction");
     host.chain.remove("eth_getTransactionByHash");
-    host.pay(1, &TEST_MON, "1000", "@maya");
+    host.pay(1, &MON, "1000", "@maya");
     let (no, hash) = host.did(1).unwrap();
     assert_eq!((no, host.cards.len()), (Some(MoneyNo::Unsure), 0));
     // Its card is written once the chain has it, in whichever run of the app that is, and once.
@@ -339,7 +341,7 @@ fn a_store_that_could_not_be_read_is_not_written_over() {
     host.store = None;
     host.log.clear();
     host.begin();
-    host.pay(1, &TEST_MON, "1000", "");
+    host.pay(1, &MON, "1000", "");
     host.turn(|core| wallet_use_own(core, true));
     assert_eq!((host.did(1).unwrap().0, host.store.is_none()), (None, true));
 }
@@ -385,10 +387,11 @@ fn a_wallet_connects_and_is_asked_and_its_line_rests_when_nobody_looks() {
 fn stardust_is_linked_spent_and_told_once() {
     let mut host = Host::new();
     let hold = json!({"wallet": MAYA, "feeBps": 500, "refundDays": 7, "tip": json!([1, 1000]), "dm": json!([5, 1000])});
-    let info = json!({"on": true, "signer": MAYA, "v2": json!({"chain": 10143, "token": STARDUST_TOKEN, "hold": hold})});
+    let info =
+        json!({"on": true, "signer": MAYA, "v2": json!({"chain": ACTIVE.chain, "token": ACTIVE.token, "bridge": ACTIVE.bridge, "hold": hold})});
     host.relay.insert(String::new(), info);
     host.relay.insert("/wallet".into(), json!({"ok": true, "ready": 9, "moved": 4}));
-    let said = |wallet: Json| json!({"chain": 10143, "token": STARDUST_TOKEN, "wallet": wallet, "balance": 100}).to_string();
+    let said = |wallet: Json| json!({"chain": ACTIVE.chain, "token": ACTIVE.token, "wallet": wallet, "balance": 100}).to_string();
     // With no wallet yet, this device's becomes the account's by itself, and the account is asked for again.
     host.turn(|core| stardust_said(core, &said(Json::Null)));
     assert_eq!((host.told("stardust_due").len(), host.told("stardust_linked").len()), (1, 1));
@@ -397,7 +400,7 @@ fn stardust_is_linked_spent_and_told_once() {
 
     let amount = "25000000000000000000";
     let message = json!({"from": OWN, "amount": amount, "nonce": "1", "deadline": NOW / 1000 + 600, "to": MAYA});
-    let domain = json!({"name": "Stardust", "version": "2", "chainId": 10143, "verifyingContract": STARDUST_TOKEN});
+    let domain = json!({"name": "Stardust", "version": "2", "chainId": ACTIVE.chain, "verifyingContract": ACTIVE.token});
     let typed = json!({"domain": domain, "primaryType": "Transfer", "message": message});
     host.relay.insert("/spend".into(), json!({"ok": true, "ask": "1".repeat(32), "n": 25, "typed": typed}));
     host.relay.insert("/sign".into(), json!({"ok": true, "tx": HASH}));

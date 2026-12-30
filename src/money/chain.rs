@@ -30,15 +30,16 @@ pub static MONAD: Chain = Chain {
     servers: &["https://rpc.monad.xyz", "https://rpc1.monad.xyz", "https://rpc3.monad.xyz"],
     explorer: "https://monadscan.com",
 };
+#[cfg(test)]
 pub static TESTNET: Chain =
     Chain { id: 10143, name: "Monad testnet", servers: &["https://testnet-rpc.monad.xyz"], explorer: "https://testnet.monadscan.com" };
 /// The chain of the built-in wallet, of Stardust and of usernames.
-pub static OWN: &Chain = &TESTNET;
+pub static OWN: &Chain = &MONAD;
 
 impl Chain {
     /// The chain of that number; none for one this version doesn't know.
     pub fn of(id: i64) -> Option<&'static Self> {
-        [&MONAD, &TESTNET].into_iter().find(|chain| chain.id == id)
+        (id == MONAD.id).then_some(&MONAD)
     }
     /// As wallets name it.
     pub fn named(&self) -> String {
@@ -60,17 +61,18 @@ pub struct Asset {
 pub static MON: Asset = Asset { chain: &MONAD, symbol: "MON", name: "Monad", places: 18, token: None };
 pub static USDC: Asset =
     Asset { chain: &MONAD, symbol: "USDC", name: "USD Coin", places: 6, token: Some("0x754704Bc059F8C67012fEd69BC8A327a5aafb603") };
+#[cfg(test)]
 pub static TEST_MON: Asset = Asset { chain: &TESTNET, symbol: "MON", name: "Monad", places: 18, token: None };
-pub static STARDUST: Asset = Asset { chain: &TESTNET, symbol: "SDUST", name: "Stardust", places: 18, token: Some(STARDUST_TOKEN) };
-pub const STARDUST_TOKEN: &str = "0xaeeA20c8B730bE209a62D8D82375662ac8A1D7ab";
+pub static STARDUST: Asset = Asset { chain: OWN, symbol: "SDUST", name: "Stardust", places: 18, token: Some(STARDUST_TOKEN) };
+pub const STARDUST_TOKEN: &str = super::stardust::deployment::ACTIVE.token;
 
 /// What is asked of a wallet that is connected, and what the built-in one sends.
 pub static CONNECTED: [&Asset; 2] = [&MON, &USDC];
-pub static BUILT_IN: [&Asset; 2] = [&TEST_MON, &STARDUST];
+pub static BUILT_IN: [&Asset; 2] = [&MON, &STARDUST];
 
 impl Asset {
     pub fn all() -> impl Iterator<Item = &'static Self> {
-        CONNECTED.into_iter().chain(BUILT_IN)
+        [&MON, &USDC, &STARDUST].into_iter()
     }
     /// The one kept under `id`.
     pub fn of(id: &str) -> Option<&'static Self> {

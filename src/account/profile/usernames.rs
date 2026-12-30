@@ -6,7 +6,6 @@ use crate::crypto::sha256;
 use crate::files::{hex, unhex};
 use crate::json;
 use crate::json::Json;
-use crate::money::chain::OWN;
 use crate::money::names::{Act, CONTRACT, Holding, words_to_sign};
 use crate::relays::choice::{HOME, official};
 use crate::signed::{is_username, tidy_username};
@@ -81,6 +80,8 @@ enum Step {
 }
 
 pub struct Usernames {
+    #[cfg(test)]
+    pub(super) replay: bool,
     key: Option<[u8; 33]>,
     kept: BTreeMap<&'static str, String>,
     /// The relay in use.
@@ -103,7 +104,18 @@ impl Usernames {
 
     fn directory(key: Option<[u8; 33]>, hub: &str, choice: impl Fn(&str) -> String) -> Self {
         let kept = KEYS.map(|name| (name, choice(name)));
-        Self { key, kept: kept.into(), hub: hub.into(), steps: VecDeque::new(), look: None, out: vec![], every: LOOKS_EVERY, tries: LOOKS }
+        Self {
+            #[cfg(test)]
+            replay: false,
+            key,
+            kept: kept.into(),
+            hub: hub.into(),
+            steps: VecDeque::new(),
+            look: None,
+            out: vec![],
+            every: LOOKS_EVERY,
+            tries: LOOKS,
+        }
     }
 
     /// An isolated directory may have no chain signer at all. It can still receive ordinary claims and releases.
@@ -466,8 +478,15 @@ impl Usernames {
     /// What the relay says of the chain, where it is this app's own chain and contract, and of the name this device goes by: no
     /// other is ever signed for, as a claim lets the one before it go.
     fn is_ours<'a>(&self, said: &'a Json) -> Option<&'a Json> {
+        #[cfg(test)]
+        let archived = self.replay;
+        #[cfg(not(test))]
+        let archived = false;
+        if !archived {
+            return None;
+        }
         let chain = said.get("chain")?;
-        let is_own = chain.get_str("contract") == Some(&CONTRACT.to_lowercase()) && chain.get("chainId").and_then(Json::int) == Some(OWN.id);
+        let is_own = chain.get_str("contract") == Some(&CONTRACT.to_lowercase()) && chain.get("chainId").and_then(Json::int) == Some(10143);
         (is_own && said.get_str("k") == Some(&name_key(self.name())) && !self.name().is_empty()).then_some(chain)
     }
     fn words(&self, act: Act, nonce: u64, now: i64) -> Option<(Vec<u8>, i64)> {

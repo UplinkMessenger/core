@@ -17276,8 +17276,7 @@ List<int> agentRead(List<AgentLine> messages, AgentCursor cursor) => _door.call(
       _putAgentCursor(o, cursor);
     }, (i) => i.u32s());
 
-/// What the holder's key signs to claim a name on the chain, or to let go of it. `name`: its hash in hex, as in all
-/// that follow. `nonce`: how many the key signed before, by the chain's own word.
+/// Retired registration endpoint. Collectible names have their own signing and review path.
 NameWords? nameWords({required bool lettingGo, required String name, required Uint8List key, required int nonce, required int now}) => _door.call(4014, (o) {
       o.flag(lettingGo);
       o.text(name);
@@ -27042,7 +27041,7 @@ CollectiblePrice? collectiblePrice(String symbol, String typed) => _door.call(63
       o.text(typed);
     }, (i) => i.maybe(() => _readCollectiblePrice(i)));
 
-/// The provisional testnet mint rate. A positive sale price is chosen independently by its seller.
+/// The active mint price. A positive sale price is chosen independently by its seller.
 CollectiblePrice? collectibleMintPrice(String symbol) => _door.call(6317, (o) => o.text(symbol), (i) => i.maybe(() => _readCollectiblePrice(i)));
 
 /// Calldata for a direct finalized read. No arbitrary function or token id is accepted.

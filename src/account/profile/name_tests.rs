@@ -210,6 +210,7 @@ fn chain(name: &str, says: &str) -> Json {
 #[test]
 fn a_name_held_long_enough_goes_on_the_chain() {
     let mut it = names("maya", HOME);
+    it.replay = true;
     it.greeted(HOME, NOW);
     assert_eq!(it.todo(), [Do::Ask(json!({"dir": "name"}))]);
     it.heard(Some(&chain("maya", r#""ready":true,"nonce":90"#)), NOW);
@@ -244,6 +245,7 @@ fn nothing_is_signed_for_a_name_that_isnt_this_devices() {
     let other = chain("maya", ready).to_string().replace("0x0", "0x1");
     for said in [chain("zoe", ready), read(&foreign), read(&other), chain("maya", r#""ready":false"#), json!({"dir": "name"})] {
         let mut it = names("maya", HOME);
+        it.replay = true;
         it.greeted(HOME, NOW);
         it.todo();
         it.heard(Some(&said), NOW);
@@ -252,6 +254,7 @@ fn nothing_is_signed_for_a_name_that_isnt_this_devices() {
     // Nor while the identity has another there, or while that can't be read.
     for held in [Some(Holding { name: Some(name_key("zoe")), nonce: 1 }), Some(Holding { name: Some(name_key("maya")), nonce: 1 }), None] {
         let mut it = names("maya", HOME);
+        it.replay = true;
         it.greeted(HOME, NOW);
         it.heard(Some(&chain("maya", ready)), NOW);
         it.todo();
@@ -263,6 +266,7 @@ fn nothing_is_signed_for_a_name_that_isnt_this_devices() {
 #[test]
 fn a_name_on_the_chain_is_let_go_with_a_signature() {
     let mut it = names("maya", HOME);
+    it.replay = true;
     it.claim("@Zoe", NOW);
     it.todo();
     it.heard(Some(&chain("maya", r#""on":true,"nonce":4"#)), NOW);
@@ -388,5 +392,17 @@ fn what_no_relay_says_harms_nobody() {
         badges.heard(Some(&bent(&read(r#"{"ids":["a"],"names":["maya",5]}"#), &mut dice)), n);
         notes(dice.one(&["00000", "39999", "\u{e9}000", ""]));
         assert!(it.todo().len() + lookups.todo().len() < 200);
+    }
+}
+
+#[test]
+fn production_directory_never_signs_for_the_retired_registry() {
+    for id in ["10143", "143"] {
+        let mut it = names("maya", HOME);
+        it.greeted(HOME, NOW);
+        it.todo();
+        let old = chain("maya", r#""ready":true,"nonce":90"#).to_string().replace("10143", id);
+        it.heard(Some(&read(&old)), NOW);
+        assert!(!it.todo().iter().any(|op| matches!(op, Do::AskChain | Do::Sign(_))));
     }
 }

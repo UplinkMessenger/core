@@ -2,7 +2,6 @@
 //! transfer, or one of the calls that the app itself makes. Whatever else bytes may say is never signed.
 use super::amount::Amount;
 use super::chain::{Asset, OWN, STARDUST, STARDUST_TOKEN, same_address};
-use super::stardust::signed::BRIDGE;
 use super::tx::{Tx, Word, call, hexed};
 use crate::circles::pay;
 use crate::crypto::checksummed;
@@ -25,7 +24,6 @@ enum Of {
     /// Any coin's own.
     Coin,
     Stardust,
-    Bridge,
     Pass,
 }
 
@@ -33,17 +31,14 @@ enum Of {
 /// that it is for and the amount.
 struct Known(&'static str, &'static str, Of, usize, Option<usize>, Option<usize>);
 
-const KNOWN: [Known; 11] = [
+const KNOWN: [Known; 8] = [
     Known("", "transfer(address,uint256)", Of::Coin, 2, Some(0), Some(1)),
     Known("allow", "approve(address,uint256)", Of::Stardust, 2, Some(0), Some(1)),
-    Known("deposit", "sendToApp(bytes32,uint256)", Of::Stardust, 2, None, Some(1)),
-    Known("withdraw", "claim((address,uint256,bytes32,uint64),bytes)", Of::Bridge, 9, Some(0), Some(1)),
     Known("terms", "setTerms(bytes32,address,uint256,uint32,uint256)", Of::Pass, 5, None, None),
     Known("pay", "buy(address,bytes32,bytes32,uint256,uint32,uint256)", Of::Pass, 6, None, Some(5)),
     Known("pay", "deposit(address,bytes32,bytes32,uint256)", Of::Pass, 4, None, Some(3)),
     Known("leave", "leave(address,bytes32,bytes32)", Of::Pass, 3, None, None),
     Known("takeback", "withdraw(address,bytes32,bytes32)", Of::Pass, 3, None, None),
-    Known("collect", "collect(address,bytes32,bytes32,address,uint256,bytes)", Of::Pass, 10, None, None),
     Known("collect", "collect(address,bytes32,bytes32,address,uint256,bytes32,bytes)", Of::Pass, 11, None, None),
 ];
 
@@ -65,7 +60,6 @@ impl Shown {
         let is_of = |of| match of {
             Of::Coin => coin.is_some(),
             Of::Stardust => chain == OWN.id && same_address(contract, STARDUST_TOKEN),
-            Of::Bridge => chain == OWN.id && same_address(contract, BRIDGE),
             Of::Pass => pay::is_pass(chain, contract),
         };
         let Known(what, _, _, words, to, value) = KNOWN.iter().find(|it| is_of(it.2) && call(it.1, &[]) == hexed(selector))?;

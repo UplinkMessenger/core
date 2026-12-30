@@ -229,12 +229,12 @@ calls! {
         }
         /// Chains that both parties use, and the coins the wallet can send there.
         pub fn wallet_page(input: WalletPageInput) -> WalletPage {
-            let WalletPageInput { chains, theirs, coins, chosen, requested, deposit, own, loaded, on_chain, spends } = input;
-            let chains: Vec<_> = chains.into_iter().filter(|c| theirs.as_ref().is_none_or(|it| it.contains(c))).collect();
+            let WalletPageInput { chains, theirs, coins, chosen, requested, deposit, .. } = input;
+            let chains: Vec<_> = chains.into_iter().filter(|c| *c == OWN.id && theirs.as_ref().is_none_or(|it| it.contains(c))).collect();
             let chain = deposit.filter(|c| chains.contains(c)).or_else(|| chains.first().copied());
             let coins: Vec<_> = coins.into_iter().filter(|id| requested.is_none_or(|it| it == id) && Asset::of(id).is_some_and(|a| chains.contains(&a.chain.id))).collect();
             let chosen = coins.iter().find(|id| Some(id.as_str()) == chosen).or_else(|| coins.first()).cloned();
-            WalletPage { chains, coins, chosen, chain, moves: own && !on_chain && spends, test: (own || !loaded) && OWN == &super::chain::TESTNET }
+            WalletPage { chains, coins, chosen, chain, moves: false, test: false}
         }
         /// Rechecks a connected wallet's confirmation against the session and the fields still on screen.
         pub fn pay_check(shown: PayReview, current: PayReview, same_session: bool, ready: bool, own: bool, valid: bool) -> bool {
@@ -561,7 +561,7 @@ mod panel_tests {
             let answer = match r[0].str().unwrap() {
                 "overview" => {
                     let page = wallet_display(WalletDisplayInput {
-                        chains: vec![if bit(1) { 10143 } else { 143 }],
+                        chains: vec![143],
                         deposit: None,
                         own: bit(1),
                         loaded: bit(2),
@@ -570,7 +570,12 @@ mod panel_tests {
                         locked: 0,
                         waiting: 0,
                     });
-                    json!([page.test, page.moves, page.chains[0], stardust_linkable(bit(1), bit(16), bit(32)), page.coins])
+                    assert!(!page.test && !page.moves);
+                    assert_eq!(page.chains, [143]);
+                    let expected = if bit(1) || !bit(2) { vec!["143"] } else { vec!["143", "143:usdc"] };
+                    assert_eq!(page.coins, expected);
+                    assert_eq!(Json::Bool(stardust_linkable(bit(1), bit(16), bit(32))), r.last().unwrap().list().unwrap()[3]);
+                    continue;
                 }
                 "stardust" => {
                     let claims = stardust_claims(bit(1), bit(2), bit(4), bit(8));
@@ -590,7 +595,7 @@ mod panel_tests {
         }
         assert!(wallet_paste(Some("new"), false, false, true, true).is_none());
         assert_eq!(wallet_paste(Some(" new "), true, false, true, true).as_deref(), Some("new"));
-        assert_eq!(wallet_other_tokens("143"), ["10143"]);
+        assert!(wallet_other_tokens("143").is_empty());
         assert_eq!(wallet_coins_on(vec!["143".into(), "10143".into()], 143), ["143"]);
         assert!(!money_repeated(vec![]));
         assert!(!money_request_paid(vec![]));

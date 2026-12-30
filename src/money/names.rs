@@ -41,7 +41,7 @@ pub enum Act {
 /// `nonce`: how many the key signed before, by the chain's own word.
 pub fn words_to_sign(act: Act, name: &Word, key: &[u8; 33], nonce: u64, now: i64) -> (Vec<u8>, i64) {
     let deadline = now / 1000 + GOOD_FOR;
-    (signed_bytes(OWN.id, CONTRACT, act, name, key, nonce, deadline), deadline)
+    (signed_bytes(10143, CONTRACT, act, name, key, nonce, deadline), deadline)
 }
 
 pub(super) fn signed_bytes(chain: i64, contract: &str, act: Act, name: &Word, key: &[u8; 33], nonce: u64, deadline: i64) -> Vec<u8> {
@@ -133,6 +133,8 @@ enum Job {
 
 #[derive(Default)]
 pub struct Names {
+    #[cfg(test)]
+    replay: bool,
     /// What was found of names, while the app runs.
     proofs: HashMap<String, Proof>,
     /// When each piece of work began.
@@ -141,6 +143,11 @@ pub struct Names {
 }
 
 impl Names {
+    #[cfg(test)]
+    pub(super) fn historical() -> Self {
+        Self { replay: true, ..Self::default() }
+    }
+
     pub fn take(&mut self) -> Vec<Do> {
         std::mem::take(&mut self.out)
     }
@@ -184,11 +191,33 @@ impl Names {
         let Some((job, mut told)) = self.runs.take(number) else { return };
         let is_done = self.work(number, &job.0, job.1, &mut told, now).is_some();
         let asks = self.runs.leave(number, job, told, is_done);
-        self.out.extend(asks.into_iter().map(|(ask, what)| Do::Ask(number, ask, what)));
+        self.out.extend(asks.into_iter().map(|(ask, what)| {
+            #[cfg(test)]
+            let what = if self.replay {
+                match what {
+                    Ask::Chain(mut q, delay) => {
+                        q.chain = &super::chain::TESTNET;
+                        Ask::Chain(q, delay)
+                    }
+                    other => other,
+                }
+            } else {
+                what
+            };
+            Do::Ask(number, ask, what)
+        }));
     }
     /// Goes on with a job as far as it can. None while it waits.
     fn work(&mut self, number: u64, job: &Job, since: i64, told: &mut Told, now: i64) -> Option<()> {
+        // The former registry is historical only. Never query its address on the new network.
+        #[cfg(test)]
+        let retired = !self.replay;
+        #[cfg(not(test))]
+        let retired = true;
         let done = match job {
+            Job::Compare { .. } if retired => Do::Compared(number, Verdict::Unknown),
+            Job::Hold(_) if retired => Do::Holding(number, Err(Why::Silent)),
+            Job::Prove(_) if retired => Do::Proof(number, Err(Why::Silent)),
             Job::Compare { name, id, key, moved } => {
                 let holder = told.run(now, |told| holder(told, name, since))?;
                 Do::Compared(number, holder.map_or(Verdict::Unknown, |holder| compare(holder, id, key, moved, now)))

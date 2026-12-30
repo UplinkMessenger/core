@@ -115,7 +115,7 @@ mod tests {
         assert_eq!(result.waiting as i64, file.get("waiting").unwrap().int().unwrap());
         for (side, totals) in [("sent", result.sent), ("received", result.received)] {
             let wanted = file.get(side).unwrap();
-            assert_eq!(totals.len(), wanted.members().len());
+            assert_eq!(totals.len(), wanted.members().iter().filter(|(coin, _)| super::super::chain::Asset::of(coin).is_some()).count());
             for total in totals {
                 assert_eq!(wanted.get_str(&total.coin), Some(total.amount.as_str()));
             }

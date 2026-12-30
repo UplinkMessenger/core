@@ -33,7 +33,7 @@ fn holder(of: &Person) -> Holder {
 
 /// What the chain says of a name, held to what the relay says.
 fn compared(said: Json, relay: &Person, moved: Json) -> Verdict {
-    let mut it = Names::default();
+    let mut it = Names::historical();
     let run = it.compare(NAME, &relay.id, &relay.key, moved, NOW);
     let [Do::Ask(one, ask, Ask::Chain(question, _))] = &it.take()[..] else { panic!() };
     assert_eq!((*one, question.way, question.chain.id, question.method), (run, Way::Straight, 10143, "eth_call"));
@@ -71,7 +71,7 @@ fn one_who_moved_by_their_own_word_is_still_who_they_were() {
 #[test]
 fn a_chain_that_says_nothing_for_six_seconds_is_unknown() {
     let maya = person(1);
-    let mut it = Names::default();
+    let mut it = Names::historical();
     let run = it.compare(NAME, &maya.id, &maya.key, Json::Null, NOW);
     let [Do::Ask(_, ask, _)] = it.take()[..] else { panic!() };
     assert_eq!(it.next(), Some(NOW + 6_000));
@@ -88,7 +88,7 @@ fn a_chain_that_says_nothing_for_six_seconds_is_unknown() {
 fn what_an_identity_holds_is_known_before_it_signs() {
     let maya = person(1);
     let ask = |name: String, nonce: String| {
-        let mut it = Names::default();
+        let mut it = Names::historical();
         let run = it.ask_holding(&maya.id, NOW);
         for said in [name, nonce] {
             let [Do::Ask(_, ask, Ask::Chain(question, _))] = &it.take()[..] else { panic!() };
@@ -113,7 +113,7 @@ fn a_claim_is_one_that_went_through_and_the_contract_says_so() {
         "topics": json!(["0xb1947c4d0ce8f7bb93560a42135d90d296d74a39e8f24a83ee77ec1cf5f995f1", format!("0x{NAME}"), format!("0x{:0<64}", maya.id)]),
     })])});
     let found = |receipt: &str, to: &str| {
-        let mut it = Names::default();
+        let mut it = Names::historical();
         it.prove(NAME, NOW);
         loop {
             match it.take().pop().unwrap() {
@@ -148,7 +148,7 @@ fn a_claim_is_one_that_went_through_and_the_contract_says_so() {
 #[test]
 fn a_search_that_was_cut_short_is_made_again() {
     let maya = person(1);
-    let mut it = Names::default();
+    let mut it = Names::historical();
     let answer = |it: &mut Names, said: Result<Json, Fault>, now| {
         let [Do::Ask(run, ask, _)] = it.take()[..] else { panic!() };
         it.hear(run, ask, said, now);

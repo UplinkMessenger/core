@@ -1,9 +1,8 @@
 //! Who holds a username on the chain, as the running core has it: for whoever asks in the core, and for the app.
-use super::names::{Act, Do, Holder, Holding, Names, Proof, Verdict, words_to_sign};
+use super::names::{Do, Holder, Holding, Names, Proof, Verdict};
 use super::outside::ask;
 use super::run;
 use super::told::Why;
-use super::tx::read_word;
 use super::wallet::to_app;
 use crate::json::Json;
 use crate::running::{Core, name_compared, name_holding_said, name_proved};
@@ -40,12 +39,10 @@ wire! {
 
 calls! {
     now {
-        /// What the holder's key signs to claim a name on the chain, or to let go of it. `name`: its hash in hex, as in all
-        /// that follow. `nonce`: how many the key signed before, by the chain's own word.
+        /// Retired registration endpoint. Collectible names have their own signing and review path.
         pub fn name_words(letting_go: bool, name: &str, key: &[u8], nonce: i64, now: i64) -> Option<NameWords> {
-            let act = if letting_go { Act::Release } else { Act::Claim };
-            let (words, until) = words_to_sign(act, &read_word(&format!("0x{name}"))?, key.try_into().ok()?, nonce.try_into().ok()?, now);
-            Some(NameWords { words, until })
+            let _ = (letting_go, name, key, nonce, now);
+            None
         }
     }
     turn {

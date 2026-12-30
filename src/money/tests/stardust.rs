@@ -1,6 +1,5 @@
 use super::super::amount::Amount;
-use super::super::chain::{MONAD, STARDUST_TOKEN};
-use super::super::payments::{Do as Pays, Payments};
+use super::super::stardust::deployment::{ACTIVE, LEGACY};
 use super::super::stardust::relay::{FirstMessage, Hold, OnChain, Standing, read_price};
 use super::super::stardust::signed::{BRIDGE, Voucher, whole};
 use super::super::stardust::tips::Paid;
@@ -32,7 +31,8 @@ struct Relay {
 impl Relay {
     fn new() -> Self {
         let hold = json!({"wallet": HOLD, "feeBps": 500, "refundDays": 7, "tip": json!([1, 1000]), "dm": json!([5, 1000])});
-        let info = json!({"on": true, "signer": MAYA, "v2": json!({"chain": 10143, "token": STARDUST_TOKEN, "hold": hold})});
+        let info =
+            json!({"on": true, "signer": MAYA, "v2": json!({"chain": ACTIVE.chain, "token": ACTIVE.token, "bridge": ACTIVE.bridge, "hold": hold})});
         let done = json!({"ok": true, "state": "done", "tx": HASH});
         let says = [("", info), ("/sign", json!({"ok": true})), ("/spent", done), ("/wallet", json!({"ok": true, "ready": 9, "moved": 4}))];
         let says = says.into_iter().map(|(path, said)| (path, vec![Ok(said)])).collect();
@@ -93,7 +93,7 @@ impl Relay {
 }
 
 fn on_chain(wallet: Option<&str>) -> Option<OnChain> {
-    OnChain::read(&json!({"chain": 10143, "token": STARDUST_TOKEN, "wallet": wallet, "balance": 100}))
+    OnChain::read(&json!({"chain": ACTIVE.chain, "token": ACTIVE.token, "wallet": wallet, "balance": 100}))
 }
 
 /// What the relay asks to be signed for 25 that go to `to`, or on what `name` says.
@@ -103,7 +103,7 @@ fn asks(name: &str, to: Option<&str>) -> Json {
         Some(to) => message.set("to", to),
         None => message.set("what", hexed(&keccak(name.as_bytes()))),
     }
-    let domain = json!({"name": "Stardust", "version": "2", "chainId": 10143, "verifyingContract": STARDUST_TOKEN});
+    let domain = json!({"name": "Stardust", "version": "2", "chainId": ACTIVE.chain, "verifyingContract": ACTIVE.token});
     let typed = json!({"domain": domain, "primaryType": if to.is_some() { "Transfer" } else { "Spend" }, "message": message});
     json!({"ok": true, "ask": id('1'), "n": 25, "typed": typed})
 }
@@ -141,7 +141,8 @@ fn what_was_chosen_is_signed_and_nothing_else() {
         with(&good, &["ask"], "1"),
         domain("name", "Stardust Bridge".into()),
         domain("version", "1".into()),
-        domain("chainId", MONAD.id.into()),
+        domain("chainId", LEGACY.chain.into()),
+        domain("verifyingContract", LEGACY.token.into()),
         domain("verifyingContract", MAYA.into()),
         message("from", MAYA.into()),
         message("amount", whole(26).unwrap().digits().into()),
@@ -264,7 +265,7 @@ fn a_wallet_is_linked_by_itself_only_where_none_is() {
     assert_eq!(relay.it.spend(piece(), 25, NOW), Err(Why::Stardust("other_wallet".into())));
     relay.it.link(NOW).unwrap();
     relay.go();
-    assert_eq!(relay.paths(), ["/wallet"]);
+    assert_eq!(relay.paths(), ["", "/wallet"]);
     // One that the relay doesn't take by itself is no news to anyone.
     let mut relay = Relay::new();
     relay.says.insert("/wallet", vec![Err("bad_wallet")]);
@@ -292,9 +293,42 @@ fn voucher(count: i64, by: &str) -> Json {
 }
 
 #[test]
-fn stardust_leaves_the_app_by_a_voucher_that_holds() {
+fn release_rejects_testnet_orders_and_wrong_bridges_before_signing() {
+    assert_eq!(ACTIVE.chain, 143);
+    let mut relay = Relay::linked();
+    relay.it.deposit(5, NOW);
+    relay.it.withdraw(5, NOW).unwrap();
+    relay.it.claim(Voucher::read(&voucher(5, OWN_KEY)).unwrap(), NOW).unwrap();
+    relay.go();
+    assert_eq!(relay.done.len(), 3);
+    for d in relay.done {
+        assert!(matches!(d, Do::Pay(_, Err(Why::Stardust(ref reason))) if reason == "chain_only"));
+    }
+    assert!(relay.asked.is_empty());
+    assert_eq!(relay.signs, 0);
+    for (chain, token, bridge) in [
+        (LEGACY.chain, LEGACY.token, Some(LEGACY.bridge)),
+        (ACTIVE.chain, ACTIVE.token, Some(LEGACY.bridge)),
+        (ACTIVE.chain, ACTIVE.token, None),
+        (ACTIVE.chain, LEGACY.token, Some(ACTIVE.bridge)),
+    ] {
+        let mut relay = Relay::linked();
+        let info = json!({"on": true, "v2": json!({"chain": chain, "token": token, "bridge": bridge})});
+        relay.says.insert("", vec![Ok(info)]);
+        assert_eq!(relay.spend(piece()), Err(Why::Stardust("bad_ask".into())));
+        relay.it.link(NOW).unwrap();
+        relay.go();
+        assert_eq!(relay.signs, 0);
+        assert_eq!(relay.paths(), ["", ""]);
+    }
+}
+
+#[test]
+fn a_legacy_voucher_does_not_authorize_mainnet_withdrawals() {
     let signer = "4646464646464646464646464646464646464646464646464646464646464646";
     let mut relay = Relay::linked();
+    relay.it = Stardust::legacy();
+    relay.it.set_account("me", Some(OWN.into()), NOW);
     // The one who signs vouchers here is the one of that key.
     let by = "0x9d8A62f656a8d1615C1294fd71e9CFb3E4855A4F";
     let info = with(&relay.says[""][0].clone().unwrap(), &["signer"], by);
@@ -308,18 +342,8 @@ fn stardust_leaves_the_app_by_a_voucher_that_holds() {
         let [Do::Pay(_, order)] = &relay.done[..] else { panic!() };
         order.clone()
     };
-    let order = take(voucher(5, signer), info.clone()).unwrap();
-    let call = order.call.clone().unwrap();
-    assert_eq!(
-        (call.contract.as_str(), call.what.as_str(), order.money.value, order.money.to.as_str()),
-        (BRIDGE, "withdraw", whole(5).unwrap(), OWN)
-    );
-    // It asks the own wallet as any payment does.
-    let mut pays = Payments::new(None, "", setup(), NOW);
-    pays.set_own(Some(OWN.into()));
-    pays.send(order, NOW).unwrap();
-    assert!(matches!(pays.take()[..], [Pays::Keep(_), Pays::Ask(_, _, Ask::Chain(..)), ..]));
-
+    // A valid historical voucher can still be verified, but cannot become a mainnet signing order.
+    assert_eq!(take(voucher(5, signer), info.clone()), Err(Why::Stardust("bad_voucher".into())));
     let bad = || Err(Why::Stardust("bad_voucher".into()));
     assert_eq!(take(voucher(6, signer), info.clone()), bad(), "more than was asked for");
     assert_eq!(take(voucher(5, OWN_KEY), info.clone()), bad(), "signed by someone else");
@@ -332,15 +356,14 @@ fn stardust_leaves_the_app_by_a_voucher_that_holds() {
 }
 
 #[test]
-fn stardust_comes_back_under_the_accounts_code() {
-    let mut relay = Relay::linked();
+fn a_legacy_deposit_code_never_builds_a_mainnet_transaction() {
+    let mut relay = Relay::new();
+    relay.it = Stardust::legacy();
+    relay.it.set_account("me", Some(OWN.into()), NOW);
     relay.says.insert("/code", vec![Ok(json!({"ok": true, "code": HASH}))]);
     relay.it.deposit(5, NOW);
     relay.go();
-    let [Do::Pay(_, Ok(order))] = &relay.done[..] else { panic!() };
-    let call = order.call.clone().unwrap();
-    assert_eq!((call.contract.as_str(), call.what.as_str()), (STARDUST_TOKEN, "deposit"));
-    assert_eq!(call.data[10..], format!("{}{:064x}", &HASH[2..], 5_000_000_000_000_000_000u64));
+    assert!(matches!(relay.done[..], [Do::Pay(_, Err(Why::NoAmount))]));
     relay.done.clear();
     relay.it.deposit(0, NOW);
     relay.says.insert("/code", vec![Ok(json!({"ok": true, "code": "0x12"}))]);

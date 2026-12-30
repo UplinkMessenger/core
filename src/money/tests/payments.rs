@@ -141,7 +141,8 @@ impl Host {
         self.go();
     }
     fn send(&mut self, asset: &'static Asset, value: u64) -> i64 {
-        let id = self.it.send(order(asset, value), self.now).unwrap();
+        let expected = (asset == &MON && self.it.uses_own()).then_some(OWN);
+        let id = self.it.start_payment(order(asset, value), expected, self.now).unwrap();
         self.go();
         id
     }
@@ -179,7 +180,7 @@ fn hash_of(quote: &Quote) -> String {
 fn the_person_sees_what_it_costs_before_anything_is_signed() {
     let mut host = Host::new();
     host.agrees = false;
-    let id = host.send(&TEST_MON, 1000);
+    let id = host.send(&MON, 1000);
     assert_eq!(host.done(), [over(id, Why::Declined)]);
     assert!(host.log.contains(&"agree".into()) && !host.log.iter().any(|it| it == "sign" || it == "eth_sendRawTransaction"));
     let Quote { tx, fee, held, shown, bytes, .. } = host.quotes.pop().unwrap();
@@ -187,7 +188,7 @@ fn the_person_sees_what_it_costs_before_anything_is_signed() {
     assert_eq!((tx.gas, tx.most, tx.nonce), (21_000.into(), 202.into(), 7.into()));
     assert_eq!((fee, tx.most_fee(), held.digits()), ((21_000 * 102).into(), Some((21_000 * 202).into()), "1000000000000000000".into()));
     assert_eq!((tx.to.as_str(), tx.value, &bytes), (MAYA, 1000.into(), &tx.unsigned()));
-    assert_eq!(shown, Shown { asset: &TEST_MON, to: MAYA.into(), value: 1000.into(), what: "" });
+    assert_eq!(shown, Shown { asset: &MON, to: MAYA.into(), value: 1000.into(), what: "" });
     assert_eq!(host.waits(), 0);
 }
 
@@ -237,13 +238,13 @@ fn mainnet_mon_signs_only_the_approved_transfer_and_rejects_unsafe_fees() {
 fn a_payment_is_kept_before_it_leaves_the_device() {
     let mut host = Host::new();
     host.chain.insert("eth_sendRawTransaction", HASH.into());
-    let id = host.send(&TEST_MON, 1000);
+    let id = host.send(&MON, 1000);
     let at = |what: &str| host.log.iter().position(|it| it == what).unwrap();
     assert!(at("agree") < at("sign"));
     assert_eq!(host.log[at("sign") + 1..at("eth_sendRawTransaction")], ["keep"]);
     // It goes by the hash made here, whatever the server answers.
     let hash = hash_of(&host.quotes[0]);
-    let card = card(&order(&TEST_MON, 1000), &hash);
+    let card = card(&order(&MON, 1000), &hash);
     let written = Do::Write { id, hash: hash.clone(), chat: "@maya".into(), card: Card::Payment(card.clone()).write() };
     assert_eq!(host.done(), [Do::Payment(id, State::Sent(hash)), written, Do::Card(claim_of(&card), PaymentStands::Awaited)]);
 
@@ -267,10 +268,10 @@ fn a_payment_is_kept_before_it_leaves_the_device() {
 fn a_payment_that_nobody_answered_for_is_not_sent_again_but_looked_for() {
     let mut host = Host::new();
     host.chain.remove("eth_sendRawTransaction");
-    let id = host.send(&TEST_MON, 1000);
+    let id = host.send(&MON, 1000);
     assert_eq!(
         host.done(),
-        [Do::Payment(id, State::Unsure), Do::Card(claim_of(&card(&order(&TEST_MON, 1000), &hash_of(&host.quotes[0]))), PaymentStands::Awaited)]
+        [Do::Payment(id, State::Unsure), Do::Card(claim_of(&card(&order(&MON, 1000), &hash_of(&host.quotes[0]))), PaymentStands::Awaited)]
     );
     host.restart();
     host.done();
@@ -286,12 +287,12 @@ fn a_payment_that_nobody_answered_for_is_not_sent_again_but_looked_for() {
 fn a_payment_that_the_chain_refused_is_over() {
     let mut host = Host::new();
     host.refuses.insert("eth_sendRawTransaction", "insufficient balance");
-    let id = host.send(&TEST_MON, 1000);
+    let id = host.send(&MON, 1000);
     assert_eq!((host.done(), host.waits()), (vec![over(id, Why::Refused("insufficient balance".into()))], 0));
     // One that it refused as it has it already went.
     host.refuses.insert("eth_sendRawTransaction", "already known");
     host.takes(MAYA, 1000, 0);
-    let id = host.send(&TEST_MON, 1000);
+    let id = host.send(&MON, 1000);
     assert!(matches!(&host.done()[0], Do::Payment(one, State::Sent(_)) if *one == id));
 }
 
@@ -300,7 +301,7 @@ fn a_recent_transfer_waits_for_its_receipt() {
     for message in ["already known", "Nonce too low", "transaction already known: pending"] {
         let mut host = Host::new();
         host.refuses.insert("eth_sendRawTransaction", message);
-        let id = host.send(&TEST_MON, 1000);
+        let id = host.send(&MON, 1000);
         assert_eq!(host.done().first(), Some(&Do::Payment(id, State::Unsure)));
         assert_eq!(host.waits(), 1);
         host.restart();
@@ -318,7 +319,7 @@ fn a_refusal_counts_only_where_the_chain_can_say_that_it_has_none() {
     let mut host = Host::new();
     host.refuses.insert("eth_sendRawTransaction", "already known");
     host.chain.remove("eth_getTransactionByHash");
-    let id = host.send(&TEST_MON, 1000);
+    let id = host.send(&MON, 1000);
     assert_eq!((host.done(), host.waits()), (vec![Do::Payment(id, State::Unsure)], 1));
 }
 
@@ -326,7 +327,7 @@ fn a_refusal_counts_only_where_the_chain_can_say_that_it_has_none() {
 fn a_payment_whose_place_another_took_is_replaced() {
     let mut host = Host::new();
     host.chain.insert("eth_sendRawTransaction", HASH.into());
-    let id = host.send(&TEST_MON, 1000);
+    let id = host.send(&MON, 1000);
     host.done();
     host.wait(NOW + MINUTE);
     assert_eq!(host.done(), []);
@@ -340,7 +341,7 @@ fn a_payment_whose_place_another_took_is_replaced() {
 fn a_payment_that_came_in_between_two_questions_is_not_replaced() {
     let mut host = Host::new();
     host.chain.insert("eth_sendRawTransaction", HASH.into());
-    let id = host.send(&TEST_MON, 1000);
+    let id = host.send(&MON, 1000);
     host.done();
     host.now = NOW + MINUTE;
     host.it.tick(host.now);
@@ -363,7 +364,7 @@ fn a_payment_that_came_in_between_two_questions_is_not_replaced() {
 fn a_payment_that_never_shows_up_is_missing_and_followed_for_a_day() {
     let mut host = Host::new();
     host.chain.insert("eth_sendRawTransaction", HASH.into());
-    host.send(&TEST_MON, 1000);
+    host.send(&MON, 1000);
     host.wait(NOW + 9 * MINUTE);
     host.done();
     host.wait(NOW + 11 * MINUTE);
@@ -379,7 +380,7 @@ fn a_payment_that_never_shows_up_is_missing_and_followed_for_a_day() {
 fn a_payment_that_failed_in_its_block_moved_nothing() {
     let mut host = Host::new();
     host.chain.insert("eth_sendRawTransaction", HASH.into());
-    let id = host.send(&TEST_MON, 1000);
+    let id = host.send(&MON, 1000);
     host.done();
     host.takes(MAYA, 1000, 5);
     host.chain.insert("eth_getTransactionReceipt", json!({"status": "0x0", "blockNumber": "0x5", "logs": json!([])}));
@@ -391,7 +392,7 @@ fn a_payment_that_failed_in_its_block_moved_nothing() {
 fn only_the_own_wallets_key_signs_for_it() {
     let mut host = Host::new();
     host.key = "4646464646464646464646464646464646464646464646464646464646464646";
-    let id = host.send(&TEST_MON, 1000);
+    let id = host.send(&MON, 1000);
     assert_eq!(host.done(), [over(id, Why::NoWallet)]);
     assert!(!host.log.contains(&"eth_sendRawTransaction".into()));
 }
@@ -401,27 +402,28 @@ fn what_cannot_be_sent_is_said_at_once() {
     let mut host = Host::new();
     let to = |asset, to: &str| Order { money: Money { to: to.into(), ..order(asset, 5).money }, ..order(asset, 5) };
     for (order, why) in [
-        (order(&MON, 5), Why::NotItsCoin),
-        (order(&TEST_MON, 0), Why::NoAmount),
-        (to(&TEST_MON, "maya"), Why::NotAnAddress),
-        (to(&TEST_MON, &OWN.to_lowercase()), Why::OwnAddress),
+        (order(&TEST_MON, 5), Why::NotItsCoin),
+        (order(&MON, 0), Why::NoAmount),
+        (to(&MON, "maya"), Why::NotAnAddress),
+        (to(&MON, &OWN.to_lowercase()), Why::OwnAddress),
         (to(&STARDUST, STARDUST_TOKEN), Why::TheContract),
     ] {
-        assert_eq!(host.it.send(order, NOW), Err(why));
+        let expected = (order.money.asset == &MON).then_some(OWN);
+        assert_eq!(host.it.start_payment(order, expected, NOW), Err(why));
     }
     // One at a time: the next would take the same number.
-    host.it.send(order(&TEST_MON, 5), NOW).unwrap();
-    assert_eq!(host.it.send(order(&TEST_MON, 5), NOW), Err(Why::Busy));
+    host.it.start_payment(order(&MON, 5), Some(OWN), NOW).unwrap();
+    assert_eq!(host.it.start_payment(order(&MON, 5), Some(OWN), NOW), Err(Why::Busy));
     let mut host = Host::new();
     host.it.set_own(None);
-    assert_eq!((host.it.send(order(&TEST_MON, 5), NOW), host.it.sign_text("a", NOW)), (Err(Why::NoWallet), Err(Why::NoWallet)));
+    assert_eq!((host.it.start_payment(order(&MON, 5), Some(OWN), NOW), host.it.sign_text("a", NOW)), (Err(Why::NoWallet), Err(Why::NoWallet)));
     assert_eq!(host.log, ["keep"]);
 }
 
 #[test]
 fn a_wallet_that_holds_too_little_is_not_asked_to_sign() {
     let mut host = Host::new();
-    let id = host.send(&TEST_MON, 1_000_000_000_000_000_000);
+    let id = host.send(&MON, 1_000_000_000_000_000_000);
     assert_eq!(host.done(), [over(id, Why::TooMuch(1_000_000_000_000_000_000.into()))]);
     host.chain.insert("eth_getBalance", "0x5".into());
     let id = host.send(&STARDUST, 5);
@@ -432,7 +434,7 @@ fn a_wallet_that_holds_too_little_is_not_asked_to_sign() {
     assert_eq!(host.done(), [over(id, Why::TooMuch(4.into()))]);
     // What costs more than there are numbers for is no quote.
     host.chain.insert("eth_getBlockByNumber", json!({"baseFeePerGas": format!("0x{}", "f".repeat(64))}));
-    let id = host.send(&TEST_MON, 5);
+    let id = host.send(&MON, 5);
     assert_eq!(host.done(), [over(id, Why::Silent)]);
     assert!(!host.log.contains(&"agree".into()));
 }
@@ -441,12 +443,13 @@ fn a_wallet_that_holds_too_little_is_not_asked_to_sign() {
 fn a_contract_is_called_as_was_shown_from_the_own_wallet_alone() {
     let mut host = Host::connected();
     host.chain.insert("eth_sendRawTransaction", HASH.into());
-    let data = deposit([7; 32], 5).unwrap();
+    assert!(Order::call(STARDUST_TOKEN, deposit([7; 32], 5).unwrap()).is_none());
+    let data = crate::circles::pay::approve_call(crate::circles::pay::CONTRACT, 5);
     let id = host.it.send(Order::call(STARDUST_TOKEN, data.clone()).unwrap(), NOW).unwrap();
     host.go();
     let quote = &host.quotes[0];
-    assert_eq!((quote.tx.to.as_str(), quote.tx.data.as_str(), quote.tx.value, quote.tx.chain), (STARDUST_TOKEN, &*data, 0.into(), 10143));
-    assert_eq!(quote.shown, Shown { asset: &STARDUST, to: STARDUST_TOKEN.into(), value: whole(5).unwrap(), what: "deposit" });
+    assert_eq!((quote.tx.to.as_str(), quote.tx.data.as_str(), quote.tx.value, quote.tx.chain), (STARDUST_TOKEN, &*data, 0.into(), 143));
+    assert_eq!(quote.shown, Shown { asset: &STARDUST, to: crate::circles::pay::CONTRACT.into(), value: 5.into(), what: "allow" });
     // No card is written of it. It is kept, and in once it went through, whatever moved.
     assert_eq!(host.done()[0], Do::Payment(id, State::Sent(hash_of(&host.quotes[0]))));
     host.takes(STARDUST_TOKEN, 0, 9);
@@ -457,7 +460,7 @@ fn a_contract_is_called_as_was_shown_from_the_own_wallet_alone() {
 #[test]
 fn what_is_not_what_was_asked_for_is_never_shown() {
     let mut host = Host::new();
-    let mut other = Order::call(STARDUST_TOKEN, deposit([7; 32], 5).unwrap()).unwrap();
+    let mut other = Order::call(STARDUST_TOKEN, crate::circles::pay::approve_call(crate::circles::pay::CONTRACT, 5)).unwrap();
     other.money.value = whole(4).unwrap();
     let id = host.it.send(other, NOW).unwrap();
     host.go();
@@ -597,7 +600,7 @@ fn a_connected_wallet_finds_the_gas_where_the_chain_does_not_say() {
     host.send(&MON, 5);
     assert_eq!((asked(&host).get("gas"), asked(&host).get_str("value")), (None, Some("0x5")));
     // Its answer is waited for for five seconds, and no longer.
-    host.it.send(order(&MON, 5), NOW).unwrap();
+    host.it.start_payment(order(&MON, 5), Some(OWN), NOW).unwrap();
     assert!(matches!(host.it.take()[..], [Do::Ask(_, _, Ask::Chain(..))]));
     host.wait(NOW + 5_000);
     assert_eq!((asked(&host).get("gas"), host.waits()), (None, 3));
@@ -659,7 +662,7 @@ fn a_text_is_signed_by_the_wallet_in_use() {
     let id = host.it.sign_text("hello", NOW).unwrap();
     host.go();
     let signature = text(&list(&all("texts")[1])[1]).to_owned();
-    assert_eq!(host.done(), [Do::Signed(id, Ok(Signed { chain: 10143, address: OWN.into(), signature }))]);
+    assert_eq!(host.done(), [Do::Signed(id, Ok(Signed { chain: 143, address: OWN.into(), signature }))]);
 
     let mut host = Host::connected();
     host.phone.says = Some(("result", format!("0x{}", "AB".repeat(65)).into()));
@@ -681,8 +684,8 @@ fn a_text_is_signed_by_the_wallet_in_use() {
 #[test]
 fn what_a_wallet_holds_is_asked_where_it_is() {
     let mut host = Host::new();
-    host.it.ask_held(1, &TEST_MON, NOW);
-    host.it.ask_held(2, &MON, NOW);
+    host.it.ask_held(1, &MON, NOW);
+    host.it.ask_held(2, &TEST_MON, NOW);
     host.go();
     let done = host.done();
     assert!(done.contains(&Do::Holds(1, Ok(1_000_000_000_000_000_000.into()))) && done.contains(&Do::Holds(2, Err(Why::NoAccount))));
@@ -740,7 +743,7 @@ fn what_one_server_said_is_more_than_that_another_was_silent() {
 #[test]
 fn only_so_many_cards_are_looked_up_at_a_time() {
     let mut it = Payments::new(None, "", setup(), NOW);
-    let cards: Vec<_> = (1..=501).map(|value| card(&order(&TEST_MON, value), HASH)).collect();
+    let cards: Vec<_> = (1..=501).map(|value| card(&order(&MON, value), HASH)).collect();
     for (at, card) in (NOW..).zip(&cards) {
         it.check(card, at);
         let Some(Do::Ask(run, number, _)) = it.take().pop() else { panic!() };

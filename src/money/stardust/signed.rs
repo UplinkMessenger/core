@@ -1,9 +1,9 @@
 //! What is signed to move Stardust: by its holder, for the relay to hand to the chain; and by the relay's bridge, for a
 //! holder to take what leaves the app. Each is only data until every line of it holds.
-use super::deployment::{ACTIVE, Deployment};
+use super::deployment::Deployment;
 use crate::json::Json;
 use crate::money::amount::{Amount, coins};
-use crate::money::chain::{NOWHERE, OWN, STARDUST, same_address};
+use crate::money::chain::{NOWHERE, STARDUST, same_address};
 use crate::money::tx::{Domain, Signature, Word, call, keccak, read_signature, read_word, signer, word};
 use crate::signed::read_wallet;
 
@@ -101,11 +101,7 @@ impl Typed {
         }
     }
     /// What in it is not as the person chose, looked at before the wallet's key is.
-    pub fn wrong(&self, chosen: &Chosen, now: i64) -> Option<&'static str> {
-        self.wrong_on(chosen, now, ACTIVE)
-    }
-
-    fn wrong_on(&self, chosen: &Chosen, now: i64, deployment: Deployment) -> Option<&'static str> {
+    pub(in crate::money) fn wrong_on(&self, chosen: &Chosen, now: i64, deployment: Deployment) -> Option<&'static str> {
         let known = self.name == "Stardust" && self.version == "2" && deployment.token_is(self.chain, &self.token);
         let holds = [
             ("domain", known),
@@ -154,7 +150,7 @@ impl Voucher {
     }
     /// None for one of a bridge that this version doesn't know.
     pub fn hash_to_sign(&self) -> Option<Word> {
-        let version = BRIDGES.iter().find(|it| self.chain == OWN.id && it.0 == self.bridge)?.1;
+        let version = BRIDGES.iter().find(|it| self.chain == 10143 && it.0 == self.bridge)?.1;
         let domain = Domain { name: "Stardust Bridge", version, chain: self.chain, contract: &self.bridge };
         Some(domain.hash_to_sign(VOUCHER, &[word(&self.to), self.amount.word(), self.id, time(self.deadline)]))
     }
@@ -164,7 +160,7 @@ impl Voucher {
     /// What would make it a mistake to claim it for `wallet`. `by`: whom the bridge takes vouchers from.
     pub fn wrong(&self, by: &str, wallet: &str, now: i64) -> Option<&'static str> {
         let holds = [
-            ("chain", self.chain == OWN.id && self.bridge == BRIDGE),
+            ("chain", self.chain == 10143 && self.bridge == BRIDGE),
             ("signer", self.signer().is_some_and(|it| same_address(&it, by))),
             ("wallet", same_address(&self.to, wallet)),
             ("part", count_of(self.amount).is_some()),

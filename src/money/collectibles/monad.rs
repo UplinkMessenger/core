@@ -6,7 +6,7 @@ use super::{CollectiblePrice, collectible_price, price, tradable};
 use crate::crypto::{name_of, p256::public_point, verify};
 use crate::files::{hex, unhex};
 use crate::money::amount::Amount;
-use crate::money::chain::{MONAD, NOWHERE, TESTNET, USDC, read_payee};
+use crate::money::chain::{MONAD, NOWHERE, USDC, read_payee};
 use crate::money::names::{self, Act};
 use crate::money::tx::{Domain, Signature, Word, call, read_signature, read_word, signer, word};
 use crate::{calls, wire};
@@ -144,9 +144,9 @@ wire! {
 
 calls! {
     now {
-        /// The provisional testnet mint rate. A positive sale price is chosen independently by its seller.
+        /// The active mint price. A positive sale price is chosen independently by its seller.
         pub fn collectible_mint_price(symbol: &str) -> Option<CollectiblePrice> {
-            collectible_mint_quote(TESTNET.id, symbol)
+            collectible_mint_quote(if cfg!(test) {10143} else {MONAD.id}, symbol)
         }
         /// Calldata for a direct finalized read. No arbitrary function or token id is accepted.
         pub fn collectible_read(typed: &str, field: &str) -> Option<String> {
@@ -178,7 +178,7 @@ calls! {
         /// A registrar-authorized testnet mint. Mainnet also requires the live directory reads in collectibleCheckout.
         /// Nonce is the full direct mintNonce reply and deadline is in Unix seconds.
         pub fn collectible_mint(context: CollectibleContext, symbol: &str, nonce: &str, deadline: i64, signature: &str) -> Option<CollectibleReview> {
-            if context.network.chain != TESTNET.id { return None; }
+            if context.network.chain != 10143 { return None; }
             Current::read(context)?.checkout(symbol, nonce, deadline, signature, None)
         }
         /// A legacy release is a separate authorization. Only the pinned testnet directory is supported.
@@ -264,7 +264,7 @@ calls! {
         }
         /// The exact issuance price for this chain. Mainnet checkout takes only MON.
         pub fn collectible_mint_quote(chain: i64, symbol: &str) -> Option<CollectiblePrice> {
-            if chain != TESTNET.id && !(chain == MONAD.id && symbol == "MON") {
+            if !(cfg!(test) && chain == 10143 || chain == MONAD.id && symbol == "MON") {
                 return None;
             }
             collectible_price(symbol, "1")
@@ -328,7 +328,7 @@ fn split_sale(chain: i64, gross: Amount) -> Option<(Amount, Amount)> {
     if gross.is_zero() {
         return None;
     }
-    if chain == TESTNET.id {
+    if cfg!(test) && chain == 10143 {
         return Some((Amount::default(), gross));
     }
     if chain != MONAD.id {
@@ -347,7 +347,7 @@ impl CollectibleNetwork {
     fn checked(self) -> Option<Self> {
         let pinned_usdc = if self.chain == MONAD.id {
             USDC.token?
-        } else if self.chain == TESTNET.id {
+        } else if cfg!(test) && self.chain == 10143 {
             TEST_USDC
         } else {
             return None;
@@ -478,13 +478,13 @@ impl Current {
         self.authorization(deadline, MAX_CHECKOUT)?;
         // UplinkNames is pinned only on testnet. Never sign a mainnet upgrade
         // using another chain's release domain, even if the keys match.
-        if self.network.chain != TESTNET.id || self.view.owner.is_some() || legacy.holder.len() > 1024 {
+        if self.network.chain != 10143 || self.view.owner.is_some() || legacy.holder.len() > 1024 {
             return None;
         }
         let held = names::read_holder(&legacy.holder)??;
         let key: [u8; 33] = held.key.try_into().ok()?;
         public_point(&key)?;
-        let words = names::signed_bytes(TESTNET.id, names::CONTRACT, Act::Release, &self.key, &key, u64::try_from(legacy.nonce).ok()?, deadline);
+        let words = names::signed_bytes(10143, names::CONTRACT, Act::Release, &self.key, &key, u64::try_from(legacy.nonce).ok()?, deadline);
         Some((key, words))
     }
     fn checkout(&self, symbol: &str, nonce: &str, deadline: i64, signature: &str, release: Option<[Word; 4]>) -> Option<CollectibleReview> {

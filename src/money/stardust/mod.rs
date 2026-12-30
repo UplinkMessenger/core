@@ -16,7 +16,7 @@ use crate::files::hex;
 use crate::json;
 use crate::json::Json;
 use crate::time::MINUTE;
-use deployment::ACTIVE;
+use deployment::Deployment;
 use relay::{Asked, Contracts, Info, OnChain};
 use signed::{BRIDGE, Chosen, Voucher, deposit, link_words, whole};
 use std::collections::VecDeque;
@@ -133,6 +133,7 @@ type Heard = (String, bool, Option<String>);
 
 #[derive(Default)]
 pub struct Stardust {
+    deployment: Deployment,
     account: String,
     wallet: Option<String>,
     said: Option<OnChain>,
@@ -150,6 +151,11 @@ fn why<T>(word: &str) -> Result<T, Why> {
 }
 
 impl Stardust {
+    #[cfg(test)]
+    pub fn legacy() -> Self {
+        Self { deployment: deployment::LEGACY, ..Self::default() }
+    }
+
     pub fn take(&mut self) -> Vec<Do> {
         std::mem::take(&mut self.out)
     }
@@ -292,14 +298,14 @@ impl Stardust {
     fn work(&mut self, number: u64, job: &Job, told: &mut Told, now: i64) -> Option<()> {
         match job {
             // The release with the mainnet ledger must never sign orders for the legacy bridge.
-            Job::Deposit(_) | Job::Withdraw { .. } | Job::Claim(..) if ACTIVE.chain == 143 => {
+            Job::Deposit(_) | Job::Withdraw { .. } | Job::Claim(..) if self.deployment.chain == 143 => {
                 self.out.push(Do::Pay(number, why("chain_only")));
             }
             Job::Link { is_asked, link } => {
                 let linked = told.run(now, |told| {
                     // Asked for by the person, it is also linked where the relay counts Stardust itself.
-                    if ACTIVE.chain == 143 || !is_asked {
-                        contracts(told)?;
+                    if self.deployment.chain == 143 || !is_asked {
+                        contracts(told, self.deployment)?;
                     }
                     self::link(told, link)
                 })?;
@@ -311,7 +317,7 @@ impl Stardust {
                 }
             }
             Job::Spend(it) => {
-                let spent = told.run(now, |told| spend(told, it, &self.heard))?;
+                let spent = told.run(now, |told| spend(told, it, &self.heard, self.deployment))?;
                 if matches!(spent, Ok(Spent::Done(_) | Spent::Owned)) || spent == why("failed") {
                     self.out.push(Do::Changed);
                 }
@@ -362,10 +368,10 @@ impl Stardust {
 // What each job asks, in its order.
 
 /// The contracts that the relay names, where the chain alone says who has what.
-fn contracts(told: &mut Told) -> Result<Contracts, Halt> {
+fn contracts(told: &mut Told, deployment: Deployment) -> Result<Contracts, Halt> {
     let info = told.relay(Request::info, Info::read)??;
     let named = info.chain.ok_or(Why::Stardust("off".into()))?;
-    if ACTIVE.chain == 143 && !ACTIVE.accepts(named.chain, &named.token, named.bridge.as_deref()) {
+    if deployment.chain == 143 && !deployment.accepts(named.chain, &named.token, named.bridge.as_deref()) {
         return Err(Why::Stardust("bad_ask".into()).into());
     }
     Ok(named)
@@ -379,9 +385,9 @@ fn link(told: &mut Told, it: &Link) -> Result<Linked, Halt> {
     Ok(told.relay(|| Request::link(&it.wallet, it.at, &signature), read)??)
 }
 
-fn spend(told: &mut Told, it: &Spend, heard: &VecDeque<Heard>) -> Result<Spent, Halt> {
-    let named = contracts(told)?;
-    if !ACTIVE.accepts(named.chain, &named.token, named.bridge.as_deref()) {
+fn spend(told: &mut Told, it: &Spend, heard: &VecDeque<Heard>, deployment: Deployment) -> Result<Spent, Halt> {
+    let named = contracts(told, deployment)?;
+    if !deployment.accepts(named.chain, &named.token, named.bridge.as_deref()) {
         return Ok(why("bad_ask")?);
     }
     if !it.is_linked {
@@ -392,7 +398,7 @@ fn spend(told: &mut Told, it: &Spend, heard: &VecDeque<Heard>) -> Result<Spent, 
             Ok(_) => {}
         }
     }
-    if it.said.as_ref().is_some_and(|said| !ACTIVE.token_is(said.chain, &said.token)) {
+    if it.said.as_ref().is_some_and(|said| !deployment.token_is(said.chain, &said.token)) {
         return Ok(why("bad_ask")?);
     }
     // A tip and a first message are paid into the relay's hold, and nowhere else.
@@ -416,7 +422,7 @@ fn spend(told: &mut Told, it: &Spend, heard: &VecDeque<Heard>) -> Result<Spent, 
             Err(Why::Stardust(word)) if word == "owned" => return Ok(Spent::Owned),
             asked => asked?.filter(|asked| asked.count == it.count).ok_or(Why::Stardust("bad_ask".into()))?,
         };
-        match asked.typed.wrong(&chosen, told.heard()) {
+        match asked.typed.wrong_on(&chosen, told.heard(), deployment) {
             Some("to") if !is_held => return Ok(why("friend_wallet")?),
             Some(_) => return Ok(why("bad_ask")?),
             None => {}

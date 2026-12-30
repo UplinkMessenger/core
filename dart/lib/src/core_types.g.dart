@@ -22350,6 +22350,8 @@ PaymentAsked _readPaymentAsked(In i) => (coin: i.text(), to: i.text(), amount: i
 
 /// A payment as the person asks for it.
 typedef PaymentOrder = ({
+  /// Binds a real MON review to the selected built-in account.
+  String? from,
   String coin,
   String to,
   String amount,
@@ -22360,6 +22362,7 @@ typedef PaymentOrder = ({
   String? request,
 });
 void _putPaymentOrder(Out o, PaymentOrder v) {
+  o.maybe(v.from, (v) => o.text(v));
   o.text(v.coin);
   o.text(v.to);
   o.text(v.amount);
@@ -37046,7 +37049,6 @@ WalletAccess _readWalletAccess(In i) => (own: i.flag(), ready: i.flag(), opens: 
 
 typedef WalletCatalog = ({
   int monad,
-  int testnet,
   String stardust,
   String usdc,
   List<int> chains,
@@ -37055,7 +37057,7 @@ typedef WalletCatalog = ({
   List<WalletTarget> apps,
   List<String> worksWith,
 });
-WalletCatalog _readWalletCatalog(In i) => (monad: i.i64(), testnet: i.i64(), stardust: i.text(), usdc: i.text(), chains: i.i64s(), connected: [for (var n = i.u32(); n > 0; n--) i.text()], builtIn: [for (var n = i.u32(); n > 0; n--) i.text()], apps: [for (var n = i.u32(); n > 0; n--) _readWalletTarget(i)], worksWith: [for (var n = i.u32(); n > 0; n--) i.text()]);
+WalletCatalog _readWalletCatalog(In i) => (monad: i.i64(), stardust: i.text(), usdc: i.text(), chains: i.i64s(), connected: [for (var n = i.u32(); n > 0; n--) i.text()], builtIn: [for (var n = i.u32(); n > 0; n--) i.text()], apps: [for (var n = i.u32(); n > 0; n--) _readWalletTarget(i)], worksWith: [for (var n = i.u32(); n > 0; n--) i.text()]);
 
 typedef WalletDisplay = ({
   List<int> chains,

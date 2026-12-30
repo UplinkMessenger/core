@@ -387,15 +387,14 @@ impl Payments {
         self.start_payment(order, None, now)
     }
 
-    /// Only the explicit mainnet send screen can opt the built-in wallet into
-    /// spending real MON. No calldata, token, request or implicit wallet switch.
+    /// Direct mainnet transfers require a matching payer and fee review. No implicit wallet switch.
     pub fn mainnet_mon(&mut self, expected: &str, to: &str, value: Amount, now: i64) -> Result<i64, Why> {
         let money = Money { asset: &MON, value, to: to.into(), note: String::new() };
         let order = Order { money, chat: String::new(), request: None, call: None };
         self.start_payment(order, Some(expected), now)
     }
 
-    fn start_payment(&mut self, mut order: Order, mainnet_from: Option<&str>, now: i64) -> Result<i64, Why> {
+    pub(super) fn start_payment(&mut self, mut order: Order, mainnet_from: Option<&str>, now: i64) -> Result<i64, Why> {
         let money = &mut order.money;
         // Contracts are called from the own wallet alone, though another may be connected.
         let is_own = order.call.is_some() || self.uses_own();
@@ -410,7 +409,7 @@ impl Payments {
                 if !is_own || !same_address(expected, &from) || money.asset != &MON {
                     return Err(Why::NoAccount);
                 }
-            } else if !self.assets().contains(&money.asset) {
+            } else if (is_own && money.asset == &MON) || !self.assets().contains(&money.asset) {
                 return Err(Why::NotItsCoin);
             }
             money.to = read_target(money.asset, &money.to, &from)?;

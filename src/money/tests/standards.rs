@@ -211,5 +211,5 @@ fn get_chain(file: &Json) -> i64 {
 fn calls_begin_as_they_are_known_to() {
     assert_eq!(call("transfer(address,uint256)", &[]), "0xa9059cbb");
     assert_eq!(call("balanceOf(address)", &[]), "0x70a08231");
-    assert_eq!(Asset::all().map(Asset::id).collect::<Vec<_>>(), ["143", "143:usdc", "10143", "10143:sdust"]);
+    assert_eq!(Asset::all().map(Asset::id).collect::<Vec<_>>(), ["143", "143:usdc", "143:sdust"]);
 }

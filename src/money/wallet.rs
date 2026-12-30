@@ -4,13 +4,13 @@ use super::amount::{Amount, coins, coins_about, parse_coins};
 use super::book::Book;
 use super::cards::{Address, Card, Money, Payment, Request, is_like_card, is_request_id, preview, tidy_note};
 use super::catalog::WalletCardState;
-use super::chain::{Asset, BUILT_IN, CONNECTED, Chain, MONAD, TESTNET, read_hash, read_payee};
+use super::chain::{Asset, BUILT_IN, CONNECTED, Chain, MONAD, read_hash, read_payee};
 use super::collectibles::monad::CollectiblePayment;
 use super::connect::{self, Setup};
 use super::names;
 use super::outside::ask;
 use super::payments::{Do, Order, Payments, Quote, State, claim_of, read_amount, read_target};
-use super::stardust::signed::BRIDGE;
+use super::stardust::deployment::ACTIVE;
 use super::told::{Ask, Why};
 use super::{no, run};
 use crate::circles::pay::CONTRACT as PASSES;
@@ -206,6 +206,8 @@ wire! {
     }
     /// A payment as the person asks for it.
     pub struct PaymentOrder<'a> {
+        /// Binds a real MON review to the selected built-in account.
+        pub from: Option<&'a str>,
         pub coin: &'a str,
         pub to: &'a str,
         pub amount: &'a str,
@@ -310,7 +312,7 @@ calls! {
                 ChainSeen { id: it.id, name: it.name.into(), explorer: it.explorer.into(), explorer_name: "Monadscan".into(),
                     native_coin: native.id(), symbol: native.symbol.into() }
             };
-            [&MONAD, &TESTNET].map(seen).into()
+            vec![seen(&MONAD)]
         }
         pub fn money_coins() -> Vec<CoinSeen> {
             let seen = |it: &Asset, own| CoinSeen {
@@ -322,10 +324,10 @@ calls! {
                 token: it.token.map(Into::into),
                 own,
             };
-            CONNECTED.map(|it| seen(it, false)).into_iter().chain(BUILT_IN.map(|it| seen(it, true))).collect()
+            Asset::all().map(|it| seen(it, BUILT_IN.contains(&it))).collect()
         }
         pub fn money_contracts() -> Contracts {
-            Contracts { bridge: BRIDGE.into(), passes: PASSES.into(), names: names::CONTRACT.into() }
+            Contracts { bridge: ACTIVE.bridge.into(), passes: PASSES.into(), names: names::CONTRACT.into() }
         }
         /// An amount in a coin's smallest unit, written out in full.
         pub fn coins_said(units: &str, places: u32) -> String {
@@ -433,6 +435,7 @@ calls! {
         /// Pays, once the person agreed: in the connected wallet, or to what `wallet_agree` shows them. `money_did` says
         /// what came of it.
         pub fn wallet_pay(core: &mut Core, number: u32, order: PaymentOrder) {
+            let expected = order.from;
             let read = Asset::of(order.coin).zip(Amount::read(order.amount));
             let order = read.map(|(asset, value)| Order {
                 money: Money { asset, value, to: order.to.into(), note: order.note.into() },
@@ -440,7 +443,7 @@ calls! {
                 request: order.request.filter(|it| is_request_id(it)).map(Into::into),
                 call: None,
             });
-            pay(core, number, order.ok_or(Why::NotAnAmount), to_app(number));
+            pay_selected(core, number, order.ok_or(Why::NotAnAmount), expected, to_app(number));
             run(core);
         }
         /// Native MON only, from the named built-in wallet on chain 143.
@@ -710,8 +713,18 @@ pub fn to_app(number: u32) -> Then {
 
 /// Has a payment made. `number`: by which the app knows it, and shows what will be signed.
 pub fn pay(core: &mut Core, number: u32, order: Result<Order, Why>, then: Then) {
+    pay_selected(core, number, order, None, then)
+}
+
+fn pay_selected(core: &mut Core, number: u32, order: Result<Order, Why>, expected: Option<&str>, then: Then) {
     let now = core.now;
-    let paid = order.and_then(|order| core.money.wallet.payments.as_mut().ok_or(Why::NoWallet)?.send(order, now));
+    let paid = order.and_then(|order| {
+        let it = core.money.wallet.payments.as_mut().ok_or(Why::NoWallet)?;
+        match expected {
+            Some(from) => it.start_payment(order, Some(from), now),
+            None => it.send(order, now),
+        }
+    });
     match paid {
         Ok(id) => drop(core.money.wallet.asked.insert(id, (number, then))),
         Err(why) => then(core, Err(no(why))),
