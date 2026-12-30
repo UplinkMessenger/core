@@ -876,7 +876,7 @@ fn stardust_sale_only_sends_the_approved_call_on_the_selected_peer_and_never_as_
     let topic = host.it.connect.session().unwrap().topic.clone();
     let units = hexed(&whole(2000).unwrap().word());
     let snapshot = StardustSaleSnapshot {
-        pilot_recipient: "0x00000000000000000000000039fe23cbfab7df7df07940749596dc210bae6d06".into(),
+        recipient: "0x00000000000000000000000039fe23cbfab7df7df07940749596dc210bae6d06".into(),
         chain: 143,
         buyer: WALLET.to_ascii_lowercase(),
         code_hash: pin.code_hash.clone(),

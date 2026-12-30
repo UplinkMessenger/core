@@ -27448,33 +27448,40 @@ bool stardustCancelSettled({required StardustCancel cancel, required String hash
 /// Absent until a deployment has been pinned in this version.
 StardustSale? stardustSale() => _door.call(6379, (o) {}, (i) => i.maybe(() => _readStardustSale(i)));
 
+StardustSale? stardustReserveSale() => _door.call(6380, (o) {}, (i) => i.maybe(() => _readStardustSale(i)));
+
+String stardustSaleActivation() => _door.call(6381, (o) {}, (i) => i.text());
+
+StardustSale? stardustSaleSelect(String activated) => _door.call(6382, (o) => o.text(activated), (i) => i.maybe(() => _readStardustSale(i)));
+
 /// Pure display preview. Neither this rate nor this result authorizes an order.
-StardustSalePrice? stardustSalePreview(String typed, int rate) => _door.call(6380, (o) {
+StardustSalePrice? stardustSalePreview(String typed, int rate) => _door.call(6383, (o) {
       o.text(typed);
       o.i64(rate);
     }, (i) => i.maybe(() => _readStardustSalePrice(i)));
 
 /// A nonzero available() comes only from an unpaused, funded sale.
-/// pilotRecipient() distinguishes a Safe-approved pilot from general sales.
-bool stardustSaleOpen({required String recipient, required String rate, required String available}) => _door.call(6381, (o) {
+bool stardustSaleOpen({required String codeHash, required String recipient, required String rate, required String available}) => _door.call(6384, (o) {
+      o.text(codeHash);
       o.text(recipient);
       o.text(rate);
       o.text(available);
     }, (i) => i.flag());
 
-int? stardustSaleRate(String rate) => _door.call(6382, (o) => o.text(rate), (i) => i.maybe(() => i.i64()));
+int? stardustSaleRate(String rate) => _door.call(6385, (o) => o.text(rate), (i) => i.maybe(() => i.i64()));
 
-int? stardustSaleInventory(String available) => _door.call(6383, (o) => o.text(available), (i) => i.maybe(() => i.i64()));
+int? stardustSaleInventory(String available) => _door.call(6386, (o) => o.text(available), (i) => i.maybe(() => i.i64()));
 
 /// A display hint only. An invalid balance or price may never enable a payment.
-bool stardustSaleFunds(String balance, String typed) => _door.call(6384, (o) {
+bool stardustSaleFunds(String balance, String typed) => _door.call(6387, (o) {
       o.text(balance);
       o.text(typed);
     }, (i) => i.flag());
 
 /// Restore only expected receipt fields after an interruption. A past order
 /// cannot be signed without a separate live snapshot and explicit review.
-StardustSaleOrder? stardustSaleReplay({required String buyer, required String typed, required int rate, required int deadline, required String action}) => _door.call(6385, (o) {
+StardustSaleOrder? stardustSaleReplay({required String sale, required String buyer, required String typed, required int rate, required int deadline, required String action}) => _door.call(6388, (o) {
+      o.text(sale);
       o.text(buyer);
       o.text(typed);
       o.i64(rate);
@@ -27482,28 +27489,29 @@ StardustSaleOrder? stardustSaleReplay({required String buyer, required String ty
       o.text(action);
     }, (i) => i.maybe(() => _readStardustSaleOrder(i)));
 
-StardustSaleReads? stardustSaleReads(String buyer, String typed) => _door.call(6386, (o) {
+StardustSaleReads? stardustSaleReads({required String sale, required String buyer, required String typed}) => _door.call(6389, (o) {
+      o.text(sale);
       o.text(buyer);
       o.text(typed);
     }, (i) => i.maybe(() => _readStardustSaleReads(i)));
 
 /// Only a current exact allowance permits the atomic buy. Restore a
 /// different allowance to zero before requesting the intended amount.
-StardustSaleOrder? stardustSaleOrder(StardustSaleSnapshot snapshot) => _door.call(6387, (o) => _putStardustSaleSnapshot(o, snapshot), (i) => i.maybe(() => _readStardustSaleOrder(i)));
+StardustSaleOrder? stardustSaleOrder(StardustSaleSnapshot snapshot) => _door.call(6390, (o) => _putStardustSaleSnapshot(o, snapshot), (i) => i.maybe(() => _readStardustSaleOrder(i)));
 
-StardustSaleReview? stardustSaleReview(StardustSaleSnapshot snapshot, BatchFees fees) => _door.call(6388, (o) {
+StardustSaleReview? stardustSaleReview(StardustSaleSnapshot snapshot, BatchFees fees) => _door.call(6391, (o) {
       _putStardustSaleSnapshot(o, snapshot);
       _putBatchFees(o, fees);
     }, (i) => i.maybe(() => _readStardustSaleReview(i)));
 
 /// Recheck the reviewed transaction before calling either wallet.
-Uint8List? stardustSaleHash({required StardustSaleSnapshot snapshot, required StardustSaleReview review, required bool approved}) => _door.call(6389, (o) {
+Uint8List? stardustSaleHash({required StardustSaleSnapshot snapshot, required StardustSaleReview review, required bool approved}) => _door.call(6392, (o) {
       _putStardustSaleSnapshot(o, snapshot);
       _putStardustSaleReview(o, review);
       o.flag(approved);
     }, (i) => i.maybe(() => i.bytes()));
 
-CollectibleSent? stardustSaleSigned({required StardustSaleSnapshot snapshot, required StardustSaleReview review, required bool approved, required Uint8List signature}) => _door.call(6390, (o) {
+CollectibleSent? stardustSaleSigned({required StardustSaleSnapshot snapshot, required StardustSaleReview review, required bool approved, required Uint8List signature}) => _door.call(6393, (o) {
       _putStardustSaleSnapshot(o, snapshot);
       _putStardustSaleReview(o, review);
       o.flag(approved);
@@ -27512,7 +27520,7 @@ CollectibleSent? stardustSaleSigned({required StardustSaleSnapshot snapshot, req
 
 /// Check each provider's finalized receipt independently. A successful
 /// approval does not establish delivery of any SDUST.
-bool stardustSaleReceipt({required StardustSaleOrder order, required String hash, required String receipt}) => _door.call(6391, (o) {
+bool stardustSaleReceipt({required StardustSaleOrder order, required String hash, required String receipt}) => _door.call(6394, (o) {
       _putStardustSaleOrder(o, order);
       o.text(hash);
       o.text(receipt);

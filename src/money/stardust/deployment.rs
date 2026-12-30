@@ -12,6 +12,10 @@ pub struct Deployment {
 pub const ACTIVE: Deployment =
     Deployment { chain: 143, token: "0x6Dea2DbD05C2d5d535C861dEcc7d3C13263f93FD", bridge: "0x211f5e951216646Ff25Ab48e36A873085b2863EE" };
 
+// During the minter handoff, both verified relays name the same token. User
+// authorizations are still checked against the token contract and chain.
+const HANDOFF: &str = "0x7D7E02571e4d9E83592de7c1eD397de2DCeDA25E";
+
 impl Default for Deployment {
     fn default() -> Self {
         ACTIVE
@@ -28,6 +32,21 @@ impl Deployment {
     }
 
     pub fn accepts(self, chain: i64, token: &str, bridge: Option<&str>) -> bool {
-        self.token_is(chain, token) && (self.chain == 10143 || bridge.is_some_and(|it| same_address(it, self.bridge)))
+        self.token_is(chain, token)
+            && (self.chain == 10143
+                || bridge.is_some_and(|it| {
+                    same_address(it, self.bridge)
+                        || (self.chain == ACTIVE.chain && self.token == ACTIVE.token && self.bridge == ACTIVE.bridge && same_address(it, HANDOFF))
+                }))
     }
+}
+
+#[test]
+fn bridge_rotation_does_not_change_the_signing_token() {
+    assert!(ACTIVE.accepts(143, ACTIVE.token, Some(ACTIVE.bridge)));
+    assert!(ACTIVE.accepts(143, ACTIVE.token, Some(&HANDOFF.to_ascii_lowercase())));
+    assert!(!ACTIVE.accepts(143, HANDOFF, Some(ACTIVE.bridge)));
+    assert!(!ACTIVE.accepts(10143, ACTIVE.token, Some(HANDOFF)));
+    assert!(!ACTIVE.accepts(143, ACTIVE.token, None));
+    assert!(!ACTIVE.accepts(143, ACTIVE.token, Some(ACTIVE.token)));
 }

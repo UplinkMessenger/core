@@ -34080,6 +34080,8 @@ typedef StardustSale = ({
 StardustSale _readStardustSale(In i) => (chain: i.i64(), sale: i.text(), codeHash: i.text(), usdc: i.text(), sdust: i.text(), treasury: i.text());
 
 typedef StardustSaleOrder = ({
+  /// Binds approvals, payments and receipt recovery to one exact spender.
+  String sale,
   String buyer,
   String to,
   String data,
@@ -34088,8 +34090,9 @@ typedef StardustSaleOrder = ({
   StardustSalePrice price,
   int deadline,
 });
-StardustSaleOrder _readStardustSaleOrder(In i) => (buyer: i.text(), to: i.text(), data: i.text(), action: i.text(), price: _readStardustSalePrice(i), deadline: i.i64());
+StardustSaleOrder _readStardustSaleOrder(In i) => (sale: i.text(), buyer: i.text(), to: i.text(), data: i.text(), action: i.text(), price: _readStardustSalePrice(i), deadline: i.i64());
 void _putStardustSaleOrder(Out o, StardustSaleOrder v) {
+  o.text(v.sale);
   o.text(v.buyer);
   o.text(v.to);
   o.text(v.data);
@@ -34124,15 +34127,15 @@ typedef StardustSaleQuote = ({
 StardustSaleQuote _readStardustSaleQuote(In i) => (price: i.text(), fee: i.text(), proceeds: i.text(), listing: i.text());
 
 typedef StardustSaleReads = ({
-  /// Read the pilot recipient, rate, availability and quote from the sale.
-  String pilotRecipient,
+  /// Verify the pilot Safe or recurring sale treasury at the agreed block.
+  String recipient,
   String rate,
   String available,
   String quote,
   String balance,
   String allowance,
 });
-StardustSaleReads _readStardustSaleReads(In i) => (pilotRecipient: i.text(), rate: i.text(), available: i.text(), quote: i.text(), balance: i.text(), allowance: i.text());
+StardustSaleReads _readStardustSaleReads(In i) => (recipient: i.text(), rate: i.text(), available: i.text(), quote: i.text(), balance: i.text(), allowance: i.text());
 
 typedef StardustSaleReview = ({
   StardustSaleOrder order,
@@ -34154,7 +34157,7 @@ typedef StardustSaleSnapshot = ({
   String buyer,
   String typed,
   String codeHash,
-  String pilotRecipient,
+  String recipient,
   String rate,
   String available,
   String quote,
@@ -34170,7 +34173,7 @@ void _putStardustSaleSnapshot(Out o, StardustSaleSnapshot v) {
   o.text(v.buyer);
   o.text(v.typed);
   o.text(v.codeHash);
-  o.text(v.pilotRecipient);
+  o.text(v.recipient);
   o.text(v.rate);
   o.text(v.available);
   o.text(v.quote);

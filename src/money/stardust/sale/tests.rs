@@ -19,7 +19,7 @@ fn snapshot(allowance: u128) -> StardustSaleSnapshot {
         buyer: BUYER.into(),
         typed: "1.2500".into(),
         code_hash: stardust_sale().unwrap().code_hash,
-        pilot_recipient: hexed(&word(SAFE)),
+        recipient: hexed(&word(SAFE)),
         rate: uint(2_000),
         available: uint(DELIVERY),
         quote: uint(DELIVERY),
@@ -61,7 +61,7 @@ fn preview_is_exact_for_both_decimal_scales_and_rejects_fractional_stardust() {
 fn selectors_match_foundry_and_only_an_exact_allowance_can_buy() {
     let pin = stardust_sale().unwrap();
     assert_eq!(pin.chain, 143);
-    let reads = stardust_sale_reads(BUYER, "1.25").unwrap();
+    let reads = stardust_sale_reads(SALE, BUYER, "1.25").unwrap();
     let owner = &BUYER[2..];
     let contract = pin.sale[2..].to_ascii_lowercase();
     assert_eq!(reads.rate, "0x2c4e722e");
@@ -80,9 +80,9 @@ fn selectors_match_foundry_and_only_an_exact_allowance_can_buy() {
             assert_eq!(o.to, pin.usdc);
             assert_eq!(o.data, format!("0x095ea7b3{contract:0>64}{units:064x}"));
         }
-        assert_eq!(stardust_sale_replay(BUYER, "1.25", 2000, o.deadline, action).unwrap(), o);
+        assert_eq!(stardust_sale_replay(SALE, BUYER, "1.25", 2000, o.deadline, action).unwrap(), o);
     }
-    assert!(stardust_sale_replay(BUYER, "1.25", 1000, AT, "approveAll").is_none());
+    assert!(stardust_sale_replay(SALE, BUYER, "1.25", 1000, AT, "approveAll").is_none());
 }
 
 #[test]
@@ -109,8 +109,8 @@ fn reject_wrong_chain_runtime_spender_wallet_inventory_quote_balance_and_clock()
             14 => bad.now = -1,
             15 => bad.typed = "1.251".into(),
             16 => bad.rate = "0x3e8".into(),
-            17 => bad.pilot_recipient = hexed(&word(BUYER)),
-            18 => bad.pilot_recipient = uint(0),
+            17 => bad.recipient = hexed(&word(BUYER)),
+            18 => bad.recipient = uint(0),
             19 => bad.available = uint(50_001 * 10u128.pow(18)),
             20 => {
                 bad.rate = uint(1000);
@@ -257,4 +257,35 @@ fn purchase_needs_both_transfers_to_the_right_addresses_and_the_exact_final_even
     let mut altered = o;
     altered.data.push('0');
     assert!(!stardust_sale_receipt(altered, HASH, &confirmed));
+}
+
+#[test]
+fn reserve_activation_binds_the_spender_and_never_reuses_pilot_approval() {
+    let pin = stardust_reserve_sale().unwrap();
+    assert_eq!(stardust_sale_select(&uint(0)), stardust_sale());
+    assert_eq!(stardust_sale_select(&uint(1)).unwrap(), pin);
+    assert!(stardust_sale_select(&uint(2)).is_none());
+    assert!(stardust_sale_select("0x1").is_none());
+    assert!(stardust_sale_reads(BUYER, BUYER, "1").is_none());
+    let reads = stardust_sale_reads(&pin.sale, BUYER, "1").unwrap();
+    assert_eq!(reads.recipient, call("treasury()", &[]));
+    assert_ne!(reads.allowance, stardust_sale_reads(SALE, BUYER, "1").unwrap().allowance);
+    let mut s = snapshot(0);
+    let old = stardust_sale_review(s.clone(), fees()).unwrap();
+    s.code_hash = NEXT_RUNTIME.into();
+    s.available = uint(1_500_000 * 10u128.pow(18));
+    assert!(stardust_sale_order(s.clone()).is_none());
+    s.recipient = hexed(&word(PROCEEDS));
+    let approval = stardust_sale_order(s.clone()).unwrap();
+    assert_eq!(approval.sale, pin.sale);
+    assert_ne!(approval.data, old.order.data);
+    assert!(stardust_sale_hash(s.clone(), old, true).is_none());
+    s.allowance = uint(PRICE);
+    let order = stardust_sale_order(s.clone()).unwrap();
+    assert_eq!(order.to, pin.sale);
+    assert_eq!(stardust_sale_replay(&pin.sale, BUYER, "1.25", 2000, order.deadline, "buy").unwrap(), order);
+    for n in [0, 1_500_001] {
+        s.available = uint(n * 10u128.pow(18));
+        assert!(stardust_sale_order(s.clone()).is_none());
+    }
 }

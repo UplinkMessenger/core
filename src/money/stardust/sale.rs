@@ -21,13 +21,16 @@ const MAX_USDC: i64 = 1_000;
 const MAX_RATE: i64 = 1_000_000;
 const MAX_SUPPLY: i64 = 1_000_000_000;
 
-// Exact Monad pilot. The host checks finalized bytecode from two providers.
-// No sale or approval until the expected Safe has activated a backed pilot.
+// Both Monad deployments are fixed. The reserve sale's activated flag
+// latches at its first Safe unpause. Never roll back on a pause or sellout.
+const NEXT_SALE: &str = "0xe85c7ff317ef84f08645d4160209b540d5649e7f";
+const NEXT_RUNTIME: &str = "0x5227160636d016d03850b33b92a4d76ddc8a59f04b81501221d1117a08c8da56";
+const DAILY_CAP: i64 = 1_500_000;
 const SALE: &str = "0x692b0ff75a7583e01c758421850aa4f7e9583d5b";
 const RUNTIME: &str = "0x0f64201c247c3baecd7329ecf6c052ade3e738fe61bfd7d0eba63515c3dc2229";
 const PROCEEDS: &str = "0xbeb2836305ef8a5d8968200e344c8cc709252a45";
 const SAFE: &str = "0x39fe23cbfab7df7df07940749596dc210bae6d06";
-const PILOT_RATE: i64 = 2_000;
+const SALE_RATE: i64 = 2_000;
 const PILOT_CAP: i64 = 50_000;
 
 wire! {
@@ -48,8 +51,8 @@ wire! {
         pub rate: i64,
     }
     pub struct StardustSaleReads {
-        /// Read the pilot recipient, rate, availability and quote from the sale.
-        pub pilot_recipient: String,
+        /// Verify the pilot Safe or recurring sale treasury at the agreed block.
+        pub recipient: String,
         pub rate: String,
         pub available: String,
         pub quote: String,
@@ -63,7 +66,7 @@ wire! {
         pub buyer: String,
         pub typed: String,
         pub code_hash: String,
-        pub pilot_recipient: String,
+        pub recipient: String,
         pub rate: String,
         pub available: String,
         pub quote: String,
@@ -75,6 +78,8 @@ wire! {
         pub now: i64,
     }
     pub struct StardustSaleOrder {
+        /// Binds approvals, payments and receipt recovery to one exact spender.
+        pub sale: String,
         pub buyer: String,
         pub to: String,
         pub data: String,
@@ -95,16 +100,28 @@ calls! {
     now {
         /// Absent until a deployment has been pinned in this version.
         pub fn stardust_sale() -> Option<StardustSale> {
-            self::pins()
+            self::pins(SALE)
+        }
+        pub fn stardust_reserve_sale() -> Option<StardustSale> {
+            self::pins(NEXT_SALE)
+        }
+        pub fn stardust_sale_activation() -> String {
+            call("activated()", &[])
+        }
+        pub fn stardust_sale_select(activated: &str) -> Option<StardustSale> {
+            match self::decode(activated)?.int()? {
+                0 => self::pins(SALE),
+                1 => self::pins(NEXT_SALE),
+                _ => None,
+            }
         }
         /// Pure display preview. Neither this rate nor this result authorizes an order.
         pub fn stardust_sale_preview(typed: &str, rate: i64) -> Option<StardustSalePrice> {
             self::preview(typed, rate)
         }
         /// A nonzero available() comes only from an unpaused, funded sale.
-        /// pilotRecipient() distinguishes a Safe-approved pilot from general sales.
-        pub fn stardust_sale_open(recipient: &str, rate: &str, available: &str) -> bool {
-            self::pilot_open(recipient, rate, available)
+        pub fn stardust_sale_open(code_hash: &str, recipient: &str, rate: &str, available: &str) -> bool {
+            self::sale_open(code_hash, recipient, rate, available)
         }
         pub fn stardust_sale_rate(rate: &str) -> Option<i64> {
             self::rate_of(rate)
@@ -118,11 +135,11 @@ calls! {
         }
         /// Restore only expected receipt fields after an interruption. A past order
         /// cannot be signed without a separate live snapshot and explicit review.
-        pub fn stardust_sale_replay(buyer: &str, typed: &str, rate: i64, deadline: i64, action: &str) -> Option<StardustSaleOrder> {
-            self::replay(buyer, typed, rate, deadline, action)
+        pub fn stardust_sale_replay(sale: &str, buyer: &str, typed: &str, rate: i64, deadline: i64, action: &str) -> Option<StardustSaleOrder> {
+            self::replay(sale, buyer, typed, rate, deadline, action)
         }
-        pub fn stardust_sale_reads(buyer: &str, typed: &str) -> Option<StardustSaleReads> {
-            self::reads(buyer, typed)
+        pub fn stardust_sale_reads(sale: &str, buyer: &str, typed: &str) -> Option<StardustSaleReads> {
+            self::reads(sale, buyer, typed)
         }
         /// Only a current exact allowance permits the atomic buy. Restore a
         /// different allowance to zero before requesting the intended amount.
@@ -153,8 +170,14 @@ calls! {
     }
 }
 
-fn pins() -> Option<StardustSale> {
-    let (contract, hash, recipient) = (SALE, RUNTIME.to_owned(), PROCEEDS);
+fn pins(contract: &str) -> Option<StardustSale> {
+    let (contract, hash, recipient) = if same_address(contract, SALE) {
+        (SALE, RUNTIME.to_owned(), PROCEEDS)
+    } else if same_address(contract, NEXT_SALE) {
+        (NEXT_SALE, NEXT_RUNTIME.to_owned(), PROCEEDS)
+    } else {
+        return None;
+    };
     let sale = read_payee(contract)?;
     let treasury = read_payee(recipient)?;
     let usdc = read_payee(&USDC.token?.to_ascii_lowercase())?;
@@ -209,11 +232,11 @@ fn inventory(raw: &str) -> Option<i64> {
     count_of(decode(raw)?).filter(|n| (0..=MAX_SUPPLY).contains(n))
 }
 
-fn reads(address: &str, typed: &str) -> Option<StardustSaleReads> {
-    let pin = pins()?;
+fn reads(sale: &str, address: &str, typed: &str) -> Option<StardustSaleReads> {
+    let pin = pins(sale)?;
     let payer = word(&buyer(&pin, address)?);
     Some(StardustSaleReads {
-        pilot_recipient: call("pilotRecipient()", &[]),
+        recipient: call(if pin.code_hash == RUNTIME { "pilotRecipient()" } else { "treasury()" }, &[]),
         rate: call("rate()", &[]),
         available: call("available()", &[]),
         quote: call("quote(uint256)", &[Amount::from(micro(typed)? as u64).word()]),
@@ -239,31 +262,34 @@ fn order_for(pin: &StardustSale, buyer: String, price: StardustSalePrice, deadli
         ),
         _ => return None,
     };
-    Some(StardustSaleOrder { buyer, price, deadline, action: action.into(), to, data })
+    Some(StardustSaleOrder { sale: pin.sale.clone(), buyer, price, deadline, action: action.into(), to, data })
 }
 
-fn replay(address: &str, typed: &str, rate: i64, deadline: i64, action: &str) -> Option<StardustSaleOrder> {
+fn replay(sale: &str, address: &str, typed: &str, rate: i64, deadline: i64, action: &str) -> Option<StardustSaleOrder> {
     if deadline <= 0 {
         return None;
     }
-    let pin = pins()?;
+    let pin = pins(sale)?;
     order_for(&pin, buyer(&pin, address)?, preview(typed, rate)?, deadline, action)
 }
 
-fn pilot_open(recipient: &str, rate: &str, available: &str) -> bool {
-    read_word(recipient) == Some(word(SAFE))
-        && rate_of(rate) == Some(PILOT_RATE)
-        && inventory(available).is_some_and(|n| (1..=PILOT_CAP).contains(&n))
+fn sale_open(code_hash: &str, recipient: &str, rate: &str, available: &str) -> bool {
+    let (expected, cap) = match code_hash {
+        RUNTIME => (SAFE, PILOT_CAP),
+        NEXT_RUNTIME => (PROCEEDS, DAILY_CAP),
+        _ => return false,
+    };
+    read_word(recipient) == Some(word(expected)) && rate_of(rate) == Some(SALE_RATE) && inventory(available).is_some_and(|n| (1..=cap).contains(&n))
 }
 
 fn order(s: &StardustSaleSnapshot) -> Option<StardustSaleOrder> {
-    let pin = pins()?;
+    let pin = pins(if s.code_hash == NEXT_RUNTIME { NEXT_SALE } else { SALE })?;
     let payer = buyer(&pin, &s.buyer)?;
     let now = s.now / 1000;
     let price = preview(&s.typed, rate_of(&s.rate)?)?;
     let amount = cost(&price)?;
     if s.chain != pin.chain
-        || !pilot_open(&s.pilot_recipient, &s.rate, &s.available)
+        || !sale_open(&s.code_hash, &s.recipient, &s.rate, &s.available)
         || read_word(&s.code_hash)? != read_word(&pin.code_hash)?
         || now <= 0
         || s.deadline <= now + 4
@@ -354,8 +380,8 @@ fn settled(order: &StardustSaleOrder, hash: &str, receipt: &str) -> Option<()> {
     if receipt.len() > 131_072 || read_word(hash)? == [0; 32] {
         return None;
     }
-    let pin = pins()?;
-    let canonical = replay(&order.buyer, &order.price.usdc, order.price.rate, order.deadline, &order.action)?;
+    let pin = pins(&order.sale)?;
+    let canonical = replay(&order.sale, &order.buyer, &order.price.usdc, order.price.rate, order.deadline, &order.action)?;
     if &canonical != order {
         return None;
     }
