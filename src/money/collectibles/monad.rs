@@ -11,6 +11,7 @@ use crate::money::names::{self, Act};
 use crate::money::tx::{Domain, Signature, Word, call, read_signature, read_word, signer, word};
 use crate::{calls, wire};
 
+mod batch;
 mod checkout;
 pub(crate) use checkout::peer_params;
 use checkout::{Live, prepared};
@@ -118,6 +119,49 @@ wire! {
         pub gas: String,
         pub tip: String,
         pub most: String,
+    }
+    /// A checkout names the helper as buyer. Delivery separately binds the payer and final owner.
+    pub struct BatchAuthorization {
+        pub checkout: CollectibleCheckout,
+        pub recipient: String,
+        pub delivery: String,
+    }
+    /// Supplied only by the app. The helper is a local deployment pin, never supplied by a plugin.
+    pub struct BatchRegistration {
+        pub helper: String,
+        pub payer: String,
+        pub key: Vec<u8>,
+        pub items: Vec<BatchAuthorization>,
+    }
+    pub struct BatchRecipient {
+        pub name: String,
+        pub recipient: String,
+    }
+    pub struct BatchOrder {
+        pub helper: String,
+        pub payer: String,
+        pub collection: String,
+        pub rows: Vec<BatchRecipient>,
+        pub deadline: i64,
+        pub value: String,
+        pub data: String,
+    }
+    pub struct BatchFees {
+        pub nonce: String,
+        pub gas: String,
+        pub tip: String,
+        pub most: String,
+    }
+    pub struct BatchApproval {
+        pub order: BatchOrder,
+        pub fees: BatchFees,
+        pub maximum_fee: String,
+        pub maximum_total: String,
+    }
+    pub struct BatchSettlement {
+        /// In the reviewed order: minted, gifted or skipped.
+        pub outcomes: Vec<String>,
+        pub refunded: String,
     }
     pub struct CollectibleSent {
         pub raw: String,
@@ -326,6 +370,26 @@ calls! {
             if !approved { return None; }
             let fresh = collectible_bind(context, nonce, deadline, key, signature)?;
             (fresh == reviewed).then_some(fresh)
+        }
+        /// Rebuild the complete call from both issuer signatures for every reviewed name.
+        pub fn collectible_batch_order(request: BatchRegistration) -> Option<BatchOrder> {
+            batch::order(request)
+        }
+        /// Validate fee bounds and calculate exact upfront cost in wei.
+        pub fn collectible_batch_approval(request: BatchRegistration, fees: BatchFees) -> Option<BatchApproval> {
+            batch::approval(request, fees)
+        }
+        /// Recheck the approvals, recipients, price, fees and time immediately before signing.
+        pub fn collectible_batch_hash(request: BatchRegistration, review: BatchApproval, approved: bool, now: i64) -> Option<Vec<u8>> {
+            batch::hash(request, review, approved, now)
+        }
+        /// Verify the payer signature on this exact reviewed batch.
+        pub fn collectible_batch_signed(request: BatchRegistration, review: BatchApproval, approved: bool, now: i64, signature: &[u8]) -> Option<CollectibleSent> {
+            batch::signed(request, review, approved, now, signature)
+        }
+        /// Verify a successful finalized receipt from the configured helper, including each final recipient and refund.
+        pub fn collectible_batch_settlement(order: BatchOrder, hash: &str, receipt: &str) -> Option<BatchSettlement> {
+            batch::settlement(order, hash, receipt)
         }
         /// Raw EIP-1559 digest for the configured mainnet wallet. Only a revalidated registration, binding or gift is eligible.
         pub fn collectible_tx_hash(payment: CollectiblePayment) -> Option<Vec<u8>> {

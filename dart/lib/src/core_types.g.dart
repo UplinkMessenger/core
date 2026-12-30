@@ -1217,6 +1217,97 @@ typedef BadgeShown = ({
 });
 BadgeShown _readBadgeShown(In i) => (key: i.text(), value: i.text());
 
+typedef BatchApproval = ({
+  BatchOrder order,
+  BatchFees fees,
+  String maximumFee,
+  String maximumTotal,
+});
+BatchApproval _readBatchApproval(In i) => (order: _readBatchOrder(i), fees: _readBatchFees(i), maximumFee: i.text(), maximumTotal: i.text());
+void _putBatchApproval(Out o, BatchApproval v) {
+  _putBatchOrder(o, v.order);
+  _putBatchFees(o, v.fees);
+  o.text(v.maximumFee);
+  o.text(v.maximumTotal);
+}
+
+/// A checkout names the helper as buyer. Delivery separately binds the payer and final owner.
+typedef BatchAuthorization = ({
+  CollectibleCheckout checkout,
+  String recipient,
+  String delivery,
+});
+void _putBatchAuthorization(Out o, BatchAuthorization v) {
+  _putCollectibleCheckout(o, v.checkout);
+  o.text(v.recipient);
+  o.text(v.delivery);
+}
+
+typedef BatchFees = ({
+  String nonce,
+  String gas,
+  String tip,
+  String most,
+});
+BatchFees _readBatchFees(In i) => (nonce: i.text(), gas: i.text(), tip: i.text(), most: i.text());
+void _putBatchFees(Out o, BatchFees v) {
+  o.text(v.nonce);
+  o.text(v.gas);
+  o.text(v.tip);
+  o.text(v.most);
+}
+
+typedef BatchOrder = ({
+  String helper,
+  String payer,
+  String collection,
+  List<BatchRecipient> rows,
+  int deadline,
+  String value,
+  String data,
+});
+BatchOrder _readBatchOrder(In i) => (helper: i.text(), payer: i.text(), collection: i.text(), rows: [for (var n = i.u32(); n > 0; n--) _readBatchRecipient(i)], deadline: i.i64(), value: i.text(), data: i.text());
+void _putBatchOrder(Out o, BatchOrder v) {
+  o.text(v.helper);
+  o.text(v.payer);
+  o.text(v.collection);
+  o.each(v.rows.length, (n0) => _putBatchRecipient(o, v.rows[n0]));
+  o.i64(v.deadline);
+  o.text(v.value);
+  o.text(v.data);
+}
+
+typedef BatchRecipient = ({
+  String name,
+  String recipient,
+});
+BatchRecipient _readBatchRecipient(In i) => (name: i.text(), recipient: i.text());
+void _putBatchRecipient(Out o, BatchRecipient v) {
+  o.text(v.name);
+  o.text(v.recipient);
+}
+
+/// Supplied only by the app. The helper is a local deployment pin, never supplied by a plugin.
+typedef BatchRegistration = ({
+  String helper,
+  String payer,
+  Uint8List key,
+  List<BatchAuthorization> items,
+});
+void _putBatchRegistration(Out o, BatchRegistration v) {
+  o.text(v.helper);
+  o.text(v.payer);
+  o.bytes(v.key);
+  o.each(v.items.length, (n0) => _putBatchAuthorization(o, v.items[n0]));
+}
+
+typedef BatchSettlement = ({
+  /// In the reviewed order: minted, gifted or skipped.
+  List<String> outcomes,
+  String refunded,
+});
+BatchSettlement _readBatchSettlement(In i) => (outcomes: [for (var n = i.u32(); n > 0; n--) i.text()], refunded: i.text());
+
 typedef BlendArrival = ({
   String seed,
   String circle,

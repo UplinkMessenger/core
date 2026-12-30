@@ -677,3 +677,124 @@ fn gifts_rebuild_one_safe_transfer_and_reject_changed_ownership_or_recipient() {
         assert!(collectible_tx_hash(bad).is_none());
     }
 }
+
+const HELPER: &str = "0x2222222222222222222222222222222222222222";
+const FRIEND: &str = "0x4444444444444444444444444444444444444444";
+
+fn batch_request() -> BatchRegistration {
+    let key = public_key(&uint(1).unwrap()).unwrap();
+    let mut items = Vec::new();
+    for (name, recipient, mode) in [("maya", OWNER, "mint"), ("749", FRIEND, "holderMint")] {
+        let mut checkout = public_checkout();
+        checkout.context.wallet = HELPER.into();
+        checkout.context.alias.name = name.into();
+        checkout.mode = mode.into();
+        let (checkout, digest) = issued(checkout, &key);
+        let delivery = batch::delivery(HELPER, word(&digest), OWNER, recipient);
+        items.push(BatchAuthorization {
+            checkout,
+            recipient: recipient.into(),
+            delivery: hexed(&chain_sign(&unhex(TEST_REGISTRAR).unwrap(), &delivery).unwrap()),
+        });
+    }
+    BatchRegistration { helper: HELPER.into(), payer: OWNER.into(), key: key.to_vec(), items }
+}
+
+#[test]
+fn batch_abi_and_issuer_signatures_bind_both_destinations() {
+    let digest = batch::delivery(HELPER, [0x11; 32], "0x3333333333333333333333333333333333333333", FRIEND);
+    assert_eq!(hex(&digest), "819bc5a98ebfbf9e22953a596ea429fcb3a03f2ab993a29f1d52557f7d824aed");
+    let request = batch_request();
+    let order = collectible_batch_order(request.clone()).unwrap();
+    assert_eq!(order.value, "2000000000000000000");
+    assert_eq!(order.rows[1].name, "749");
+    let bytes = unhex(&order.data[2..]).unwrap();
+    assert_eq!(&order.data[..10], "0x60e9c5d4");
+    let (words, tail) = bytes[4..].as_chunks::<32>();
+    assert!(tail.is_empty());
+    assert_eq!(words.len(), 32);
+    assert_eq!(words[2], uint(64).unwrap());
+    assert_eq!(words[3], uint(512).unwrap());
+    for i in 0..2 {
+        let tuple = &words[4 + 14 * i..];
+        assert_eq!(tuple[0], word(&tradable(&order.rows[i].name).unwrap().key));
+        assert_eq!(tuple[1], if i == 0 { [0; 32] } else { checkout::account(&request.key).unwrap() });
+        assert_eq!(tuple[2], word(&order.rows[i].recipient));
+        assert_eq!(tuple[3], uint(UNTIL).unwrap());
+        assert_eq!(tuple[4], uint(192).unwrap());
+        assert_eq!(tuple[5], uint(320).unwrap());
+        for (start, sig) in [(6, &request.items[i].checkout.signature), (10, &request.items[i].delivery)] {
+            assert_eq!(tuple[start], uint(65).unwrap());
+            assert_eq!(&hexed(&tuple[start + 1..start + 4].concat()[..65]), sig);
+        }
+    }
+    for change in 0..10 {
+        let mut broken = request.clone();
+        match change {
+            0 => broken.payer = FRIEND.into(),
+            1 => broken.helper = FRIEND.into(),
+            2 => broken.items[1].recipient = OWNER.into(),
+            3 => broken.items[0].checkout.mode = "upgrade".into(),
+            4 => broken.items[1].delivery = request.items[0].delivery.clone(),
+            5 => broken.items[0].checkout.nonce = nonce(2),
+            6 => broken.items.push(request.items[0].clone()),
+            7 => broken.key.clear(),
+            8 => broken.items.clear(),
+            _ => broken.items[0].checkout.signature.clear(),
+        }
+        assert!(collectible_batch_order(broken).is_none(), "{change}");
+    }
+}
+
+#[test]
+fn batch_signing_needs_an_exact_unexpired_review_and_the_expected_wallet() {
+    let request = batch_request();
+    let fees = BatchFees { gas: "1200000".into(), nonce: "2".into(), tip: "2000000000".into(), most: "110000000000".into() };
+    let approved = collectible_batch_approval(request.clone(), fees.clone()).unwrap();
+    assert_eq!(approved.maximum_total, "2132000000000000000");
+    let hash = collectible_batch_hash(request.clone(), approved.clone(), true, NOW).unwrap();
+    let sig = chain_sign(&uint(1).unwrap(), &hash).unwrap();
+    assert!(collectible_batch_signed(request.clone(), approved.clone(), true, NOW, &sig).is_some());
+    assert!(
+        collectible_batch_signed(request.clone(), approved.clone(), true, NOW, &chain_sign(&unhex(TEST_REGISTRAR).unwrap(), &hash).unwrap())
+            .is_none()
+    );
+    assert!(collectible_batch_hash(request.clone(), approved.clone(), false, NOW).is_none());
+    assert!(collectible_batch_hash(request.clone(), approved.clone(), true, UNTIL * 1000).is_none());
+    let mut altered = approved;
+    altered.order.rows.swap(0, 1);
+    assert!(collectible_batch_hash(request.clone(), altered, true, NOW).is_none());
+    for gas in ["0", "1000", "100000000", "01200000"] {
+        assert!(collectible_batch_approval(request.clone(), BatchFees { gas: gas.into(), ..fees.clone() }).is_none());
+    }
+}
+
+#[test]
+fn batch_receipts_require_final_helper_events_in_order_and_an_exact_refund() {
+    use crate::json;
+    use crate::money::tx::keccak;
+    let order = collectible_batch_order(batch_request()).unwrap();
+    let event = |index: usize, registered: bool| {
+        let row = &order.rows[index];
+        let kind = if registered { "Registered(bytes32,address,address,uint256)" } else { "Skipped(bytes32,address,address,uint256)" };
+        let topics =
+            vec![hexed(&keccak(kind.as_bytes())), hexed(&word(&tradable(&row.name).unwrap().key)), hexed(&word(OWNER)), hexed(&word(&row.recipient))];
+        json!({"address":HELPER,"topics":topics,"data":nonce(index as i64)})
+    };
+    let summary = |amount: i64| {
+        let topics = vec![hexed(&keccak(b"BatchSettled(address,uint256,uint256)")), hexed(&word(OWNER))];
+        json!({"address":HELPER,"topics":topics,"data":hexed(&[uint(1).unwrap(),uint(amount).unwrap()].concat())})
+    };
+    let receipt = |logs: Vec<crate::json::Json>| json!({"status":"0x1","from":OWNER,"to":HELPER,"logs":logs,"transactionHash":nonce(9)}).to_string();
+    let valid = receipt(vec![event(0, false), event(1, true), summary(1_000_000_000_000_000_000)]);
+    let check = |s: &str| collectible_batch_settlement(order.clone(), &nonce(9), s);
+    let result = check(&valid).unwrap();
+    assert_eq!(result.outcomes, ["skipped", "gifted"]);
+    assert_eq!(result.refunded, "1000000000000000000");
+    assert!(check(&valid.replace(&hexed(&word(FRIEND)), &hexed(&word(HELPER)))).is_none());
+    assert!(check(&valid.replace(HELPER, FRIEND)).is_none());
+    assert!(check(&receipt(vec![event(0, false), event(1, true), summary(1)])).is_none());
+    assert!(check(&receipt(vec![event(0, false), event(0, false), summary(1)])).is_none());
+    assert!(check(&receipt(vec![event(1, true), event(0, false)])).is_none());
+    assert!(collectible_batch_settlement(order, &nonce(10), &valid).is_none());
+}

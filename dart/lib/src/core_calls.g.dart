@@ -27225,21 +27225,54 @@ CollectibleReview? collectibleConfirmBind({required CollectibleContext context, 
       o.flag(approved);
     }, (i) => i.maybe(() => _readCollectibleReview(i)));
 
+/// Rebuild the complete call from both issuer signatures for every reviewed name.
+BatchOrder? collectibleBatchOrder(BatchRegistration request) => _door.call(6345, (o) => _putBatchRegistration(o, request), (i) => i.maybe(() => _readBatchOrder(i)));
+
+/// Validate fee bounds and calculate exact upfront cost in wei.
+BatchApproval? collectibleBatchApproval(BatchRegistration request, BatchFees fees) => _door.call(6346, (o) {
+      _putBatchRegistration(o, request);
+      _putBatchFees(o, fees);
+    }, (i) => i.maybe(() => _readBatchApproval(i)));
+
+/// Recheck the approvals, recipients, price, fees and time immediately before signing.
+Uint8List? collectibleBatchHash({required BatchRegistration request, required BatchApproval review, required bool approved, required int now}) => _door.call(6347, (o) {
+      _putBatchRegistration(o, request);
+      _putBatchApproval(o, review);
+      o.flag(approved);
+      o.i64(now);
+    }, (i) => i.maybe(() => i.bytes()));
+
+/// Verify the payer signature on this exact reviewed batch.
+CollectibleSent? collectibleBatchSigned({required BatchRegistration request, required BatchApproval review, required bool approved, required int now, required Uint8List signature}) => _door.call(6348, (o) {
+      _putBatchRegistration(o, request);
+      _putBatchApproval(o, review);
+      o.flag(approved);
+      o.i64(now);
+      o.bytes(signature);
+    }, (i) => i.maybe(() => _readCollectibleSent(i)));
+
+/// Verify a successful finalized receipt from the configured helper, including each final recipient and refund.
+BatchSettlement? collectibleBatchSettlement({required BatchOrder order, required String hash, required String receipt}) => _door.call(6349, (o) {
+      _putBatchOrder(o, order);
+      o.text(hash);
+      o.text(receipt);
+    }, (i) => i.maybe(() => _readBatchSettlement(i)));
+
 /// Raw EIP-1559 digest for the configured mainnet wallet. Only a revalidated registration, binding or gift is eligible.
-Uint8List? collectibleTxHash(CollectiblePayment payment) => _door.call(6345, (o) => _putCollectiblePayment(o, payment), (i) => i.maybe(() => i.bytes()));
+Uint8List? collectibleTxHash(CollectiblePayment payment) => _door.call(6350, (o) => _putCollectiblePayment(o, payment), (i) => i.maybe(() => i.bytes()));
 
 /// Verify the wallet's 65-byte signature and return the signed bytes and expected transaction hash. No submission.
-CollectibleSent? collectibleSignedTx(CollectiblePayment payment, Uint8List signature) => _door.call(6346, (o) {
+CollectibleSent? collectibleSignedTx(CollectiblePayment payment, Uint8List signature) => _door.call(6351, (o) {
       _putCollectiblePayment(o, payment);
       o.bytes(signature);
     }, (i) => i.maybe(() => _readCollectibleSent(i)));
 
 /// A plain name or a complete free handle. Never guess or silently remove a suffix.
-DirectoryName? directoryName(String typed) => _door.call(6347, (o) => o.text(typed), (i) => i.maybe(() => _readDirectoryName(i)));
+DirectoryName? directoryName(String typed) => _door.call(6352, (o) => o.text(typed), (i) => i.maybe(() => _readDirectoryName(i)));
 
 /// A verified collectible binding can show the bare spelling after migration.
 /// Free names must have a server-assigned suffix. Legacy accounts keep their old spelling.
-String? directoryDisplay({required String base, String? suffix, required bool migrated, required bool collectible}) => _door.call(6348, (o) {
+String? directoryDisplay({required String base, String? suffix, required bool migrated, required bool collectible}) => _door.call(6353, (o) {
       o.text(base);
       o.maybe(suffix, (v) => o.text(v));
       o.flag(migrated);
@@ -27248,7 +27281,7 @@ String? directoryDisplay({required String base, String? suffix, required bool mi
 
 /// Require canonical wire spelling, exact suffix and the correct kind of binding.
 /// Never use a bare-name result for an exact free-handle lookup, or the reverse.
-bool directoryMatch({required String typed, required String returned, required bool migrated, required bool collectible}) => _door.call(6349, (o) {
+bool directoryMatch({required String typed, required String returned, required bool migrated, required bool collectible}) => _door.call(6354, (o) {
       o.text(typed);
       o.text(returned);
       o.flag(migrated);
@@ -27257,13 +27290,13 @@ bool directoryMatch({required String typed, required String returned, required b
 
 /// Send through the authenticated tagged directory only once it is enabled.
 /// Claim asks for a base. Lookup always identifies all four digits. Mine takes an empty string.
-String? directoryRequest(String typed, String op) => _door.call(6350, (o) {
+String? directoryRequest(String typed, String op) => _door.call(6355, (o) {
       o.text(typed);
       o.text(op);
     }, (i) => i.maybe(() => i.text()));
 
 /// Match a signed-in directory answer to the exact request. A bad or missing response is never a fallback.
-TaggedReply? directoryReply({required String typed, required String op, required String reply}) => _door.call(6351, (o) {
+TaggedReply? directoryReply({required String typed, required String op, required String reply}) => _door.call(6356, (o) {
       o.text(typed);
       o.text(op);
       o.text(reply);
@@ -27271,7 +27304,7 @@ TaggedReply? directoryReply({required String typed, required String op, required
 
 /// The 90-day priority begins with permanent registration. Use authenticated snapshot and current
 /// ownership facts. Expiry never makes an occupied name available to another account.
-CollectiblePriority collectiblePriority({required int started, required int now, required bool previousHolder, required bool mine, required bool occupiedByOther}) => _door.call(6352, (o) {
+CollectiblePriority collectiblePriority({required int started, required int now, required bool previousHolder, required bool mine, required bool occupiedByOther}) => _door.call(6357, (o) {
       o.i64(started);
       o.i64(now);
       o.flag(previousHolder);
@@ -27279,10 +27312,10 @@ CollectiblePriority collectiblePriority({required int started, required int now,
       o.flag(occupiedByOther);
     }, (i) => _readCollectiblePriority(i));
 
-PaymentAsked? ledgerReview(LedgerTransfer order) => _door.call(6353, (o) => _putLedgerTransfer(o, order), (i) => i.maybe(() => _readPaymentAsked(i)));
+PaymentAsked? ledgerReview(LedgerTransfer order) => _door.call(6358, (o) => _putLedgerTransfer(o, order), (i) => i.maybe(() => _readPaymentAsked(i)));
 
 /// Only the exact plain MON transfer shown in the app can reach the signer.
-Future<LedgerSigned> ledgerMon({required int account, required LedgerTransfer order, required PaymentAsked review, required bool approved}) => _door.ask(6354, (o) {
+Future<LedgerSigned> ledgerMon({required int account, required LedgerTransfer order, required PaymentAsked review, required bool approved}) => _door.ask(6359, (o) {
       o.u32(account);
       _putLedgerTransfer(o, order);
       _putPaymentAsked(o, review);
@@ -27290,17 +27323,17 @@ Future<LedgerSigned> ledgerMon({required int account, required LedgerTransfer or
     }, (i) => _readLedgerSigned(i));
 
 /// Only a confirmed checkout or a proof binding a name to the same account.
-Future<LedgerSigned> ledgerUsername({required int account, required String expected, required CollectiblePayment payment}) => _door.ask(6355, (o) {
+Future<LedgerSigned> ledgerUsername({required int account, required String expected, required CollectiblePayment payment}) => _door.ask(6360, (o) {
       o.u32(account);
       o.text(expected);
       _putCollectiblePayment(o, payment);
     }, (i) => _readLedgerSigned(i));
 
 /// Read the public address first, so it can be compared to the device display.
-Future<LedgerAccount> ledgerPreview(int account) => _door.ask(6356, (o) => o.u32(account), (i) => _readLedgerAccount(i));
+Future<LedgerAccount> ledgerPreview(int account) => _door.ask(6361, (o) => o.u32(account), (i) => _readLedgerAccount(i));
 
 /// The challenge stays local to this call. Only an address is returned.
-Future<LedgerAccount> ledgerLogin(int account, String expected) => _door.ask(6357, (o) {
+Future<LedgerAccount> ledgerLogin(int account, String expected) => _door.ask(6362, (o) {
       o.u32(account);
       o.text(expected);
     }, (i) => _readLedgerAccount(i));
