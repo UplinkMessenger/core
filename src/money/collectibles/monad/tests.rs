@@ -583,6 +583,7 @@ fn payment() -> CollectiblePayment {
         approved: true,
         checkout: Some(checkout),
         binding: None,
+        gift: None,
         key: vec![],
         signature: vec![],
         nonce: "7".into(),
@@ -640,5 +641,35 @@ fn a_wallet_can_only_sign_a_reconstructed_confirmed_mainnet_registration_or_bind
         CollectiblePayment { signature: vec![], ..bind.clone() },
     ] {
         assert!(collectible_tx_hash(changed).is_none());
+    }
+}
+
+#[test]
+fn gifts_rebuild_one_safe_transfer_and_reject_changed_ownership_or_recipient() {
+    let mut context = mainnet(OWNER, raw(OWNER, None, 2, 3));
+    context.network.contract = "0x914c2cc6966be297b95217a4eac0799e6896afbf".into();
+    let reviewed = collectible_gift(context.clone(), OTHER).unwrap();
+    assert_eq!(reviewed.value, "0");
+    assert!(reviewed.data.starts_with("0x42842e0e"));
+    let gift = CollectibleGift { original: context.alias.clone(), context, recipient: OTHER.into(), until: UNTIL };
+    let pay = CollectiblePayment { checkout: None, gift: Some(gift.clone()), reviewed, ..payment() };
+    let digest = collectible_tx_hash(pay.clone()).unwrap();
+    let sig = chain_sign(&uint(1).unwrap(), &digest).unwrap();
+    assert!(collectible_signed_tx(pay.clone(), &sig).is_some());
+    assert!(peer_params(pay.clone(), OWNER, NOW).is_some());
+    assert!(peer_params(pay.clone(), OWNER, UNTIL * 1000).is_none());
+    assert!(peer_params(pay.clone(), OTHER, NOW).is_none());
+    let mut changed = gift.clone();
+    changed.context.alias.reply = alias("ALICE", raw(OWNER, None, 3, 4)).reply;
+    for bad in [
+        CollectiblePayment { gift: Some(changed), ..pay.clone() },
+        CollectiblePayment { gift: Some(CollectibleGift { recipient: OWNER.into(), ..gift.clone() }), ..pay.clone() },
+        CollectiblePayment { gift: Some(CollectibleGift { until: NOW / 1000, ..gift }), ..pay.clone() },
+        CollectiblePayment { approved: false, ..pay.clone() },
+        CollectiblePayment { checkout: payment().checkout, ..pay.clone() },
+        CollectiblePayment { reviewed: CollectibleReview { value: "1".into(), ..pay.reviewed.clone() }, ..pay.clone() },
+        CollectiblePayment { reviewed: CollectibleReview { data: "0x1234".into(), ..pay.reviewed.clone() }, ..pay },
+    ] {
+        assert!(collectible_tx_hash(bad).is_none());
     }
 }

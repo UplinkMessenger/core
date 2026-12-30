@@ -94,7 +94,7 @@ calls! {
         }
         pub fn api_methods(store: bool) -> String {
             let dev = device::api_plugin_plan(store, "{}").available;
-            let list = METHODS.list().unwrap_or_default().iter().filter(|m| dev || !matches!(m.get_str("name"), Some("plugins.devInstall" | "plugins.devRemove")));
+            let list = METHODS.list().unwrap_or_default().iter().filter(|m| dev || !matches!(m.get_str("name"), Some("plugins.devInstall" | "plugins.devRemove" | "usernames.prepare" | "usernames.register" | "usernames.progress")));
             Json::List(list.cloned().collect()).to_string()
         }
         /// Only methods registered on this device are advertised. The desktop may run just the agent gateway.
@@ -178,7 +178,12 @@ calls! {
         /// Begins a call. The host sees a job only where a method needs the device. Nothing about
         /// an open job is written to choices. Its method, parameters and client id stay bound together.
         pub fn api_start(core: &mut Core, verb: &str, path: &str, body: &str, registry: &str, agent: bool, via: &str) -> ApiStep {
-            let request = route(verb, path, body, &registry_of(registry), agent, via == "relay");
+            let mut request = route(verb, path, body, &registry_of(registry), agent, via == "relay");
+            if request.answer.is_none() && request.method.starts_with("usernames.") && !matches!(via, "here" | "http") {
+                let mut denied = error(request.id.as_deref().and_then(Json::read), "unauthorized", "Username registration requires the local app.");
+                denied.method = request.method;
+                request = denied;
+            }
             if request.answer.is_some() {
                 if verb == "POST" {
                     let why = request.answer.as_deref().and_then(Json::read)

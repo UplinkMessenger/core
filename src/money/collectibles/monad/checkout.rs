@@ -163,13 +163,30 @@ fn number(text: &str) -> Option<Amount> {
 /// Reconstruct from the original proofs instead of accepting a destination,
 /// value or arbitrary calldata from the wallet adapter.
 pub(super) fn prepared(payment: CollectiblePayment) -> Option<Prepared> {
-    let CollectiblePayment { checkout, binding, reviewed, approved, key, signature, nonce, gas, tip, most } = payment;
+    let CollectiblePayment { checkout, binding, gift, reviewed, approved, key, signature, nonce, gas, tip, most } = payment;
     if !approved || reviewed.chain != MONAD.id {
         return None;
     }
-    let review = match (checkout, binding) {
-        (Some(request), None) => collectible_confirm_checkout(request, &key, &signature, reviewed, approved)?,
-        (None, Some(request)) => collectible_confirm_bind(request.context, &request.nonce, request.deadline, &key, &signature, reviewed, approved)?,
+    let review = match (checkout, binding, gift) {
+        (None, None, Some(request)) => {
+            let CollectibleGift { context, original, recipient, until } = request;
+            let now = seconds(context.now)?;
+            if !key.is_empty()
+                || !signature.is_empty()
+                || context.alias != original
+                || until <= now + 4
+                || until > now + 600
+                || !context.network.contract.eq_ignore_ascii_case("0x914c2cc6966be297b95217a4eac0799e6896afbf")
+            {
+                return None;
+            }
+            let fresh = collectible_gift(context, &recipient)?;
+            (fresh == reviewed).then_some(fresh)?
+        }
+        (Some(request), None, None) => collectible_confirm_checkout(request, &key, &signature, reviewed, approved)?,
+        (None, Some(request), None) => {
+            collectible_confirm_bind(request.context, &request.nonce, request.deadline, &key, &signature, reviewed, approved)?
+        }
         _ => return None,
     };
     let tx = Tx {
@@ -192,7 +209,7 @@ pub(super) fn prepared(payment: CollectiblePayment) -> Option<Prepared> {
 /// WalletConnect gets exactly the reviewed transaction. It never receives
 /// an account key or a generic interface to arbitrary contract calls.
 pub(crate) fn peer_params(payment: CollectiblePayment, address: &str, now: i64) -> Option<crate::json::Json> {
-    let deadline = payment.reviewed.deadline?.checked_mul(1000)?;
+    let deadline = payment.gift.as_ref().map(|gift| gift.until).or(payment.reviewed.deadline)?.checked_mul(1000)?;
     if deadline <= now.saturating_add(4000) || deadline > now.saturating_add(600_000) {
         return None;
     }

@@ -95,11 +95,21 @@ wire! {
         pub nonce: String,
         pub deadline: i64,
     }
-    /// One independently reviewed registration or binding. Wallet nonce,
+    /// A gift is a safe transfer of one exact token. The original lookup
+    /// pins the ownership epoch, listing and binding the sender reviewed.
+    pub struct CollectibleGift {
+        pub context: CollectibleContext,
+        pub original: CollectibleAlias,
+        pub recipient: String,
+        /// Local confirmation expiry in seconds, not part of the ERC-721 calldata.
+        pub until: i64,
+    }
+    /// One independently reviewed registration, binding or gift. Wallet nonce,
     /// gas limit and both fees per gas in wei are unsigned decimal strings.
     pub struct CollectiblePayment {
         pub checkout: Option<CollectibleCheckout>,
         pub binding: Option<CollectibleBinding>,
+        pub gift: Option<CollectibleGift>,
         pub key: Vec<u8>,
         pub signature: Vec<u8>,
         pub reviewed: CollectibleReview,
@@ -317,7 +327,7 @@ calls! {
             let fresh = collectible_bind(context, nonce, deadline, key, signature)?;
             (fresh == reviewed).then_some(fresh)
         }
-        /// Raw EIP-1559 digest for the configured mainnet wallet. Only a revalidated registration or binding is eligible.
+        /// Raw EIP-1559 digest for the configured mainnet wallet. Only a revalidated registration, binding or gift is eligible.
         pub fn collectible_tx_hash(payment: CollectiblePayment) -> Option<Vec<u8>> {
             Some(prepared(payment)?.digest.to_vec())
         }
