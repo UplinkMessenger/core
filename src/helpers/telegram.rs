@@ -84,6 +84,7 @@ enum Next {
 pub struct Telegram {
     pub step: Option<LinkedStep>,
     pub code_by: Option<LinkedCodeWay>,
+    pub code_digits: Option<i64>,
     /// The number a text goes to.
     pub code_to: String,
     /// What the person wrote to remember their password by.
@@ -488,6 +489,7 @@ impl Helper<Telegram> {
             _ => return,
         };
         self.network.step = Some(step);
+        self.network.code_digits = None;
         self.stands(LinkedStanding::SignedOut);
         let signing = self.signing.get_or_insert_with(LinkedSigning::begun);
         signing.link = (step == LinkedStep::Elsewhere).then_some(state).map(|it| word(it.get("link"))).unwrap_or_default();
@@ -499,17 +501,22 @@ impl Helper<Telegram> {
             },
             LinkedStep::Code => {
                 let info = state.get("code_info").unwrap_or(&Json::Null);
-                self.network.code_by = Some(match kind_of(info.get("type")) {
-                    "authenticationCodeTypeTelegramMessage" => LinkedCodeWay::App,
-                    "authenticationCodeTypeSms"
-                    | "authenticationCodeTypeSmsWord"
-                    | "authenticationCodeTypeSmsPhrase"
-                    | "authenticationCodeTypeFirebaseAndroid"
-                    | "authenticationCodeTypeFirebaseIos" => LinkedCodeWay::Text,
-                    "authenticationCodeTypeCall" => LinkedCodeWay::Call,
-                    "authenticationCodeTypeFragment" => LinkedCodeWay::Fragment,
-                    _ => LinkedCodeWay::Other,
-                });
+                // Only the current type describes the code being entered. next_type is for a later resend.
+                let code = info.get("type");
+                let digits = whole(code.and_then(|kind| kind.get("length"))).filter(|n| (1..=10).contains(n));
+                let (way, length) = match kind_of(code) {
+                    "authenticationCodeTypeTelegramMessage" => (LinkedCodeWay::App, digits),
+                    "authenticationCodeTypeSms" | "authenticationCodeTypeFirebaseAndroid" | "authenticationCodeTypeFirebaseIos" => {
+                        (LinkedCodeWay::Text, digits)
+                    }
+                    "authenticationCodeTypeSmsWord" | "authenticationCodeTypeSmsPhrase" => (LinkedCodeWay::Text, None),
+                    "authenticationCodeTypeCall" => (LinkedCodeWay::Call, digits),
+                    "authenticationCodeTypeMissedCall" => (LinkedCodeWay::Other, digits),
+                    "authenticationCodeTypeFragment" => (LinkedCodeWay::Fragment, digits),
+                    _ => (LinkedCodeWay::Other, None),
+                };
+                self.network.code_by = Some(way);
+                self.network.code_digits = length;
                 self.network.code_to = word(info.get("phone_number"));
             }
             LinkedStep::Password => self.network.hint = units::trim(&word(state.get("password_hint"))).into(),
@@ -530,6 +537,7 @@ impl Helper<Telegram> {
     }
 
     fn is_in(&mut self) {
+        self.network.code_digits = None;
         (self.network.step, self.signing, self.network.next) = (None, None, None);
         (self.trouble, self.account.trouble) = (None, None);
         self.stands(LinkedStanding::Ready);

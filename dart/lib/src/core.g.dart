@@ -2,7 +2,7 @@
 // ignore_for_file: type=lint
 part of '../uplink_core.dart';
 
-const _contract = 0x13c06d76;
+const _contract = 0x2e80993e;
 
 enum AccessPrice { free, once, period }
 

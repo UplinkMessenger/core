@@ -58,6 +58,7 @@ impl Spoken {
         let none = LinkedStage {
             step: None,
             code_by: None,
+            code_digits: None,
             code_to: String::new(),
             hint: String::new(),
             waits: false,
@@ -68,9 +69,19 @@ impl Spoken {
         };
         match self {
             Self::Telegram(it) => {
-                let Telegram { step, code_by, code_to, hint, is_closed, .. } = &it.network;
+                let Telegram { step, code_by, code_digits, code_to, hint, is_closed, .. } = &it.network;
                 let (waits, lists, closed) = (it.network.is_giving(), it.network.is_listing, *is_closed);
-                LinkedStage { step: *step, code_by: *code_by, code_to: code_to.clone(), hint: hint.clone(), waits, lists, closed, ..none }
+                LinkedStage {
+                    step: *step,
+                    code_by: *code_by,
+                    code_digits: *code_digits,
+                    code_to: code_to.clone(),
+                    hint: hint.clone(),
+                    waits,
+                    lists,
+                    closed,
+                    ..none
+                }
             }
             Self::Matrix(it) => LinkedStage { plain_server: it.network.plain_server.clone(), verified: it.network.verified, ..none },
             _ => none,

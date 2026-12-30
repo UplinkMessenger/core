@@ -92,6 +92,8 @@ wire! {
         /// What a sign-in waits for on Telegram, how the code reaches the person, and the number a text of it goes to.
         pub step: Option<LinkedStep>,
         pub code_by: Option<LinkedCodeWay>,
+        /// The current numeric challenge only. A word or a phrase has no digit count.
+        pub code_digits: Option<i64>,
         pub code_to: String,
         /// What the person wrote to remember their password by.
         pub hint: String,

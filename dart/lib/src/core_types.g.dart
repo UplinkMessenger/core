@@ -15105,6 +15105,8 @@ typedef LinkedStage = ({
   /// What a sign-in waits for on Telegram, how the code reaches the person, and the number a text of it goes to.
   LinkedStep? step,
   LinkedCodeWay? codeBy,
+  /// The current numeric challenge only. A word or a phrase has no digit count.
+  int? codeDigits,
   String codeTo,
   /// What the person wrote to remember their password by.
   String hint,
@@ -15119,10 +15121,11 @@ typedef LinkedStage = ({
   /// Whether the person's recovery key has signed this device on Matrix.
   bool verified,
 });
-LinkedStage _readLinkedStage(In i) => (step: i.maybe(() => LinkedStep.values[i.u8()]), codeBy: i.maybe(() => LinkedCodeWay.values[i.u8()]), codeTo: i.text(), hint: i.text(), waits: i.flag(), lists: i.flag(), closed: i.flag(), plainServer: i.maybe(() => i.text()), verified: i.flag());
+LinkedStage _readLinkedStage(In i) => (step: i.maybe(() => LinkedStep.values[i.u8()]), codeBy: i.maybe(() => LinkedCodeWay.values[i.u8()]), codeDigits: i.maybe(() => i.i64()), codeTo: i.text(), hint: i.text(), waits: i.flag(), lists: i.flag(), closed: i.flag(), plainServer: i.maybe(() => i.text()), verified: i.flag());
 void _putLinkedStage(Out o, LinkedStage v) {
   o.maybe(v.step, (v) => o.u8(v.index));
   o.maybe(v.codeBy, (v) => o.u8(v.index));
+  o.maybe(v.codeDigits, (v) => o.i64(v));
   o.text(v.codeTo);
   o.text(v.hint);
   o.flag(v.waits);
@@ -34797,6 +34800,7 @@ TdSettings _readTdSettings(In i) => (used: i.text(), was: i.text(), saved: i.tex
 typedef TdView = ({
   LinkedStep? step,
   LinkedCodeWay? codeBy,
+  int? codeDigits,
   String? codeTo,
   String? hint,
   String? link,
@@ -34807,7 +34811,7 @@ typedef TdView = ({
   bool restart,
   bool approve,
 });
-TdView _readTdView(In i) => (step: i.maybe(() => LinkedStep.values[i.u8()]), codeBy: i.maybe(() => LinkedCodeWay.values[i.u8()]), codeTo: i.maybe(() => i.text()), hint: i.maybe(() => i.text()), link: i.maybe(() => i.text()), client: TdClientChange.values[i.u8()], answered: i.flag(), phone: i.flag(), gotLink: i.flag(), restart: i.flag(), approve: i.flag());
+TdView _readTdView(In i) => (step: i.maybe(() => LinkedStep.values[i.u8()]), codeBy: i.maybe(() => LinkedCodeWay.values[i.u8()]), codeDigits: i.maybe(() => i.i64()), codeTo: i.maybe(() => i.text()), hint: i.maybe(() => i.text()), link: i.maybe(() => i.text()), client: TdClientChange.values[i.u8()], answered: i.flag(), phone: i.flag(), gotLink: i.flag(), restart: i.flag(), approve: i.flag());
 
 typedef TestSummary = ({
   int failed,

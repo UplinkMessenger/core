@@ -29,7 +29,7 @@ wire! {
         pub signing: bool, pub link: Option<&'a str>, pub standing: Option<LinkedStanding>, pub failed: bool,
     }
     pub struct TdView {
-        pub step: Option<LinkedStep>, pub code_by: Option<LinkedCodeWay>, pub code_to: Option<String>,
+        pub step: Option<LinkedStep>, pub code_by: Option<LinkedCodeWay>, pub code_digits: Option<i64>, pub code_to: Option<String>,
         pub hint: Option<String>, pub link: Option<String>, pub client: TdClientChange,
         pub answered: bool, pub phone: bool, pub got_link: bool, pub restart: bool, pub approve: bool,
     }
@@ -106,6 +106,7 @@ pub fn view(input: TdInput) -> TdView {
     TdView {
         step: step.filter(|_| input.state == "signingIn"),
         code_by: stage.and_then(|s| s.code_by),
+        code_digits: stage.and_then(|s| s.code_digits),
         code_to: stage.and_then(|s| detail(&s.code_to)),
         hint: stage.and_then(|s| detail(&s.hint)),
         client: if input.was_closed || !stage.is_some_and(|s| s.closed) {

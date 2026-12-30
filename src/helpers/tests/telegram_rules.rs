@@ -84,6 +84,30 @@ fn only_a_private_chat_names_a_directory_contact() {
 // --- signing in and out
 
 #[test]
+fn the_code_length_follows_the_current_numeric_challenge_only() {
+    let mut on = signing();
+    for (kind, length, expected) in [
+        ("TelegramMessage", 5, Some(5)),
+        ("Sms", 6, Some(6)),
+        ("SmsWord", 5, None),
+        ("SmsPhrase", 6, None),
+        ("Sms", 0, None),
+        ("FlashCall", 6, None),
+        ("Fragment", 99, None),
+        ("MissedCall", 4, Some(4)),
+    ] {
+        let info = json!({
+            "type": json!({"@type": format!("authenticationCodeType{kind}"), "length": length}),
+            "next_type": json!({"@type": "authenticationCodeTypeSms", "length": 7}),
+        });
+        on.says(waits_with("WaitCode", "code_info", info));
+        assert_eq!(on.it.network.code_digits, expected, "{kind}");
+    }
+    on.says(waits("WaitPassword"));
+    assert_eq!(on.it.network.code_digits, None);
+}
+
+#[test]
 fn a_sign_in_goes_a_step_at_a_time_and_says_what_is_wrong_with_each() {
     let mut on = signing();
     assert_eq!((on.it.network.step, on.it.signing.is_some()), (Some(LinkedStep::Phone), true));
