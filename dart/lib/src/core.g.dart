@@ -2,7 +2,7 @@
 // ignore_for_file: type=lint
 part of '../uplink_core.dart';
 
-const _contract = 0x93a985ca;
+const _contract = 0x2f1dab82;
 
 enum AccessPrice { free, once, period }
 
@@ -569,6 +569,8 @@ enum KeyExchangePane { verify, accept, resend, offer }
 enum Kind { slur, hate, threat, selfHarm, harassment, sexual, profanity, spam, custom }
 
 enum LanState { off, connecting, up, unavailable, noNetwork, noBroadcast }
+
+enum LedgerIssue { unsupported, missing, multiple, busy, access, disconnected, timeout, rejected, openEthereum, mismatch, invalid }
 
 /// How the person is shown to those who watch them.
 enum LinkMode { online, away, busy, invisible }

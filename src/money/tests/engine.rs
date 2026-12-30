@@ -479,20 +479,16 @@ fn the_relay_is_asked_as_it_was() {
 }
 
 #[test]
-fn a_name_is_held_to_the_chain_and_not_to_the_relay() {
+fn old_name_calls_never_target_mainnet() {
     let mut host = Host::new();
     let name = hex(&keccak(b"a name"));
     host.chain.insert("0xcf1d369e".into(), hexed(&[7; 32]).into());
     host.chain.insert("0xfdf545a4".into(), format!("0x{:064x}", 3).into());
     host.turn(|core| name_ask_holding(core, 1, ME));
-    let from = &mut In::new(host.told("name_holding_said")[0]);
-    assert_eq!((u32::take(from), maybe::<String>(from), i64::take(from)), (Some(1), Some("07".repeat(32)), Some(3)));
-    host.chain.insert("0xfe6a9a8c".into(), format!("0x{:064x}{:0192x}", 96, 0).into());
+    assert_eq!(host.did(1).unwrap().0, Some(MoneyNo::Silent));
+    assert!(host.told("name_holding_said").is_empty());
     host.turn(|core| name_compare(core, 2, &name, ME, &[], None));
     let from = &mut In::new(host.told("name_compared")[0]);
-    assert_eq!((u32::take(from), NameStands::take(from)), (Some(2), Some(NameStands::NotThere)));
-    assert!(host.log.iter().all(|it| it == "relay " || it.starts_with("straight ")), "{:?}", host.log);
-    host.chain.clear();
-    host.turn(|core| name_ask_holding(core, 3, ME));
-    assert_eq!(host.did(3).unwrap().0, Some(MoneyNo::Refused));
+    assert_eq!((u32::take(from), NameStands::take(from)), (Some(2), Some(NameStands::Unknown)));
+    assert!(!host.log.iter().any(|it| it.starts_with("straight ") || it == "sign"));
 }

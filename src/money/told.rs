@@ -136,7 +136,9 @@ impl Told {
                         one.refused = Some(words.clone());
                     }
                     one.tried += 1;
-                    if one.tried < servers.len() {
+                    // Never broadcast a signed transaction to a second provider on an ambiguous reply.
+                    // The payment state machine reconciles the locally known hash instead.
+                    if question.method != "eth_sendRawTransaction" && one.tried < servers.len() {
                         self.out.push((number, Ask::Chain(question.clone(), servers[(one.from + one.tried) % servers.len()])));
                         return;
                     }

@@ -7,7 +7,6 @@ use super::catalog::WalletCardState;
 use super::chain::{Asset, BUILT_IN, CONNECTED, Chain, MONAD, read_hash, read_payee};
 use super::collectibles::monad::CollectiblePayment;
 use super::connect::{self, Setup};
-use super::names;
 use super::outside::ask;
 use super::payments::{Do, Order, Payments, Quote, State, claim_of, read_amount, read_target};
 use super::stardust::deployment::ACTIVE;
@@ -327,7 +326,7 @@ calls! {
             Asset::all().map(|it| seen(it, BUILT_IN.contains(&it))).collect()
         }
         pub fn money_contracts() -> Contracts {
-            Contracts { bridge: ACTIVE.bridge.into(), passes: PASSES.into(), names: names::CONTRACT.into() }
+            Contracts { bridge: ACTIVE.bridge.into(), passes: PASSES.into(), names: "0xc7d1a734ebe3dfffa1327dcfaa1df4558a13d8ea".into() }
         }
         /// An amount in a coin's smallest unit, written out in full.
         pub fn coins_said(units: &str, places: u32) -> String {

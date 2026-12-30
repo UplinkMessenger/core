@@ -2,6 +2,7 @@
 use super::gifts::Gifts;
 use super::outside;
 use super::spending;
+use super::stardust::deployment::ACTIVE;
 use super::stardust::relay::OnChain;
 use super::stardust::{Request, What};
 use super::told::Ask;
@@ -652,8 +653,17 @@ impl ShopBalance {
             chain: Json::read(kept("me_chain")).and_then(|it| OnChain::read(&it)),
             ..Self::empty()
         };
+        it.check_chain();
         it.held();
         it
+    }
+    // A cached balance from another token is not mainnet purchasing power.
+    // Retain owned items and separate grants until the relay refreshes the balance.
+    fn check_chain(&mut self) {
+        if self.chain.as_ref().is_some_and(|it| !ACTIVE.token_is(it.chain, &it.token)) {
+            self.chain = None;
+            self.count = 0;
+        }
     }
     fn kept(&self) -> [(&'static str, String); 7] {
         [
@@ -711,6 +721,7 @@ impl ShopBalance {
         if !matches!(dir, Some("souls-gifts" | "hello")) {
             self.locked = said.get("locked").and_then(crate::me::rules::locked_gift).map(crate::me::rules::profile_gift_record).unwrap_or_default();
             self.chain = said.get("chain").and_then(OnChain::read);
+            self.check_chain();
         }
         let mut have: HashSet<_> = self.gifts.iter().filter_map(|it| it.id.clone()).collect();
         let mut add = |one: &Json, away: bool| {
@@ -742,6 +753,30 @@ impl ShopBalance {
 mod tests {
     use super::*;
     use crate::running::tests::Device;
+
+    #[test]
+    fn retired_balance_cannot_reappear_on_load_or_refresh() {
+        for (chain, token) in [(10143, ACTIVE.token), (143, ACTIVE.bridge)] {
+            let cached = crate::json!({"chain":chain,"token":token,"balance":234});
+            let raw = cached.to_string();
+            let mut saved = ShopBalance::from_kept(|key| match key {
+                "me_chain" => &raw,
+                "me_souls" => "234",
+                "me_owned" => "frame:galaxy",
+                _ => "",
+            });
+            assert!(saved.chain.is_none());
+            assert_eq!(saved.count, 0);
+            assert_eq!(saved.owned, ["frame:galaxy"]);
+            saved.hear(&crate::json!({"chain":cached,"n":234}));
+            assert!(saved.chain.is_none());
+            assert_eq!(saved.count, 0);
+            let current = crate::json!({"chain":ACTIVE.chain,"token":ACTIVE.token,"balance":9});
+            saved.hear(&crate::json!({"chain":current,"n":9}));
+            assert_eq!(saved.count, 9);
+            assert_eq!(saved.chain.unwrap().balance, 9);
+        }
+    }
 
     #[test]
     fn released_balance_reader_keeps_saved_counts() {

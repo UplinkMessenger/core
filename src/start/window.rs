@@ -377,17 +377,21 @@ calls! {
                 .into()
         }
         pub fn window_rail(ids: Vec<&str>, foot: bool) -> WindowRail {
+            // Contacts follows Connect when present. Without it Contacts remains pinned.
+            let has_connect = ids.contains(&"connect");
             let mut tools = vec![];
             let mut bottom = vec![];
             for (i, id) in ids.iter().enumerate() {
                 match *id {
-                    "new" | "connect" => {}
-                    "contacts" | "files" | "wallet" | "shop" | "plugins" => tools.push(i as u32),
+                    "wallet" | "connect" | "new" => {}
+                    "contacts" if has_connect => {}
+                    "contacts" | "files" | "shop" | "plugins" => tools.push(i as u32),
                     _ if foot => bottom.push(i as u32),
                     _ => {}
                 }
             }
-            let rings = ["connect", "new"].into_iter().filter_map(|id| ids.iter().position(|s| *s == id).map(|i| i as u32)).collect();
+            let after: &[&str] = if has_connect { &["wallet", "connect", "contacts", "new"] } else { &["wallet", "new"] };
+            let rings = after.iter().filter_map(|id| ids.iter().position(|s| s == id).map(|i| i as u32)).collect();
             WindowRail { tools, rings, bottom }
         }
         pub fn window_conversation(ids: Vec<i64>, thread: Option<i64>, by: i64) -> Option<u32> {

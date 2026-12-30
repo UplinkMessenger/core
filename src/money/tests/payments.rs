@@ -600,7 +600,7 @@ fn a_connected_wallet_finds_the_gas_where_the_chain_does_not_say() {
     host.send(&MON, 5);
     assert_eq!((asked(&host).get("gas"), asked(&host).get_str("value")), (None, Some("0x5")));
     // Its answer is waited for for five seconds, and no longer.
-    host.it.start_payment(order(&MON, 5), Some(OWN), NOW).unwrap();
+    host.it.send(order(&MON, 5), NOW).unwrap();
     assert!(matches!(host.it.take()[..], [Do::Ask(_, _, Ask::Chain(..))]));
     host.wait(NOW + 5_000);
     assert_eq!((asked(&host).get("gas"), host.waits()), (None, 3));

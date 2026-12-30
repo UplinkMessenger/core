@@ -15,6 +15,10 @@ mod checkout;
 pub(crate) use checkout::peer_params;
 use checkout::{Live, prepared};
 
+pub(crate) fn ledger_transaction(payment: CollectiblePayment) -> Option<crate::money::tx::Tx> {
+    Some(prepared(payment)?.tx)
+}
+
 const MINT: &str = "Mint(bytes32 nameKey,address buyer,address currency,uint256 price,uint256 nonce,uint64 deadline)";
 // The same token pinned by UplinkCollectibles on Monad testnet.
 const TEST_USDC: &str = "0x534b2f3A21130d7a60830c2Df862319e593943A3";
@@ -146,7 +150,7 @@ calls! {
     now {
         /// The active mint price. A positive sale price is chosen independently by its seller.
         pub fn collectible_mint_price(symbol: &str) -> Option<CollectiblePrice> {
-            collectible_mint_quote(if cfg!(test) {10143} else {MONAD.id}, symbol)
+            collectible_mint_quote(MONAD.id, symbol)
         }
         /// Calldata for a direct finalized read. No arbitrary function or token id is accepted.
         pub fn collectible_read(typed: &str, field: &str) -> Option<String> {

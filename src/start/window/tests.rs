@@ -71,9 +71,23 @@ fn opening_pages_and_dates() {
     assert_eq!(window_channel("work", vec![row("B", true, 0), row("A", true, 0)]), Some(1));
     assert_eq!(window_channel("work", vec![row("B", false, 1), row("A", true, 1)]), Some(0));
     let plan = window_rail(vec!["new", "settings", "plugins", "contacts", "connect"], true);
-    assert_eq!(plan.rings, [4, 0]);
-    assert_eq!(plan.tools, [2, 3]);
+    assert_eq!(plan.rings, [4, 3, 0]);
+    assert_eq!(plan.tools, [2]);
     assert_eq!(plan.bottom, [1]);
+}
+
+#[test]
+fn wallet_follows_circles_and_contacts_follows_connect_when_present() {
+    for foot in [true, false] {
+        let plan = window_rail(vec!["contacts", "settings", "wallet", "new", "connect"], foot);
+        assert!(plan.tools.is_empty());
+        assert_eq!(plan.rings, [2, 4, 0, 3]);
+        assert_eq!(plan.bottom, if foot { vec![1] } else { vec![] });
+        let plain = window_rail(vec!["contacts", "settings", "wallet", "new"], foot);
+        assert_eq!(plain.tools, [0]);
+        assert_eq!(plain.rings, [2, 3]);
+        assert_eq!(plain.bottom, plan.bottom);
+    }
 }
 
 #[test]

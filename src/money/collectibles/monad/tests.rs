@@ -35,7 +35,9 @@ fn nonce(value: i64) -> String {
 
 fn authorize(context: CollectibleContext, symbol: &str) -> String {
     let state = Current::read(context).unwrap();
-    let digest = state.mint_digest(&state.network.currency(symbol).unwrap(), &collectible_mint_price(symbol).unwrap(), &nonce(0), UNTIL).unwrap();
+    // Build even a disallowed issuer quote so checkout must reject a valid signature on it.
+    let price = collectible_price(symbol, "1").unwrap();
+    let digest = state.mint_digest(&state.network.currency(symbol).unwrap(), &price, &nonce(0), UNTIL).unwrap();
     hexed(&chain_sign(&unhex(TEST_REGISTRAR).unwrap(), &digest).unwrap())
 }
 
@@ -47,7 +49,7 @@ fn foundry_vectors_for_the_name_mint_and_identity_message() {
     assert_eq!(hex(&domain.hash()), "9ac6969a548275e8aadfc5c3a440063ff6040eb359fb8abe09895257540c9d92");
     // Encoding-only token from Foundry. A real review must use the pinned testnet token.
     let token = "0x1111111111111111111111111111111111111111";
-    let digest = state.mint_digest(token, &collectible_mint_price("USDC").unwrap(), &nonce(0), UNTIL).unwrap();
+    let digest = state.mint_digest(token, &collectible_mint_quote(10143, "USDC").unwrap(), &nonce(0), UNTIL).unwrap();
     assert_eq!(hex(&digest), "39fd8d28e11779b616a0f101a4efd81ece7a060fa98d4dfbb078ed99ae52dec0");
     let words = collectible_binding_words(context(OWNER, raw(OWNER, None, 1, 1)), &nonce(0), UNTIL).unwrap();
     assert_eq!(hex(&sha256(&words)), "e23db02ec1a12959ded6ee17b74bd6f43050b418f35d563ee86fae23a956e829");
@@ -381,7 +383,9 @@ fn listing_and_checkout_enforce_mainnet_minimum_and_currency_rules() {
     assert_eq!(collectible_mint_quote(143, "MON").unwrap().display, "1");
     assert!(collectible_mint_quote(143, "USDC").is_none());
     assert!(collectible_mint_quote(1, "MON").is_none());
-    assert_eq!(collectible_mint_quote(10143, "USDC"), collectible_mint_price("USDC"));
+    assert!(collectible_mint_quote(10143, "USDC").is_some());
+    assert!(collectible_mint_price("USDC").is_none());
+    assert_eq!(collectible_mint_price("MON"), collectible_mint_quote(143, "MON"));
     let owned = mainnet(OWNER, raw(OWNER, None, 1, 1));
     assert!(collectible_list(owned.clone(), Some(OTHER), "USDC", "0.000033", UNTIL).is_none());
     assert!(collectible_list(owned, None, "USDC", "0.000034", UNTIL).is_some());

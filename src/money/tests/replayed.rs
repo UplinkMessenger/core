@@ -109,7 +109,8 @@ fn cards_are_read_as_they_were() {
                 assert_eq!(addr.chains, [143]);
                 assert_eq!(read.get_str("address"), Some(addr.address.as_str()));
             } else {
-                assert_eq!(preview(&said), said);
+                assert_eq!(preview(&said), short.text().unwrap_or(said.clone()));
+                assert_eq!(Json::Bool(is_like_card(&said)), *like);
             }
             continue;
         }

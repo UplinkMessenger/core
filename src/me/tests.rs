@@ -643,7 +643,7 @@ fn isolated_username_changes_without_a_signer_go_straight_to_the_directory() {
 }
 
 #[test]
-fn isolated_chain_checks_wait_for_the_directory_answer() {
+fn isolated_chain_checks_ignore_retired_directory_proofs() {
     let mut d = Device::new([("me_username", "matt")]);
     observe(&mut d);
     d.turn(|c| profile_begin(c, &[], 0, 1, true));
@@ -659,7 +659,7 @@ fn isolated_chain_checks_wait_for_the_directory_answer() {
     let reply = json!({"dir":"name","k":usernames::name_key("matt"),"chain":chain});
     d.turn(|c| profile_answer(c, name.ticket, None, Some(reply.to_string()), None));
     assert_eq!(results(&d), [(7, None)]);
-    assert_eq!(profile_now(&d.core).unwrap().chain.as_deref(), Some("on"));
+    assert_eq!(profile_now(&d.core).unwrap().chain.as_deref(), None);
 }
 
 #[test]
