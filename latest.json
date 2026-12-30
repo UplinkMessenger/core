@@ -1,7 +1,7 @@
 {
-  "sha": "ae8af0ec0fd7507e1e58fca838898cf741f3a475",
-  "run": "52788806692",
-  "ended": "2026-12-30T17:08:11.251Z",
+  "sha": "63639a7daeb2fc1270b8765c412f70aab11757bd",
+  "run": "52801484722",
+  "ended": "2026-12-30T18:13:34.069Z",
   "results": {
     "linux": {
       "Chats": {
@@ -29,7 +29,7 @@
         "failed": 0
       },
       "Accounts & devices": {
-        "passed": 321,
+        "passed": 322,
         "failed": 0
       },
       "Network & relays": {
@@ -49,7 +49,7 @@
         "failed": 0
       },
       "Money": {
-        "passed": 237,
+        "passed": 247,
         "failed": 0
       },
       "Assistant & agents": {
@@ -103,7 +103,7 @@
         "failed": 0
       },
       "Accounts & devices": {
-        "passed": 321,
+        "passed": 322,
         "failed": 0
       },
       "Network & relays": {
@@ -123,7 +123,7 @@
         "failed": 0
       },
       "Money": {
-        "passed": 237,
+        "passed": 247,
         "failed": 0
       },
       "Assistant & agents": {
@@ -177,7 +177,7 @@
         "failed": 0
       },
       "Accounts & devices": {
-        "passed": 321,
+        "passed": 322,
         "failed": 0
       },
       "Network & relays": {
@@ -197,7 +197,7 @@
         "failed": 0
       },
       "Money": {
-        "passed": 237,
+        "passed": 247,
         "failed": 0
       },
       "Assistant & agents": {
