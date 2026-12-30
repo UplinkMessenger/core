@@ -20,6 +20,7 @@ pub mod pages;
 pub mod pass_page;
 pub mod passes;
 pub mod payments;
+mod portfolio;
 pub mod shop;
 pub mod shown;
 pub mod spending;

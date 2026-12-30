@@ -24233,6 +24233,17 @@ void _putPortableWorkspace(Out o, PortableWorkspace v) {
   o.maybe(v.hidden, (v) => o.flag(v));
 }
 
+/// Display amounts, sampled together on Monad at the given block time.
+typedef PortfolioSample = ({
+  int at,
+  String mon,
+  String? usdc,
+  String? usdm,
+  String? stardust,
+  String? cents,
+});
+PortfolioSample _readPortfolioSample(In i) => (at: i.i64(), mon: i.text(), usdc: i.maybe(() => i.text()), usdm: i.maybe(() => i.text()), stardust: i.maybe(() => i.text()), cents: i.maybe(() => i.text()));
+
 typedef PreparedReply = ({
   ReplyTarget target,
   UsernameOffer offer,

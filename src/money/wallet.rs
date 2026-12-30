@@ -97,6 +97,15 @@ wire! {
         /// The built-in wallet has it; the others are a connected wallet's.
         pub own: bool,
     }
+    /// Display amounts, sampled together on Monad at the given block time.
+    pub struct PortfolioSample {
+        pub at: i64,
+        pub mon: String,
+        pub usdc: Option<String>,
+        pub usdm: Option<String>,
+        pub stardust: Option<String>,
+        pub cents: Option<String>,
+    }
     /// Uplink's own contracts, on the chain of the built-in wallet.
     pub struct Contracts {
         /// Mints Stardust that leaves the app.
@@ -324,6 +333,15 @@ calls! {
                 own,
             };
             Asset::holdings().map(|it| seen(it, BUILT_IN.contains(&it))).collect()
+        }
+        pub fn portfolio_reader() -> String {
+            super::portfolio::MULTICALL.into()
+        }
+        pub fn portfolio_query(holder: &str) -> Option<String> {
+            super::portfolio::query(holder)
+        }
+        pub fn portfolio_sample(raw: &str) -> Option<PortfolioSample> {
+            super::portfolio::snapshot(raw)
         }
         pub fn money_contracts() -> Contracts {
             Contracts { bridge: ACTIVE.bridge.into(), passes: PASSES.into(), names: "0xc7d1a734ebe3dfffa1327dcfaa1df4558a13d8ea".into() }
