@@ -35,10 +35,10 @@ const MOST: usize = 2000;
 const AT_ONCE: usize = 4;
 
 /// What was signed for, what others' receipts paid for, and the newest receipt of each, which their circle's payee may
-/// collect.
-const SPENT: &str = "circles_paid_spent";
-const SEEN_AS: &str = "circles_paid_seen";
-const RECEIPTS: &str = "circles_paid_receipts";
+/// collect. Totals and epochs belong to one deployment. Leave the old records intact.
+const SPENT: &str = "circles_paid_spent_143";
+const SEEN_AS: &str = "circles_paid_seen_143";
+const RECEIPTS: &str = "circles_paid_receipts_143";
 
 wire! {
     /// What a circle asks, as its owner signed it.
@@ -158,7 +158,7 @@ calls! {
         /// chain says that it asks, unless that is known already. `fresh`: whatever is known. `money_did` says when all of it
         /// is known, or that it can't be.
         pub fn pass_look(core: &mut Core, number: u32, pay: &str, id: &str, wallet: Option<&str>, fresh: bool) {
-            let terms = Json::read(pay).and_then(|it| Terms::read(&it));
+            let terms = Json::read(pay).and_then(|it| Terms::read(&it)).filter(Terms::is_here);
             let Some(terms) = terms else { return to_app(number)(core, Err((MoneyNo::Refused, String::new()))) };
             if number == 0 && !fresh && !core.money.passes.observe(core.now / SECOND, name_of(&terms), id, wallet) {
                 return;
@@ -177,7 +177,7 @@ calls! {
         /// more can be paid.
         pub fn pass_set_terms(core: &mut Core, number: u32, terms: &str, free: bool) {
             let payee = if free { Some(NOWHERE.into()) } else { core.money.wallet.own.clone() };
-            let terms = Json::read(terms).and_then(|it| Terms::read(&it));
+            let terms = Json::read(terms).and_then(|it| Terms::read(&it)).filter(Terms::is_here);
             let order = terms.zip(payee).and_then(|(terms, payee)| Order::call(&terms.contract, terms.set_terms_call(&payee)));
             pay(core, number, order.ok_or(Why::NotAnAddress), to_app(number));
             run(core);
@@ -233,7 +233,7 @@ calls! {
         pub fn pass_collect(core: &mut Core, number: u32, seed: &str, id: &str, wallet: &str) {
             let who = format!("{id}:{}", wallet.to_lowercase());
             let found = terms_of(core, seed).and_then(|terms| Some((posts(core).newest.get(&terms.tag)?.get(&who)?.1.clone(), terms)));
-            let Some((receipt, terms)) = found else { return to_app(number)(core, Err((MoneyNo::Changed, String::new()))) };
+            let Some((receipt, terms)) = found.filter(|(receipt, _)| receipt.post.is_some()) else { return to_app(number)(core, Err((MoneyNo::Changed, String::new()))) };
             let order = Order::call(&terms.contract, terms.collect_call(id, &receipt)).ok_or(Why::NotAnAddress);
             let then = move |core: &mut Core, did: Did| {
                 // One that came while this was paid out is left for the next time.
@@ -383,6 +383,9 @@ fn name_of(terms: &Terms) -> String {
 /// Asks the chain, unless its last word is good yet. `then` has that word; the last one there was, where it can't be asked
 /// now; and none where there is none.
 fn look(core: &mut Core, terms: &Terms, what: Look, fresh: bool, then: impl FnOnce(&mut Core, Option<Found>) + Send + 'static) {
+    if terms.chain != OWN.id || !terms.is_here() {
+        return then(core, None);
+    }
     let (now, key) = (core.now, (name_of(terms), what));
     if core.money.passes.known.len() >= MOST {
         core.money.passes.known.retain(|_, it| it.asking.is_some() || now - it.at < GOOD_FOR);
@@ -401,9 +404,6 @@ fn look(core: &mut Core, terms: &Terms, what: Look, fresh: bool, then: impl FnOn
         Look::Account(id, wallet) => terms.account_of_call(id, wallet),
         Look::Terms => terms.terms_of_call(),
     };
-    if terms.chain != OWN.id {
-        return then(core, None);
-    }
     it.asking = Some(vec![Box::new(then)]);
     let params = json!([json!({"to": terms.contract.as_str(), "data": data}), "latest"]);
     core.money.passes.to_ask.push_back((key, Question { way: Way::Relay, chain: OWN, method: "eth_call", params }));

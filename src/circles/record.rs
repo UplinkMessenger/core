@@ -353,9 +353,9 @@ impl Record {
             && (self.by.as_ref() == Some(&self.owner_id) || held.signature.is_none() || (self.list, &self.admins) == (held.list, &held.admins))
     }
 
-    /// What the circle asks for, where its owner signed it and it is paid where this version can pay.
+    /// What the circle asks for, including historical prices signed by its owner. Payments use engine::terms_of.
     pub fn terms(&self) -> Option<&Terms> {
-        let read = || Terms::read(self.rest.get("pay")?).filter(|terms| terms.is_here() && terms.is_signed_by(&self.owner));
+        let read = || Terms::read(self.rest.get("pay")?).filter(|terms| (terms.is_here() || terms.archived()) && terms.is_signed_by(&self.owner));
         self.terms.get_or_init(read).as_ref()
     }
     /// It asks for something, and no one can say what: nobody is let in for nothing, and nobody can pay.

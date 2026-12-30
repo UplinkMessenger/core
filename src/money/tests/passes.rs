@@ -76,6 +76,42 @@ impl Member {
 }
 
 #[test]
+fn an_old_price_or_a_different_contract_never_reaches_the_network_or_the_wallet() {
+    let mut it = Member::new();
+    assert!(it.terms.is_here() && it.terms.names_posts());
+    let old = "0x0756914Af1A02F5bfaC391eAEDeCE4d1C57EFF05";
+    let active = it.terms.contract.clone();
+    for (chain, contract) in [(10143, old), (143, old), (10143, active.as_str())] {
+        let terms = Terms { chain, contract: contract.into(), ..it.terms.clone() }.write().to_string();
+        assert!(!pass_terms(&terms).unwrap().here);
+        it.host.turn(|core| pass_look(core, 71, &terms, &id("member"), Some(OWN), true));
+        assert_eq!(it.host.did(71).unwrap().0, Some(MoneyNo::Refused));
+        it.host.turn(|core| pass_set_terms(core, 72, &terms, false));
+        assert!(it.host.did(72).unwrap().0.is_some());
+    }
+    assert!(it.host.shown.is_empty());
+    assert!(!it.host.log.iter().any(|line| line.starts_with("0x") || line == "sign"));
+}
+
+#[test]
+fn a_new_deployment_does_not_spend_the_old_wallet_total() {
+    let mut it = Member::new();
+    it.look();
+    it.stamp("room/first").unwrap();
+    let archived = it.host.device.kept("circles_paid_spent_143").to_string();
+    let mut next = Host::in_a_circle(&it.kept);
+    next.device.know("circles_paid_spent", &archived);
+    next.begin();
+    it.host = next;
+    it.has(5 * ONE, 0, 0);
+    it.terms_there(ONE);
+    it.until(0);
+    it.look();
+    assert_eq!(it.stamp("room/on-new-chain").unwrap().total, ONE);
+    assert_eq!(it.host.device.kept("circles_paid_spent"), archived.as_str());
+}
+
+#[test]
 fn each_post_is_paid_with_the_next_piece_of_what_was_put_in() {
     let mut it = Member::new();
     assert_eq!(it.stamp("room/1"), None, "not before the chain said what is there");
@@ -83,7 +119,7 @@ fn each_post_is_paid_with_the_next_piece_of_what_was_put_in() {
     assert!(first.is_for(&it.terms, &id("member"), "room/1") && (first.total, first.epoch) == (ONE, 0));
     assert_eq!(it.left(), (4 * ONE).to_string());
     // It is kept before it is given, over a restart.
-    let spent = Json::read(it.host.device.kept("circles_paid_spent")).unwrap();
+    let spent = Json::read(it.host.device.kept("circles_paid_spent_143")).unwrap();
     assert_eq!(spent.members()[0].1.str(), Some(&*ONE.to_string()));
     it.host.begin();
     it.look();
@@ -108,7 +144,7 @@ fn nothing_is_signed_at_a_price_that_the_chain_does_not_have() {
     it.terms_there(ONE / 2);
     it.look();
     assert_eq!(it.stamp("room/1"), None);
-    assert!(!it.host.log.iter().any(|it| it == "sign") && it.host.device.kept("circles_paid_spent").is_empty());
+    assert!(!it.host.log.iter().any(|it| it == "sign") && it.host.device.kept("circles_paid_spent_143").is_empty());
 }
 
 #[test]
@@ -118,8 +154,10 @@ fn a_receipt_pays_for_one_post_and_is_collected_once() {
     let (one, two) = (writer.stamp("room/1").unwrap(), writer.stamp("room/2").unwrap());
     let mut it = Member { host: Host::in_a_circle(&writer.kept), ..writer };
     it.has(5 * ONE, 0, 0);
+    assert!(two.post.is_some());
+    assert!(!it.pays("member", "room/3", &two), "a copied receipt cannot even pay first");
+    assert!(!it.pays("member", "room/2", &Receipt { post: None, ..two.clone() }));
     assert!(it.pays("member", "room/2", &two));
-    // This version's contract has receipts that name no post: each still pays for one.
     assert!(!it.pays("member", "room/3", &two) && it.pays("member", "room/2", &two) && it.pays("member", "room/1", &one));
     assert!(!it.pays("admin", "room/9", &one), "another's");
     assert_eq!(it.receipts(), [(id("member"), (2 * ONE).to_string())]);

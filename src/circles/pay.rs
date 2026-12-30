@@ -10,8 +10,8 @@ use crate::text::units;
 use std::collections::BTreeMap;
 
 /// The chain this version can pay on, and the contract there.
-const CHAIN: i64 = 10143;
-pub const CONTRACT: &str = "0x0756914Af1A02F5bfaC391eAEDeCE4d1C57EFF05";
+const CHAIN: i64 = 143;
+pub const CONTRACT: &str = "0x3E0F20D250c43A0A513795D0E64e6d2a53060fBA";
 /// Earlier ones, whose receipts name no post.
 const WITHOUT_POSTS: [&str; 2] = ["0xa42dd249d9744c80c6354b27045bbae2b0662cb5", "0x0756914af1a02f5bfac391eaedece4d1c57eff05"];
 
@@ -72,6 +72,10 @@ impl Terms {
     /// Whether this version can pay there.
     pub fn is_here(&self) -> bool {
         is_pass(self.chain, &self.contract)
+    }
+    /// Signed records already in use stay readable. Never retarget the owner's signature or pay a retired contract.
+    pub(super) fn archived(&self) -> bool {
+        self.chain == 10143 && self.contract.eq_ignore_ascii_case(WITHOUT_POSTS[1])
     }
     pub fn sells_access(&self) -> bool {
         self.price > 0

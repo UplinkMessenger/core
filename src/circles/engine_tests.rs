@@ -1367,7 +1367,7 @@ fn a_blend_goes_through_the_records_of_its_circles() {
 /// A circle that costs something, for the tests of what is paid: its seed, and what a member's device keeps of it.
 pub fn paid_circle() -> (String, String) {
     let (mut town, seed) = Town::with_circle();
-    let terms = super::record_tests::at(&super::record_tests::RECORDED, &["pay", "terms"]).to_string();
+    let terms = super::record_tests::mainnet_terms();
     assert_eq!(town.work(OWNER, |core, work| circle_pay(core, work, &seed, Some(&terms))).0, CircleDid::Done);
     town.wait(MINUTE);
     (seed, town.phones[MEMBER].device.kept("circles").into())
@@ -1376,7 +1376,9 @@ pub fn paid_circle() -> (String, String) {
 #[test]
 fn a_paid_circles_keys_go_to_those_who_paid() {
     let (mut town, seed) = Town::with_circle();
-    let terms = super::record_tests::at(&super::record_tests::RECORDED, &["pay", "terms"]).to_string();
+    let terms = super::record_tests::mainnet_terms();
+    let archived = super::record_tests::at(&super::record_tests::RECORDED, &["pay", "terms"]).to_string();
+    assert_eq!(town.work(OWNER, |core, work| circle_pay(core, work, &seed, Some(&archived))).0, CircleDid::Refused);
     assert_eq!(town.work(ADMIN, |core, work| circle_pay(core, work, &seed, Some(&terms))).0, CircleDid::Refused);
     assert_eq!(town.work(OWNER, |core, work| circle_pay(core, work, &seed, Some("{}"))).0, CircleDid::Refused);
     assert_eq!(town.work(OWNER, |core, work| circle_pay(core, work, &seed, Some(&terms))).0, CircleDid::Done);

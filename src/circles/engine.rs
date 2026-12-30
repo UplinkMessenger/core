@@ -182,7 +182,7 @@ impl Engine for Circles {
 
 /// What a circle asks, where its owner signed that and this version can pay there.
 pub fn terms_of(core: &Core, seed: &str) -> Option<Terms> {
-    core.circles.held(seed)?.record.terms().cloned()
+    core.circles.held(seed)?.record.terms().filter(|terms| terms.is_here()).cloned()
 }
 /// Whose circles these are.
 pub fn my_id(core: &Core) -> String {

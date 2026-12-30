@@ -151,9 +151,9 @@ calls! {
         }
         pub fn pass_lookup(pay: Option<&str>, exempt: bool, channel: bool, charged: bool, wallet: bool, here: bool) -> PassLookup {
             let terms = pay.and_then(Json::read).and_then(|v| Terms::read(&v));
-            let until = !exempt && terms.as_ref().is_some_and(Terms::sells_access);
+            let until = !exempt && terms.as_ref().is_some_and(|t| t.is_here() && t.sells_access());
             let bills = !exempt && terms.as_ref().is_some_and(Terms::bills_posts) && (!channel || charged);
-            let account = bills && wallet && here;
+            let account = bills && wallet && here && terms.as_ref().is_some_and(Terms::is_here);
             PassLookup { until, bills, account, price: account && channel }
         }
         pub fn pass_owner(owner: &str, member: Option<&str>) -> bool {
@@ -164,7 +164,7 @@ calls! {
         }
         pub fn pass_available(store: bool, restricted: bool) -> bool { !store && !restricted }
         pub fn pass_options(pay: &str, reading: bool) -> Option<PassOptions> {
-            Some(options(&Terms::read(&Json::read(pay)?)?, reading))
+            Some(options(&Terms::read(&Json::read(pay)?).filter(Terms::is_here)?, reading))
         }
         pub fn pass_invite(store: bool, asks: bool, waiting: bool, exempt: bool, known: bool) -> PassInvite {
             if store || (!asks && !waiting) { return PassInvite::Hidden; }
@@ -173,7 +173,7 @@ calls! {
             if known { PassInvite::Price } else { PassInvite::Unknown }
         }
         pub fn pass_summary(pay: Option<&str>, state: MemberAccess, exempt: bool, here: bool, wallet: bool) -> PassSummary {
-            let terms = pay.and_then(Json::read).and_then(|v| Terms::read(&v));
+            let terms = pay.and_then(Json::read).and_then(|v| Terms::read(&v)).filter(Terms::is_here);
             let s = &state;
             let reading = match () {
                 _ if exempt => PassReading::Exempt,
@@ -206,6 +206,9 @@ calls! {
             let Some(terms) = Json::read(pay).and_then(|v| Terms::read(&v)) else {
                 return PassButtons { changed: false, allowed: false, refresh: true, access: false, deposit: false, add: false };
             };
+            if !terms.is_here() {
+                return PassButtons { changed: true, allowed: false, refresh: false, access: false, deposit: false, add: false };
+            }
             let verify = needs_price(&terms,&state,here,wallet);
             buttons(&terms,&state,here,wallet,verify,left,confirmed)
         }
@@ -268,7 +271,7 @@ mod tests {
                     owner: format!("0x{}", "ab".repeat(20)),
                     tag: format!("0x{}", "cd".repeat(32)),
                     contract: crate::circles::pay::CONTRACT.into(),
-                    chain: 10143,
+                    chain: 143,
                     price: price.parse().unwrap(),
                     days: days.int().unwrap(),
                     post_price: post.str().unwrap().parse().unwrap(),

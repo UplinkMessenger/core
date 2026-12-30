@@ -789,7 +789,7 @@ calls! {
         }
         /// What the owner asks for being in the circle, a JSON object that is not signed yet, or nothing any more.
         pub fn circle_pay(core: &mut Core, work: u32, seed: &str, terms: Option<&str>) {
-            let read = terms.map(|terms| Json::read(terms).as_ref().and_then(Terms::read));
+            let read = terms.map(|terms| Json::read(terms).as_ref().and_then(Terms::read).filter(Terms::is_here));
             match read {
                 Some(None) => (circle_done(core, work, CircleDid::Refused, ""), finish(core)).1,
                 read => make(core, work, seed, Change::Pay(read.flatten())),

@@ -605,6 +605,15 @@ fn a_blend_is_joined_and_greeted_the_same() {
     }
 }
 
+pub(super) fn mainnet_terms() -> String {
+    let mut terms = Terms::read(at(&RECORDED, &["pay", "terms"])).unwrap();
+    terms.chain = 143;
+    terms.contract = super::pay::CONTRACT.into();
+    terms.signature = None;
+    assert!(terms.is_here() && terms.names_posts() && !terms.archived());
+    terms.write().to_string()
+}
+
 #[test]
 fn what_a_circle_asks_is_read_and_said_to_the_chain_the_same() {
     let all = at(&RECORDED, &["pay"]);
@@ -613,7 +622,9 @@ fn what_a_circle_asks_is_read_and_said_to_the_chain_the_same() {
         let [key, value, expected] = list(case) else { unreachable!() };
         let got = Terms::read(&with(at(all, &["terms"]), text(key), value)).map(|it| {
             let signature = or_null(it.signature.as_deref());
-            json!([it.words(), signature, it.is_signed_by(&owner), it.is_here(), it.sells_access(), it.days == 0, it.bills_posts()])
+            // The captured eligibility bit describes the old app. Those exact terms are now read-only.
+            assert!(!it.is_here());
+            json!([it.words(), signature, it.is_signed_by(&owner), it.archived(), it.sells_access(), it.days == 0, it.bills_posts()])
         });
         check(&format!("terms {key} {value}"), expected, got);
     }

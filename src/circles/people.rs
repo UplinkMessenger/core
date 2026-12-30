@@ -126,7 +126,7 @@ impl Circles {
     /// Those of some people whose time in a paid circle has to be looked up.
     pub(super) fn payers<'a>(&self, seed: &str, ids: impl Iterator<Item = &'a str>) -> Vec<String> {
         let Some(record) = self.held(seed).map(|circle| &circle.record) else { return vec![] };
-        if record.terms().is_none_or(|terms| !terms.sells_access()) {
+        if record.terms().is_none_or(|terms| !terms.is_here() || !terms.sells_access()) {
             return vec![];
         }
         ids.filter(|id| !self.is_exempt(record, id)).map(str::to_owned).collect()
