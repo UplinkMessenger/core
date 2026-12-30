@@ -34124,14 +34124,15 @@ typedef StardustSaleQuote = ({
 StardustSaleQuote _readStardustSaleQuote(In i) => (price: i.text(), fee: i.text(), proceeds: i.text(), listing: i.text());
 
 typedef StardustSaleReads = ({
-  /// Read these three from the sale, then balance and allowance from USDC.
+  /// Read the pilot recipient, rate, availability and quote from the sale.
+  String pilotRecipient,
   String rate,
   String available,
   String quote,
   String balance,
   String allowance,
 });
-StardustSaleReads _readStardustSaleReads(In i) => (rate: i.text(), available: i.text(), quote: i.text(), balance: i.text(), allowance: i.text());
+StardustSaleReads _readStardustSaleReads(In i) => (pilotRecipient: i.text(), rate: i.text(), available: i.text(), quote: i.text(), balance: i.text(), allowance: i.text());
 
 typedef StardustSaleReview = ({
   StardustSaleOrder order,
@@ -34146,13 +34147,14 @@ void _putStardustSaleReview(Out o, StardustSaleReview v) {
   o.text(v.maximumFee);
 }
 
-/// Read at one agreed block. The runtime hash and five read replies are
+/// Read at one agreed block. The runtime hash and six read replies are
 /// 0x-prefixed words. The host supplies the clock and the selected wallet.
 typedef StardustSaleSnapshot = ({
   int chain,
   String buyer,
   String typed,
   String codeHash,
+  String pilotRecipient,
   String rate,
   String available,
   String quote,
@@ -34168,6 +34170,7 @@ void _putStardustSaleSnapshot(Out o, StardustSaleSnapshot v) {
   o.text(v.buyer);
   o.text(v.typed);
   o.text(v.codeHash);
+  o.text(v.pilotRecipient);
   o.text(v.rate);
   o.text(v.available);
   o.text(v.quote);

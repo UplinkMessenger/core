@@ -21,22 +21,14 @@ const MAX_USDC: i64 = 1_000;
 const MAX_RATE: i64 = 1_000_000;
 const MAX_SUPPLY: i64 = 1_000_000_000;
 
-// Select the sale and treasury together only after the deployed runtime,
-// including the constructor's immutable addresses, has been verified.
-#[cfg(not(test))]
-fn deployment() -> Option<(&'static str, String, &'static str)> {
-    None
-}
-
-#[cfg(test)]
-fn deployment() -> Option<(&'static str, String, &'static str)> {
-    // Isolated test fixture. Its runtime always reverts.
-    Some((
-        "0x1111111111111111111111111111111111111143",
-        crate::money::tx::hexed(&keccak(&[0x60, 0, 0x60, 0, 0xfd])),
-        "0xbeb2836305ef8a5d8968200e344c8cc709252a45",
-    ))
-}
+// Exact Monad pilot. The host checks finalized bytecode from two providers.
+// No sale or approval until the expected Safe has activated a backed pilot.
+const SALE: &str = "0x692b0ff75a7583e01c758421850aa4f7e9583d5b";
+const RUNTIME: &str = "0x0f64201c247c3baecd7329ecf6c052ade3e738fe61bfd7d0eba63515c3dc2229";
+const PROCEEDS: &str = "0xbeb2836305ef8a5d8968200e344c8cc709252a45";
+const SAFE: &str = "0x39fe23cbfab7df7df07940749596dc210bae6d06";
+const PILOT_RATE: i64 = 2_000;
+const PILOT_CAP: i64 = 50_000;
 
 wire! {
     pub struct StardustSale {
@@ -56,20 +48,22 @@ wire! {
         pub rate: i64,
     }
     pub struct StardustSaleReads {
-        /// Read these three from the sale, then balance and allowance from USDC.
+        /// Read the pilot recipient, rate, availability and quote from the sale.
+        pub pilot_recipient: String,
         pub rate: String,
         pub available: String,
         pub quote: String,
         pub balance: String,
         pub allowance: String,
     }
-    /// Read at one agreed block. The runtime hash and five read replies are
+    /// Read at one agreed block. The runtime hash and six read replies are
     /// 0x-prefixed words. The host supplies the clock and the selected wallet.
     pub struct StardustSaleSnapshot {
         pub chain: i64,
         pub buyer: String,
         pub typed: String,
         pub code_hash: String,
+        pub pilot_recipient: String,
         pub rate: String,
         pub available: String,
         pub quote: String,
@@ -106,6 +100,11 @@ calls! {
         /// Pure display preview. Neither this rate nor this result authorizes an order.
         pub fn stardust_sale_preview(typed: &str, rate: i64) -> Option<StardustSalePrice> {
             self::preview(typed, rate)
+        }
+        /// A nonzero available() comes only from an unpaused, funded sale.
+        /// pilotRecipient() distinguishes a Safe-approved pilot from general sales.
+        pub fn stardust_sale_open(recipient: &str, rate: &str, available: &str) -> bool {
+            self::pilot_open(recipient, rate, available)
         }
         pub fn stardust_sale_rate(rate: &str) -> Option<i64> {
             self::rate_of(rate)
@@ -155,7 +154,7 @@ calls! {
 }
 
 fn pins() -> Option<StardustSale> {
-    let (contract, hash, recipient) = deployment()?;
+    let (contract, hash, recipient) = (SALE, RUNTIME.to_owned(), PROCEEDS);
     let sale = read_payee(contract)?;
     let treasury = read_payee(recipient)?;
     let usdc = read_payee(&USDC.token?.to_ascii_lowercase())?;
@@ -214,6 +213,7 @@ fn reads(address: &str, typed: &str) -> Option<StardustSaleReads> {
     let pin = pins()?;
     let payer = word(&buyer(&pin, address)?);
     Some(StardustSaleReads {
+        pilot_recipient: call("pilotRecipient()", &[]),
         rate: call("rate()", &[]),
         available: call("available()", &[]),
         quote: call("quote(uint256)", &[Amount::from(micro(typed)? as u64).word()]),
@@ -250,6 +250,12 @@ fn replay(address: &str, typed: &str, rate: i64, deadline: i64, action: &str) ->
     order_for(&pin, buyer(&pin, address)?, preview(typed, rate)?, deadline, action)
 }
 
+fn pilot_open(recipient: &str, rate: &str, available: &str) -> bool {
+    read_word(recipient) == Some(word(SAFE))
+        && rate_of(rate) == Some(PILOT_RATE)
+        && inventory(available).is_some_and(|n| (1..=PILOT_CAP).contains(&n))
+}
+
 fn order(s: &StardustSaleSnapshot) -> Option<StardustSaleOrder> {
     let pin = pins()?;
     let payer = buyer(&pin, &s.buyer)?;
@@ -257,6 +263,7 @@ fn order(s: &StardustSaleSnapshot) -> Option<StardustSaleOrder> {
     let price = preview(&s.typed, rate_of(&s.rate)?)?;
     let amount = cost(&price)?;
     if s.chain != pin.chain
+        || !pilot_open(&s.pilot_recipient, &s.rate, &s.available)
         || read_word(&s.code_hash)? != read_word(&pin.code_hash)?
         || now <= 0
         || s.deadline <= now + 4
@@ -290,7 +297,9 @@ fn fees_for(order: &StardustSaleOrder, fees: &BatchFees) -> Option<Tx> {
         value: Amount::default(),
         data: order.data.clone(),
     };
-    let cap = if order.action == "buy" { 300_000 } else { 120_000 };
+    // Ceiling only. The host still quotes the observed estimate with 15% headroom.
+    // A cold Monad fork with Circle's proxy exceeded 120k for approval and 300k for purchase.
+    let cap = if order.action == "buy" { 400_000 } else { 160_000 };
     if !(21_000..=cap).contains(&tx.gas.int()?)
         || tx.nonce.int().is_none()
         || tx.tip > tx.most

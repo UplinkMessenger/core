@@ -874,13 +874,14 @@ fn stardust_sale_only_sends_the_approved_call_on_the_selected_peer_and_never_as_
     let pin = stardust_sale().unwrap();
     let mut host = Host::connected();
     let topic = host.it.connect.session().unwrap().topic.clone();
-    let units = hexed(&whole(1000).unwrap().word());
+    let units = hexed(&whole(2000).unwrap().word());
     let snapshot = StardustSaleSnapshot {
+        pilot_recipient: "0x00000000000000000000000039fe23cbfab7df7df07940749596dc210bae6d06".into(),
         chain: 143,
         buyer: WALLET.to_ascii_lowercase(),
         code_hash: pin.code_hash.clone(),
         typed: "1".into(),
-        rate: format!("0x{:064x}", 1000),
+        rate: format!("0x{:064x}", 2000),
         quote: units.clone(),
         available: units,
         balance: format!("0x{:064x}", 1000000),

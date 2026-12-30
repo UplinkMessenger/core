@@ -6140,7 +6140,7 @@ Future<bool> irohFilePermits(String account, String node) => _turn(6302, (o) {
 Future<List<String>> irohFilePeers(bool seek) => _turn(6303, (o) => o.flag(seek), (i) => [for (var n = i.u32(); n > 0; n--) i.text()]);
 
 /// Ask only the connected account named in the reviewed sale.
-Future<void> walletStardustSale({required int number, required String topic, required StardustSaleSnapshot snapshot, required StardustSaleReview review, required bool approved}) => _turn(6391, (o) {
+Future<void> walletStardustSale({required int number, required String topic, required StardustSaleSnapshot snapshot, required StardustSaleReview review, required bool approved}) => _turn(6392, (o) {
       o.u32(number);
       o.text(topic);
       _putStardustSaleSnapshot(o, snapshot);

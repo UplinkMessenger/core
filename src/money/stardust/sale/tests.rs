@@ -7,7 +7,7 @@ const BUYER: &str = "0x7e5f4552091a69125d5dfcb7b8c2659029395bdf"; // public fixt
 const HASH: &str = "0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee";
 const AT: i64 = 1_800_000_000_000;
 const PRICE: u128 = 1_250_000;
-const DELIVERY: u128 = 1_250 * 10u128.pow(18);
+const DELIVERY: u128 = 2_500 * 10u128.pow(18);
 
 fn uint(n: u128) -> String {
     format!("0x{n:064x}")
@@ -19,7 +19,8 @@ fn snapshot(allowance: u128) -> StardustSaleSnapshot {
         buyer: BUYER.into(),
         typed: "1.2500".into(),
         code_hash: stardust_sale().unwrap().code_hash,
-        rate: uint(1_000),
+        pilot_recipient: hexed(&word(SAFE)),
+        rate: uint(2_000),
         available: uint(DELIVERY),
         quote: uint(DELIVERY),
         balance: uint(PRICE),
@@ -47,7 +48,7 @@ fn preview_is_exact_for_both_decimal_scales_and_rejects_fractional_stardust() {
         assert!(stardust_sale_preview("1", rate).is_none());
     }
     assert_eq!(stardust_sale_rate(&uint(1_000)), Some(1_000));
-    assert_eq!(stardust_sale_inventory(&uint(DELIVERY)), Some(1_250));
+    assert_eq!(stardust_sale_inventory(&uint(DELIVERY)), Some(2_500));
     assert_eq!(stardust_sale_inventory(&uint(0)), Some(0));
     assert_eq!(stardust_sale_inventory(&uint(DELIVERY - 1)), None);
     assert_eq!(stardust_sale_inventory(&uint((MAX_SUPPLY as u128 + 1) * 10u128.pow(18))), None);
@@ -62,7 +63,7 @@ fn selectors_match_foundry_and_only_an_exact_allowance_can_buy() {
     assert_eq!(pin.chain, 143);
     let reads = stardust_sale_reads(BUYER, "1.25").unwrap();
     let owner = &BUYER[2..];
-    let contract = &pin.sale[2..];
+    let contract = pin.sale[2..].to_ascii_lowercase();
     assert_eq!(reads.rate, "0x2c4e722e");
     assert_eq!(reads.available, "0x48a0d754");
     assert_eq!(reads.quote, format!("0xed1bd76c{PRICE:064x}"));
@@ -79,7 +80,7 @@ fn selectors_match_foundry_and_only_an_exact_allowance_can_buy() {
             assert_eq!(o.to, pin.usdc);
             assert_eq!(o.data, format!("0x095ea7b3{contract:0>64}{units:064x}"));
         }
-        assert_eq!(stardust_sale_replay(BUYER, "1.25", 1000, o.deadline, action).unwrap(), o);
+        assert_eq!(stardust_sale_replay(BUYER, "1.25", 2000, o.deadline, action).unwrap(), o);
     }
     assert!(stardust_sale_replay(BUYER, "1.25", 1000, AT, "approveAll").is_none());
 }
@@ -88,7 +89,7 @@ fn selectors_match_foundry_and_only_an_exact_allowance_can_buy() {
 fn reject_wrong_chain_runtime_spender_wallet_inventory_quote_balance_and_clock() {
     let pin = stardust_sale().unwrap();
     let s = snapshot(PRICE);
-    for i in 0..18 {
+    for i in 0..22 {
         let mut bad = s.clone();
         match i {
             0 => bad.chain = 10143,
@@ -108,6 +109,13 @@ fn reject_wrong_chain_runtime_spender_wallet_inventory_quote_balance_and_clock()
             14 => bad.now = -1,
             15 => bad.typed = "1.251".into(),
             16 => bad.rate = "0x3e8".into(),
+            17 => bad.pilot_recipient = hexed(&word(BUYER)),
+            18 => bad.pilot_recipient = uint(0),
+            19 => bad.available = uint(50_001 * 10u128.pow(18)),
+            20 => {
+                bad.rate = uint(1000);
+                bad.quote = uint(DELIVERY / 2);
+            }
             _ => bad.quote.push('0'),
         }
         assert!(stardust_sale_order(bad.clone()).is_none(), "field {i}");
@@ -163,7 +171,7 @@ fn fee_bounds_reject_overpriced_or_noncanonical_requests() {
     for i in 0..7 {
         let mut f = fees();
         match i {
-            0 => f.gas = "120001".into(),
+            0 => f.gas = "160001".into(),
             1 => f.nonce = "007".into(),
             2 => f.tip = "5000000001".into(),
             3 => f.most = "250000000001".into(),
@@ -173,7 +181,11 @@ fn fee_bounds_reject_overpriced_or_noncanonical_requests() {
         }
         assert!(stardust_sale_review(snapshot(0), f).is_none());
     }
-    assert!(stardust_sale_review(snapshot(PRICE), BatchFees { gas: "300001".into(), ..fees() }).is_none());
+    for (allowance, gas) in [(0, "140731"), (0, "160000"), (PRICE, "343393"), (PRICE, "400000")] {
+        let review = stardust_sale_review(snapshot(allowance), BatchFees { gas: gas.into(), ..fees() }).unwrap();
+        assert_eq!(review.fees.gas, gas);
+    }
+    assert!(stardust_sale_review(snapshot(PRICE), BatchFees { gas: "400001".into(), ..fees() }).is_none());
 }
 
 fn receipt(order: &StardustSaleOrder, events: Vec<Json>) -> String {
