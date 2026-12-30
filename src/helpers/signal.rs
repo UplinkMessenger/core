@@ -80,8 +80,7 @@ impl Network for Signal {
                 Some(at) => it.pass(ticket, "delete", json!({"to": chat, "ts": at})),
                 None => it.account.refused(ticket, LinkedRefusal::MessageGone, ""),
             },
-            // It is not told that somebody writes.
-            "typing" => it.answer(ticket, Ok(Json::Null)),
+            "typing" => it.pass(ticket, "typing", args.into()),
             _ => it.account.refused(ticket, LinkedRefusal::Unknown, ""),
         }
     }
@@ -276,7 +275,7 @@ impl Helper<Signal> {
                 if leaves || said.is_null() || flag(said.get("left")) {
                     it.hear(json!({"ev": "gone", "chat": chat}));
                 } else {
-                    it.group_is(said, end);
+                    it.group_is(&chat, said, end);
                 }
             });
         });

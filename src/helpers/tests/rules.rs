@@ -303,6 +303,20 @@ fn a_group_on_signal_says_what_the_account_may_do_and_goes_as_it_is_left() {
     assert_eq!(may(&on.end(ticket).group.unwrap()), [true; 5]);
 
     on.says(from("jo", 5, "one"));
+    let ticket = on.it.group_details(NOW, "g").unwrap();
+    on.does("group_info", with(said(false), "announcements_only", true));
+    let _ = on.end(ticket);
+    let row = on.it.account.row(NOW, "g").unwrap();
+    assert!((row.can_send, row.admins_write) == (false, true));
+    assert!(!on.it.account.takes("g"));
+
+    let ticket = on.it.group_details(NOW, "g").unwrap();
+    on.does("group_info", with(said(true), "announcements_only", true));
+    let _ = on.end(ticket);
+    let row = on.it.account.row(NOW, "g").unwrap();
+    assert!((row.can_send, row.admins_write) == (true, true));
+    assert!(on.it.account.takes("g"));
+
     let ticket = on.it.change_group(NOW, "g", &LinkedGroupChange { leave: true, ..nothing() }).unwrap();
     on.does("group_update", Json::Null);
     assert!(on.end(ticket).group.is_none() && on.it.account.chat("g").is_none());
@@ -356,6 +370,20 @@ fn a_number_is_one_with_its_country_code() {
     let fits = ["+1 555 010 0123", "jo_park.42", "@joy.1234"].map(|it| on.it.look_up(NOW, it).is_ok());
     let not = ["jo", "jo.1", "j.42", "jo park.42", "jo.42x", ""].map(|it| on.it.look_up(NOW, it).is_ok());
     assert_eq!((fits, not), ([true; 3], [false; 6]));
+}
+
+#[test]
+fn typing_goes_both_ways_on_signal() {
+    let mut on = signal();
+    on.says(from("jo", 5, "one"));
+    on.says(json!({"ev": "typing", "chat": "g", "from": "jo"}));
+    assert_eq!(on.it.account.typing_in("g"), vec!["jo"]);
+    on.says(json!({"ev": "typing", "chat": "g", "from": "jo", "stop": true}));
+    assert!(on.it.account.typing_in("g").is_empty());
+
+    on.it.account.writing("g");
+    on.it.settle();
+    assert_eq!(on.does("typing", Json::Null), json!({"to": "g"}));
 }
 
 // --- WhatsApp
@@ -415,6 +443,20 @@ fn an_id_on_whatsapp_says_the_number() {
     let mut on = whatsapp();
     on.says(json!({"ev": "message", "chat": JO, "from": JO, "id": "M1", "ts": NOW, "text": "hi"}));
     assert_eq!(on.it.account.someone(JO).phone, "+15550101");
+}
+
+#[test]
+fn typing_goes_both_ways_on_whatsapp() {
+    let mut on = whatsapp();
+    on.says(json!({"ev": "message", "chat": JO, "from": JO, "id": "M1", "ts": NOW, "text": "hi"}));
+    on.says(json!({"ev": "typing", "chat": JO, "from": JO}));
+    assert_eq!(on.it.account.typing_in(JO), vec!["+15550101"]);
+    on.says(json!({"ev": "typing", "chat": JO, "from": JO, "stop": true}));
+    assert!(on.it.account.typing_in(JO).is_empty());
+
+    on.it.account.writing(JO);
+    on.it.settle();
+    assert_eq!(on.does("typing", Json::Null), json!({"to": JO}));
 }
 
 // --- Matrix
@@ -628,6 +670,20 @@ fn someone_has_one_chat_on_matrix() {
     on.says(direct("!d3", true));
     assert_eq!(on.it.open_chat(NOW, "@ny:made.example", "Nye"), Err(LinkedRefusal::Unfit), "the invitation is to be answered first");
     assert_eq!(on.it.open_chat(NOW, "@me:made.example", ""), Err(LinkedRefusal::Unfit));
+}
+
+#[test]
+fn typing_goes_both_ways_on_matrix() {
+    let mut on = matrix();
+    on.says(event("$1", 1, "hi"));
+    on.says(json!({"ev": "typing", "chat": "!r", "from": "@jo:made.example"}));
+    assert_eq!(on.it.account.typing_in("!r"), vec!["Jo"]);
+    on.says(json!({"ev": "typing", "chat": "!r", "from": "@jo:made.example", "stop": true}));
+    assert!(on.it.account.typing_in("!r").is_empty());
+
+    on.it.account.writing("!r");
+    on.it.settle();
+    assert_eq!(on.does("typing", Json::Null), json!({"to": "!r"}));
 }
 
 // --- those with an account helper

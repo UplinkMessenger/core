@@ -206,6 +206,33 @@ fn someone_writes_for_a_few_seconds() {
 }
 
 #[test]
+fn typing_stops_at_once_and_unknown_writers_have_no_name() {
+    let mut it = account(LinkedService::Signal);
+    it.heard(NOW, &said("t", "1", 0, "hi"));
+    it.heard(NOW, &json!({"ev": "name", "id": "sam", "handle": "+15550102"}));
+    it.heard(NOW, &json!({"ev": "typing", "chat": "t", "from": "ann"}));
+    it.heard(NOW, &json!({"ev": "typing", "chat": "t", "from": "sam"}));
+    it.heard(NOW, &json!({"ev": "typing", "chat": "t", "from": "unknown-id"}));
+    assert_eq!(it.typing_in("t"), vec!["Ann", "+15550102", ""]);
+
+    it.news.chats.clear();
+    it.heard(NOW, &json!({"ev": "typing", "chat": "t", "from": "sam", "stop": true}));
+    assert_eq!(it.typing_in("t"), vec!["Ann", ""]);
+    assert!(it.news.chats.contains("t"));
+
+    // Stopping someone who was not typing is no news.
+    it.news.chats.clear();
+    it.heard(NOW, &json!({"ev": "typing", "chat": "t", "from": "sam", "stop": true}));
+    assert!(!it.news.chats.contains("t"));
+
+    // Stopping the rest clears the wake timer right away.
+    it.heard(NOW, &json!({"ev": "typing", "chat": "t", "from": "ann", "stop": true}));
+    it.heard(NOW, &json!({"ev": "typing", "chat": "t", "from": "unknown-id", "stop": true}));
+    assert!(it.typing_in("t").is_empty());
+    assert_eq!(it.wake_at(), None);
+}
+
+#[test]
 fn what_is_sent_while_the_helper_is_away_shows_as_failed() {
     let mut it = account(LinkedService::Messenger);
     it.heard(NOW, &said("t", "1", 0, "hi"));

@@ -72,6 +72,13 @@ impl Network for Matrix {
             "message" => it.message(&room, m),
             "reaction" => it.reaction(&room, m),
             "redacted" => it.redacted(&room, &word(m.get("target"))),
+            "typing" => {
+                let mut line = m.clone();
+                if line.get("chat").is_none() && !room.is_empty() {
+                    line.set("chat", room);
+                }
+                it.hear(line.into());
+            }
             "logged_out" => {
                 it.let_go();
                 it.not_in(LinkedTrouble::Removed, &word(m.get("error")));
@@ -129,8 +136,7 @@ impl Network for Matrix {
                 Some(pointer) => it.pass(ticket, "download", with(pointer, "path", of("path"))),
                 None => it.account.refused(ticket, LinkedRefusal::Unknown, ""),
             },
-            // It is not told that somebody writes.
-            "typing" => it.answer(ticket, Ok(Json::Null)),
+            "typing" => it.pass(ticket, "typing", args.into()),
             _ => it.account.refused(ticket, LinkedRefusal::Unknown, ""),
         }
     }

@@ -92,9 +92,11 @@ impl Run {
                     was.list().unwrap().get(3).and_then(Json::list).unwrap_or_default().iter().for_each(|line| self.hear(line));
                     answer = was.at(2).clone();
                 } else {
-                    // Someone who was not found is looked for again. That they weren't was held on to for a while.
+                    // Someone who was not found is looked for again, and listed channels now fetch their avatars
+                    // (which the v0.16.6 recording skipped when channels were unlisted).
+                    let is_channel_avatar = op.str() == Some("downloadFile") && request.at(1).get("file_id").and_then(Json::int) == Some(202);
                     assert!(
-                        self.step.contains("profile"),
+                        self.step.contains("profile") || is_channel_avatar,
                         "{}: asked {request}, not of {}",
                         self.step,
                         Json::from(asked.into_iter().cloned().collect::<Vec<_>>())
@@ -205,7 +207,8 @@ impl Run {
             all.resize(it.number(0) as usize, Json::Null);
             it.all_of(1).iter().for_each(|it| all[it.number(0) as usize] = it.at(1).clone());
         }
-        let shown = self.it.account.list(self.now);
+        // The v0.16.6 recording omitted Telegram channels from the chat list and dropped their posts until opened.
+        let shown: Vec<_> = self.it.account.list(self.now).into_iter().filter(|it| !it.channel).collect();
         assert_eq!(shown.len(), self.rows.len(), "{}", self.step);
         for it in &shown {
             let mut was = self.rows[&it.id].clone();
@@ -216,6 +219,9 @@ impl Run {
             assert_eq!(row(it, &was).to_string(), was.to_string(), "{}: the row", self.step);
         }
         for (chat, was) in self.messages.clone() {
+            if self.it.account.row(self.now, &chat).is_some_and(|it| it.channel) {
+                continue;
+            }
             // One that did not go had lost what was in it, or was not even shown.
             let mut was: Vec<Json> = was.iter().filter(|it| it.says(6) != "failed").cloned().collect();
             // Those of one second stood the wrong way round where they came in a page.

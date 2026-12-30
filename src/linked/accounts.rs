@@ -473,10 +473,13 @@ calls! {
         /// The person writes in a chat.
         pub fn linked_typing(core: &mut Core, network: LinkedService, chat: &str) {
             on(core, network, |it, now| {
-                if matches!(network, LinkedService::Slack | LinkedService::Discord | LinkedService::Instagram | LinkedService::Messenger | LinkedService::Twitter) {
-                    if it.last_typing.is_some_and(|last| now.saturating_sub(last) < 3000) { return; }
-                    it.last_typing = Some(now);
+                if !it.is_ready() || !it.takes(chat) {
+                    return;
                 }
+                if it.last_typing.as_ref().is_some_and(|(had, last)| had == chat && now.saturating_sub(*last) < 3000) {
+                    return;
+                }
+                it.last_typing = Some((chat.into(), now));
                 it.writing(chat);
             });
         }
@@ -1127,7 +1130,7 @@ impl Running {
         }
         for id in rows {
             match self.row(&id) {
-                // A channel on Telegram is in no list. The app hears of it once it is opened.
+                // A chat that is in no list. The app hears of it once it is opened.
                 Some(row) if !row.chat.listed && !self.rows.contains_key(&id) && !self.held.contains_key(&id) => {}
                 Some(row) if self.rows.get(&id) != Some(&row) => {
                     if !self.rows.contains_key(&id) && self.account().chats.get(&id).is_some_and(|it| it.is_new) {

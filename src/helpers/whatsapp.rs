@@ -89,8 +89,7 @@ impl Network for WhatsApp {
                 None => it.account.refused(ticket, LinkedRefusal::MessageGone, ""),
             },
             "delete" => it.pass(ticket, "delete", args.into()),
-            // It is not told that somebody writes.
-            "typing" => it.answer(ticket, Ok(Json::Null)),
+            "typing" => it.pass(ticket, "typing", args.into()),
             _ => it.account.refused(ticket, LinkedRefusal::Unknown, ""),
         }
     }

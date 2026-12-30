@@ -160,7 +160,7 @@ pub struct Account {
     pub(super) reads: Vec<(&'static str, Json, Waiting)>,
     /// Whose picture is wanted, and in which workspace, once less is on its way; and when someone's was asked for last.
     pub(super) faces: Vec<(String, Option<String>)>,
-    pub(super) last_typing: Option<i64>,
+    pub(super) last_typing: Option<(String, i64)>,
     pub(super) faces_asked: HashMap<String, i64>,
     pub(super) tickets: i64,
     pub(super) places: i64,
@@ -457,6 +457,9 @@ impl Account {
             stranger: it.flag("stranger") || it.flag("invite"),
             cold: it.flag("cold"),
             flag: Some(it.word("mark")).filter(|it| !it.is_empty()),
+            channel: it.flag("channel"),
+            can_send: !it.denies("can_send"),
+            admins_write: it.flag("admins_write"),
         }
     }
 

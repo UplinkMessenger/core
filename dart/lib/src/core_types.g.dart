@@ -14338,8 +14338,14 @@ typedef LinkedChat = ({
   bool cold,
   /// What the network itself says of who it is with, where it marks them as a scam or a fake.
   String? flag,
+  /// A broadcast channel (such as a Telegram channel): read-only unless the account may post.
+  bool channel,
+  /// Whether this account may write in the chat.
+  bool canSend,
+  /// Whether only admins may post here, even when this account is one of them.
+  bool adminsWrite,
 });
-LinkedChat _readLinkedChat(In i) => (id: i.text(), title: i.text(), at: i.i64(), said: i.text(), kind: i.maybe(() => MediaKind.values[i.u8()]), unread: i.u32(), group: i.flag(), picture: i.maybe(() => i.text()), fromMe: i.flag(), muted: i.flag(), pinned: i.flag(), archived: i.flag(), listed: i.flag(), invite: i.flag(), service: i.flag(), stranger: i.flag(), cold: i.flag(), flag: i.maybe(() => i.text()));
+LinkedChat _readLinkedChat(In i) => (id: i.text(), title: i.text(), at: i.i64(), said: i.text(), kind: i.maybe(() => MediaKind.values[i.u8()]), unread: i.u32(), group: i.flag(), picture: i.maybe(() => i.text()), fromMe: i.flag(), muted: i.flag(), pinned: i.flag(), archived: i.flag(), listed: i.flag(), invite: i.flag(), service: i.flag(), stranger: i.flag(), cold: i.flag(), flag: i.maybe(() => i.text()), channel: i.flag(), canSend: i.flag(), adminsWrite: i.flag());
 void _putLinkedChat(Out o, LinkedChat v) {
   o.text(v.id);
   o.text(v.title);
@@ -14359,6 +14365,9 @@ void _putLinkedChat(Out o, LinkedChat v) {
   o.flag(v.stranger);
   o.flag(v.cold);
   o.maybe(v.flag, (v) => o.text(v));
+  o.flag(v.channel);
+  o.flag(v.canSend);
+  o.flag(v.adminsWrite);
 }
 
 typedef LinkedCheck = ({
