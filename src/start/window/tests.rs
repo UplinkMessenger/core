@@ -77,16 +77,20 @@ fn opening_pages_and_dates() {
 }
 
 #[test]
-fn wallet_follows_circles_and_contacts_follows_connect_when_present() {
+fn contacts_stays_below_circles_with_or_without_wallet_and_connect() {
     for foot in [true, false] {
         let plan = window_rail(vec!["contacts", "settings", "wallet", "new", "connect"], foot);
         assert!(plan.tools.is_empty());
         assert_eq!(plan.rings, [2, 4, 0, 3]);
         assert_eq!(plan.bottom, if foot { vec![1] } else { vec![] });
         let plain = window_rail(vec!["contacts", "settings", "wallet", "new"], foot);
-        assert_eq!(plain.tools, [0]);
-        assert_eq!(plain.rings, [2, 3]);
+        assert!(plain.tools.is_empty());
+        assert_eq!(plain.rings, [2, 0, 3]);
         assert_eq!(plain.bottom, plan.bottom);
+        let minimal = window_rail(vec!["new", "settings", "contacts", "files"], foot);
+        assert_eq!(minimal.tools, [3]);
+        assert_eq!(minimal.rings, [2, 0]);
+        assert_eq!(minimal.bottom, plan.bottom);
     }
 }
 

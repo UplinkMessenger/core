@@ -235,7 +235,13 @@ calls! {
             match said.get_str("dir") {
                 Some("hello" | "souls") if core.money.shop.elsewhere => refresh(core),
                 Some("souls-gifts") if core.money.shop.elsewhere => {},
-                Some("souls" | "hello" | "souls-gifts" | "shop-buy") => take(core, &said),
+                Some("hello") => {
+                    take(core, &said);
+                    // The greeting only carries the old ledger. Ask for a complete
+                    // snapshot on reconnect, including after upgrading a cached client.
+                    refresh(core);
+                }
+                Some("souls" | "souls-gifts" | "shop-buy") => take(core, &said),
                 _ => {}
             }
         }
@@ -685,10 +691,20 @@ impl ShopBalance {
         let ids = |all: &[Json]| {
             all.iter().filter_map(Json::str).filter(|id| id.len() <= 128 && !id.contains(',')).take(4096).map(str::to_owned).collect::<Vec<_>>()
         };
-        if let Some(n) = said.get("n").or_else(|| said.get("souls")).and_then(Json::int) {
+        let dir = said.get_str("dir");
+        // The relay's hello.souls, souls-gifts.n and shop-buy.n are the
+        // off-chain remainder, often zero. They cannot replace the usable
+        // amount from a linked wallet. A local VPN update uses hello.n.
+        let legacy = match dir {
+            Some("hello") => said.get("n").is_none(),
+            Some("souls-gifts" | "shop-buy") => true,
+            _ => false,
+        };
+        if (!legacy || self.chain.is_none())
+            && let Some(n) = said.get("n").or_else(|| said.get("souls")).and_then(Json::int)
+        {
             self.count = n
         }
-        let dir = said.get_str("dir");
         if dir == Some("shop-buy") && said.get("ok").and_then(Json::bool) != Some(true) {
             return;
         }
@@ -776,6 +792,36 @@ mod tests {
             assert_eq!(saved.count, 9);
             assert_eq!(saved.chain.unwrap().balance, 9);
         }
+    }
+
+    #[test]
+    fn reconnect_and_offline_gifts_keep_wallet_balance_and_pending_spends() {
+        let mut device = Device::new([]);
+        device.turn(|core| shop_begin(core, false, true, ""));
+        let chain = crate::json!({"chain":ACTIVE.chain,"token":ACTIVE.token,"wallet":ACTIVE.bridge,"balance":62122,"spending":22});
+        let frame = crate::json!({"dir":"souls","n":62100,"chain":chain}).to_string();
+        device.turn(|core| shop_heard(core, "", &frame));
+        for message in [
+            r#"{"dir":"hello","souls":0}"#,
+            r#"{"dir":"souls-gifts","n":0,"list":[{"g":"gift","souls":10}]}"#,
+            r#"{"dir":"shop-buy","ok":true,"n":90000,"owned":["d:orbit"]}"#,
+        ] {
+            device.turn(|core| shop_heard(core, "", message));
+            assert_eq!(device.kept("me_souls"), "62100");
+            assert_eq!(shop_balance(&device.core).chain.unwrap().balance, 62122);
+        }
+        let balance = shop_balance(&device.core);
+        assert_eq!(balance.gifts.len(), 1);
+        assert_eq!(balance.owned, ["d:orbit"]);
+        let cleared = crate::json!({"chain":ACTIVE.chain,"token":ACTIVE.token,"wallet":ACTIVE.bridge,"balance":0});
+        let empty = crate::json!({"dir":"souls","n":0,"chain":cleared});
+        device.turn(|core| shop_heard(core, "", &empty.to_string()));
+        assert_eq!(device.kept("me_souls"), "0");
+        assert_eq!(shop_balance(&device.core).chain.unwrap().balance, 0);
+        // Legacy relays without a chain continue to report their own count.
+        device.turn(|core| shop_heard(core, "", r#"{"dir":"souls","n":12}"#));
+        device.turn(|core| shop_heard(core, "", r#"{"dir":"hello","souls":34}"#));
+        assert_eq!(device.kept("me_souls"), "34");
     }
 
     #[test]
