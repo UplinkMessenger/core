@@ -786,15 +786,47 @@ fn batch_receipts_require_final_helper_events_in_order_and_an_exact_refund() {
         json!({"address":HELPER,"topics":topics,"data":hexed(&[uint(1).unwrap(),uint(amount).unwrap()].concat())})
     };
     let receipt = |logs: Vec<crate::json::Json>| json!({"status":"0x1","from":OWNER,"to":HELPER,"logs":logs,"transactionHash":nonce(9)}).to_string();
-    let valid = receipt(vec![event(0, false), event(1, true), summary(1_000_000_000_000_000_000)]);
+    let row = &order.rows[1];
+    let token = word(&tradable(&row.name).unwrap().key);
+    let transfer = |from: &str, to: &str| {
+        let topics = vec![hexed(&keccak(b"Transfer(address,address,uint256)")), hexed(&word(from)), hexed(&word(to)), hexed(&token)];
+        json!({"address":order.collection.clone(),"topics":topics,"data":"0x"})
+    };
+    let minted = |price: i64| {
+        let topics = vec![hexed(&keccak(b"Minted(bytes32,address,address,uint256)")), hexed(&token), hexed(&word(HELPER))];
+        json!({"address":order.collection.clone(),"topics":topics,"data":hexed(&[[0;32],uint(price).unwrap()].concat())})
+    };
+    const ONE_MON: i64 = 1_000_000_000_000_000_000;
+    let logs = vec![event(0, false), transfer(NOWHERE, HELPER), minted(ONE_MON), transfer(HELPER, FRIEND), event(1, true), summary(ONE_MON)];
+    let valid = receipt(logs.clone());
     let check = |s: &str| collectible_batch_settlement(order.clone(), &nonce(9), s);
     let result = check(&valid).unwrap();
     assert_eq!(result.outcomes, ["skipped", "gifted"]);
     assert_eq!(result.refunded, "1000000000000000000");
     assert!(check(&valid.replace(&hexed(&word(FRIEND)), &hexed(&word(HELPER)))).is_none());
     assert!(check(&valid.replace(HELPER, FRIEND)).is_none());
-    assert!(check(&receipt(vec![event(0, false), event(1, true), summary(1)])).is_none());
-    assert!(check(&receipt(vec![event(0, false), event(0, false), summary(1)])).is_none());
-    assert!(check(&receipt(vec![event(1, true), event(0, false)])).is_none());
+    for missing in 0..logs.len() {
+        let mut altered = logs.clone();
+        altered.remove(missing);
+        assert!(check(&receipt(altered)).is_none());
+    }
+    for (index, wrong) in
+        [(1, transfer(OWNER, HELPER)), (2, minted(1)), (3, transfer(HELPER, OWNER)), (4, event(1, false)), (4, event(0, false)), (5, summary(1))]
+    {
+        let mut altered = logs.clone();
+        altered[index] = wrong;
+        assert!(check(&receipt(altered)).is_none());
+    }
+    let mut changed = logs.clone();
+    changed.swap(1, 2);
+    assert!(check(&receipt(changed)).is_none());
+    let mut changed = logs.clone();
+    changed.insert(3, minted(ONE_MON));
+    assert!(check(&receipt(changed)).is_none());
+    assert!(check(&valid.replace(&order.collection, FRIEND)).is_none());
+    // An unrelated collection transfer is not evidence of a mint through the helper.
+    let mut changed = logs;
+    changed.insert(4, transfer(OWNER, FRIEND));
+    assert_eq!(check(&receipt(changed)), Some(result));
     assert!(collectible_batch_settlement(order, &nonce(10), &valid).is_none());
 }

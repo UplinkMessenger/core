@@ -148,6 +148,17 @@ pub(super) fn signed(request: BatchRegistration, review: BatchApproval, yes: boo
     Some(CollectibleSent { raw, hash })
 }
 
+// A successful row emits the original NFT's mint transfer, the paid mint,
+// delivery to the reviewed recipient and only then the helper's Registered.
+// A skipped row rolls back all three collection events.
+#[derive(PartialEq)]
+enum Delivery {
+    Empty,
+    Received,
+    Paid,
+    Delivered,
+}
+
 // The host must first agree on finality, sender, transaction hash and block
 // across its providers. Reject missing, extra, spoofed or reordered results.
 pub(super) fn settlement(order: BatchOrder, hash: &str, receipt: &str) -> Option<BatchSettlement> {
@@ -159,6 +170,8 @@ pub(super) fn settlement(order: BatchOrder, hash: &str, receipt: &str) -> Option
         || read_hash(receipt.get_str("transactionHash")?)? != read_hash(hash)?
         || read_payee(receipt.get_str("to")?)? != order.helper
         || read_payee(receipt.get_str("from")?)? != order.payer
+        || read_payee(&order.collection)? == order.helper
+        || order.value != units(order.rows.len())?.digits()
     {
         return None;
     }
@@ -166,11 +179,18 @@ pub(super) fn settlement(order: BatchOrder, hash: &str, receipt: &str) -> Option
     let registered = keccak(b"Registered(bytes32,address,address,uint256)");
     let skipped = keccak(b"Skipped(bytes32,address,address,uint256)");
     let settled = keccak(b"BatchSettled(address,uint256,uint256)");
+    let transfer = keccak(b"Transfer(address,address,uint256)");
+    let issuance = keccak(b"Minted(bytes32,address,address,uint256)");
+    let payment = hexed(&[[0; 32], units(1)?.word()].concat());
+    let helper = word(&order.helper);
+    let mut delivery = Delivery::Empty;
     let mut outcomes = Vec::new();
     let mut minted = 0;
     let mut refund = None;
     for event in events {
-        if !event.get_str("address")?.eq_ignore_ascii_case(&order.helper) {
+        let emitter = event.get_str("address")?;
+        let collection = emitter.eq_ignore_ascii_case(&order.collection);
+        if !collection && !emitter.eq_ignore_ascii_case(&order.helper) {
             continue;
         }
         if refund.is_some() || event.get("removed").is_some_and(|v| v.bool() != Some(false)) {
@@ -178,6 +198,37 @@ pub(super) fn settlement(order: BatchOrder, hash: &str, receipt: &str) -> Option
         }
         let topics = event.get("topics")?.list()?.iter().map(|t| read_word(t.str()?)).collect::<Option<Vec<_>>>()?;
         let data = event.get_str("data")?;
+        if collection {
+            // Receiver callbacks may cause unrelated activity on this same collection.
+            // Only a mint to the helper and its matching delivery can prove our row.
+            let (key, next) = match topics.as_slice() {
+                [kind, from, to, key] if *kind == transfer && (*from == helper || *to == helper) && data == "0x" => {
+                    let recipient = word(&order.rows.get(outcomes.len())?.recipient);
+                    if delivery == Delivery::Empty && *from == [0; 32] && *to == helper {
+                        (key, Delivery::Received)
+                    } else if delivery == Delivery::Paid && *from == helper && *to == recipient {
+                        (key, Delivery::Delivered)
+                    } else {
+                        return None;
+                    }
+                }
+                [kind, key, buyer] if *kind == issuance && *buyer == helper => {
+                    if delivery != Delivery::Received || !data.eq_ignore_ascii_case(&payment) {
+                        return None;
+                    }
+                    (key, Delivery::Paid)
+                }
+                [kind, from, to, _] if *kind == transfer && *from != helper && *to != helper => continue,
+                [kind, _, buyer] if *kind == issuance && *buyer != helper => continue,
+                [kind, ..] if *kind != transfer && *kind != issuance => continue,
+                _ => return None,
+            };
+            if *key != word(&tradable(&order.rows.get(outcomes.len())?.name)?.key) {
+                return None;
+            }
+            delivery = next;
+            continue;
+        }
         match topics.as_slice() {
             [kind, key, payer, recipient] if (*kind == registered || *kind == skipped) && *payer == word(&order.payer) => {
                 let row = order.rows.get(outcomes.len())?;
@@ -185,11 +236,18 @@ pub(super) fn settlement(order: BatchOrder, hash: &str, receipt: &str) -> Option
                     return None;
                 }
                 let status = if *kind == skipped {
+                    if delivery != Delivery::Empty {
+                        return None;
+                    }
                     "skipped"
                 } else {
+                    if delivery != Delivery::Delivered {
+                        return None;
+                    }
                     minted += 1;
                     if *recipient == *payer { "minted" } else { "gifted" }
                 };
+                delivery = Delivery::Empty;
                 outcomes.push(status.into());
             }
             [kind, payer] if *kind == settled && *payer == word(&order.payer) && outcomes.len() == order.rows.len() => {
