@@ -218,7 +218,8 @@ pub struct Payments {
     payments: Vec<Payment>,
     /// Texts that the connected wallet is asked to sign, by the request's id.
     texts: Vec<(i64, Signed)>,
-    username: Option<i64>,
+    /// One reviewed contract request at a time, separate from payment cards.
+    checkout: Option<i64>,
     /// The cards found true, the oldest first, by [`claim_of`].
     paid: Vec<String>,
     looks: BTreeMap<String, Look>,
@@ -292,7 +293,7 @@ impl Payments {
             own: None,
             payments,
             texts: Vec::new(),
-            username: None,
+            checkout: None,
             paid: texts(paid).unwrap_or_default(),
             looks: BTreeMap::new(),
             shown: BTreeMap::new(),
@@ -430,20 +431,37 @@ impl Payments {
     /// A single reviewed registration or binding for the active connected
     /// wallet. Never turn it into a transfer or a payment card, or replay it.
     pub fn username(&mut self, topic: &str, payment: super::collectibles::monad::CollectiblePayment, now: i64) -> Result<i64, Why> {
+        self.peer_checkout(topic, now, |address| {
+            if !is_username_contract(&payment.reviewed.contract) {
+                return None;
+            }
+            super::collectibles::monad::peer_params(payment, address, now)
+        })
+    }
+
+    pub(super) fn stardust_sale(
+        &mut self,
+        topic: &str,
+        snapshot: super::stardust::sale::StardustSaleSnapshot,
+        review: super::stardust::sale::StardustSaleReview,
+        approved: bool,
+        now: i64,
+    ) -> Result<i64, Why> {
+        self.peer_checkout(topic, now, |address| super::stardust::sale::peer_params(snapshot, &review, approved, address, now))
+    }
+
+    fn peer_checkout(&mut self, topic: &str, now: i64, params: impl FnOnce(&str) -> Option<Json>) -> Result<i64, Why> {
         let session = self.connect.session().filter(|s| !self.uses_own() && s.topic == topic).ok_or(Why::NoWallet)?;
         if !session.allows(SEND) {
             return Err(Why::Reconnect);
         }
-        if self.username.is_some() {
+        if self.checkout.is_some() {
             return Err(Why::Busy);
         }
-        if !is_username_contract(&payment.reviewed.contract) {
-            return Err(Why::Declined);
-        }
         let (_, address) = self.place().ok_or(Why::NoAccount)?;
-        let params = super::collectibles::monad::peer_params(payment, &address, now).ok_or(Why::Declined)?;
+        let params = params(&address).ok_or(Why::Declined)?;
         let id = self.connect.next_id(now);
-        self.username = Some(id);
+        self.checkout = Some(id);
         self.line(now, |connect| connect.request(id, &MONAD.named(), SEND, params, now));
         Ok(id)
     }
@@ -613,8 +631,8 @@ impl Payments {
 
     /// The connected wallet's word on a request, which may come long after it was asked and in another run of the app.
     fn answered(&mut self, id: i64, result: Result<Json, Why>, now: i64) {
-        if self.username == Some(id) {
-            self.username = None;
+        if self.checkout == Some(id) {
+            self.checkout = None;
             let state = match result {
                 Ok(answer) => answer.str().and_then(read_hash).map_or(State::Unsure, State::Sent),
                 Err(Why::NoAnswer) => State::Unsure,

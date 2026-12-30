@@ -541,12 +541,7 @@ calls! {
         }
         /// Request an approved Monad username registration or link from the selected external wallet.
         pub fn wallet_username(core: &mut Core, number: u32, topic: &str, payment: CollectiblePayment) {
-            let sent = core.money.wallet.payments.as_mut().ok_or(Why::NoWallet).and_then(|it| it.username(topic, payment, core.now));
-            match sent {
-                Ok(id) => drop(core.money.wallet.asked.insert(id, (number, to_app(number)))),
-                Err(why) => to_app(number)(core, Err(no(why))),
-            }
-            run(core);
+            submit_checkout(core, number, |it, now| it.username(topic, payment, now));
         }
     }
     watch {
@@ -718,6 +713,16 @@ pub fn tick(core: &mut Core) {
 /// What came of something: what there is to say of it, or why it didn't happen, or not as it was to.
 pub type Did = Result<String, (MoneyNo, String)>;
 pub type Then = Box<dyn FnOnce(&mut Core, Did) + Send>;
+
+/// Deliver the selected peer wallet’s transaction hash without creating a chat payment.
+pub(super) fn submit_checkout(core: &mut Core, number: u32, send: impl FnOnce(&mut Payments, i64) -> Result<i64, Why>) {
+    let sent = core.money.wallet.payments.as_mut().ok_or(Why::NoWallet).and_then(|it| send(it, core.now));
+    match sent {
+        Ok(id) => drop(core.money.wallet.asked.insert(id, (number, to_app(number)))),
+        Err(why) => to_app(number)(core, Err(no(why))),
+    }
+    run(core);
+}
 
 /// Tells the app what came of what it asked for under this number; under 0 it asked for nothing.
 pub fn to_app(number: u32) -> Then {

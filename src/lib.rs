@@ -471,4 +471,5 @@ static PARTS: &[&[&[calls::Call]]] = &[
     money::collectibles::directory::CALLS,
     money::ledger::CALLS,
     money::collectibles::monad::sponsored::CALLS,
+    money::stardust::sale::CALLS,
 ];

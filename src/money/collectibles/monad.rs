@@ -13,6 +13,9 @@ use crate::{calls, wire};
 
 mod batch;
 mod checkout;
+// Preview arithmetic only. Do not feed this into the existing fixed-price mint.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) mod name_target;
 pub mod sponsored;
 pub(crate) use checkout::peer_params;
 use checkout::{Live, prepared};

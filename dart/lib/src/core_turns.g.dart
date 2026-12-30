@@ -6138,4 +6138,13 @@ Future<bool> irohFilePermits(String account, String node) => _turn(6302, (o) {
 /// A node id, account name or signed device card alone is not a live account proof.
 /// Ask Direct to establish its normal packet connection before opening the range channel.
 Future<List<String>> irohFilePeers(bool seek) => _turn(6303, (o) => o.flag(seek), (i) => [for (var n = i.u32(); n > 0; n--) i.text()]);
+
+/// Ask only the connected account named in the reviewed sale.
+Future<void> walletStardustSale({required int number, required String topic, required StardustSaleSnapshot snapshot, required StardustSaleReview review, required bool approved}) => _turn(6391, (o) {
+      o.u32(number);
+      o.text(topic);
+      _putStardustSaleSnapshot(o, snapshot);
+      _putStardustSaleReview(o, review);
+      o.flag(approved);
+    }, (i) {});
 }

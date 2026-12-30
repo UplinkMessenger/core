@@ -865,3 +865,51 @@ fn what_was_kept_before_is_read_and_nothing_of_it_lost() {
     host.restart();
     assert_eq!((host.waits(), host.it.connect.session()), (0, None));
 }
+
+#[test]
+fn stardust_sale_only_sends_the_approved_call_on_the_selected_peer_and_never_as_a_chat_card() {
+    use crate::money::collectibles::monad::BatchFees;
+    use crate::money::stardust::sale::{StardustSaleSnapshot, stardust_sale, stardust_sale_review};
+    use crate::money::tx::hexed;
+    let pin = stardust_sale().unwrap();
+    let mut host = Host::connected();
+    let topic = host.it.connect.session().unwrap().topic.clone();
+    let units = hexed(&whole(1000).unwrap().word());
+    let snapshot = StardustSaleSnapshot {
+        chain: 143,
+        buyer: WALLET.to_ascii_lowercase(),
+        code_hash: pin.code_hash.clone(),
+        typed: "1".into(),
+        rate: format!("0x{:064x}", 1000),
+        quote: units.clone(),
+        available: units,
+        balance: format!("0x{:064x}", 1000000),
+        allowance: format!("0x{:064x}", 1000000),
+        now: NOW,
+        deadline: NOW / 1000 + 300,
+    };
+    let fees = BatchFees { nonce: "5".into(), gas: "150000".into(), tip: "2000000000".into(), most: "112200000000".into() };
+    let review = stardust_sale_review(snapshot.clone(), fees.clone()).unwrap();
+    let other = StardustSaleSnapshot { buyer: OWN.into(), ..snapshot.clone() };
+    let changed = stardust_sale_review(other.clone(), fees).unwrap();
+    assert_eq!(host.it.stardust_sale("other", snapshot.clone(), review.clone(), true, NOW), Err(Why::NoWallet));
+    assert_eq!(host.it.stardust_sale(&topic, other, changed, true, NOW), Err(Why::Declined));
+    assert_eq!(host.it.stardust_sale(&topic, snapshot.clone(), review.clone(), false, NOW), Err(Why::Declined));
+    assert_eq!(host.it.stardust_sale(&topic, snapshot.clone(), review.clone(), true, NOW + 300_000), Err(Why::Declined));
+    host.phone.says = Some(("result", HASH.into()));
+    let id = host.it.stardust_sale(&topic, snapshot.clone(), review.clone(), true, NOW).unwrap();
+    assert_eq!(host.it.stardust_sale(&topic, snapshot, review.clone(), true, NOW), Err(Why::Busy));
+    host.go();
+    let words = Json::read(text(at(host.phone.letters.last().unwrap(), "words"))).unwrap();
+    let params = at(&words, "params");
+    assert_eq!(text(at(params, "chainId")), "eip155:143");
+    let request = at(params, "request");
+    assert_eq!(text(at(request, "method")), "eth_sendTransaction");
+    let tx = &list(at(request, "params"))[0];
+    assert_eq!(text(at(tx, "data")), review.order.data);
+    assert_eq!(text(at(tx, "value")), "0x0");
+    assert_eq!(text(at(tx, "to")), pin.sale);
+    assert_eq!(text(at(tx, "from")), WALLET);
+    assert_eq!(text(at(tx, "nonce")), "0x5");
+    assert_eq!(host.done(), [Do::Payment(id, State::Sent(HASH.into()))]);
+}

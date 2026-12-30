@@ -4,6 +4,7 @@
 //! the token that this version knows, that much, and for that thing or that person.
 pub mod deployment;
 pub mod relay;
+pub mod sale;
 pub mod signed;
 pub mod tips;
 

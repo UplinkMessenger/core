@@ -34069,6 +34069,51 @@ typedef StardustReceipt = ({
 });
 StardustReceipt _readStardustReceipt(In i) => (done: i.flag(), owned: i.flag(), tx: i.text(), error: i.maybe(() => i.text()), changed: i.flag());
 
+typedef StardustSale = ({
+  int chain,
+  String sale,
+  String codeHash,
+  String usdc,
+  String sdust,
+  String treasury,
+});
+StardustSale _readStardustSale(In i) => (chain: i.i64(), sale: i.text(), codeHash: i.text(), usdc: i.text(), sdust: i.text(), treasury: i.text());
+
+typedef StardustSaleOrder = ({
+  String buyer,
+  String to,
+  String data,
+  /// reset, approve or buy. Native value is always zero.
+  String action,
+  StardustSalePrice price,
+  int deadline,
+});
+StardustSaleOrder _readStardustSaleOrder(In i) => (buyer: i.text(), to: i.text(), data: i.text(), action: i.text(), price: _readStardustSalePrice(i), deadline: i.i64());
+void _putStardustSaleOrder(Out o, StardustSaleOrder v) {
+  o.text(v.buyer);
+  o.text(v.to);
+  o.text(v.data);
+  o.text(v.action);
+  _putStardustSalePrice(o, v.price);
+  o.i64(v.deadline);
+}
+
+typedef StardustSalePrice = ({
+  /// Exact USDC display amount and decimal base units.
+  String usdc,
+  String units,
+  /// Whole SDUST received and whole SDUST per USDC.
+  int stardust,
+  int rate,
+});
+StardustSalePrice _readStardustSalePrice(In i) => (usdc: i.text(), units: i.text(), stardust: i.i64(), rate: i.i64());
+void _putStardustSalePrice(Out o, StardustSalePrice v) {
+  o.text(v.usdc);
+  o.text(v.units);
+  o.i64(v.stardust);
+  o.i64(v.rate);
+}
+
 typedef StardustSaleQuote = ({
   String price,
   String fee,
@@ -34077,6 +34122,60 @@ typedef StardustSaleQuote = ({
   String listing,
 });
 StardustSaleQuote _readStardustSaleQuote(In i) => (price: i.text(), fee: i.text(), proceeds: i.text(), listing: i.text());
+
+typedef StardustSaleReads = ({
+  /// Read these three from the sale, then balance and allowance from USDC.
+  String rate,
+  String available,
+  String quote,
+  String balance,
+  String allowance,
+});
+StardustSaleReads _readStardustSaleReads(In i) => (rate: i.text(), available: i.text(), quote: i.text(), balance: i.text(), allowance: i.text());
+
+typedef StardustSaleReview = ({
+  StardustSaleOrder order,
+  BatchFees fees,
+  /// Maximum network fee in wei, separate from the USDC price.
+  String maximumFee,
+});
+StardustSaleReview _readStardustSaleReview(In i) => (order: _readStardustSaleOrder(i), fees: _readBatchFees(i), maximumFee: i.text());
+void _putStardustSaleReview(Out o, StardustSaleReview v) {
+  _putStardustSaleOrder(o, v.order);
+  _putBatchFees(o, v.fees);
+  o.text(v.maximumFee);
+}
+
+/// Read at one agreed block. The runtime hash and five read replies are
+/// 0x-prefixed words. The host supplies the clock and the selected wallet.
+typedef StardustSaleSnapshot = ({
+  int chain,
+  String buyer,
+  String typed,
+  String codeHash,
+  String rate,
+  String available,
+  String quote,
+  String balance,
+  String allowance,
+  /// Unix seconds, kept across reviews of the same purchase.
+  int deadline,
+  /// Current Unix milliseconds.
+  int now,
+});
+void _putStardustSaleSnapshot(Out o, StardustSaleSnapshot v) {
+  o.i64(v.chain);
+  o.text(v.buyer);
+  o.text(v.typed);
+  o.text(v.codeHash);
+  o.text(v.rate);
+  o.text(v.available);
+  o.text(v.quote);
+  o.text(v.balance);
+  o.text(v.allowance);
+  o.i64(v.deadline);
+  o.i64(v.now);
+}
 
 typedef StardustTrade = ({
   StardustListing listing,
