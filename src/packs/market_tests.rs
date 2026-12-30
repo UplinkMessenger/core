@@ -51,13 +51,25 @@ fn a_persons_words_are_sent_as_the_marketplace_takes_them() {
 }
 
 #[test]
-fn what_a_wallet_signs_is_as_it_was() {
+fn mainnet_changes_only_the_domain_and_chain_of_the_wallet_transcript() {
     let sha256 = "ab".repeat(32);
     let own = [visit_words("a key", 5), Approval::team_words("bills", "1.0.0", &sha256), Revocation::team_words("bills", &sha256, 5, "It broke")];
-    assert_eq!(Json::from(own.to_vec()), *part("signed"));
+    let before = "Chain 10143\nTeam 0xd6748b835132fb58c0cbf7f154bb92f930cd35af";
+    let after = "Chain 143\nTeam 0x5fc4b51cc62a1dd3c6c9d3f69b1703bbf2be659f";
+    let expected = list(part("signed")).iter().map(|it| text(it).replacen(before, after, 1)).collect::<Vec<_>>();
+    assert_eq!(own.to_vec(), expected);
     for it in list(part("teams")) {
         let [answer, was] = list(it) else { panic!() };
-        assert_eq!(Json::from(team(text(answer))), *was, "{answer}");
+        let response = text(answer);
+        let adapted = match response.get(2..66).and_then(|v| u64::from_str_radix(v, 16).ok()) {
+            Some(10143) => format!("{}{:064x}{}", &response[..2], 143, &response[66..]),
+            Some(143) => format!("{}{:064x}{}", &response[..2], 10143, &response[66..]),
+            _ => response.into(),
+        };
+        if was.list().is_some() {
+            assert_eq!(team(response), None, "past roster rejected");
+        }
+        assert_eq!(Json::from(team(&adapted)), *was, "{answer}");
     }
 }
 

@@ -1,0 +1,108 @@
+{
+  "approvals": [
+    {
+      "at": 1798512199746,
+      "key": "0xcf7925847590b58331147569b6c1d703edfdaf95",
+      "plugin": "oldschoolrunescape",
+      "sha256": "b6449e61698c12a1ea7a510f31137f3994044bf33e44fff35ba5a068cfaaca94",
+      "sig": "0x7cb25ba3fef0e33e0348726d277d975171872c48f6809b28bd26cb5905df3ea371c3a7c1928246cd9358d5f590b324df61f5aa0c35eb06273aba8a4aa779a2831b",
+      "v": 2,
+      "version": "1.2.1"
+    },
+    {
+      "at": 1798512144300,
+      "key": "0xcf7925847590b58331147569b6c1d703edfdaf95",
+      "plugin": "youtubelive",
+      "sha256": "696ae9ac290297eef2bceaedcefa7b3c7cf8519dcf9a449e12925fde43393d59",
+      "sig": "0xa0d5624fbacc5ad7c3441cb9bcf5962d489e7a44547c8c71c140abd6370b6e560ce86e365cac17adead45feafcc45086c91b6dfbe9674dc8d54d5461cacefcef1c",
+      "v": 2,
+      "version": "1.1.0"
+    },
+    {
+      "at": 1798512131490,
+      "key": "0xcf7925847590b58331147569b6c1d703edfdaf95",
+      "plugin": "obs",
+      "sha256": "b29a46b0e9fa5e1e7498707f4198a71f2f4b5ac33ae57516dd040d1e2176191c",
+      "sig": "0x10c826bbd86e65caa82a3dcc4ca1182a2ee77fbf8fa0778cd4b75cafdc29c36d3cddd5f56357f8242757cacfe71665cf752d850e6b29d795747f0a8b4d106d251b",
+      "v": 2,
+      "version": "1.1.0"
+    },
+    {
+      "at": 1798511536947,
+      "key": "0xcf7925847590b58331147569b6c1d703edfdaf95",
+      "plugin": "twitch",
+      "sha256": "0a9716d8a204c6531b4cc775bb9f0035eb0e3e51aafb7040d1a18d31fa13b3e6",
+      "sig": "0x7d2a9ccda866af181027766528b4c125763039a40cc0fcc549da2f129d18cb9269be4e2268f842fe59a339d1cd63e364b24184c02ef8324cc8ddbfc4add60b291b",
+      "v": 2,
+      "version": "1.1.0"
+    },
+    {
+      "at": 1798504909294,
+      "key": "0xcf7925847590b58331147569b6c1d703edfdaf95",
+      "plugin": "torrents",
+      "sha256": "65ea2c4c7bf734c4d85c8f9e0aab39a756233d4f166448a5e786325e994d670d",
+      "sig": "0x74ef5ce3b1d4b89d3ebea9b0175d9fd9dc3b457df8c4066f1076657f67176f284004f794ed2d4301c7b5275523171612432f4bf5d906065b5695274fb13e8d061c",
+      "v": 2,
+      "version": "1.0.0"
+    },
+    {
+      "at": 1797965297028,
+      "key": "0xcf7925847590b58331147569b6c1d703edfdaf95",
+      "plugin": "lovart",
+      "sha256": "798f606b5f2fcb17b7918f8b03bed652eb28010504a62ae4b1150654f5f34ce8",
+      "sig": "0x362e095bfde231de132fd06b93f8be5fea50992c1c0719d074c25f8535b321477dfeaf23f9abca8a38a1ecc241f3dbbf90cdf35192417e5f3b2d6df13fac8f831c",
+      "v": 2,
+      "version": "1.0.0"
+    },
+    {
+      "at": 1797636254051,
+      "key": "0xcf7925847590b58331147569b6c1d703edfdaf95",
+      "plugin": "vault",
+      "sha256": "941949b599738a90d6faa79d7cc3ed77ef37ae09f7d4825ba43cd90250f4a431",
+      "sig": "0x902d0b17efbc5c11ea73952911f29b436a56685325797ca9943d780e5eddc3a5604d1d76b099b650d16d3cd216f931d170d6592843cd08b38e5c78aaad7cf0a21c",
+      "v": 2,
+      "version": "1.0.1"
+    },
+    {
+      "at": 1797613146301,
+      "key": "0xcf7925847590b58331147569b6c1d703edfdaf95",
+      "plugin": "powertyping",
+      "sha256": "6fa38f254c803db2da7307f2102d666f9f588c908bb185830f735df0177198ce",
+      "sig": "0xbaceea4cbcb2148fde1b9bc425348d342647f608e93d5172b79dab2791f6cb827191c6150d74a8d0339c97b26e5c0b637f15dc6f6f674159ac7af0468393c9541b",
+      "v": 2,
+      "version": "1.0.0"
+    },
+    {
+      "at": 1797599316584,
+      "key": "0xcf7925847590b58331147569b6c1d703edfdaf95",
+      "plugin": "sharelocation",
+      "sha256": "b0a4034412fdffad5dc79ccc9fbfb26142af2916e2574a8a14fec2e1b9340143",
+      "sig": "0x8b876af189b34d923d071bf889cfefe5b96b093cd794ca56604a463e9a99a1d90480ce5b26f67f485f1b20af9243191667594084541f792a07e13ffb26de2d0a1b",
+      "v": 2,
+      "version": "1.0.0"
+    },
+    {
+      "at": 1797599285550,
+      "key": "0xcf7925847590b58331147569b6c1d703edfdaf95",
+      "plugin": "drop",
+      "sha256": "4e9f94dd40501aa1286efbe6fbda9a0b4d07132a5e00823901e454f0bc5ebe5e",
+      "sig": "0xb6cc1c04e75ce55b5c182646c313a9173ae3d618f91adc62e16cfd397a8460c95f331bc587494372353a31bff73468e19c12c3570441431fb626a61a3ef4cedb1c",
+      "v": 2,
+      "version": "1.0.0"
+    }
+  ],
+  "historical": [
+    {
+      "key": "0xcf7925847590b58331147569b6c1d703edfdaf95",
+      "plugin": "vault",
+      "sha256": "d188c2008eed39f09957e4cffac4b5a13a240bb3416272c4d776b1466416432a",
+      "version": "1.0.0"
+    },
+    {
+      "key": "0xcf7925847590b58331147569b6c1d703edfdaf95",
+      "plugin": "oldschoolrunescape",
+      "sha256": "bbf3cdd72667675fe25d08b1083a931d47ff1d7a89cff10a2cb7b1ea2f502265",
+      "version": "1.0.2"
+    }
+  ]
+}

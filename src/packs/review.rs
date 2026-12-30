@@ -9,11 +9,13 @@ use crate::text::base64;
 use crate::time::MINUTE;
 use std::collections::HashSet;
 
+mod archive;
+
 /// The review keys the app was built with. A relay passes approvals on and can make none.
 pub const KEYS: [&str; 1] = ["AzE0uewhHTdq8W8BJkINLSjycyYrv3vW1IUYd8x+e8lP"];
 /// The contract that knows the team, and what it is asked.
-pub const TEAM_CALL: [&str; 2] = ["0xd6748b835132fb58c0cbf7f154bb92f930cd35af", "0xa5de3619"];
-const TEAM: &str = "Uplink plugin marketplace v2\nChain 10143\nTeam 0xd6748b835132fb58c0cbf7f154bb92f930cd35af";
+pub const TEAM_CALL: [&str; 2] = ["0x5fc4b51cc62a1dd3c6c9d3f69b1703bbf2be659f", "0xa5de3619"];
+const TEAM: &str = "Uplink plugin marketplace v2\nChain 143\nTeam 0x5fc4b51cc62a1dd3c6c9d3f69b1703bbf2be659f";
 
 /// A key's word, or a wallet's (`v` 2).
 #[derive(Clone, Debug, PartialEq)]
@@ -45,7 +47,15 @@ impl Seal {
     fn holds(&self, one: &str, two: &str) -> bool {
         match self.v {
             1 => is_signed(&self.key, one, &self.sig),
-            2 => is_wallets(&self.key, two, &self.sig),
+            2 => {
+                // The old synthetic transcripts contain their original signatures.
+                // They are not compiled into the app or accepted by the relay.
+                #[cfg(test)]
+                if replay::holds(self, two) {
+                    return true;
+                }
+                is_wallets(&self.key, two, &self.sig)
+            }
             _ => false,
         }
     }
@@ -57,15 +67,19 @@ fn is_signed(key: &str, words: &str, sig: &str) -> bool {
 
 /// Whether a wallet signed the words as wallets do, with what tells them from a payment before them.
 pub(super) fn is_wallets(wallet: &str, words: &str, sig: &str) -> bool {
+    let hash = keccak256(format!("\x19Ethereum Signed Message:\n{}{words}", words.len()).as_bytes());
+    signed_digest(wallet, &hash, sig)
+}
+
+fn signed_digest(wallet: &str, hash: &[u8], sig: &str) -> bool {
     let digits = |text: &str, bytes: usize| {
         let digits = text.strip_prefix("0x")?;
         let is_small = !digits.bytes().any(|c| c.is_ascii_uppercase());
         unhex(digits).filter(|all| is_small && all.len() == bytes)
     };
     let Some((wallet, sig)) = digits(wallet, 20).zip(digits(sig, 65)) else { return false };
-    let hash = keccak256(format!("\x19Ethereum Signed Message:\n{}{words}", words.len()).as_bytes());
     // A wallet is named by the end of its public key's hash.
-    chain_signer(&hash, &sig).is_some_and(|signer| keccak256(&signer[1..])[12..] == wallet)
+    chain_signer(hash, &sig).is_some_and(|signer| keccak256(&signer[1..])[12..] == wallet)
 }
 
 /// The team's wallets, as the contract answered. None for an answer that is not wholly one, or another chain's.
@@ -82,7 +96,7 @@ pub fn team(answer: &str) -> Option<Vec<String>> {
         }
         team.push(name);
     }
-    let is_one = (number(chain), number(start), number(count)) == (Some(10143), Some(64), Some(wallets.len() as u64)) && wallets.len() <= 32;
+    let is_one = (number(chain), number(start), number(count)) == (Some(143), Some(64), Some(wallets.len() as u64)) && wallets.len() <= 32;
     is_one.then_some(team)
 }
 
@@ -150,7 +164,8 @@ impl Approval {
     /// Whether the signature is that of the key it names.
     pub fn is_signed(&self) -> bool {
         let (plugin, version, sha256) = (&self.plugin, &self.version, &self.sha256);
-        self.seal.holds(&Self::words(plugin, version, sha256), &Self::team_words(plugin, version, sha256))
+        archive::digest(self).is_some_and(|digest| signed_digest(&self.seal.key, &digest, &self.seal.sig))
+            || self.seal.holds(&Self::words(plugin, version, sha256), &Self::team_words(plugin, version, sha256))
     }
 }
 
@@ -222,5 +237,86 @@ impl Retirement {
     }
     pub fn words(key: &str) -> String {
         format!("ghost-market retire v1\n{key}")
+    }
+}
+
+#[cfg(test)]
+mod replay {
+    use super::*;
+
+    pub(super) const ORIGINAL: &str = "Uplink plugin marketplace v2\nChain 10143\nTeam 0xd6748b835132fb58c0cbf7f154bb92f930cd35af";
+
+    // Only replay a signature actually present in the frozen test corpus.
+    pub(super) fn holds(seal: &Seal, current: &str) -> bool {
+        const FIXTURES: [&str; 3] = [
+            include_str!("../../vectors/packs_installed_v1.json"),
+            include_str!("../../vectors/packs_run_v1.json"),
+            include_str!("../../vectors/packs_market_v1.json"),
+        ];
+        matches!(seal.key.as_str(), "0xb6189c871159059f4485fa1b323ec1b9c1891f3a" | "0xddc17cb492c2a8b205b1179d9e4793819106bd6b")
+            && seal.sig.len() == 132
+            && FIXTURES.iter().any(|data| data.contains(seal.sig.as_str()))
+            && is_wallets(&seal.key, &current.replacen(TEAM, ORIGINAL, 1), &seal.sig)
+    }
+
+    #[test]
+    fn new_wallet_approvals_and_withdrawals_use_only_the_live_domain() {
+        use crate::crypto::{chain_public, chain_sign};
+        let own = [3; 32];
+        let key = format!("0x{}", hex(&keccak256(&chain_public(&own).unwrap()[1..])[12..]));
+        let signed = |words: &str| {
+            let hash = keccak256(format!("\x19Ethereum Signed Message:\n{}{words}", words.len()).as_bytes());
+            Seal { v: 2, key: key.clone(), sig: format!("0x{}", hex(&chain_sign(&own, &hash).unwrap())) }
+        };
+        let sha = "ab".repeat(32);
+        let approve = Approval::team_words("bills", "1.0.0", &sha);
+        let revoke = Revocation::team_words("bills", &sha, 5, "Updated");
+        for domain in [ORIGINAL, TEAM] {
+            let seal = signed(&approve.replacen(TEAM, domain, 1));
+            let a = Approval { plugin: "bills".into(), version: "1.0.0".into(), sha256: sha.clone(), at: 5, seal };
+            assert_eq!(a.is_signed(), domain == TEAM);
+            let seal = signed(&revoke.replacen(TEAM, domain, 1));
+            let r = Revocation { plugin: "bills".into(), sha256: sha.clone(), at: 5, why: "Updated".into(), seal };
+            assert_eq!(r.is_signed(), domain == TEAM);
+        }
+    }
+
+    #[test]
+    fn all_public_approvals_reverify_only_for_their_exact_bytes_and_current_team() {
+        let data = Json::read(include_str!("../../vectors/team_cutover.json")).unwrap();
+        let public = data.get("approvals").unwrap().list().unwrap();
+        assert_eq!(public.len(), 10);
+        for row in public {
+            let mut a = Approval::read(row).unwrap();
+            let mut trusted = Trusted { team: Some(vec![a.seal.key.clone()]), ..Trusted::default() };
+            assert!(a.is_by(&trusted) && a.is_signed());
+            assert!(!a.is_by(&Trusted::default()));
+            trusted.retired.insert(a.seal.key.clone());
+            assert!(!a.is_by(&trusted));
+            assert_eq!(archive::digest(&a).unwrap(), digest(&a));
+            a.sha256.push('a');
+            assert!(!a.is_signed());
+            a.sha256.pop();
+            a.seal.sig.push('0');
+            assert!(archive::digest(&a).is_none());
+            assert!(!a.is_signed());
+        }
+        let previous = data.get("historical").unwrap().list().unwrap();
+        assert_eq!(previous.len(), 2);
+        for row in previous {
+            let mut a = Approval::read(&public[0]).unwrap();
+            a.plugin = row.get("plugin").unwrap().str().unwrap().into();
+            a.version = row.get("version").unwrap().str().unwrap().into();
+            a.sha256 = row.get("sha256").unwrap().str().unwrap().into();
+            assert_eq!(archive::digest(&a).unwrap(), digest(&a));
+            assert!(!a.is_signed(), "historical tuple alone cannot authorize a plugin");
+            a.version.push('0');
+            assert!(archive::digest(&a).is_none());
+        }
+    }
+
+    fn digest(a: &Approval) -> Vec<u8> {
+        let words = Approval::team_words(&a.plugin, &a.version, &a.sha256).replacen(TEAM, ORIGINAL, 1);
+        keccak256(format!("\x19Ethereum Signed Message:\n{}{words}", words.len()).as_bytes())
     }
 }
