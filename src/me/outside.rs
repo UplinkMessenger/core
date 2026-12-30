@@ -16,7 +16,7 @@ use crate::money::{
 use crate::net::{links, moves};
 use crate::people::outside::{AccountKey, WhoIs};
 use crate::relays::link::LinkPhase;
-use crate::running::{self, Core};
+use crate::running::Core;
 use crate::signed::tidy_username;
 use crate::time::{MINUTE, SECOND};
 use crate::{calls, json, wire};
@@ -561,7 +561,8 @@ pub fn heard(core: &mut Core, link: u32, words: &str) -> bool {
                 badges::holdings(core, &said);
             }
             let url = core.net.links.link(link).map(|it| it.url.clone()).unwrap_or_default();
-            greeted(core, &url, true);
+            // Premium aliases now resolve through the authenticated directory.
+            greeted(core, &url, false);
             display::refresh(core);
             pass = true;
         }
@@ -739,7 +740,13 @@ fn work(core: &mut Core) {
                     ask(core, what, Action::Lookup(name))
                 }
                 lookups::Do::Compare { name, id, key, moved } => {
-                    core.own_profile.directory.chain.compare(&name, &id, &key, moved, core.now);
+                    let directory = &mut core.own_profile.directory;
+                    if directory.paired && directory.link.is_none() {
+                        directory.chain.compare(&name, &id, &key, moved, core.now);
+                    } else {
+                        // No stale testnet holder can replace an authenticated lookup.
+                        directory.lookups.compared_with(names::Verdict::Unknown, core.now, |id| core.net.moves.retired(id));
+                    }
                 }
                 lookups::Do::Moved(_) => {}
                 lookups::Do::Found(name, answer) => {
@@ -804,13 +811,21 @@ fn name_step(core: &mut Core, step: usernames::Do) {
             }
         }
         usernames::Do::AskChain => {
-            if let Some(id) = core.own_profile.directory.key.and_then(|key| crate::crypto::name_of(&key)) {
+            let dir = &core.own_profile.directory;
+            if let Some(id) = dir.key.filter(|_| dir.paired && dir.link.is_none()).and_then(|key| crate::crypto::name_of(&key)) {
                 core.own_profile.directory.chain.ask_holding(&id, core.now);
             } else if let Some(names) = core.own_profile.directory.names.as_mut() {
                 names.holds(None, core.now)
             }
         }
         usernames::Do::Sign(words) => {
+            // Retain the legacy fixture interface for isolated directories only.
+            if core.own_profile.directory.link.is_some() || !core.own_profile.directory.paired {
+                if let Some(names) = core.own_profile.directory.names.as_mut() {
+                    names.signed(None, core.now);
+                }
+                return;
+            }
             let generation = core.own_profile.generation;
             if core.own_profile.directory.paired && core.own_profile.directory.key.is_some() {
                 return tasks::profile_sign(core, &words, move |core, signed| {
@@ -824,21 +839,9 @@ fn name_step(core: &mut Core, step: usernames::Do) {
                     work(core)
                 });
             }
-            let Some(link) = core.own_profile.directory.link.filter(|_| core.own_profile.directory.key.is_some()) else {
-                if let Some(names) = core.own_profile.directory.names.as_mut() {
-                    names.signed(None, core.now)
-                }
-                return;
-            };
-            running::link_sign(core, link, &words, move |core, signature| {
-                if generation != core.own_profile.generation {
-                    return;
-                }
-                if let Some(names) = core.own_profile.directory.names.as_mut() {
-                    names.signed(signature.as_deref(), core.now)
-                }
-                work(core)
-            });
+            if let Some(names) = core.own_profile.directory.names.as_mut() {
+                names.signed(None, core.now);
+            }
         }
         usernames::Do::Ended(result) => {
             let reason = result.err().map(|why| match why {

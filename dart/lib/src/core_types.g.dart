@@ -33753,6 +33753,13 @@ typedef StardustGuideTabs = ({
 });
 StardustGuideTabs _readStardustGuideTabs(In i) => (available: i.flag(), wallet: i.flag());
 
+typedef StardustNetwork = ({
+  int chain,
+  String token,
+  String bridge,
+});
+StardustNetwork _readStardustNetwork(In i) => (chain: i.i64(), token: i.text(), bridge: i.text());
+
 typedef StardustNow = ({
   /// The wallet of this device is the account's, so that Stardust can be spent here; or the account has another.
   bool linkedHere,

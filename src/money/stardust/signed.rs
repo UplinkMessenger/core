@@ -1,8 +1,9 @@
 //! What is signed to move Stardust: by its holder, for the relay to hand to the chain; and by the relay's bridge, for a
 //! holder to take what leaves the app. Each is only data until every line of it holds.
+use super::deployment::{ACTIVE, Deployment};
 use crate::json::Json;
 use crate::money::amount::{Amount, coins};
-use crate::money::chain::{NOWHERE, OWN, STARDUST, STARDUST_TOKEN, same_address};
+use crate::money::chain::{NOWHERE, OWN, STARDUST, same_address};
 use crate::money::tx::{Domain, Signature, Word, call, keccak, read_signature, read_word, signer, word};
 use crate::signed::read_wallet;
 
@@ -101,7 +102,11 @@ impl Typed {
     }
     /// What in it is not as the person chose, looked at before the wallet's key is.
     pub fn wrong(&self, chosen: &Chosen, now: i64) -> Option<&'static str> {
-        let known = self.name == "Stardust" && self.version == "2" && self.chain == OWN.id && same_address(&self.token, STARDUST_TOKEN);
+        self.wrong_on(chosen, now, ACTIVE)
+    }
+
+    fn wrong_on(&self, chosen: &Chosen, now: i64, deployment: Deployment) -> Option<&'static str> {
+        let known = self.name == "Stardust" && self.version == "2" && deployment.token_is(self.chain, &self.token);
         let holds = [
             ("domain", known),
             ("from", same_address(&self.from, chosen.wallet)),
@@ -193,4 +198,30 @@ pub fn deposit(code: Word, count: i64) -> Option<String> {
 /// What a wallet signs to be the account's.
 pub fn link_words(address: &str, account: &str, at: i64) -> String {
     format!("Uplink Stardust: link {} to {account} at {at}", address.to_lowercase())
+}
+
+#[test]
+fn pinned_mainnet_grant_does_not_authorize_testnet_or_another_token() {
+    let live = Deployment { chain: 143, token: "0x1111111111111111111111111111111111111111", bridge: "0x2222222222222222222222222222222222222222" };
+    let chosen = Chosen { wallet: live.token, count: 5000, name: "shop:one", ..Chosen::default() };
+    let mut typed = Typed {
+        name: "Stardust".into(),
+        version: "2".into(),
+        chain: 143,
+        token: live.token.into(),
+        from: live.token.into(),
+        amount: whole(5000).unwrap(),
+        nonce: Amount::default(),
+        deadline: 123,
+        act: Act::Spend(keccak(b"shop:one")),
+    };
+    assert!(live.accepts(143, live.token, Some(live.bridge)));
+    assert!(!live.accepts(143, live.token, None));
+    assert!(!live.accepts(143, live.token, Some(live.token)));
+    assert_eq!(typed.wrong_on(&chosen, 1000, live), None);
+    typed.chain = 10143;
+    assert_eq!(typed.wrong_on(&chosen, 1000, live), Some("domain"));
+    typed.chain = 143;
+    typed.token = live.bridge.into();
+    assert_eq!(typed.wrong_on(&chosen, 1000, live), Some("domain"));
 }

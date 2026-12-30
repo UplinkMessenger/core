@@ -2,11 +2,12 @@
 //! chain alone says who has what. The relay hands on what the account's own wallet signs and pays the network for it, so
 //! what it asks to be signed is held to what the person chose first, line by line: from this wallet, on the chain and for
 //! the token that this version knows, that much, and for that thing or that person.
+pub mod deployment;
 pub mod relay;
 pub mod signed;
 pub mod tips;
 
-use super::chain::{Fault, OWN, STARDUST_TOKEN, same_address};
+use super::chain::{Fault, STARDUST_TOKEN};
 use super::payments::Order;
 use super::told::{Ask, Halt, Runs, Told, Why};
 use super::tx::{hexed, text_hash};
@@ -15,6 +16,7 @@ use crate::files::hex;
 use crate::json;
 use crate::json::Json;
 use crate::time::MINUTE;
+use deployment::ACTIVE;
 use relay::{Asked, Contracts, Info, OnChain};
 use signed::{BRIDGE, Chosen, Voucher, deposit, link_words, whole};
 use std::collections::VecDeque;
@@ -289,10 +291,14 @@ impl Stardust {
     /// Goes on with a job as far as it can. None while it waits.
     fn work(&mut self, number: u64, job: &Job, told: &mut Told, now: i64) -> Option<()> {
         match job {
+            // The release with the mainnet ledger must never sign orders for the legacy bridge.
+            Job::Deposit(_) | Job::Withdraw { .. } | Job::Claim(..) if ACTIVE.chain == 143 => {
+                self.out.push(Do::Pay(number, why("chain_only")));
+            }
             Job::Link { is_asked, link } => {
                 let linked = told.run(now, |told| {
                     // Asked for by the person, it is also linked where the relay counts Stardust itself.
-                    if !is_asked {
+                    if ACTIVE.chain == 143 || !is_asked {
                         contracts(told)?;
                     }
                     self::link(told, link)
@@ -358,7 +364,11 @@ impl Stardust {
 /// The contracts that the relay names, where the chain alone says who has what.
 fn contracts(told: &mut Told) -> Result<Contracts, Halt> {
     let info = told.relay(Request::info, Info::read)??;
-    info.chain.ok_or(Why::Stardust("off".into()).into())
+    let named = info.chain.ok_or(Why::Stardust("off".into()))?;
+    if ACTIVE.chain == 143 && !ACTIVE.accepts(named.chain, &named.token, named.bridge.as_deref()) {
+        return Err(Why::Stardust("bad_ask".into()).into());
+    }
+    Ok(named)
 }
 
 fn link(told: &mut Told, it: &Link) -> Result<Linked, Halt> {
@@ -371,6 +381,9 @@ fn link(told: &mut Told, it: &Link) -> Result<Linked, Halt> {
 
 fn spend(told: &mut Told, it: &Spend, heard: &VecDeque<Heard>) -> Result<Spent, Halt> {
     let named = contracts(told)?;
+    if !ACTIVE.accepts(named.chain, &named.token, named.bridge.as_deref()) {
+        return Ok(why("bad_ask")?);
+    }
     if !it.is_linked {
         let linked = if it.may_link { link(told, &it.link) } else { Err(Why::Silent.into()) };
         match linked {
@@ -379,8 +392,7 @@ fn spend(told: &mut Told, it: &Spend, heard: &VecDeque<Heard>) -> Result<Spent, 
             Ok(_) => {}
         }
     }
-    let same = |chain: i64, token: &str| chain == OWN.id && same_address(token, STARDUST_TOKEN);
-    if !same(named.chain, &named.token) || !it.said.as_ref().is_none_or(|said| same(said.chain, &said.token)) {
+    if it.said.as_ref().is_some_and(|said| !ACTIVE.token_is(said.chain, &said.token)) {
         return Ok(why("bad_ask")?);
     }
     // A tip and a first message are paid into the relay's hold, and nowhere else.

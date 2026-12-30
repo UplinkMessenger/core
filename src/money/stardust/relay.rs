@@ -47,6 +47,10 @@ impl Request {
     pub fn account() -> Self {
         Self::post("/souls", &json!({}))
     }
+    /// A status check is also authenticated. No identity, wallet or amount comes from this client.
+    pub fn launch(claim: bool) -> Self {
+        Self::post("/launch", &json!({"claim": claim}))
+    }
     pub fn standing() -> Self {
         Self::post("/list", &json!({}))
     }
@@ -313,5 +317,14 @@ impl FirstMessage {
     /// lean on what someone else paid.
     pub fn pays_for(&self, id: &str, asker: &str, account: &str) -> bool {
         self.id == id && self.from == asker && self.to == account && self.state == "held"
+    }
+}
+
+#[test]
+fn launch_request_is_signed_and_only_accepts_intent() {
+    for claim in [false, true] {
+        let request = Request::launch(claim);
+        assert_eq!(request.path, "/launch");
+        assert_eq!(request.body, Some(format!(r#"{{"claim":{claim}}}"#)));
     }
 }

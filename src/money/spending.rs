@@ -1,8 +1,8 @@
 //! Stardust, as the running core has it: what the relay said of it, what the person asks for, and which tips are known to
 //! be paid.
-use super::chain::OWN;
 use super::outside::ask;
 use super::run;
+use super::stardust::deployment::ACTIVE;
 use super::stardust::relay::{FirstMessage, Hold, Info, OnChain, Standing, read_price};
 use super::stardust::tips::{self, Paid};
 use super::stardust::{Do, Linked, Request, Spent, Stardust, What};
@@ -71,6 +71,11 @@ wire! {
         pub paid: Option<FirstMessage>,
         pub ask: bool,
     }
+    pub struct StardustNetwork {
+        pub chain: i64,
+        pub token: String,
+        pub bridge: String,
+    }
     pub struct StardustAnnouncement {
         pub said: String,
         pub load_wallet: bool,
@@ -138,6 +143,9 @@ calls! {
         /// The balance remains visible on iOS, where buying and sending are unavailable.
         pub fn stardust_spends_here(ios: bool) -> bool {
             !ios
+        }
+        pub fn stardust_network() -> StardustNetwork {
+            StardustNetwork {chain:ACTIVE.chain, token:ACTIVE.token.into(),bridge:ACTIVE.bridge.into()}
         }
         pub fn stardust_account_changed(account: &str, previous: &str) -> bool {
             !account.is_empty() && account != previous
@@ -260,6 +268,13 @@ calls! {
         /// All that the relay says of the account's Stardust and its pieces: `money_did` has it, as JSON.
         pub fn stardust_account(core: &mut Core, number: u32) {
             read(core, number, Wants::All, Request::account());
+        }
+        /// A signed launch request never accepts a caller-provided amount, wallet or account.
+        pub fn stardust_launch(core: &mut Core, number: u32, claim: bool) {
+            if ACTIVE.chain != 143 {
+                return to_app(number)(core,Err((MoneyNo::Stardust,"off".into())));
+            }
+            read(core,number,Wants::All,Request::launch(claim));
         }
         /// What someone asks for a first message: `money_did` has it in digits.
         pub fn first_message_price(core: &mut Core, number: u32, of: &str) {
@@ -384,7 +399,7 @@ fn with(core: &mut Core, act: impl FnOnce(&mut Stardust, i64)) {
 pub fn tell_friends(core: &mut Core) {
     let is_so = core.people.is_of(&core.me) && core.money.spending.stardust.is_linked_here();
     if let Some(own) = core.money.wallet.own.clone().filter(|_| is_so) {
-        say_wallet(core, OWN.id, &own);
+        say_wallet(core, ACTIVE.chain, &own);
     }
 }
 /// Someone who paid to ask was answered, which gives it back to them; or `keep`, was blocked.
