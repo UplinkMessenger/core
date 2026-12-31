@@ -75,7 +75,7 @@ calls! {
     }
 }
 
-fn read(kept: &str) -> Links {
+pub(super) fn read(kept: &str) -> Links {
     let mut links = Links::default();
     links.read(kept);
     links

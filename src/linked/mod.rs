@@ -29,6 +29,7 @@ pub mod shelf;
 mod shown;
 mod snapshot;
 pub mod start;
+pub(crate) mod suggestions;
 #[cfg(test)]
 mod tests;
 pub(crate) mod threads;

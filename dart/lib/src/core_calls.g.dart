@@ -27525,3 +27525,24 @@ bool stardustSaleReceipt({required StardustSaleOrder order, required String hash
       o.text(hash);
       o.text(receipt);
     }, (i) => i.flag());
+
+/// Fold one original phone conversation before interleaving other networks.
+/// Keep unmatched texts, failed sends and non-reaction rows in the history.
+List<TextReactionRow> mergedTextReactions(List<Said> said) => _door.call(6396, (o) => o.each(said.length, (n0) => _putSaid(o, said[n0])), (i) => [for (var n = i.u32(); n > 0; n--) _readTextReactionRow(i)]);
+
+/// Suggestions are never evidence of identity. Exclude existing links so
+/// accepting one cannot accidentally merge a whole group of accounts.
+List<String> chatLinkSuggestions({required String kept, required String chat, required String handle, required List<ChatLinkCandidate> candidates}) => _door.call(6397, (o) {
+      o.text(kept);
+      o.text(chat);
+      o.text(handle);
+      o.each(candidates.length, (n0) => _putChatLinkCandidate(o, candidates[n0]));
+    }, (i) => [for (var n = i.u32(); n > 0; n--) i.text()]);
+
+String chatLinkDismissed({required String kept, required String chat, required List<String> others, required bool dismissed, required int now}) => _door.call(6398, (o) {
+      o.text(kept);
+      o.text(chat);
+      o.each(others.length, (n0) => o.text(others[n0]));
+      o.flag(dismissed);
+      o.i64(now);
+    }, (i) => i.text());

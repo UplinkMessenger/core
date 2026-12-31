@@ -95,6 +95,22 @@ impl Links {
         self.said.get(&format!("{of}:{name}")).filter(|it| !it.value.is_empty())
     }
 
+    // Separate from membership so dismissing does not prevent manual linking.
+    // Escape both addresses since service ids can contain punctuation.
+    fn pair(a: &str, b: &str) -> String {
+        let (first, last) = if a < b { (a, b) } else { (b, a) };
+        format!("{}:{}", hex(first.as_bytes()), hex(last.as_bytes()))
+    }
+
+    pub fn dismissed(&self, chat: &str, other: &str) -> bool {
+        self.word("d", &Self::pair(chat, other)).is_some()
+    }
+
+    pub fn dismiss(&mut self, chat: &str, others: &[&str], dismissed: bool, now: i64) {
+        let value = if dismissed { "1" } else { "" };
+        self.say(others.iter().map(|other| (format!("d:{}", Self::pair(chat, other)), value.to_owned())), now);
+    }
+
     pub fn person_of(&self, address: &str) -> Option<&str> {
         self.word("m", address).map(|it| it.value.as_str())
     }

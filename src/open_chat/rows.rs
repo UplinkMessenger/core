@@ -1,11 +1,12 @@
 //! The rows of a chat, out of its messages. A text that corrects, tips or reacts to another message is put on that message
 //! and has no row of its own; where the message is not found it stays a row, so nothing is hidden that is not shown
 //! elsewhere. What changed is told ([`Rows::change`]), and only the rows that it touches are made again.
+use super::thread::{ThreadReaction, ThreadTally, thread_tallies};
 use super::words::{CORRECTION, Forms, Quote, ScreenEffect, effect_for, reacted_effect, read_reaction, read_tip, sent_with};
 use crate::text::format::Named;
 use crate::text::units;
 use crate::time::{Calendar, MINUTE};
-use crate::{names, wire};
+use crate::{calls, names, wire};
 use std::borrow::Cow;
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -40,6 +41,12 @@ names! {
 }
 
 wire! {
+    /// Only the changes needed to display reactions in a linked conversation.
+    pub struct TextReactionRow {
+        pub key: String,
+        pub attached: bool,
+        pub tallies: Vec<ThreadTally>,
+    }
     /// A reaction on a message.
     pub struct Reaction {
         pub emoji: String,
@@ -91,6 +98,29 @@ wire! {
         pub corrected: bool,
         pub reactions: Vec<Reaction>,
         pub tips: Vec<Tip>,
+    }
+}
+
+calls! {
+    now {
+        /// Fold one original phone conversation before interleaving other networks.
+        /// Keep unmatched texts, failed sends and non-reaction rows in the history.
+        pub fn merged_text_reactions(said: Vec<Said>) -> Vec<TextReactionRow> {
+            let mut said = said;
+            said.retain(|it| !it.line && it.stage != Stage::Failed);
+            let mut rows = Rows::new(ChatKind::Texts, true, Calendar::default());
+            rows.change(said, &[], 0);
+            let mut changes = Vec::new();
+            for held in rows.all.into_values() {
+                let attached = held.on.is_some() && matches!(held.reads, Reads::Reaction { .. });
+                let reactions = held.row.look.reactions;
+                if attached || !reactions.is_empty() {
+                    let tallies = thread_tallies(reactions.iter().map(|r| ThreadReaction { emoji: &r.emoji, by: &r.by }).collect());
+                    changes.push(TextReactionRow { key: held.row.said.key, attached, tallies });
+                }
+            }
+            changes
+        }
     }
 }
 

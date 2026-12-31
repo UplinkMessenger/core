@@ -29,6 +29,29 @@ fn theirs(number: i64, words: &str) -> Said {
 fn mine(number: i64, words: &str) -> Said {
     Said { stage: Stage::Sent, ..theirs(number, words) }
 }
+#[test]
+fn merged_text_reactions_keep_the_original_keys_and_only_hide_attached_reactions() {
+    let changes = super::rows::merged_text_reactions(vec![
+        theirs(1, "Why not?"),
+        mine(2, "Laughed at “Why not?”"),
+        theirs(3, "> Who? 😂\nyes, my friend"),
+        mine(4, "Laughed at “> Who? 😂\nyes, my friend”"),
+        theirs(5, "Liked “Why not?”"),
+        mine(6, "Removed a laugh from “Why not?”"),
+        mine(7, "Liked “unavailable”"),
+        Said { stage: Stage::Failed, ..mine(8, "Loved “Why not?”") },
+    ]);
+    assert_eq!(
+        changes.iter().map(|r| (r.key.as_str(), r.attached)).collect::<Vec<_>>(),
+        [("1", false), ("2", true), ("3", false), ("4", true), ("5", true), ("6", true)]
+    );
+    assert_eq!(changes[0].tallies.len(), 1);
+    assert_eq!(changes[0].tallies[0].emoji, "👍");
+    assert!(!changes[0].tallies[0].mine);
+    assert_eq!(changes[2].tallies[0].emoji, "😂");
+    assert!(changes[2].tallies[0].mine);
+}
+
 fn chat(all: Vec<Said>) -> Rows {
     let mut rows = Rows::new(ChatKind::Friend, true, Calendar::default());
     rows.change(all, &[], NOW + DAY);

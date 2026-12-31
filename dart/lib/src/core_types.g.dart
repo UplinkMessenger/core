@@ -2851,6 +2851,16 @@ void _putChatLine(Out o, ChatLine v) {
   o.maybe(v.draft, (v) => o.text(v));
 }
 
+/// A visible direct chat and its peer's username from the service.
+typedef ChatLinkCandidate = ({
+  String address,
+  String handle,
+});
+void _putChatLinkCandidate(Out o, ChatLinkCandidate v) {
+  o.text(v.address);
+  o.text(v.handle);
+}
+
 typedef ChatLinkResult = ({
   String kept,
   String person,
@@ -34915,6 +34925,14 @@ void _putTextMember(Out o, TextMember v) {
   o.i64(v.seen);
   o.maybe(v.member, (v) => o.text(v));
 }
+
+/// Only the changes needed to display reactions in a linked conversation.
+typedef TextReactionRow = ({
+  String key,
+  bool attached,
+  List<ThreadTally> tallies,
+});
+TextReactionRow _readTextReactionRow(In i) => (key: i.text(), attached: i.flag(), tallies: [for (var n = i.u32(); n > 0; n--) _readThreadTally(i)]);
 
 typedef TextRoomHolds = ({
   List<int> open,
