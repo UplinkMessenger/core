@@ -208,7 +208,9 @@ pub fn row_of(person: &str, chats: &[&Row]) -> Option<Row> {
 }
 
 fn newest<'a>(chats: &[&'a Row]) -> Option<&'a Row> {
-    chats.iter().copied().reduce(|a, b| if b.at > a.at { b } else { a })
+    // merged_history sorts stably by time, so the last linked source
+    // at that instant is also the last message in the conversation.
+    chats.iter().copied().max_by_key(|row| row.at)
 }
 
 /// The address of the chat a person's next message goes to: the one that was chosen, unless something newer has come in

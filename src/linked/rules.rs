@@ -72,6 +72,29 @@ fn a_message_said_twice_is_one_and_counted_once() {
 }
 
 #[test]
+fn an_older_list_snapshot_does_not_replace_a_fresher_preview_or_unread_count() {
+    for service in [LinkedService::Discord, LinkedService::Signal] {
+        let mut it = account(service);
+        it.heard(NOW, &json!({"ev": "chat", "id": "7", "last": NOW, "snippet": "new", "unread": 1}));
+        it.heard(NOW, &json!({"ev": "chat", "id": "7", "last": NOW - 1, "snippet": "old", "snippet_mine": true, "unread": 0}));
+        let row = line(&it, "7");
+        assert_eq!((row.at, row.said.as_str(), row.from_me, row.unread), (NOW, "new", false, 1));
+        it.heard(NOW, &json!({"ev": "chat", "id": "7", "last": NOW, "snippet": "edited", "unread": 0}));
+        let row = line(&it, "7");
+        assert_eq!((row.said.as_str(), row.unread), ("edited", 0));
+    }
+}
+
+#[test]
+fn telegram_can_step_back_after_a_deletion() {
+    let mut it = account(LinkedService::Telegram);
+    it.heard(NOW, &json!({"ev": "chat", "id": "7", "last": NOW, "snippet": "removed", "unread": 1}));
+    it.heard(NOW, &json!({"ev": "chat", "id": "7", "last": NOW - 1, "snippet": "previous", "unread": 0}));
+    let row = line(&it, "7");
+    assert_eq!((row.at, row.said.as_str(), row.unread), (NOW - 1, "previous", 0));
+}
+
+#[test]
 fn messages_stand_in_the_order_of_their_time() {
     let mut it = account(LinkedService::Discord);
     for (id, at) in [("3", 30), ("1", 10), ("2", 20), ("4", 30)] {

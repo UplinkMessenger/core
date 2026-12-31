@@ -520,7 +520,7 @@ impl List {
         let mut all: Vec<_> = self.lines.iter().filter(is_shown).collect();
         // They are in order but for the pinned, and nearly sorted takes hardly longer than sorted.
         match tab {
-            Tab::Messages if asked.is_none() => Self::merge_desktop_dms(&mut all),
+            Tab::Messages if asked.is_none() => Self::merge_recent_dms(&mut all),
             Tab::Messages | Tab::Archive => {}
             Tab::Network(_) => all.sort_by(|(a, _), (b, _)| b.at.cmp(&a.at).then_with(|| units::order(&a.key, &b.key))),
             _ => all.sort_by(|(a, _), (b, _)| a.order(b, false)),
@@ -528,15 +528,17 @@ impl List {
         all
     }
 
-    /// Reading a DM on another device must not bury it under a backlog from linked services.
-    /// Leave pins and returning snoozes in place. Only merge DMs newer than a visible linked unread.
-    fn merge_desktop_dms(all: &mut [(&Place, &Line)]) {
+    /// A linked conversation may already be read on another device when we hear
+    /// about it. Keep it among older unreads by date, on every device. Ordinary
+    /// desktop DMs still only move up over a backlog from other services.
+    fn merge_recent_dms(all: &mut [(&Place, &Line)]) {
         let first = all.partition_point(|(p, _)| p.back || p.pinned);
         let rows = &mut all[first..];
         let up = rows.partition_point(|(p, _)| p.up);
-        let Some((oldest, _)) = rows[..up].iter().rfind(|(_, l)| l.up && l.row.network().is_some()) else { return };
+        let Some((oldest, _)) = rows[..up].iter().rfind(|(_, l)| l.up) else { return };
+        let network = rows[..up].iter().rfind(|(_, l)| l.up && l.row.network().is_some()).map(|(p, _)| p.at);
         let end = up + rows[up..].partition_point(|(p, _)| p.at > oldest.at);
-        let dm = |l: &Line| l.row.desktop_dm && !l.row.muted;
+        let dm = |l: &Line| !l.row.muted && (!l.chats.is_empty() || l.row.desktop_dm && network.is_some_and(|at| l.row.at > at));
         if rows[up..end].iter().any(|(_, l)| dm(l)) {
             rows[..end].sort_by_key(|(p, l)| Reverse((p.up || dm(l), p.at)));
         }

@@ -438,6 +438,42 @@ fn linked_chats_are_one_row_in_messages_and_each_its_own_elsewhere() {
 }
 
 #[test]
+fn a_person_follows_all_four_sources_even_when_an_arrival_is_already_read() {
+    let pin = Row { pinned: true, ..row("t:9", 90) };
+    let mut it = list([pin, unread("n:discord:other", 5), text(1, 20)]);
+    let keys = ["n:telegram:a", "n:signal:b", "n:discord:c"];
+    for key in keys {
+        it.put(row(key, 10), NOW);
+        it.link("text:+15551", &key[2..], NOW);
+    }
+    let key = key_of(it.links().person_of("text:+15551").unwrap());
+    assert_eq!(order(&it), format!("t:9 n:discord:other {key}"));
+    for (index, source) in keys.into_iter().chain(["t:1"]).enumerate() {
+        let mut new = if source == "t:1" { text(1, 0) } else { row(source, 0) };
+        new.at += index as i64;
+        new.said = format!("from {source}");
+        new.unread = 1;
+        it.put(new.clone(), NOW);
+        for read in [false, true] {
+            if read {
+                it.put(Row { unread: 0, ..new.clone() }, NOW);
+            }
+            assert_eq!(order(&it), format!("t:9 {key} n:discord:other"), "{source}, read={read}");
+            let preview = &it.line(&key).unwrap().row;
+            assert_eq!((&preview.said, preview.at, preview.unread), (&new.said, new.at, u32::from(!read)));
+        }
+    }
+}
+
+#[test]
+fn an_equal_timestamp_shows_the_last_source_in_the_combined_timeline() {
+    let mut it = mia();
+    it.put(Row { said: "other app".into(), ..row("n:y:1", 0) }, NOW);
+    it.put(Row { said: "last line".into(), ..text(1, 0) }, NOW);
+    assert_eq!(it.line(&person(&it)).unwrap().row.said, "last line");
+}
+
+#[test]
 fn a_person_with_one_chat_here_is_that_chat() {
     let mut it = mia();
     let key = person(&it);

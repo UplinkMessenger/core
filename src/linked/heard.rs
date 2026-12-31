@@ -183,7 +183,14 @@ impl Account {
         put(&mut it.is, "avatar", picture);
         // The newest the service itself named, apart from `last`, which a message sent from here moves by this device's
         // clock.
-        let last = whole(m.get("last")).unwrap_or(0);
+        let time = whole(m.get("last"));
+        let last = time.unwrap_or(0);
+        // A delayed helper listing can follow a newer snapshot. Never pair
+        // its old words or count with the newer timestamp. Telegram explicitly
+        // reports the new last message after a deletion, even if it is older.
+        let is_exact = self.service == LinkedService::Telegram && m.get("last").is_some();
+        let stale = !is_exact && time.is_some_and(|at| at < it.number("snippet_at"));
+        let takes_counts = takes_counts && !stale;
         let is_newer = last > it.number("listed_at");
         if is_newer {
             it.is.set("listed_at", last);
@@ -203,10 +210,9 @@ impl Account {
             has_missed = is_slack && is_newer && unread > 0 && self.watching.as_deref() == Some(id) && !can_tell;
         }
         // Telegram says how a chat stands now, also where its newest message was taken away.
-        let is_exact = self.service == LinkedService::Telegram && m.get("last").is_some();
         it.is.set("last", if is_exact { last } else { last.max(it.number("last")) });
         let (snippet, kind) = (trimmed(m.get("snippet")), trimmed(m.get("snippet_kind")));
-        if !snippet.is_empty() || !kind.is_empty() || is_exact {
+        if is_exact || (last >= it.number("snippet_at") && (!snippet.is_empty() || !kind.is_empty())) {
             it.is.set("snippet", snippet);
             it.is.set("snippet_kind", kind);
             it.is.set("snippet_mine", flag(m.get("snippet_mine")));

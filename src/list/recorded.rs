@@ -227,7 +227,15 @@ fn the_screen_shows_what_it_showed() {
             match (made, at(person, "row")) {
                 (Some(_), Json::Null) => lost.push(key_of(id)),
                 (Some(made), row) => {
-                    assert_eq!(Row { names: vec![], numbers: vec![], archived: false, ..made }, was(row));
+                    // The old list used the first source in a tie. Now the
+                    // preview follows the last line of the stable timeline.
+                    let mut expected = was(row);
+                    let tied = it.here(id).map(|key| &it.line(key).unwrap().row).filter(|r| r.at == expected.at && r.archived == made.archived);
+                    if let Some(last) = tied.skip(1).last() {
+                        expected.said = last.said.clone();
+                        expected.mine = last.mine;
+                    }
+                    assert_eq!(Row { names: vec![], numbers: vec![], archived: false, ..made }, expected);
                 }
                 _ => {}
             }
@@ -242,7 +250,23 @@ fn the_screen_shows_what_it_showed() {
             };
             // A chat that was archived here stood in its network's tab too.
             let is_new = |key: &&str| matches!(tab, Tab::Network(_)) && it.line(key).unwrap().row.archived;
-            let was: Vec<_> = keys(shown).into_iter().filter(|key| !is_new(key)).collect();
+            let mut was: Vec<_> = keys(shown).into_iter().filter(|key| !is_new(key)).collect();
+            // Only read linked DMs can cross older unreads in these snapshots.
+            // Insert them individually into the original recorded order.
+            if tab == Tab::Messages && text(find).is_empty() {
+                for i in 0..was.len() {
+                    let row = &it.line(was[i]).unwrap().row;
+                    if !was[i].starts_with("n:linked:") || row.pinned || row.muted || row.unread > 0 {
+                        continue;
+                    }
+                    if let Some(before) = was[..i].iter().position(|key| {
+                        let other = it.line(key).unwrap();
+                        other.up && !other.row.pinned && other.row.at < row.at
+                    }) {
+                        was[before..=i].rotate_right(1);
+                    }
+                }
+            }
             let mut has: Vec<_> = it.keys(&tab, text(find)).into_iter().filter(|key| !lost.iter().any(|it| it == key)).collect();
             // Now a search is the same for all: spaces around it are nothing, and a person is found by their numbers.
             let is_more = |key: &&str| !was.contains(key) && (text(find).trim() != text(find) || key.starts_with("n:linked:"));
